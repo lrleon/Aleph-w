@@ -59,6 +59,8 @@
 #include <tpl_persistent_vector.H>
 #include <tpl_rand_tree.H>
 #include <tpl_random_queue.H>
+#include <tpl_treap.H>
+#include <tpl_treapRk.H>
 #include <tpl_segment_tree.H>
 #include <tpl_sparse_table.H>
 
@@ -656,6 +658,45 @@ template <> struct Moved_From_Case<Rand_Tree<int>>
   }
 };
 
+// A treap does not own its nodes either. One that is moved from keeps no
+// nodes and draws its priorities from a generator of its own: before 7.9.0
+// it was left without a generator, and could only be swapped or destroyed
+template <class Tree> struct Moved_From_Treap
+{
+  using Node = typename Tree::Node;
+
+  static Tree make(const size_t n)
+  {
+    Tree t(1);
+    for (size_t i = 0; i < n; ++i)
+      (void) t.insert(new Node(static_cast<int>(i)));
+    return t;
+  }
+  static bool is_empty(Tree & t) { return t.getRoot() == Node::NullPtr; }
+  static size_t fingerprint(const Tree & t)
+  {
+    return compute_cardinality_rec(const_cast<Tree &>(t).getRoot());
+  }
+  static void use(Tree & t)
+  {
+    EXPECT_TRUE(t.verify());
+    Node * p = new Node(-1);
+    Node * q = new Node(-2);
+    EXPECT_EQ(t.insert(p), p);
+    EXPECT_EQ(t.insert(q), q);
+    EXPECT_EQ(t.search(-1), p);
+    EXPECT_EQ(t.remove(-2), q);
+    delete q;
+    EXPECT_TRUE(t.verify());
+    destroyRec(t.getRoot());
+    EXPECT_EQ(t.getRoot(), Node::NullPtr);
+  }
+};
+
+template <> struct Moved_From_Case<Treap<int>> : Moved_From_Treap<Treap<int>> {};
+
+template <> struct Moved_From_Case<Treap_Rk<int>> : Moved_From_Treap<Treap_Rk<int>> {};
+
 template <> struct Moved_From_Case<Random_Set<int>>
 {
   static Random_Set<int> make(const size_t n)
@@ -834,6 +875,7 @@ using Structures = ::testing::Types<HyperLogLog<int>, Count_Min_Sketch<int>, Min
                                     BitArray, DynArrayHeap<int>, B_Tree<int>, BPlus_Tree<int>,
                                     PersistentVector<int>, PersistentHashMap<int, int>,
                                     DynSkipList<int>, Rand_Tree<int>, Random_Set<int>,
+                                    Treap<int>, Treap_Rk<int>,
                                     Pointer_Table, Li_Chao_Tree<long>,
                                     Convex_Hull_Trick<long>, ModularCombinatorics>;
 INSTANTIATE_TYPED_TEST_SUITE_P(Structures, MovedFrom, Structures);

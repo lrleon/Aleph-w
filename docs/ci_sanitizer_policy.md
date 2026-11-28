@@ -99,6 +99,13 @@ allocation functions: under TSan the 2 cases that need it
 requests, so, as in `tree_allocation_test`, under TSan, ASan, MSan and
 HWASan the replacement is compiled out and its 3 cases report `SKIPPED`.
 
+`random_structures_test` looks at the heap of `malloc()`, through the
+`mallinfo2()` of glibc, to see that a randomized structure takes the
+memory of a Mersenne Twister only when it is asked for one. Under TSan,
+ASan and MSan, which replace `malloc()`, the case that does it
+(`ItHoldsNoMersenneTwisterUntilItIsAskedForOne`, of each structure)
+reports `SKIPPED`.
+
 Three cases fork the process.
 `FileBTree.ReadOnlySharedLocksWorkAcrossProcesses` and
 `FileBPlusTree.ReadOnlySharedLocksWorkAcrossProcesses` check the file
@@ -116,7 +123,8 @@ Runs every test it builds (Clang does not build `k2tree_test`).
 
 Runs every test. The cases that need the replaced allocation functions,
 6 of `tree_allocation_test` and the 3 of `howard_fallback_memory_test`,
-report `SKIPPED` here too (see the `tsan` section).
+and the one of `random_structures_test` that looks at the heap of
+`malloc()`, report `SKIPPED` here too (see the `tsan` section).
 
 ### `memory-sanitizer` (MemorySanitizer, clang)
 
@@ -148,6 +156,10 @@ Runs every test it builds; AppleClang does not build `k2tree_test`. X11
 is unavailable on the GitHub-hosted runners (no XQuartz) and ffmpeg is not
 installed, but `ca_animation_sinks_test` needs neither: it checks that the
 ffmpeg sink and the X11 viewer do nothing when they are disabled.
+
+In `random_structures_test`, the case that looks at the heap of `malloc()`
+(`ItHoldsNoMersenneTwisterUntilItIsAskedForOne`, of each structure) needs
+the `mallinfo2()` of glibc, and reports `SKIPPED` here.
 
 ### `build-arm64-linux` (`ubuntu-24.04-arm`)
 
@@ -203,7 +215,7 @@ GoogleTest) can stay on Windows by asserting a `bool` instead, as
 
 | Test | On Windows |
 |------|------------|
-| `random_structures_test` | With MSVC, leaves out the `SkipList`, for the reason of `skiplist_test`. With MSVC and clang-cl, does not save and restore a generator with `gsl_rng_fwrite()` and `gsl_rng_fread()`: the `FILE` of their programs is one of the UCRT, which the GSL of MSYS2, of another C runtime, cannot write. |
+| `random_structures_test` | With MSVC, leaves out the `SkipList`, for the reason of `skiplist_test`. With MSVC and clang-cl, does not save and restore a generator with `gsl_rng_fwrite()` and `gsl_rng_fread()`: the `FILE` of their programs is one of the UCRT, which the GSL of MSYS2, of another C runtime, cannot write. The case that looks at the heap of `malloc()` (`ItHoldsNoMersenneTwisterUntilItIsAskedForOne`, of each structure) needs the `mallinfo2()` of glibc, and reports `SKIPPED`. |
 | `ah_random_test` | With MSVC and clang-cl, compares the draws of `gaussian()` and `exponential()` with those of GSL within `1e-9 * max(1, abs(x))`, where `x` is the draw of GSL, instead of bit by bit: they take the logarithm of the UCRT, and the GSL of MSYS2 that of its own C runtime, which may differ from it in the last bits. |
 
 These comparisons with GSL run in the `msvc` job: the `clang-cl` job,
@@ -237,7 +249,7 @@ GSL, which the other cases check, stand for it.
 | Test | Cases skipped without GSL |
 |------|---------------------------|
 | `ah_random_test` | `EveryDrawIsTheOneOfGsl`; `TheDrawsOfGslByTheirHashes` checks the hashes of its draws. |
-| `random_structures_test` | `TheTreapPrioritiesAreTheNumbersOfGsl`, and the four `TheDeprecatedGslRng*`, which need the deprecated `gsl_rng_object()`. |
+| `random_structures_test` | `TheTreapPrioritiesAreTheNumbersOfGsl`, and the four `TheDeprecatedGslRng*` and, of each structure, `TheDeprecatedGslRngMakesTheMersenneTwisterOfOneWithoutASeed`, which need the deprecated `gsl_rng_object()`. |
 | `random_source_test` | `ItsGslRngActsOnItsMersenneTwister`, which needs the `gsl_rng` of a source. |
 | `random_generators_test` | `TheSeedsOfABloomFilterAreTheNumbersOfGsl`, `TheTableOfJswHashHasTheNumbersOfGsl` and `TheSampleOfAReservoirIsThatOfGsl`. |
 | `lfit_test` | `TheFitIsThatOfGsl`. |

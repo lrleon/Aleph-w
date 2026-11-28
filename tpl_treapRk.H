@@ -134,10 +134,14 @@ public:
       - Space: O(n) + O(1) per node for priority and COUNT
 
       @par Random Number Generator:
-      Uses a Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the
-      numbers of the one of GSL, which it used before: for a seed, the
-      priorities, and so the trees, are the same. Seed can be set via
-      set_seed() for reproducible behavior.
+      The priorities come from a Random_Source. A treap that is given no
+      seed draws them from a SplitMix64 inside it, with a seed of its own:
+      it is built and moved without allocating. With a seed, that of a
+      constructor or of set_seed(), it draws them from a
+      Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the numbers
+      of the one of GSL, which it used before: for a seed, the priorities,
+      and so the trees, are the same. random_source() gives the source,
+      which can be asked for a SplitMix64 with a seed.
 
       @par Example:
       @code
@@ -193,7 +197,7 @@ private:
   Node      head;
   Node *    head_ptr;
   Node *&   tree_root;
-  Gsl_Compatible_Rng_Owner r;
+  Random_Source r;
   Compare   cmp;
 
   // The seed of the generator for that of a constructor, as it was taken
@@ -206,11 +210,39 @@ private:
 
 public:
 
-   /// Set the random number generator seed, as `gsl_rng_set()` did
-  void set_seed(const unsigned long seed) noexcept { r->seed(seed); }
+  /** @brief Seeds the Mersenne Twister of the treap, as `gsl_rng_set()`
+      did: the priorities are from then on those of GSL for the seed.
 
-  /// The random number generator, which gives the priorities
-  [[nodiscard]] Gsl_Compatible_Rng & rng() noexcept { return *r; }
+      A treap that was given no seed makes its Mersenne Twister here.
+
+      @param[in] seed The seed.
+      @throw std::bad_alloc If the treap has no Mersenne Twister and there
+             is not enough memory for it; then it is unchanged.
+  */
+  void set_seed(const unsigned long seed)
+  {
+    r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+  }
+
+  /// The source of random numbers, which gives the priorities.
+  [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+  /// The source of random numbers, to look at it: its engine, or whether
+  /// it is equal to another one.
+  [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+  /** @brief The Mersenne Twister of the treap, which a treap that was
+      given no seed makes here, and draws from it from then on.
+
+      @deprecated It makes a generator of some 2500 bytes in a treap that
+      has none; use random_source(). It goes in 8.0.0.
+      @return The Mersenne Twister: Random_Source::mersenne_twister().
+      @throw std::bad_alloc If the treap has no Mersenne Twister and there
+             is not enough memory for it.
+  */
+  [[deprecated("it makes a Mersenne Twister in a treap that has none: "
+               "use random_source(); it goes in 8.0.0")]]
+  [[nodiscard]] Gsl_Compatible_Rng & rng() { return r.mersenne_twister(); }
 
   /// return the comparison criteria
   Compare & key_comp() noexcept { return cmp; }
@@ -218,27 +250,75 @@ public:
       /// \overload key_comp()
   Compare & get_compare() noexcept { return key_comp(); }
 
-  /// Initialize a treap with random `seed` and comparison criteria
-  /// `__cmp`
+  /** @brief Builds an empty treap whose priorities are those of GSL for
+      `seed`: it draws them from a Mersenne Twister, in dynamic memory.
+
+      @param[in] seed The seed, taken through an unsigned int, modulo
+                 2^32 - 1, as it was for GSL.
+      @param[in] __cmp The comparison criteria, which the treap copies.
+      @throw std::bad_alloc If there is not enough memory for the Mersenne
+             Twister, or what the default construction of the key of the
+             header node or the copy of `__cmp` throws.
+  */
   Gen_Treap_Rk(const unsigned long seed, Compare __cmp = Compare())
-    : head_ptr(&head), tree_root(RLINK(head_ptr)), r(generator_seed(seed)), cmp(__cmp)
+    : head_ptr(&head), tree_root(RLINK(head_ptr)),
+      r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)), cmp(__cmp)
   {
     PRIO(head_ptr) = Min_Priority;
   }
 
-  Gen_Treap_Rk(Compare __cmp = Compare()) : Gen_Treap_Rk(time(nullptr), __cmp)
+  /** @brief Builds an empty treap with a comparison criteria built by
+      default, which draws its priorities from a SplitMix64 with a seed of
+      its own. It does not allocate.
+
+      It is a constructor apart from the one that takes the comparison,
+      and not a default argument of that one: GCC and Clang do not count a
+      default argument in the `noexcept` of the implicit default
+      constructor of a treap that inherits these, and what the
+      construction of the comparison threw would end the program there.
+
+      @throw what the default construction of the key of the header node
+             or of the comparison, or the copy of the comparison, throws;
+             nothing when they are `noexcept`.
+  */
+  Gen_Treap_Rk()
+    noexcept(std::is_nothrow_default_constructible_v<Node> and
+             std::is_nothrow_default_constructible_v<Compare> and
+             std::is_nothrow_constructible_v<Compare, Compare &>)
+    : Gen_Treap_Rk(Compare())
   {
     // empty
   }
 
+  /** @brief Builds an empty treap with the comparison criteria `__cmp`,
+      which draws its priorities from a SplitMix64 with a seed of its own.
+      It does not allocate.
+
+      @param[in] __cmp The comparison criteria, which the treap copies.
+      @throw what the default construction of the key of the header node
+             or the copy of `__cmp` throws; nothing when both are
+             `noexcept`. The copy is from a `Compare` that is not const,
+             which a comparison may have apart from the one from a const
+             one.
+  */
+  Gen_Treap_Rk(Compare __cmp)
+    noexcept(std::is_nothrow_default_constructible_v<Node> and
+             std::is_nothrow_constructible_v<Compare, Compare &>)
+    : head_ptr(&head), tree_root(RLINK(head_ptr)), cmp(__cmp)
+  {
+    PRIO(head_ptr) = Min_Priority;
+  }
+
   /** @brief Takes the nodes, the comparison criteria and the generator of
-      `tree`, which keeps no nodes and no generator: it can then only be
-      swapped or destroyed.
+      `tree`, which keeps no nodes, and draws from then on from a
+      SplitMix64 with a seed of its own: it can take nodes again. It does
+      not allocate.
 
       @param[in,out] tree The treap to move.
       @throw anything that the default construction of the key of the
              header node or the move of the comparison criteria throws; then
-             `tree` keeps its nodes, but not its generator.
+             `tree` keeps its nodes, but not its generator: it draws from
+             a SplitMix64 with a seed of its own.
   */
   Gen_Treap_Rk(Gen_Treap_Rk && tree)
     noexcept(std::is_nothrow_default_constructible_v<Node> and
@@ -422,7 +502,7 @@ public:
   {
     assert(p != Node::NullPtr);
 
-    PRIO(p) = r->get();
+    PRIO(p) = r.get();
 
     return insert(tree_root, p) ? p : nullptr;
   }
@@ -444,7 +524,7 @@ public:
   {
     assert(p != Node::NullPtr);
 
-    PRIO(p) = r->get();
+    PRIO(p) = r.get();
 
     return insert_dup(tree_root, p);
   }
@@ -471,7 +551,7 @@ public:
   {
     assert(p != Node::NullPtr);
 
-    PRIO(p) = r->get();
+    PRIO(p) = r.get();
 
     return search_or_insert(tree_root, p);
   }
@@ -1254,10 +1334,11 @@ public:
       it takes \f$O(\max(\lg n, \lg m))\f$ with randomized trees. In
       addition,
 
-      The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-      numbers of the one of [GSL - GNU Scientific
+      The priorities come from a Random_Source: by default, from a
+      SplitMix64 inside the treap, with a seed of its own; with a seed,
+      from a Gsl_Compatible_Rng, the Mersenne twister with the numbers of
+      the one of [GSL - GNU Scientific
       Library](\https://www.gnu.org/software/gsl/), which it used before.
-      By default, the seed is taken from system time.
 
       @ingroup Trees
       @see Treap Treap_Vtl Treap_Rk Treap_Rk_Vtl Rand_Tree
@@ -1301,10 +1382,11 @@ struct Treap_Rk : public Gen_Treap_Rk<Treap_Rk_Node, Key, Compare>
       it takes \f$O(\max(\lg n, \lg m))\f$ with randomized trees. In
       addition,
 
-      The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-      numbers of the one of [GSL - GNU Scientific
+      The priorities come from a Random_Source: by default, from a
+      SplitMix64 inside the treap, with a seed of its own; with a seed,
+      from a Gsl_Compatible_Rng, the Mersenne twister with the numbers of
+      the one of [GSL - GNU Scientific
       Library](\https://www.gnu.org/software/gsl/), which it used before.
-      By default, the seed is taken from system time.
 
       @ingroup Trees
       @see Treap Treap_Vtl Treap_Rk Treap_Rk_Vtl Rand_Tree

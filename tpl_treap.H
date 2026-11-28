@@ -101,10 +101,14 @@ namespace Aleph
       - Space: O(n) + O(1) per node for priority
 
       @par Random Number Generator:
-      Uses a Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the
-      numbers of the one of GSL, which it used before: for a seed, the
-      priorities, and so the trees, are the same. Seed can be set via
-      set_seed() for reproducible behavior.
+      The priorities come from a Random_Source. A treap that is given no
+      seed draws them from a SplitMix64 inside it, with a seed of its own:
+      it is built and moved without allocating. With a seed, that of a
+      constructor or of set_seed(), it draws them from a
+      Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the numbers
+      of the one of GSL, which it used before: for a seed, the priorities,
+      and so the trees, are the same. random_source() gives the source,
+      which can be asked for a SplitMix64 with a seed.
 
       @par Example:
       @code
@@ -158,7 +162,7 @@ namespace Aleph
     Node head;
     Node *head_ptr;
     Node *& tree_root;
-    Gsl_Compatible_Rng_Owner r;
+    Random_Source r;
     Compare cmp;
 
     // The seed of the generator for that of a constructor, as it was taken
@@ -170,8 +174,19 @@ namespace Aleph
     }
 
   public:
-    /// Set the random number generator seed, as `gsl_rng_set()` did
-    void set_seed(const unsigned long seed) noexcept { r->seed(seed); }
+    /** @brief Seeds the Mersenne Twister of the treap, as `gsl_rng_set()`
+        did: the priorities are from then on those of GSL for the seed.
+
+        A treap that was given no seed makes its Mersenne Twister here.
+
+        @param[in] seed The seed.
+        @throw std::bad_alloc If the treap has no Mersenne Twister and
+               there is not enough memory for it; then it is unchanged.
+    */
+    void set_seed(const unsigned long seed)
+    {
+      r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+    }
 
     /** @brief Swaps in constant time the nodes and the comparison criteria
         of `this` and `tree`.
@@ -195,29 +210,73 @@ namespace Aleph
     /// \overload key_comp()
     Compare &get_compare() noexcept { return key_comp(); }
 
-    /// Initialize a treap with random `seed` and comparison criteria
-    /// `__cmp`
+    /** @brief Builds an empty treap whose priorities are those of GSL for
+        `seed`: it draws them from a Mersenne Twister, in dynamic memory.
+
+        @param[in] seed The seed, taken through an unsigned int, modulo
+                   2^32 - 1, as it was for GSL.
+        @param[in] __cmp The comparison criteria, which the treap copies.
+        @throw std::bad_alloc If there is not enough memory for the
+               Mersenne Twister, or what the default construction of the
+               key of the header node or the copy of `__cmp` throws.
+    */
     Gen_Treap(const unsigned long seed, const Compare & __cmp = Compare())
-      : head_ptr(&head), tree_root(RLINK(head_ptr)), r(generator_seed(seed)), cmp(__cmp)
+      : head_ptr(&head), tree_root(RLINK(head_ptr)),
+        r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)), cmp(__cmp)
     {
       PRIO(head_ptr) = Min_Priority;
     }
 
-    /// Initialize a treap with random seed from system time and
-    /// comparison criteria `cmp`
-    Gen_Treap(const Compare & cmp = Compare())
-      : Gen_Treap(time(nullptr), cmp)
-    { /* empty */
+    /** @brief Builds an empty treap with a comparison criteria built by
+        default, which draws its priorities from a SplitMix64 with a seed
+        of its own. It does not allocate.
+
+        It is a constructor apart from the one that takes the comparison,
+        and not a default argument of that one: GCC and Clang do not count
+        a default argument in the `noexcept` of the implicit default
+        constructor of a treap that inherits these, and what the
+        construction of the comparison threw would end the program there.
+
+        @throw what the default construction of the key of the header
+               node or of the comparison, or the copy of the comparison,
+               throws; nothing when they are `noexcept`.
+    */
+    Gen_Treap()
+      noexcept(std::is_nothrow_default_constructible_v<Node> and
+               std::is_nothrow_default_constructible_v<Compare> and
+               std::is_nothrow_copy_constructible_v<Compare>)
+      : Gen_Treap(Compare())
+    {
+      // empty
+    }
+
+    /** @brief Builds an empty treap with the comparison criteria `cmp`,
+        which draws its priorities from a SplitMix64 with a seed of its
+        own. It does not allocate.
+
+        @param[in] cmp The comparison criteria, which the treap copies.
+        @throw what the default construction of the key of the header
+               node or the copy of `cmp` throws; nothing when both are
+               `noexcept`.
+    */
+    Gen_Treap(const Compare & cmp)
+      noexcept(std::is_nothrow_default_constructible_v<Node> and
+               std::is_nothrow_copy_constructible_v<Compare>)
+      : head_ptr(&head), tree_root(RLINK(head_ptr)), cmp(cmp)
+    {
+      PRIO(head_ptr) = Min_Priority;
     }
 
     /** @brief Takes the nodes, the comparison criteria and the generator
-        of `tree`, which keeps no nodes and no generator: it can then only
-        be swapped or destroyed.
+        of `tree`, which keeps no nodes, and draws from then on from a
+        SplitMix64 with a seed of its own: it can take nodes again. It
+        does not allocate.
 
         @param[in,out] tree The treap to move.
         @throw anything that the default construction of the key of the
                header node or the move of the comparison criteria throws;
-               then `tree` keeps its nodes, but not its generator.
+               then `tree` keeps its nodes, but not its generator: it
+               draws from a SplitMix64 with a seed of its own.
     */
     Gen_Treap(Gen_Treap && tree)
       noexcept(std::is_nothrow_default_constructible_v<Node> and
@@ -230,18 +289,36 @@ namespace Aleph
       tree.tree_root = Node::NullPtr;
     }
 
-    /// The random number generator, which gives the priorities
-    [[nodiscard]] Gsl_Compatible_Rng & rng() noexcept { return *r; }
+    /// The source of random numbers, which gives the priorities.
+    [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+    /// The source of random numbers, to look at it: its engine, or whether
+    /// it is equal to another one.
+    [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+    /** @brief The Mersenne Twister of the treap, which a treap that was
+        given no seed makes here, and draws from it from then on.
+
+        @deprecated It makes a generator of some 2500 bytes in a treap
+        that has none; use random_source(). It goes in 8.0.0.
+        @return The Mersenne Twister: Random_Source::mersenne_twister().
+        @throw std::bad_alloc If the treap has no Mersenne Twister and
+               there is not enough memory for it.
+    */
+    [[deprecated("it makes a Mersenne Twister in a treap that has none: "
+                 "use random_source(); it goes in 8.0.0")]]
+    [[nodiscard]] Gsl_Compatible_Rng & rng() { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-    /** @brief A `gsl_rng` whose numbers come from rng().
+    /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+        the treap, which a treap that was given no seed makes here.
 
-        @deprecated The generator is no longer of GSL; use rng(). It goes
-        in 8.0.0.
+        @deprecated The generator is no longer of GSL; use
+        random_source(). It goes in 8.0.0.
         @return The `gsl_rng`, which the tree frees.
         @throw std::bad_alloc If there is not enough memory, the first time.
     */
-    [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+    [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
     gsl_rng * gsl_rng_object() { return r.gsl(); }
 # endif
 
@@ -370,7 +447,7 @@ namespace Aleph
     {
       assert(p != Node::NullPtr);
 
-      PRIO(p) = r->get(); // Priority Random Selection
+      PRIO(p) = r.get(); // Priority Random Selection
       Node *result = insert(tree_root, p);
       if (result == Node::NullPtr)
         return nullptr;
@@ -402,7 +479,7 @@ namespace Aleph
     {
       assert(p != Node::NullPtr);
 
-      PRIO(p) = r->get(); // Priority Random Selection
+      PRIO(p) = r.get(); // Priority Random Selection
 
       return search_or_insert(tree_root, p);
     }
@@ -424,7 +501,7 @@ namespace Aleph
     {
       assert(p != Node::NullPtr);
 
-      PRIO(p) = r->get(); // Priority Random Selection
+      PRIO(p) = r.get(); // Priority Random Selection
       tree_root = insert_dup(tree_root, p);
 
       return p;
@@ -692,10 +769,12 @@ namespace Aleph
         way (by contrast with the randomized which is top-bottom), the
         treap takes less time.
 
-        The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-        numbers of the one of [GSL - GNU Scientific
+        The priorities come from a Random_Source: by default, from a
+        SplitMix64 inside the treap, with a seed of its own; with a seed,
+        from a Gsl_Compatible_Rng, the Mersenne twister with the numbers
+        of the one of [GSL - GNU Scientific
         Library](\https://www.gnu.org/software/gsl/), which it used
-        before. By default, the seed is taken from system time.
+        before.
 
         @ingroup Trees
         @see Treap Treap_Vtl Treap_Rk Treap_Rk_Vtl Rand_Tree
@@ -725,10 +804,12 @@ namespace Aleph
         way (by contrast with the randomized which is top-bottom), the
         treap takes less time.
 
-        The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-        numbers of the one of [GSL - GNU Scientific
+        The priorities come from a Random_Source: by default, from a
+        SplitMix64 inside the treap, with a seed of its own; with a seed,
+        from a Gsl_Compatible_Rng, the Mersenne twister with the numbers
+        of the one of [GSL - GNU Scientific
         Library](\https://www.gnu.org/software/gsl/), which it used
-        before. By default, the seed is taken from system time.
+        before.
 
         @ingroup Trees
         @see Treap Treap_Vtl Treap_Rk Treap_Rk_Vtl Rand_Tree

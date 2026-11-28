@@ -1173,7 +1173,8 @@ TEST(RandTree, TheConstructorSeedsTheGenerator)
 {
   Tree tree(42);
 
-  EXPECT_EQ(tree.rng(), Gsl_Compatible_Rng(42));
+  EXPECT_EQ(tree.random_source(),
+            Random_Source(Random_Source::Engine::Mersenne_Twister, 42));
 }
 
 TEST(RandTree, SetSeedChangesSequence)

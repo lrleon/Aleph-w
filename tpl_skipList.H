@@ -75,11 +75,11 @@ namespace Aleph
    *  - Simple implementation compared to balanced trees
    *  - Good cache locality for sequential access
    *
-   *  The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-   *  numbers of the one of [GSL - GNU Scientific
-   *  Library](https://www.gnu.org/software/gsl/), which it used before: for
-   *  a seed, the levels are the same. By default, the seed is taken from
-   *  system time.
+   *  The levels come from a Random_Source: by default, from a SplitMix64
+   *  inside the list, with a seed of its own; with a seed, from a
+   *  Gsl_Compatible_Rng, the Mersenne twister with the numbers of the one
+   *  of [GSL - GNU Scientific Library](https://www.gnu.org/software/gsl/),
+   *  which it used before: for a seed, the levels are the same.
    *
    *  @warning Nodes must be allocated with extra space for forward pointers:
    *  `sizeof(Node) + sizeof(Node*) * level`
@@ -246,7 +246,7 @@ namespace Aleph
 
     HeaderNode header; // SkipList's header
     HeaderNode *headerPtr; // Pointer to header
-    Gsl_Compatible_Rng_Owner r;  // random number generator
+    Random_Source r;  // random number generator
     double probability; // probability for randomLevel
     int level; // Current Maximum level of list linked
 
@@ -257,44 +257,81 @@ namespace Aleph
     }
 
   public:
-    /// Set the random number generator seed, as `gsl_rng_set()` did
-    void set_seed(unsigned long seed) noexcept { r->seed(seed); }
+    /** @brief Seeds the Mersenne Twister of the list, as `gsl_rng_set()`
+        did: the levels are from then on those of GSL for the seed.
 
-    /// The random number generator, which draws the levels
-    [[nodiscard]] Gsl_Compatible_Rng & rng() noexcept { return *r; }
+        A list that was given no seed makes its Mersenne Twister here.
+
+        @param[in] seed The seed.
+        @throw std::bad_alloc If the list has no Mersenne Twister and
+               there is not enough memory for it; then it is unchanged.
+    */
+    void set_seed(unsigned long seed)
+    {
+      r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+    }
+
+    /// The source of random numbers, which draws the levels.
+    [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+    /// The source of random numbers, to look at it: its engine, or whether
+    /// it is equal to another one.
+    [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+    /** @brief The Mersenne Twister of the list, which a list that was
+        given no seed makes here, and draws from it from then on.
+
+        @deprecated It makes a generator of some 2500 bytes in a list that
+        has none; use random_source(). It goes in 8.0.0.
+        @return The Mersenne Twister: Random_Source::mersenne_twister().
+        @throw std::bad_alloc If the list has no Mersenne Twister and
+               there is not enough memory for it.
+    */
+    [[deprecated("it makes a Mersenne Twister in a list that has none: "
+                 "use random_source(); it goes in 8.0.0")]]
+    [[nodiscard]] Gsl_Compatible_Rng & rng() { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-    /** @brief A `gsl_rng` whose numbers come from rng().
+    /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+        the list, which a list that was given no seed makes here.
 
-        @deprecated The generator is no longer of GSL; use rng(). It goes
-        in 8.0.0.
+        @deprecated The generator is no longer of GSL; use
+        random_source(). It goes in 8.0.0.
         @return The `gsl_rng`, which the list frees.
         @throw std::bad_alloc If there is not enough memory, the first time.
     */
-    [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+    [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
     gsl_rng * gsl_rng_object() { return r.gsl(); }
 # endif
 
-    /** @brief Construct a SkipList with given seed and probability.
-     *  @param[in] seed Random seed for level generation.
+    /** @brief Construct a SkipList with given seed and probability, whose
+     *         levels are those of GSL for the seed: it draws them from a
+     *         Mersenne Twister, in dynamic memory.
+     *  @param[in] seed Random seed for level generation, taken modulo
+     *             2^32 - 1, as it was for GSL.
      *  @param[in] p Probability for level increase (default 0.5).
+     *  @throw std::bad_alloc if there is not enough memory for the
+     *         Mersenne Twister.
      */
     SkipList(unsigned long seed, double p = defaultProbability)
       : headerPtr(&header),
-        r(generator_seed(seed)),
+        r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)),
         probability(p),
         level(0)
     {
       assert(probability >= 0 and probability <= 1);
     }
 
-    /** @brief Construct a SkipList with time-based seed.
+    /** @brief Construct a SkipList that draws its levels from a SplitMix64
+     *         with a seed of its own, without allocating.
      *  @param[in] p Probability for level increase (default 0.5).
      */
     explicit SkipList(double p = defaultProbability)
-      : SkipList(time(nullptr), p)
+      : headerPtr(&header),
+        probability(p),
+        level(0)
     {
-      // Empty
+      assert(probability >= 0 and probability <= 1);
     }
 
     // Disable copy (owns its random number generator)
@@ -302,18 +339,15 @@ namespace Aleph
     SkipList & operator=(const SkipList &) = delete;
 
     /** @brief Take the nodes and the generator of another list, which is
-     *         left empty, with a generator of its own seeded with the time.
-     *
-     *  The previous move left the source without a generator, and with the
-     *  forward pointers of its header to the nodes that it gave: its next
-     *  insertion drew from a null generator and linked into the other list.
+     *         left empty, and draws from then on from a SplitMix64 with a
+     *         seed of its own. It does not allocate.
      *
      *  @param[in,out] other the list to move from.
-     *  @throw bad_alloc if there is not enough memory for the generator left
-     *         to @p other; then @p other is unchanged.
-     *  @note It allocates the generator left to @p other.
+     *  @throw what the construction of the header throws: the copy of the
+     *         sentinel key or the default construction of the data; then
+     *         @p other is unchanged.
      */
-    SkipList(SkipList && other) : SkipList(time(nullptr), other.probability)
+    SkipList(SkipList && other) : SkipList(other.probability)
     {
       swap(other);
     }
@@ -481,7 +515,7 @@ namespace Aleph
     {
       int l = 1;
       assert(probability > 0 and probability < 1);
-      while (r->uniform() < probability and l < maxLevel)
+      while (r.uniform() < probability and l < maxLevel)
         ++l;
       return l;
     }

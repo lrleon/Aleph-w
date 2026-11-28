@@ -107,10 +107,14 @@ namespace Aleph
       - Space: O(n) + O(1) per node for COUNT
 
       @par Random Number Generator:
-      Uses a Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the
-      numbers of the one of GSL, which it used before: for a seed, the
-      trees are the same. Seed can be set via set_seed() for reproducible
-      behavior.
+      The positions come from a Random_Source. A tree that is given no
+      seed draws them from a SplitMix64 inside it, with a seed of its own:
+      it is built and moved without allocating. With a seed, that of a
+      constructor or of set_seed(), it draws them from a
+      Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the numbers
+      of the one of GSL, which it used before: for a seed, the trees are
+      the same. random_source() gives the source, which can be asked for
+      a SplitMix64 with a seed.
 
       @par Example:
       @code
@@ -161,7 +165,7 @@ namespace Aleph
 
   private:
     Node *tree_root;
-    Gsl_Compatible_Rng_Owner r;
+    Random_Source r;
     Compare cmp;
 
     // The insertions and the removal compare on the way down, the split of
@@ -178,7 +182,7 @@ namespace Aleph
       __builtin_prefetch(RLINK(root));
 
       const long n = COUNT(root);
-      if (const size_t rn = r->uniform_int(n + 1); rn == n) [[unlikely]]
+      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
           return BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p);
 
       Node *result;
@@ -219,7 +223,7 @@ namespace Aleph
       __builtin_prefetch(RLINK(root));
 
       const long n = COUNT(root);
-      if (const size_t rn = r->uniform_int(n + 1); rn == n) [[unlikely]]
+      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
           return BinTreeXt_Operation<Node, Compare>(cmp).insert_dup_root(root, p);
 
       const Key & pk = KEY(p);
@@ -247,7 +251,7 @@ namespace Aleph
         __builtin_prefetch(RLINK(root));
 
       const long n = COUNT(root);
-      if (const size_t rn = r->uniform_int(n + 1); rn == n) [[unlikely]]
+      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
         {
           if (BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p) != Node::NullPtr)
             return p;
@@ -302,45 +306,104 @@ namespace Aleph
     /// \overload get_compare() const version
     const Compare &get_compare() const noexcept { return cmp; }
 
-    /// The random number generator, which draws the positions of the nodes
-    [[nodiscard]] Gsl_Compatible_Rng & rng() noexcept { return *r; }
+    /// The source of random numbers, which draws the positions of the
+    /// nodes.
+    [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+    /// The source of random numbers, to look at it: its engine, or whether
+    /// it is equal to another one.
+    [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+    /** @brief The Mersenne Twister of the tree, which a tree that was
+        given no seed makes here, and draws from it from then on.
+
+        @deprecated It makes a generator of some 2500 bytes in a tree that
+        has none; use random_source(). It goes in 8.0.0.
+        @return The Mersenne Twister: Random_Source::mersenne_twister().
+        @throw std::bad_alloc If the tree has no Mersenne Twister and
+               there is not enough memory for it.
+    */
+    [[deprecated("it makes a Mersenne Twister in a tree that has none: "
+                 "use random_source(); it goes in 8.0.0")]]
+    [[nodiscard]] Gsl_Compatible_Rng & rng() { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-    /** @brief A `gsl_rng` whose numbers come from rng().
+    /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+        the tree, which a tree that was given no seed makes here.
 
-        @deprecated The generator is no longer of GSL; use rng(). It goes
-        in 8.0.0.
+        @deprecated The generator is no longer of GSL; use
+        random_source(). It goes in 8.0.0.
         @return The `gsl_rng`, which the tree frees.
         @throw std::bad_alloc If there is not enough memory, the first time.
     */
-    [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+    [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
     gsl_rng * gsl_rng_object() { return r.gsl(); }
 # endif
 
-    /// Set the random number generator seed, modulo 2^32 - 1
-    void set_seed(const unsigned long seed) noexcept
+    /** @brief Seeds the Mersenne Twister of the tree, modulo 2^32 - 1:
+        the positions are from then on those of GSL for the seed.
+
+        A tree that was given no seed makes its Mersenne Twister here.
+
+        @param[in] seed The seed.
+        @throw std::bad_alloc If the tree has no Mersenne Twister and
+               there is not enough memory for it; then it is unchanged.
+    */
+    void set_seed(const unsigned long seed)
     {
-      r->seed(generator_seed(seed));
+      r.seed(Random_Source::Engine::Mersenne_Twister, generator_seed(seed));
     }
 
-    /// Initialize a random tree with random `seed` and comparison criteria
-    /// `__cmp`
+    /** @brief Builds an empty random tree whose positions are those of
+        GSL for `seed`: it draws them from a Mersenne Twister, in dynamic
+        memory.
+
+        @param[in] seed The seed, taken modulo 2^32 - 1, as it was for GSL.
+        @param[in] __cmp The comparison criteria, which the tree copies.
+        @throw std::bad_alloc If there is not enough memory for the
+               Mersenne Twister, or what the copy of `__cmp` throws.
+    */
     Gen_Rand_Tree(const unsigned int seed, const Compare & __cmp = Compare())
-      : tree_root(Node::NullPtr), r(generator_seed(seed)), cmp(__cmp)
+      : tree_root(Node::NullPtr),
+        r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)), cmp(__cmp)
     {
       // empty
     }
 
-    /** @brief Builds an empty random tree, whose generator is seeded with
-        the time, with the comparison criteria `cmp`.
+    /** @brief Builds an empty random tree with a comparison criteria
+        built by default, which draws its positions from a SplitMix64 with
+        a seed of its own. It does not allocate.
+
+        It is a constructor apart from the one that takes the comparison,
+        and not a default argument of that one: GCC and Clang do not count
+        a default argument in the `noexcept` of the implicit default
+        constructor of a tree that inherits these, and what the
+        construction of the comparison threw would end the program there.
+
+        @throw what the default construction or the copy of the
+               comparison throws; nothing when they are `noexcept`.
+    */
+    Gen_Rand_Tree()
+      noexcept(std::is_nothrow_default_constructible_v<Compare> and
+               std::is_nothrow_copy_constructible_v<Compare>)
+      : Gen_Rand_Tree(Compare())
+    {
+      // empty
+    }
+
+    /** @brief Builds an empty random tree with the comparison criteria
+        `cmp`, which draws its positions from a SplitMix64 with a seed of
+        its own. It does not allocate.
 
         @param[in] cmp the comparison criteria, which the tree copies.
-        @throws std::bad_alloc if there is no memory for the generator, or
-        what the copy of `cmp` throws.
+        @throw what the copy of `cmp` throws; nothing when it is
+               `noexcept`.
     */
-    Gen_Rand_Tree(const Compare & cmp = Compare())
-      : Gen_Rand_Tree(time(nullptr), cmp)
-    { /* empty */
+    Gen_Rand_Tree(const Compare & cmp)
+      noexcept(std::is_nothrow_copy_constructible_v<Compare>)
+      : tree_root(Node::NullPtr), cmp(cmp)
+    {
+      // empty
     }
 
     /** @brief Swap in constant time all the nodes of `this` with `tree`.
@@ -361,20 +424,16 @@ namespace Aleph
     }
 
     /** @brief Take the nodes, the generator and the comparison criterion of
-        another tree, which is left empty, with a generator of its own
-        seeded with the time.
-
-        The previous move left the source without a generator: its next
-        insertion in a tree with nodes drew from a null generator.
+        another tree, which is left empty, and draws from then on from a
+        SplitMix64 with a seed of its own. It does not allocate.
 
         @param[in,out] other the tree to move from.
-        @throw bad_alloc if there is not enough memory for the generator
-               left to `other`, or what the copy of the comparison criterion
-               throws; then `other` is unchanged.
-        @note It allocates the generator left to `other`.
+        @throw what the copy of the comparison criterion throws; then
+               `other` is unchanged. Nothing when that copy is `noexcept`.
     */
     Gen_Rand_Tree(Gen_Rand_Tree && other)
-      : Gen_Rand_Tree(time(nullptr), other.cmp)
+      noexcept(std::is_nothrow_copy_constructible_v<Compare>)
+      : Gen_Rand_Tree(other.cmp)
     {
       // the comparison criterion is already a copy of that of other, which
       // keeps its own: exchanging it again would need its move assignment
@@ -468,7 +527,7 @@ namespace Aleph
 
       const size_t & m = COUNT(tl);
       const size_t & n = COUNT(tr);
-      if (const size_t rn = 1 + r->uniform_int(m + n); rn <= m)
+      if (const size_t rn = 1 + r.uniform_int_ne(m + n); rn <= m)
         { // left subtree wins
           COUNT(tl) += COUNT(tr);
           RLINK(tl) = random_join_exclusive(RLINK(tl), tr);
@@ -769,7 +828,7 @@ namespace Aleph
       Node *ret = Node::NullPtr;
       const size_t m = COUNT(t1);
       const size_t n = COUNT(t2);
-      if (const size_t rn = 1 + r->uniform_int(m + n); rn <= m)
+      if (const size_t rn = 1 + r.uniform_int_ne(m + n); rn <= m)
         { // root of t1 wins
           Node *l = LLINK(t1), *r = RLINK(t1);
           t1->reset();
@@ -821,7 +880,7 @@ namespace Aleph
       const size_t & m = COUNT(t1);
       const size_t & n = COUNT(t2);
       const size_t total = m + n;
-      if (const size_t rn = 1 + r->uniform_int(total); rn <= m)
+      if (const size_t rn = 1 + r.uniform_int_ne(total); rn <= m)
         { // root of t1 wins
           Node *l = LLINK(t1), *r = RLINK(t1);
           t1->reset();
@@ -940,10 +999,11 @@ namespace Aleph
       data sets, while the randomized approach takes \f$O(\max(\lg n,
       \lg m))\f$.
 
-      The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-      numbers of the one of [GSL - GNU Scientific
+      The positions come from a Random_Source: by default, from a
+      SplitMix64 inside the tree, with a seed of its own; with a seed,
+      from a Gsl_Compatible_Rng, the Mersenne twister with the numbers of
+      the one of [GSL - GNU Scientific
       Library](\https://www.gnu.org/software/gsl/), which it used before.
-      By default, the seed is taken from system time.
 
       @see Treap Treap_Vtl Treap_Rk
 
@@ -978,10 +1038,11 @@ namespace Aleph
       m)\f$, where \f$n\f$ and \f$m\f$ are the size of two data sets,
       while the randomized approach takes \f$O(\max(\lg n, \lg m))\f$.
 
-      The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-      numbers of the one of [GSL - GNU Scientific
+      The positions come from a Random_Source: by default, from a
+      SplitMix64 inside the tree, with a seed of its own; with a seed,
+      from a Gsl_Compatible_Rng, the Mersenne twister with the numbers of
+      the one of [GSL - GNU Scientific
       Library](\https://www.gnu.org/software/gsl/), which it used before.
-      By default, the seed is taken from system time.
 
       @see Treap Treap_Vtl Treap_Rk
 
