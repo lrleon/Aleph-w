@@ -130,15 +130,19 @@ def parse_changed_public_declarations(file, added_lines, doxygen = nil)
   doxygen ||= DoxygenDeclarations.read([file]).fetch(DoxygenDeclarations.key(file), [])
   source = File.read(file, encoding: 'utf-8')
   lines = source.lines(chomp: true)
-  touched = CppDeclarations.parse(source).select do |decl|
+  declarations = CppDeclarations.parse(source)
+  touched = declarations.select do |decl|
     decl.public && (decl.start_line..decl.end_line).any? { |n| added_lines.include?(n) }
   end
 
   judged = touched.filter_map do |decl|
     same = doxygen.select { |e| e.type == decl.type? && e.name.delete(' ') == decl.name.delete(' ') }
+    at_line = same.select { |e| e.line == decl.name_line }.sort_by(&:column)
     documented =
-      if (entry = same.find { |e| e.line == decl.name_line })
-        entry.documented
+      if at_line.any?
+        # overloads that share their line pair with its entries in order
+        twins = declarations.select { |d| [d.type?, d.name_line, d.name] == [decl.type?, decl.name_line, decl.name] }
+        (at_line[twins.index { |d| d.equal?(decl) }] || at_line.first).documented
       elsif same.any? { |e| e.bodystart == decl.name_line }
         next # the definition of a function declared elsewhere: not counted
       else
@@ -198,8 +202,15 @@ def main
   documented = []
   undocumented = []
 
-  added_by_file = files.to_h { |file| [file, added_lines_for_file(diff_range, file)] }
-                       .reject { |_, added| added.empty? }
+  added_by_file = {}
+  files.each do |file|
+    added = added_lines_for_file(diff_range, file)
+    added_by_file[file] = added unless added.empty?
+  rescue StandardError => e
+    puts "[fail] unable to analyze #{file}: #{e.message}"
+    return 1
+  end
+
   begin
     doxygen = DoxygenDeclarations.read(added_by_file.keys)
   rescue StandardError => e
@@ -249,8 +260,9 @@ def main
     extra = undocumented.size - 200
     puts "[fail] ... and #{extra} more" if extra.positive?
     puts '[info] documented means that Doxygen publishes documentation for it:'
-    puts '[info] "\overload name(args)" documents the named function, not the one below,'
-    puts '[info] and a "///<" right after the parameters, before the body, documents the last one.'
+    puts '[info] "\overload" followed by anything on its line, as "\overload name(args)",'
+    puts '[info] documents what it names, not the function below, and a "///<" right after'
+    puts '[info] the parameters, before the body, documents the last one.'
     return 1
   end
 

@@ -13,12 +13,14 @@
 # It has no symbol table, so "Type f(a, b);" is read as a function even if a
 # and b are variables.
 module CppDeclarations
-  Token = Struct.new(:text, :line)
+  # ends_line marks the ";" or "}" that is the last one of its line
+  Token = Struct.new(:text, :line, :ends_line)
 
   # start_line and end_line bound the signature; close_line is that of the
-  # ";" or the "}" that ends the declaration
-  Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :name_line,
-                           :public, keyword_init: true) do
+  # ";" or the "}" that ends the declaration, and trails tells whether a "///<"
+  # on that line would be its own
+  Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :trails,
+                           :name_line, :public, keyword_init: true) do
     def type?
       TYPE_KINDS.include?(kind)
     end
@@ -36,6 +38,11 @@ module CppDeclarations
   CLOSERS = { '(' => ')', '[' => ']', '{' => '}' }.freeze
   # Doxygen commands that group or hide code and document nothing
   STRUCTURAL = /[@\\](?:cond|endcond|name|addtogroup|defgroup|ingroup|weakgroup)\b[^\n]*|[@\\][{}]/
+  # Commands that send a comment elsewhere, so that Doxygen documents nothing
+  # below it: "\overload" followed by anything on its line, "\fn" and the like.
+  # A command of a type may name the declaration itself
+  ELSEWHERE = /[@\\](?:fn|file|page|mainpage|dir|example|def|var|typedef|enum|namespace)\b|[@\\]overload[ \t]+\S/
+  NAMED_TYPE = /[@\\](?:class|struct|union|concept)[ \t]+([\w:]+)/
 
   module_function
 
@@ -57,22 +64,14 @@ module CppDeclarations
         i += 1
         next
       end
-      if line_start && c == '#' # a preprocessor line, with its continuations
-        loop do
-          eol = source.index("\n", i) || length
-          continued = source[i...eol].rstrip.end_with?('\\') && eol < length
-          i = eol
-          break unless continued
-
-          line += 1
-          i += 1
-        end
+      # a preprocessor line or a "//" comment, with the lines joined to it
+      if (line_start && c == '#') || source[i, 2] == '//'
+        i, joined = end_of_logical_line(source, i)
+        line += joined
         next
       end
       line_start = false
-      if source[i, 2] == '//'
-        i = source.index("\n", i) || length
-      elsif source[i, 2] == '/*'
+      if source[i, 2] == '/*'
         close = (source.index('*/', i + 2) || length - 2) + 2
         line += source[i...close].count("\n")
         i = close
@@ -83,9 +82,13 @@ module CppDeclarations
         i = finish
       elsif c == '"' || c == "'"
         j = i + 1
-        j += (source[j] == '\\' ? 2 : 1) while j < length && source[j] != c && source[j] != "\n"
+        while j < length && source[j] != c && source[j] != "\n"
+          # an escape takes two characters, three before a CRLF line end
+          j += source[j] == '\\' ? (source[j + 1] == "\r" ? 3 : 2) : 1
+        end
         list << Token.new('"', line)
-        i = j + 1
+        line += source[i...j].count("\n") # a literal that a backslash continues
+        i = source[j] == c ? j + 1 : j # the end of an unterminated one stays
       elsif (word = /\G(?:[A-Za-z_]\w*|\d(?:[\w.]|'(?=\w))*)/.match(source, i))
         list << Token.new(word[0], line)
         i = word.end(0)
@@ -95,7 +98,22 @@ module CppDeclarations
         i += operator.length
       end
     end
+    list.reverse_each.select { |t| t.text == ';' || t.text == '}' }.uniq(&:line)
+        .each { |t| t.ends_line = true }
     list
+  end
+
+  # [the index of the newline that ends the line from i, the number of lines
+  # that backslashes join to it]
+  def end_of_logical_line(source, i)
+    joined = 0
+    loop do
+      eol = source.index("\n", i) || source.length
+      return [eol, joined] unless eol < source.length && source[i...eol].rstrip.end_with?('\\')
+
+      joined += 1
+      i = eol + 1
+    end
   end
 
   def identifier?(text)
@@ -206,13 +224,33 @@ module CppDeclarations
         i = closing(core, i)
       elsif text == '('
         previous = i.positive? ? core[i - 1].text : nil
-        return named_parameters(core, i) unless angles.positive? || NOT_PARAMETERS.include?(previous)
+        unless angles.positive? || NOT_PARAMETERS.include?(previous)
+          return grouped?(core, i) ? grouped_parameters(core, i) : named_parameters(core, i)
+        end
 
         i = closing(core, i)
       end
       i += 1
     end
     nil
+  end
+
+  # Whether the "(" at open groups a declarator, as "(*p)" or "(C::*p)", which
+  # no parameter list can start with
+  def grouped?(core, open)
+    first, second, third = core[(open + 1), 3].map(&:text)
+    %w[* & &&].include?(first) || (second == '::' && third == '*')
+  end
+
+  # The parameter list of a function that returns a pointer or a reference to a
+  # function or an array, as "int (*f(int))(char)"; nil for a variable, as
+  # "int (*p)(int)"
+  def grouped_parameters(core, open)
+    j = open + 1
+    j += 1 while core[j] && (%w[* & && :: const volatile].include?(core[j].text) || core[j + 1]&.text == '::')
+    return nil unless identifier?(core[j]&.text) && core[j + 1]&.text == '('
+
+    [j + 1, closing(core, j + 1), core[j].text, j]
   end
 
   def operator_parameters(core, at)
@@ -267,7 +305,8 @@ module CppDeclarations
     return true if name.start_with?('operator', '~') || name == scope[:name]
 
     before = core[0...at].map(&:text) - SPECIFIERS
-    !before.empty? && before.first != '"' # a macro call has no return type
+    before.shift if before.first == '"' # the literal of extern "C"
+    !before.empty? # a macro call has no return type
   end
 
   # The index in core of the ":" that starts a constructor's initializers
@@ -341,7 +380,13 @@ module CppDeclarations
 
   def declaration(kind, name, statement, last, close, name_line, scope)
     Declaration.new(kind: kind, name: name, start_line: statement.first.line, end_line: last.line,
-                    close_line: close.line, name_line: name_line, public: visible?(scope))
+                    close_line: close.line, trails: close.ends_line, name_line: name_line,
+                    public: visible?(scope))
+  end
+
+  # The token that ends a declaration whose body closes at i: a ";" right after
+  def ending(list, i)
+    list[i + 1]&.text == ';' ? list[i + 1] : list[i]
   end
 
   # The function that the statement declares, or nil; semicolon is nil for a
@@ -403,14 +448,14 @@ module CppDeclarations
           name = class_name(core, at)
           if name
             found << declaration(core[at].text, name, statement, statement.last,
-                                 list[closing(list, i)], core[at].line, scopes.last)
+                                 ending(list, closing(list, i)), core[at].line, scopes.last)
           end
           scopes << { kind: :class, visible: visible?(scopes.last), name: name,
                       access: core[at].text == 'class' ? 'private' : 'public' }
           statement = []
         when :function
           body_end = closing(list, i)
-          found << function_in(statement, scopes.last, nil, list[body_end])
+          found << function_in(statement, scopes.last, nil, ending(list, body_end))
           i = body_end
           statement = []
         else
@@ -465,10 +510,14 @@ module CppDeclarations
     lines[first..i]
   end
 
-  def documents?(comment)
+  # Whether the comment documents the declaration of that name below it
+  def documents?(comment, name)
     return false if comment.nil?
 
     text = comment.join("\n").gsub(%r{/\*[*!]<?|\*/|^\s*//[/!]<?|^\s*\*}, '')
+    other_type = text.scan(NAMED_TYPE).any? { |(type)| type.split('::').last != name }
+    return false if other_type || text.match?(ELSEWHERE)
+
     !text.gsub(STRUCTURAL, '').strip.empty?
   end
 
@@ -476,20 +525,20 @@ module CppDeclarations
   # Doxygen comment right before its signature or between its template header
   # and its name, or a trailing one after the ";" or "}" that ends it
   def documented_by_text?(lines, found)
-    return true if lines[found.close_line - 1].to_s.match?(%r{[;\}]\s*//[/!]<})
+    return true if found.trails && lines[found.close_line - 1].to_s.match?(%r{[;\}]\s*//[/!]<})
 
     start = found.start_line - 1
     if lines[start].to_s.strip.match?(%r{\A/\*[*!](?!<)})
       finish = start
       finish += 1 while finish < lines.size - 1 && !lines[finish].include?('*/')
-      return true if documents?(lines[start..finish])
+      return true if documents?(lines[start..finish], found.name)
     end
     (start...(found.name_line - 1)).each do |k|
       next unless lines[k].strip.match?(%r{(?:\A(?://[/!])|\*/\z)})
-      return true if documents?(doc_comment_ending_at(lines, k))
+      return true if documents?(doc_comment_ending_at(lines, k), found.name)
     end
     above = start - 1
     above -= 1 while above >= 0 && lines[above].strip.empty?
-    above >= 0 && documents?(doc_comment_ending_at(lines, above))
+    above >= 0 && documents?(doc_comment_ending_at(lines, above), found.name)
   end
 end

@@ -296,8 +296,13 @@ module HeaderDocCases
       r.('definition of a function already declared', twice, [[:fn, 'twice_ID', true]]),
       r.('only the definition is touched', twice, [], added: [6]),
       r.('the requires expression of a concept', concept, [[:type, 'Eq_ID', true]], added: [7]),
+      # each overload touched alone: the two have the same name
       r.('\overload with a signature documents the other one', overload.(' find_ID(int key)'),
-         [[:fn, 'find_ID', true], [:fn, 'find_ID', false]]),
+         [[:fn, 'find_ID', true]], added: [4]),
+      r.('\overload with a signature documents nothing below', overload.(' find_ID(int key)'),
+         [[:fn, 'find_ID', false]], added: [7]),
+      r.('\overload with words documents nothing below', overload.(' For long keys.'),
+         [[:fn, 'find_ID', false]], added: [7]),
       r.('\overload without one documents its own', overload.(''),
          [[:fn, 'find_ID', true], [:fn, 'find_ID', true]]),
       r.('dropped by the preprocessor, with @cond only', dropped.('/// @cond INTERNAL'),
@@ -311,7 +316,71 @@ module HeaderDocCases
     ]
   end
 
+  # Lines that a backslash joins, declarators in parentheses, declarations that
+  # share a line, and comments that Doxygen attributes elsewhere
+  def edge_cases
+    touched = lambda do |name, text, line, expected|
+      special('touches the signature', name, text, expected, added: [line])
+    end
+    k = ->(name, body, expected) { special('kind of declaration', name, in_namespace(body), expected) }
+    n = ->(name, body) { special('not a declaration', name, in_namespace(body), []) }
+    # in code that the preprocessor drops, Doxygen reports nothing
+    t = lambda do |name, body, expected|
+      special('found in real code', "judged by the text: #{name}",
+              in_namespace("#ifdef ALEPH_NEVER_DEFINED_ID\n#{body}\n#endif"), expected)
+    end
+    f = ->(comment, documented) { ["#{comment}\nvoid dropped_ID(long);", [[:fn, 'dropped_ID', documented]]] }
+    literal = in_namespace("inline const char *s_ID = \"one \\\ntwo\";\nvoid after_ID();")
+    twin = ->(documented) { [[:fn, 'twin_ID', documented]] }
+    joined = in_namespace("#define TWICE_ID(x) \\\n  ((x) * 2)\n// goes \\\non\nvoid after_ID();")
+    [
+      touched.('after a macro and a comment continued by backslashes', joined, 7, [[:fn, 'after_ID', false]]),
+      touched.('after a literal continued by a backslash', literal, 5, [[:fn, 'after_ID', false]]),
+      touched.('after a continued literal with CRLF line ends', literal.gsub("\n", "\r\n"), 5,
+               [[:fn, 'after_ID', false]]),
+      touched.('after an apostrophe in a disabled block', in_namespace("#if 0\ndon't\n#endif\nvoid after_ID();"),
+               6, [[:fn, 'after_ID', false]]),
+      # only the second signature goes on to the next line, which alone is touched
+      touched.('the second of two overloads on one line, undocumented',
+               in_namespace("/** @brief Doc. */\nvoid twin_ID(int); void twin_ID(double\n  x);"), 5, twin.(false)),
+      touched.('the second of two overloads on one line, documented',
+               in_namespace("void twin_ID(int); /** @brief Doc. */ void twin_ID(double\n  x);"), 4, twin.(true)),
+      k.('two overloads on one line, the first documented',
+         "/** @brief Doc. */\nvoid pair_ID(int); void pair_ID(double);",
+         [[:fn, 'pair_ID', true], [:fn, 'pair_ID', false]]),
+      k.('extern "C" without a block',
+         "extern \"C\" int api_ID();\nextern \"C\" inline void body_ID() {}\n/** @brief Doc. */\n" \
+         'extern "C" int doc_ID();',
+         [[:fn, 'api_ID', false], [:fn, 'body_ID', false], [:fn, 'doc_ID', true]]),
+      k.('functions that return a pointer or a reference',
+         "int (*factory_ID())(int);\nvoid (*signal_ID(int sig, void (*handler)(int)))(int);\n" \
+         "int (&array_ID())[3];\nint (Widget_ID::*member_ID())(int);\n" \
+         "int (*const chooser_ID())(int)\n{\n  return nullptr;\n}",
+         %w[factory_ID signal_ID array_ID member_ID chooser_ID].map { |name| [:fn, name, false] }),
+      n.('pointers to functions with a class result',
+         "class F_ID;\nextern const F_ID (*cb_ID)(int);\nstatic F_ID (*const cb2_ID)(int) = nullptr;\n" \
+         "const F_ID (*handlers_ID[4])(int);\nint (F_ID::*method_ID)(int);"),
+      n.('extern "C" macro call', 'extern "C" DECLARE_ID(int);'),
+      n.('a "//" comment continued by a backslash', "// void gone_ID(); \\\nvoid also_gone_ID();"),
+      t.('\overload with a signature', *f.('/// \\overload dropped_ID(int)', false)),
+      t.('\overload with words', *f.('/// \\overload For long keys.', false)),
+      t.('@overload with a name, in a block', *f.('/** @overload dropped_ID */', false)),
+      t.('\overload alone', *f.('/// \\overload', true)),
+      t.('@overload alone before its text', *f.("/** @overload\n *\n *  For long keys.\n */", true)),
+      t.('\fn of another function', *f.('/// \\fn void other_ID(int)', false)),
+      t.('@file', *f.("/** @file x.H\n *  @brief The file. */", false)),
+      t.('@class of the class itself', "/** @class Own_ID\n *  @brief Doc. */\nclass Own_ID\n{\n};",
+         [[:type, 'Own_ID', true]]),
+      t.('@class of another class', "/** @class Other_ID */\nclass Mine_ID\n{\n};", [[:type, 'Mine_ID', false]]),
+      t.('trailing ///< after two declarations', 'void first_ID(); void second_ID(); ///< Doc.',
+         [[:fn, 'first_ID', false], [:fn, 'second_ID', true]]),
+      t.('trailing ///< after the ";" of a class', 'struct T_ID {}; ///< Doc.', [[:type, 'T_ID', true]]),
+      t.('trailing ///< after a body and a ";"', 'void b_ID() {}; ///< Doc.', [[:fn, 'b_ID', true]])
+    ]
+  end
+
   def all
-    @all ||= layout_cases + touch_cases + kind_cases + negative_cases + signature_cases + real_code_cases
+    @all ||= layout_cases + touch_cases + kind_cases + negative_cases + signature_cases + real_code_cases +
+             edge_cases
   end
 end

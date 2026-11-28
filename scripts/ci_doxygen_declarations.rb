@@ -3,10 +3,11 @@
 
 # What Doxygen says of the public declarations of headers, for the header
 # docstring coverage gate: whether it publishes documentation for each one.
-# Doxygen is the authority because its rules are not obvious: "\overload
-# name(args)" documents the named function, not the one below it; a trailing
-# "///<" between the parameters and the body documents the last parameter,
-# but after noexcept or const it documents the function.
+# Doxygen is the authority because its rules are not obvious: "\overload"
+# followed by anything on its line, as "\overload name(args)", documents what
+# it names, not the function below it; a trailing "///<" between the
+# parameters and the body documents the last parameter, but after noexcept or
+# const it documents the function.
 #
 # It runs once over all the headers, with the project's Doxyfile, writing only
 # XML, with every declaration extracted and no documentation inherited.
@@ -16,8 +17,8 @@ require 'rexml/document'
 require 'tmpdir'
 
 module DoxygenDeclarations
-  # line is that of the name; bodystart, that of the definition
-  Entry = Struct.new(:path, :type, :name, :line, :bodystart, :documented, keyword_init: true)
+  # line and column are those of the name; bodystart, the line of the definition
+  Entry = Struct.new(:path, :type, :name, :line, :column, :bodystart, :documented, keyword_init: true)
 
   PROJECT_DOXYFILE = File.expand_path('../Doxyfile', __dir__)
   OVERRIDES = {
@@ -99,13 +100,14 @@ module DoxygenDeclarations
       end
     end
     # a member may be listed both in its file and in its namespace or class
-    [found.uniq { |e| [e.path, e.line, e.name] }.group_by(&:path), reported]
+    [found.uniq { |e| [e.path, e.line, e.column, e.name] }.group_by(&:path), reported]
   end
 
   def entry(node, location, type:, name:)
     Entry.new(path: key(location.attributes['declfile'] || location.attributes['file']),
               type: type, name: name,
               line: (location.attributes['declline'] || location.attributes['line']).to_i,
+              column: (location.attributes['declcolumn'] || location.attributes['column']).to_i,
               bodystart: location.attributes['bodystart']&.to_i, documented: documented?(node))
   end
 
