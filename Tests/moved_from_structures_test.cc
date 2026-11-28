@@ -626,6 +626,46 @@ template <> struct Moved_From_Case<DynSkipList<int>>
   }
 };
 
+// The nodes of a tree that does not own them: make() frees those that it
+// gave to the tree if giving another one throws, as the tree is not
+// returned then
+template <class Tree>
+void fill_or_free(Tree & t, const size_t n)
+{
+  using Node = typename Tree::Node;
+  try
+    {
+      for (size_t i = 0; i < n; ++i)
+        {
+          Node * p = new Node(static_cast<int>(i));
+          if (t.insert(p) != p)
+            delete p;
+        }
+    }
+  catch (...)
+    {
+      destroyRec(t.getRoot());
+      throw;
+    }
+}
+
+// Inserts two nodes, finds one and removes the other, which it frees: the
+// one that remove() gave, so that a node that is left in the tree is not
+// freed while the tree still links it
+template <class Tree>
+void insert_find_and_remove(Tree & t)
+{
+  using Node = typename Tree::Node;
+  Node * p = new Node(-1);
+  Node * q = new Node(-2);
+  EXPECT_EQ(t.insert(p), p);
+  EXPECT_EQ(t.insert(q), q);
+  EXPECT_EQ(t.search(-1), p);
+  Node * removed = t.remove(-2);
+  EXPECT_EQ(removed, q);
+  delete removed;
+}
+
 // A randomized tree does not own its nodes: use() frees them, as its user
 // would, so that none is left at the end
 template <> struct Moved_From_Case<Rand_Tree<int>>
@@ -635,8 +675,7 @@ template <> struct Moved_From_Case<Rand_Tree<int>>
   static Rand_Tree<int> make(const size_t n)
   {
     Rand_Tree<int> t(1);
-    for (size_t i = 0; i < n; ++i)
-      (void) t.insert(new Node(static_cast<int>(i)));
+    fill_or_free(t, n);
     return t;
   }
   static bool is_empty(const Rand_Tree<int> & t) { return t.is_empty() and t.size() == 0; }
@@ -645,13 +684,7 @@ template <> struct Moved_From_Case<Rand_Tree<int>>
     EXPECT_TRUE(t.verify());
     for (size_t i = 0; i < t.size(); ++i)
       (void) t.select(i);
-    Node * p = new Node(-1);
-    Node * q = new Node(-2);
-    EXPECT_EQ(t.insert(p), p);
-    EXPECT_EQ(t.insert(q), q);
-    EXPECT_EQ(t.search(-1), p);
-    EXPECT_EQ(t.remove(-2), q);
-    delete q;
+    insert_find_and_remove(t);
     EXPECT_TRUE(t.verify());
     destroyRec(t.getRoot());
     EXPECT_TRUE(t.is_empty());
@@ -668,8 +701,7 @@ template <class Tree> struct Moved_From_Treap
   static Tree make(const size_t n)
   {
     Tree t(1);
-    for (size_t i = 0; i < n; ++i)
-      (void) t.insert(new Node(static_cast<int>(i)));
+    fill_or_free(t, n);
     return t;
   }
   static bool is_empty(Tree & t) { return t.getRoot() == Node::NullPtr; }
@@ -680,13 +712,7 @@ template <class Tree> struct Moved_From_Treap
   static void use(Tree & t)
   {
     EXPECT_TRUE(t.verify());
-    Node * p = new Node(-1);
-    Node * q = new Node(-2);
-    EXPECT_EQ(t.insert(p), p);
-    EXPECT_EQ(t.insert(q), q);
-    EXPECT_EQ(t.search(-1), p);
-    EXPECT_EQ(t.remove(-2), q);
-    delete q;
+    insert_find_and_remove(t);
     EXPECT_TRUE(t.verify());
     destroyRec(t.getRoot());
     EXPECT_EQ(t.getRoot(), Node::NullPtr);

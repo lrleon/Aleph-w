@@ -52,6 +52,7 @@
 
 #include <gtest/gtest.h>
 #include <ah-random.H>
+#include <ah_init_guard.H>
 #include <tpl_dynSkipList.H>
 #include <tpl_interval_tree.H>
 #include <tpl_rand_tree.H>
@@ -68,6 +69,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <string>
@@ -692,7 +694,8 @@ namespace
     }
     static void empty(Tree & tree) { destroyRec(tree.getRoot()); }
     static constexpr bool has_a_shape = true;
-    static constexpr bool allocates_when_built = false;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
   };
 
   template <> struct Randomized<Treap<int>> : Of_A_Tree<Treap<int>, true> {};
@@ -732,7 +735,8 @@ namespace
     static std::string shape(List &) { return ""; }
     static void empty(List &) {}
     static constexpr bool has_a_shape = false;
-    static constexpr bool allocates_when_built = false;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
   };
 #endif
 
@@ -766,7 +770,8 @@ namespace
     static std::string shape(List &) { return ""; }
     static void empty(List & list) { list.empty(); }
     static constexpr bool has_a_shape = false;
-    static constexpr bool allocates_when_built = true; // its header
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = true; // its header
   };
 
   template <> struct Randomized<Random_Set<int>>
@@ -791,7 +796,8 @@ namespace
     }
     static void empty(Set &) {}
     static constexpr bool has_a_shape = true;
-    static constexpr bool allocates_when_built = true; // its array
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = true; // its array
   };
 
   template <> struct Randomized<Interval_Tree<int>>
@@ -820,7 +826,8 @@ namespace
     }
     static void empty(Tree & tree) { destroyRec(tree.getRoot()); }
     static constexpr bool has_a_shape = true;
-    static constexpr bool allocates_when_built = false;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
   };
 
   template <class S> class Randomized_Structure : public ::testing::Test {};
@@ -1066,15 +1073,19 @@ TYPED_TEST(Randomized_Structure, ACopyDrawsFromASplitMix64OfItsOwn)
         fill(c, 1000, 50);
         EXPECT_TRUE(R::is_right(c));
 
-        // a copy assignment keeps the engine of the target
-        TypeParam d;
-        give(d, what, 6);
-        d = a;
-        EXPECT_EQ(d.size(), a.size());
-        EXPECT_EQ(d.random_source().engine(), engine_of(what));
-        EXPECT_FALSE(d.random_source() == a.random_source());
-        if (what != Given::nothing)
-          EXPECT_EQ(a.random_source(), twin.random_source());
+        // a copy assignment keeps the engine of the target, whichever
+        // the one of the source
+        for (const Given target : every_gift)
+          {
+            TypeParam d;
+            give(d, target, 6);
+            d = a;
+            EXPECT_EQ(d.size(), a.size());
+            EXPECT_EQ(d.random_source().engine(), engine_of(target));
+            EXPECT_FALSE(d.random_source() == a.random_source());
+            if (what != Given::nothing)
+              EXPECT_EQ(a.random_source(), twin.random_source());
+          }
       }
 }
 
@@ -1229,7 +1240,10 @@ TYPED_TEST(Randomized_Structure, ItHoldsNoMersenneTwisterUntilItIsAskedForOne)
   // that a structure takes for itself, as its header; the second one,
   // which is the one looked at, takes them from the cache and gives them
   // back to it, so that the heap moves only with what the cache does not
-  // keep: a Mersenne Twister, of 2500 bytes
+  // keep: a Mersenne Twister, of 2500 bytes. That holds with the cache as
+  // glibc sizes it by default: its tunables may make it keep larger blocks
+  if (std::getenv("GLIBC_TUNABLES") != nullptr)
+    GTEST_SKIP() << "GLIBC_TUNABLES is set: the cache of malloc() may keep a Mersenne Twister";
   (void) look_at_the_heap<TypeParam>();
   const Heap_Seen seen = look_at_the_heap<TypeParam>();
 
@@ -1272,14 +1286,30 @@ TEST(RandomStructures, ThePrioritiesAreTheNumbersOfTheSource)
       treap_rk.random_source().seed(engine, 2026);
       interval_tree.random_source().seed(engine, 2026);
       Random_Source twin(engine, 2026);
+      // the trees, which do not own their nodes, free them also when an
+      // assertion ends the test; a node that its tree does not take is
+      // freed at once
+      Init_Guard free_the_nodes([&]
+        {
+          destroyRec(treap.getRoot());
+          destroyRec(treap_rk.getRoot());
+          destroyRec(interval_tree.getRoot());
+        });
+      const auto put = [] (auto & tree, auto * node)
+        {
+          const bool taken = tree.insert(node) == node;
+          if (not taken)
+            delete node;
+          return taken;
+        };
       for (const int k : keys(100))
         {
           auto * p = new Treap<int>::Node(k);
+          ASSERT_TRUE(put(treap, p)) << "key " << k;
           auto * q = new Treap_Rk<int>::Node(k);
+          ASSERT_TRUE(put(treap_rk, q)) << "key " << k;
           auto * i = new Interval_Tree<int>::Node(Interval<int>(k, k + 1));
-          ASSERT_EQ(treap.insert(p), p);
-          ASSERT_EQ(treap_rk.insert(q), q);
-          ASSERT_EQ(interval_tree.insert(i), i);
+          ASSERT_TRUE(put(interval_tree, i)) << "key " << k;
           const unsigned long priority = twin.get();
           ASSERT_EQ(PRIO(p), priority) << "key " << k;
           ASSERT_EQ(PRIO(q), priority) << "key " << k;
@@ -1288,9 +1318,6 @@ TEST(RandomStructures, ThePrioritiesAreTheNumbersOfTheSource)
       EXPECT_TRUE(treap.verify());
       EXPECT_TRUE(treap_rk.verify());
       EXPECT_TRUE(interval_tree.verify());
-      destroyRec(treap.getRoot());
-      destroyRec(treap_rk.getRoot());
-      destroyRec(interval_tree.getRoot());
     }
 }
 
@@ -1299,18 +1326,29 @@ TEST(RandomStructures, TheTreesWithoutASeedAreBalanced)
   // 4096 keys in order, the worst case of a tree that is not balanced:
   // with the numbers of SplitMix64, a treap and a randomized tree are as
   // shallow as with those of the Mersenne Twister, well under the 60
-  // levels that a tree of that size reaches once in 10^9 times
+  // levels that a tree of that size reaches once in 10^9 times. Without a
+  // seed they draw from SplitMix64, which is seeded here, so that a
+  // failure can be reproduced
   const int n = 4096;
-  for (const bool seeded : {false, true})
+  for (const bool mersenne : {false, true})
     {
       Treap<int> treap;
       Treap_Rk<int> treap_rk;
       Rand_Tree<int> rand_tree;
-      if (seeded)
+      EXPECT_EQ(treap.random_source().engine(), Engine::SplitMix64);
+      EXPECT_EQ(treap_rk.random_source().engine(), Engine::SplitMix64);
+      EXPECT_EQ(rand_tree.random_source().engine(), Engine::SplitMix64);
+      if (mersenne)
         {
           treap.set_seed(1);
           treap_rk.set_seed(1);
           rand_tree.set_seed(1);
+        }
+      else
+        {
+          treap.random_source().seed(2026);
+          treap_rk.random_source().seed(2026);
+          rand_tree.random_source().seed(2026);
         }
       for (int k = 0; k < n; ++k)
         {
@@ -1318,11 +1356,12 @@ TEST(RandomStructures, TheTreesWithoutASeedAreBalanced)
           (void) treap_rk.insert(new Treap_Rk<int>::Node(k));
           (void) rand_tree.insert(new Rand_Tree<int>::Node(k));
         }
-      EXPECT_LT(computeHeightRec(treap.getRoot()), 60u) << (seeded ? "seeded" : "");
-      EXPECT_LT(computeHeightRec(treap_rk.getRoot()), 60u) << (seeded ? "seeded" : "");
-      EXPECT_LT(computeHeightRec(rand_tree.getRoot()), 60u) << (seeded ? "seeded" : "");
+      const char * const engine = mersenne ? "Mersenne Twister" : "SplitMix64";
+      EXPECT_LT(computeHeightRec(treap.getRoot()), 60u) << engine;
+      EXPECT_LT(computeHeightRec(treap_rk.getRoot()), 60u) << engine;
+      EXPECT_LT(computeHeightRec(rand_tree.getRoot()), 60u) << engine;
       EXPECT_EQ(treap.random_source().engine(),
-                seeded ? Engine::Mersenne_Twister : Engine::SplitMix64);
+                mersenne ? Engine::Mersenne_Twister : Engine::SplitMix64);
       destroyRec(treap.getRoot());
       destroyRec(treap_rk.getRoot());
       destroyRec(rand_tree.getRoot());

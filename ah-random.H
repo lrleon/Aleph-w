@@ -154,6 +154,10 @@ namespace Aleph
     std::uint32_t mt[state_size];
     int mti;
 
+    // A Random_Source seeds it with a word of 0, as GSL does where unsigned
+    // long has 64 bits for a seed whose low 32 bits are 0, on every platform
+    friend class Random_Source;
+
     // The state for a seed of the Mersenne Twister
     void init(const std::uint32_t s) noexcept
     {
@@ -848,11 +852,12 @@ namespace Aleph
    *
    *  A source built by default draws from a SplitMix64 with a seed of its
    *  own: one that no other source of the program is given, and that
-   *  changes from a run of the program to another. It is built, moved and
-   *  swapped without allocating and without throwing, and so is the
-   *  structure that holds it. A source built with a seed alone draws from
-   *  the SplitMix64 of that seed: the same numbers on every run and on
-   *  every platform, without allocating either.
+   *  changes from a run of the program to another. Such a source is built,
+   *  moved and swapped without allocating and without throwing; what a
+   *  structure that holds one does in those operations, it says itself. A
+   *  source built with a seed alone draws from the SplitMix64 of that seed:
+   *  the same numbers on every run and on every platform, without
+   *  allocating either.
    *
    *  A source that is asked for the Mersenne Twister keeps it in memory of
    *  `malloc()`, which the constructor or the member that asks for it
@@ -905,6 +910,25 @@ namespace Aleph
       ah_domain_error() << "Random_Source::uniform_int(): n is 0";
     }
 
+    // The word that seeds the Mersenne Twister for a seed of 64 bits, as
+    // GSL takes an unsigned long of 64 bits: 4357 for 0, and else its low
+    // 32 bits, which may be 0. Where unsigned long has 32 bits, as on
+    // Windows, the conversion to it would make 0 of a seed whose low 32
+    // bits are 0, and so 4357
+    static std::uint32_t mersenne_word(const std::uint64_t s) noexcept
+    {
+      return s == 0 ? Gsl_Compatible_Rng::default_seed : static_cast<std::uint32_t>(s);
+    }
+
+    // A Mersenne Twister seeded with the word w
+    static Gsl_Compatible_Rng_Owner mersenne_twister_of(const std::uint32_t w)
+    {
+      Gsl_Compatible_Rng_Owner made(static_cast<unsigned long>(w)); // 0 would be 4357
+      if (w == 0)
+        made->init(0);
+      return made;
+    }
+
   public:
     /// The type of the numbers of operator()().
     using result_type = std::uint32_t;
@@ -937,17 +961,19 @@ namespace Aleph
     /** @brief A source that draws from a generator with a seed.
      *
      *  @param[in] engine The generator.
-     *  @param[in] s The seed: of SplitMix64_Rng(s), or of
-     *             Gsl_Compatible_Rng(s), which takes 0 as 4357, and else
-     *             its low 32 bits.
+     *  @param[in] s The seed: of SplitMix64_Rng(s), or of the Mersenne
+     *             Twister as GSL takes a seed where unsigned long has 64
+     *             bits: 0 as 4357, and else its low 32 bits, which may be
+     *             0. So, on every platform, a seed below 2^32 is that of
+     *             Gsl_Compatible_Rng(s), and one above it gives the same
+     *             numbers.
      *  @throw std::bad_alloc If the engine is the Mersenne Twister and
      *         there is not enough memory for it.
      */
     Random_Source(const Engine engine, const std::uint64_t s)
       : small(s),
-        big(engine == Engine::Mersenne_Twister
-            ? Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(s))
-            : Gsl_Compatible_Rng_Owner())
+        big(engine == Engine::Mersenne_Twister ? mersenne_twister_of(mersenne_word(s))
+                                               : Gsl_Compatible_Rng_Owner())
     {
       // empty
     }
@@ -1034,9 +1060,9 @@ namespace Aleph
       if (engine == Engine::SplitMix64)
         seed(s);
       else if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
-        g->seed(static_cast<unsigned long>(s));
+        g->init(mersenne_word(s));
       else
-        big = Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(s));
+        big = mersenne_twister_of(mersenne_word(s));
     }
 
     /** @brief The Mersenne Twister of the source, which is its engine
@@ -1048,16 +1074,20 @@ namespace Aleph
      *  done to it through the reference, as seeding it or drawing from
      *  it, is done to the generator of the source.
      *
-     *  @return The Mersenne Twister, valid until the source is destroyed,
-     *          moved from or given SplitMix64 with seed(); it follows the
-     *          source to which this one is moved or swapped.
+     *  @return The Mersenne Twister. The reference follows it: when the
+     *          source is moved or swapped, it is that of the source to
+     *          which the generator went. It is no longer valid once the
+     *          source that has the generator is destroyed, is given
+     *          SplitMix64 with seed(), or is the target of a move
+     *          assignment, which frees it; a move assignment of the source
+     *          to itself frees nothing.
      *  @throw std::bad_alloc If the source has none and there is not
      *         enough memory for it; then the source is unchanged.
      */
     [[nodiscard]] Gsl_Compatible_Rng & mersenne_twister()
     {
       if (big.get() == nullptr)
-        big = Gsl_Compatible_Rng_Owner(SplitMix64_Rng(small)() >> 32);
+        big = Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(SplitMix64_Rng(small)() >> 32));
 
       return *big;
     }

@@ -45,6 +45,7 @@
 
 #include <gtest/gtest.h>
 #include <ah-random.H>
+#include <ah_init_guard.H>
 #include <tpl_array.H>
 #include <tpl_dynSetTree.H>
 
@@ -559,6 +560,13 @@ TEST(RandomSource, EachOneBuiltByDefaultHasItsOwnNumbersFromEveryThread)
   Array<std::uint64_t> firsts(threads * each, std::uint64_t{0});
   {
     std::thread pool[threads];
+    // joins those that started, also if starting another one throws
+    Init_Guard join_them([&pool]
+      {
+        for (std::thread & th : pool)
+          if (th.joinable())
+            th.join();
+      });
     for (size_t t = 0; t < threads; ++t)
       pool[t] = std::thread([&firsts, t]
         {
@@ -569,8 +577,6 @@ TEST(RandomSource, EachOneBuiltByDefaultHasItsOwnNumbersFromEveryThread)
               firsts(t * each + i) = (first << 32) | s();
             }
         });
-    for (std::thread & th : pool)
-      th.join();
   }
 
   DynSetTree<std::uint64_t> seen;
@@ -578,14 +584,19 @@ TEST(RandomSource, EachOneBuiltByDefaultHasItsOwnNumbersFromEveryThread)
     ASSERT_NE(seen.insert(firsts(i)), nullptr) << "source " << i << " repeats another";
 }
 
-TEST(RandomSource, TheFirstNumbersOfThoseBuiltByDefaultAreUniform)
+TEST(RandomSource, TheFirstNumbersOfSourcesSeededAsByDefaultAreUniform)
 {
-  // the high byte and the low byte of the first number of 64000 sources
+  // A source built by default takes as its seed the next number of the
+  // SplitMix64 of the process (ByDefaultItDrawsFromASplitMix64WithASeedOfItsOwn
+  // checks it). Sources seeded so, from a fixed state, so that a failure
+  // can be reproduced: the high byte and the low byte of the first number
+  // of 64000 of them
   const size_t n = 64000;
+  SplitMix64_Rng process(2026);
   Array<size_t> high_bytes(256, size_t{0}), low_bytes(256, size_t{0});
   for (size_t i = 0; i < n; ++i)
     {
-      Random_Source s;
+      Random_Source s(process());
       const std::uint32_t x = s();
       ++high_bytes(x >> 24);
       ++low_bytes(x & 0xff);
@@ -778,6 +789,42 @@ TEST(RandomSource, TheIntegerBelowOneValueIsZero)
     }
 }
 
+TEST(RandomSource, ASeedOfTheMersenneTwisterGivesTheSameNumbersOnEveryPlatform)
+{
+  // 0 is 4357, as for GSL; another seed, by its low 32 bits, 0 among them,
+  // as GSL takes an unsigned long of 64 bits. The numbers are those of
+  // std::mt19937 for that word, which the standard fixes: whatever the bits
+  // of unsigned long, which on Windows has 32 and made 4357 of a seed whose
+  // low 32 bits are 0
+  struct Case
+  {
+    std::uint64_t seed;
+    std::uint32_t word;
+  };
+  const Case cases[] = {{0, 4357}, {1, 1}, {4357, 4357}, {0xffffffffULL, 0xffffffffu},
+                        {0x100000000ULL, 0}, {0x100000005ULL, 5},
+                        {0xffffffff00000000ULL, 0}, {0xffffffffffffffffULL, 0xffffffffu}};
+  for (const Case & c : cases)
+    for (int how = 0; how < 3; ++how)
+      {
+        // built with it; seeded from SplitMix64; and seeded again where its
+        // Mersenne Twister is
+        Random_Source s = how == 0 ? Random_Source(Engine::Mersenne_Twister, c.seed)
+                        : how == 1 ? Random_Source(9)
+                                   : Random_Source(Engine::Mersenne_Twister, 9);
+        const Gsl_Compatible_Rng * const before = how == 2 ? &s.mersenne_twister() : nullptr;
+        if (how != 0)
+          s.seed(Engine::Mersenne_Twister, c.seed);
+        ASSERT_EQ(s.engine(), Engine::Mersenne_Twister);
+        if (before != nullptr)
+          EXPECT_EQ(&s.mersenne_twister(), before);
+
+        std::mt19937 twin(c.word);
+        for (int i = 0; i < 1000; ++i)
+          ASSERT_EQ(s(), twin()) << "seed " << c.seed << ", way " << how << ", number " << i;
+      }
+}
+
 TEST(RandomSource, ASeedChoosesTheEngine)
 {
   for (const std::uint64_t seed : seeds)
@@ -877,15 +924,14 @@ TEST(RandomSource, AMoveTakesTheGeneratorAndLeavesASplitMix64WithASeedOfItsOwn)
             ASSERT_EQ(to(), twin());
 
           // the source is another one, of SplitMix64, with the seed that
-          // one built now would take, and it gives numbers
+          // one built now would take, and it draws the numbers of that seed
           EXPECT_EQ(from.engine(), Engine::SplitMix64);
           EXPECT_FALSE(from == to);
-          EXPECT_FALSE(from == source_of(Engine::SplitMix64, 5));
-          EXPECT_EQ(from, Random_Source(seed_of_the_source_moved_from));
-          Array<size_t> counts(16, size_t{0});
-          for (int i = 0; i < 16000; ++i)
-            ++counts(from.uniform_int(16));
-          EXPECT_TRUE(are_uniform(counts, 16000));
+          Random_Source twin_of_the_source(seed_of_the_source_moved_from);
+          EXPECT_EQ(from, twin_of_the_source);
+          for (int i = 0; i < 100; ++i)
+            ASSERT_EQ(from.uniform_int(16), twin_of_the_source.uniform_int(16))
+              << "the source took the seed " << seed_of_the_source_moved_from;
         }
 
   // two sources moved from the same one, one after the other, differ

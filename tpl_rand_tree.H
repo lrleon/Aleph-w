@@ -181,7 +181,7 @@ namespace Aleph
       __builtin_prefetch(LLINK(root));
       __builtin_prefetch(RLINK(root));
 
-      const long n = COUNT(root);
+      const size_t n = COUNT(root); // a long has 32 bits on Windows
       if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
           return BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p);
 
@@ -222,7 +222,7 @@ namespace Aleph
       __builtin_prefetch(LLINK(root));
       __builtin_prefetch(RLINK(root));
 
-      const long n = COUNT(root);
+      const size_t n = COUNT(root); // a long has 32 bits on Windows
       if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
           return BinTreeXt_Operation<Node, Compare>(cmp).insert_dup_root(root, p);
 
@@ -250,7 +250,7 @@ namespace Aleph
       if (RLINK(root) != Node::NullPtr)
         __builtin_prefetch(RLINK(root));
 
-      const long n = COUNT(root);
+      const size_t n = COUNT(root); // a long has 32 bits on Windows
       if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
         {
           if (BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p) != Node::NullPtr)
