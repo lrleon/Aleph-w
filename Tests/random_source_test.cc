@@ -829,19 +829,22 @@ TEST(RandomSource, ASeedChoosesTheEngine)
 {
   for (const std::uint64_t seed : seeds)
     {
-      // from SplitMix64 to the Mersenne Twister, as built with it
+      // from SplitMix64 to the Mersenne Twister, as built with it: GSL's on
+      // every platform, since no seed here but 0 has its low 32 bits at 0
       Random_Source s;
       s.seed(Engine::Mersenne_Twister, seed);
       EXPECT_EQ(s.engine(), Engine::Mersenne_Twister);
       EXPECT_EQ(s, Random_Source(Engine::Mersenne_Twister, seed));
       EXPECT_EQ(s.mersenne_twister(), Gsl_Compatible_Rng(static_cast<unsigned long>(seed)));
 
-      // seeded again where it is: a reference to it sees the new seed
+      // seeded again where it is: a reference to it sees the new seed. Its
+      // twister is not GSL's of seed + 1 where unsigned long has 32 bits:
+      // there 0xffffffff + 1 would be 0, which GSL takes for 4357
       Gsl_Compatible_Rng & mt = s.mersenne_twister();
       (void) s();
       s.seed(Engine::Mersenne_Twister, seed + 1);
       EXPECT_EQ(&s.mersenne_twister(), &mt);
-      EXPECT_EQ(mt, Gsl_Compatible_Rng(static_cast<unsigned long>(seed + 1)));
+      EXPECT_EQ(mt, Random_Source(Engine::Mersenne_Twister, seed + 1).mersenne_twister());
 
       // and back to SplitMix64, with a seed alone or with the engine
       s.seed(seed);
