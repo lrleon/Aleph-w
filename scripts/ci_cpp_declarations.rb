@@ -13,16 +13,17 @@
 # It has no symbol table, so "Type f(a, b);" is read as a function even if a
 # and b are variables.
 module CppDeclarations
-  # ends_line marks the ";" or "}" that is the last one of its line; leads, a
-  # token with no ";", "{" or "}" right before it on its line
-  Token = Struct.new(:text, :line, :ends_line, :leads)
+  # column is where a ";" or a "}" is in its line; leads, whether no ";", "{"
+  # or "}" is right before the token on its line
+  Token = Struct.new(:text, :line, :column, :leads)
 
-  # start_line and end_line bound the signature; close_line is that of the
-  # ";" or the "}" that ends the declaration, and trails tells whether a "///<"
-  # on that line would be its own. leads tells whether a comment above may be
-  # its own, since nothing is declared before it on its line; comment_from is
-  # the line from which a comment inside the statement may be
-  Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :trails,
+  # start_line and end_line bound the signature; close_line and close_column
+  # are those of the ";" or the "}" that ends the declaration, right after
+  # which a "///<" or "/**<" is its own; close_column is nil when none can be.
+  # leads tells whether a comment above may be its own, since nothing is
+  # declared before it on its line; comment_from is the line from which a
+  # comment inside the statement may be
+  Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :close_column,
                            :leads, :comment_from, :name_line, :public, keyword_init: true) do
     def type?
       TYPE_KINDS.include?(kind)
@@ -97,12 +98,11 @@ module CppDeclarations
         i = word.end(0)
       else
         operator = MULTI_CHARACTER.find { |o| source[i, o.length] == o } || c
-        list << Token.new(operator, line)
+        column = (i - (source.rindex("\n", i) || -1) - 1 if operator == ';' || operator == '}')
+        list << Token.new(operator, line, column)
         i += operator.length
       end
     end
-    list.reverse_each.select { |t| t.text == ';' || t.text == '}' }.uniq(&:line)
-        .each { |t| t.ends_line = true }
     list.each_with_index do |t, k|
       t.leads = k.zero? || list[k - 1].line != t.line || !%w[; { }].include?(list[k - 1].text)
     end
@@ -385,7 +385,7 @@ module CppDeclarations
 
   def declaration(kind, name, statement, last, close, name_line, scope)
     Declaration.new(kind: kind, name: name, start_line: statement.first.line, end_line: last.line,
-                    close_line: close.line, trails: close.ends_line, leads: statement.first.leads,
+                    close_line: close.line, close_column: close.column, leads: statement.first.leads,
                     comment_from: statement.first.line, name_line: name_line, public: visible?(scope))
   end
 
@@ -441,11 +441,11 @@ module CppDeclarations
   end
 
   # The functions that a statement ending in ";" declares: a comment above may
-  # only be that of the first, and a "///<" that of the last
+  # only be that of the first, and one after the ";" that of the last
   def functions_in(statement, semicolon, scope)
     found = declarators(statement).map do |tokens, before, after|
       function_in(tokens, scope, after || semicolon, semicolon)&.tap do |d|
-        d.trails &&= after.nil?
+        d.close_column = nil if after
         d.leads, d.comment_from = false, before.line if before
       end
     end
@@ -564,25 +564,25 @@ module CppDeclarations
   def documents?(comment, name)
     return false if comment.nil?
 
-    text = comment.join("\n").gsub(%r{/\*[*!]<?|\*/|^\s*//[/!]<?|^\s*\*}, '')
+    text = comment.join("\n")
+    text = text[%r{\A\s*/\*.*?\*/}m] || text # what follows a block comment is code
+    text = text.gsub(%r{/\*[*!]<?|\*/|^\s*//[/!]<?|^\s*\*}, '')
     other_type = text.scan(NAMED_TYPE).any? { |(type)| type.split('::').last != name }
     return false if other_type || text.match?(ELSEWHERE)
 
     !text.gsub(STRUCTURAL, '').strip.empty?
   end
 
-  # The lines of the "///<" or "/**<" comment right after a ";" or "}" of line
-  # i, with those that go on, or nil
-  def trailing_comment(lines, i)
-    first = lines[i].to_s[%r{[;\}]\s*(//[/!]<.*|/\*[*!]<.*)}, 1]
+  # The lines of the "///<" or "/**<" comment right after the ";" or "}" at
+  # column of line i, or nil: for a "//" one, with those that go on; for a
+  # block, with all that follows, which documents? cuts at its "*/"
+  def trailing_comment(lines, i, column)
+    first = lines[i].to_s[(column + 1)..].to_s[%r{\A\s*(//[/!]<.*|/\*[*!]<.*)}, 1]
     return nil unless first
+    return [first, *lines.drop(i + 1)] if first.start_with?('/*')
 
     comment = [first]
-    if first.start_with?('//')
-      comment << lines[i] while lines[i += 1].to_s.strip.match?(%r{\A//[/!]<})
-    else
-      comment << lines[i += 1] while !comment.last.include?('*/') && i + 1 < lines.size
-    end
+    comment << lines[i] while lines[i += 1].to_s.strip.match?(%r{\A//[/!]<})
     comment
   end
 
@@ -590,7 +590,8 @@ module CppDeclarations
   # Doxygen comment right before its signature or between its template header
   # and its name, or a trailing one after the ";" or "}" that ends it
   def documented_by_text?(lines, found)
-    return true if found.trails && documents?(trailing_comment(lines, found.close_line - 1), found.name)
+    trailing = found.close_column && trailing_comment(lines, found.close_line - 1, found.close_column)
+    return true if documents?(trailing, found.name)
 
     start = found.comment_from - 1
     if found.leads && lines[start].to_s.strip.match?(%r{\A/\*[*!](?!<)})
