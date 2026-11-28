@@ -297,6 +297,7 @@ set(TEST_PROGRAMS
     ah_generator_test
     ah_random_test
     random_structures_test
+    random_source_test
     random_generators_test
     ran_array_test
     tpl_binNodeGenerators_test

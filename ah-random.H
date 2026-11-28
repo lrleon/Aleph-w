@@ -30,8 +30,16 @@
 */
 
 /** @file ah-random.H
- *  @brief A random number generator that gives the numbers of the
- *  `gsl_rng_mt19937` of GSL, without GSL.
+ *  @brief The random number generators of Aleph: the one that gives the
+ *  numbers of the `gsl_rng_mt19937` of GSL, without GSL, SplitMix64, and
+ *  the source of random numbers of the randomized structures, which draws
+ *  from one or the other.
+ *
+ *  Random_Source is what a randomized structure holds. By default it draws
+ *  from a SplitMix64_Rng, whose state is a word inside the structure: it
+ *  is built, moved and swapped without allocating. When it is asked for
+ *  the Mersenne Twister, it draws from a Gsl_Compatible_Rng in dynamic
+ *  memory.
  *
  *  Gsl_Compatible_Rng is the Mersenne Twister MT19937, the algorithm of
  *  `gsl_rng_mt19937` and of `std::mt19937`, whose output the standard
@@ -67,9 +75,12 @@
 
 # include <algorithm>
 # include <atomic>
+# include <bit>
 # include <cmath>
 # include <cstdint>
 # include <cstdlib>
+# include <ctime>
+# include <limits>
 # include <memory>
 # include <new>
 # include <random>
@@ -174,17 +185,36 @@ namespace Aleph
       mti = 0;
     }
 
-    // The next number: the next word, tempered
-    std::uint32_t next() noexcept
+    // The number of a word of the state: the word, tempered
+    static std::uint32_t tempered(std::uint32_t y) noexcept
     {
-      if (mti >= state_size) [[unlikely]]
-        generate();
-      std::uint32_t y = mt[mti++];
       y ^= y >> 11;
       y ^= (y << 7) & 0x9d2c5680u;
       y ^= (y << 15) & 0xefc60000u;
       y ^= y >> 18;
       return y;
+    }
+
+    // The next number: the next word, tempered
+    std::uint32_t next() noexcept
+    {
+      if (mti >= state_size) [[unlikely]]
+        generate();
+      return tempered(mt[mti++]);
+    }
+
+    // uniform_int_ne() from its second number on, or from the first one
+    // when the words must be generated: out of line, so that the usual
+    // draw, of a number alone, calls nothing
+    [[gnu::noinline]] unsigned long uniform_int_again(const unsigned long n,
+                                                      const unsigned long scale) noexcept
+    {
+      unsigned long k;
+      do
+        k = static_cast<unsigned long>(next()) / scale;
+      while (k >= n);
+
+      return k;
     }
 
     // The seed of the Mersenne Twister for a seed of GSL: 4357 for 0, and
@@ -270,13 +300,27 @@ namespace Aleph
       if (n == 0 or n > max()) [[unlikely]]
         throw_bad_range(n);
 
-      const unsigned long scale = static_cast<unsigned long>(max()) / n;
-      unsigned long k;
-      do
-        k = static_cast<unsigned long>(next()) / scale;
-      while (k >= n);
+      return uniform_int_ne(n);
+    }
 
-      return k;
+    /** @brief The integer of uniform_int(), without checking `n`.
+     *
+     *  For a caller that knows that `n` is in range, as a structure that
+     *  draws a position among its items.
+     *
+     *  @param[in] n The number of values.
+     *  @return The integer, in [0, n).
+     *  @pre `n` is in [1, max()]: with 0 it divides by zero.
+     */
+    unsigned long uniform_int_ne(const unsigned long n) noexcept
+    {
+      const unsigned long scale = static_cast<unsigned long>(max()) / n;
+      if (mti < state_size) [[likely]]
+        if (const unsigned long k = static_cast<unsigned long>(tempered(mt[mti++])) / scale;
+            k < n) [[likely]]
+          return k;
+
+      return uniform_int_again(n, scale);
     }
 
     /** @brief A real number in [0, 1), as `gsl_rng_uniform(r)`.
@@ -427,12 +471,15 @@ namespace Aleph
   } // namespace random_detail
 # endif
 
-  /** @brief The generator of a randomized structure: a Gsl_Compatible_Rng
-   *  in dynamic memory, so that the structure grows only by a pointer, as
-   *  with the `gsl_rng` of before.
+  /** @brief A Gsl_Compatible_Rng in dynamic memory, so that what holds it
+   *  grows only by a pointer, as with the `gsl_rng` of before.
    *
-   *  It moves and swaps with the structure; it is not copied, since each
-   *  structure makes its own generator. While `ALEPH_WITH_GSL` is 1, gsl()
+   *  It is the generator of the classes that draw always from the Mersenne
+   *  Twister, as those that make random graphs, and the one that a
+   *  Random_Source makes when it is asked for it.
+   *
+   *  It moves and swaps with its holder; it is not copied, since each
+   *  holder makes its own generator. While `ALEPH_WITH_GSL` is 1, gsl()
    *  gives a `gsl_rng` whose state is the generator, for the deprecated
    *  `gsl_rng_object()` of the structures: the functions of GSL on it act
    *  on the generator of the structure.
@@ -467,15 +514,6 @@ namespace Aleph
 
     // The block is in memory of malloc(), as the gsl_rng of before was, so
     // that it does not count among the allocations of operator new
-    //
-    // TODO (7.9.0): redesign the generator of the structures so that their
-    // moves do not allocate. A structure makes this block when it is built,
-    // and so does the move of a DynSetTree on Treap, Treap_Rk or Rand_Tree,
-    // which builds a tree for the set that it moves from: a malloc() of
-    // some 2.5 KB and the seeding of the generator, in a move that is
-    // noexcept and so ends the program when there is no memory. A move
-    // should neither allocate nor seed: the generator may live in the
-    // structure, and a move copy the state of the other one
     struct Free_Block
     {
       void operator () (Block * b) const noexcept
@@ -572,6 +610,575 @@ namespace Aleph
   };
 
   static_assert(sizeof(Gsl_Compatible_Rng_Owner) == sizeof(void *));
+
+  /** @brief SplitMix64: a random number generator whose state is a word
+   *  of 64 bits.
+   *
+   *  It is the generator of Steele, Lea and Flood ("Fast splittable
+   *  pseudorandom number generators", OOPSLA 2014) with a fixed increment,
+   *  as the `splitmix64.c` of Vigna and the `SplittableRandom` of Java
+   *  built with a seed: the state advances by an odd constant, so that it
+   *  goes through its 2^64 values before it repeats, and each number is
+   *  the state scrambled by a bijection. For each seed, the numbers are
+   *  those of these implementations, on every platform.
+   *
+   *  It is the generator of a Random_Source that is not asked for the
+   *  Mersenne Twister: it takes a word, where a Gsl_Compatible_Rng takes
+   *  about 2500 bytes, and seeding it is storing that word.
+   *
+   *  It satisfies `std::uniform_random_bit_generator`, and every member is
+   *  `constexpr`.
+   *
+   *  @note It is not a generator for cryptography: a number gives away the
+   *        state.
+   *
+   *  @ingroup Utilities
+   */
+  class SplitMix64_Rng
+  {
+    std::uint64_t state;
+
+  public:
+    /// The type of the numbers of operator()().
+    using result_type = std::uint64_t;
+
+    /// The seed of a generator that is given none.
+    static constexpr std::uint64_t default_seed = 0;
+
+    /// What the state advances for each number: 2^64 divided by the golden
+    /// ratio, as an odd integer.
+    static constexpr std::uint64_t increment = 0x9e3779b97f4a7c15ULL;
+
+    /// The least number of operator()().
+    [[nodiscard]] static constexpr result_type min() noexcept { return 0; }
+
+    /// The greatest number of operator()(): 2^64 - 1.
+    [[nodiscard]] static constexpr result_type max() noexcept { return ~std::uint64_t{0}; }
+
+    /** @brief The number of a state: a bijection of the 64-bit integers
+     *  that scrambles its bits.
+     *
+     *  @param[in] z The state.
+     *  @return The number.
+     */
+    [[nodiscard]] static constexpr std::uint64_t mix(std::uint64_t z) noexcept
+    {
+      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+      z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+      return z ^ (z >> 31);
+    }
+
+    /// A generator with the default seed.
+    constexpr SplitMix64_Rng() noexcept : state(default_seed) {}
+
+    /** @brief A generator with a seed.
+     *
+     *  @param[in] s The seed: the state before the first number.
+     */
+    constexpr explicit SplitMix64_Rng(const std::uint64_t s) noexcept : state(s) {}
+
+    /** @brief Seeds again.
+     *
+     *  @param[in] s The seed: the state before the next number.
+     */
+    constexpr void seed(const std::uint64_t s) noexcept { state = s; }
+
+    /** @brief The next number, in [min(), max()].
+     *
+     *  @return The state, advanced by increment and scrambled by mix().
+     */
+    constexpr result_type operator () () noexcept { return mix(state += increment); }
+
+    /** @brief Whether two generators give the same numbers from now on.
+     *
+     *  @param[in] a A generator.
+     *  @param[in] b Another one.
+     *  @return Whether their states are equal.
+     */
+    friend constexpr bool operator == (const SplitMix64_Rng & a,
+                                       const SplitMix64_Rng & b) noexcept
+    {
+      return a.state == b.state;
+    }
+  };
+
+  static_assert(std::uniform_random_bit_generator<SplitMix64_Rng>);
+
+  namespace random_detail
+  {
+    /// Whether SplitMix64_Rng gives, for the seeds 0 and 1234567, the first
+    /// numbers of the `SplittableRandom` of Java and of `splitmix64.c`.
+    constexpr bool splitmix64_gives_the_numbers_of_its_reference() noexcept
+    {
+      SplitMix64_Rng zero(0), other(1234567);
+      return zero() == 0xe220a8397b1dcdafULL and zero() == 0x6e789e6aa1b965f4ULL
+        and zero() == 0x06c45d188009454fULL and zero() == 0xf88bb8a8724c81ecULL
+        and other() == 0x599ed017fb08fc85ULL and other() == 0x2c73f08458540fa5ULL
+        and other() == 0x883ebce5a3f27c77ULL and other() == 0x3fbef740e9177b3fULL;
+    }
+
+    static_assert(splitmix64_gives_the_numbers_of_its_reference(),
+                  "SplitMix64_Rng does not give the numbers of SplitMix64");
+
+    /** @brief An integer in [0, n), each with the same probability, from
+     *  numbers of the bits of `Word`: the method of Lemire.
+     *
+     *  The integer is the high word of the product of a number by `n`. A
+     *  number whose product has its low word among the first 2^w mod n
+     *  values, for words of w bits, is rejected, and another one is
+     *  taken: each integer is then that of as many numbers. It divides
+     *  only when the low word is below `n`, which bounded() leaves to
+     *  this function, out of line, so that its usual draw calls nothing.
+     *
+     *  @tparam Word The unsigned type of the numbers and of the integer.
+     *  @tparam Wide An unsigned type with twice the bits of `Word`.
+     *  @param[in] next What gives the numbers, uniform in the range of
+     *             `Word`.
+     *  @param[in] n The number of values.
+     *  @param[in] product The product by `n` of the first number, whose
+     *             low word is below `n`.
+     *  @return The integer.
+     *  @pre `n` is not 0.
+     */
+    template <std::unsigned_integral Word, std::unsigned_integral Wide, class Next>
+    [[gnu::noinline]] constexpr Word bounded_after_a_low_product(Next & next, const Word n,
+                                                                 Wide product)
+      noexcept(noexcept(next()))
+    {
+      // the casts undo the promotion to int of the types below it
+      const auto rejected = static_cast<Word>(static_cast<Word>(Word{0} - n) % n);
+      while (static_cast<Word>(product) < rejected)
+        product = static_cast<Wide>(static_cast<Wide>(next()) * n);
+
+      return static_cast<Word>(product >> std::numeric_limits<Word>::digits);
+    }
+
+    /** @brief An integer in [0, n), each with the same probability, from
+     *  numbers of the bits of `Word`: the method of Lemire, which
+     *  bounded_after_a_low_product() describes.
+     *
+     *  @tparam Word The unsigned type of the numbers and of the integer.
+     *  @tparam Wide An unsigned type with twice the bits of `Word`.
+     *  @param[in] next What gives the numbers, uniform in the range of
+     *             `Word`.
+     *  @param[in] n The number of values.
+     *  @return The integer.
+     *  @pre `n` is not 0.
+     */
+    template <std::unsigned_integral Word, std::unsigned_integral Wide, class Next>
+    constexpr Word bounded(Next && next, const Word n) noexcept(noexcept(next()))
+    {
+      static_assert(std::numeric_limits<Wide>::digits == 2 * std::numeric_limits<Word>::digits);
+
+      const auto product = static_cast<Wide>(static_cast<Wide>(next()) * n);
+      if (static_cast<Word>(product) >= n) [[likely]]
+        return static_cast<Word>(product >> std::numeric_limits<Word>::digits);
+
+      return bounded_after_a_low_product<Word, Wide>(next, n, product);
+    }
+
+    /** @brief An integer in [0, n), each with the same probability, from
+     *  numbers of the bits of `Word`, without a product of twice the
+     *  bits: a number under the least mask of ones that covers n - 1,
+     *  until one is below `n`.
+     *
+     *  It keeps more than half of the numbers.
+     *
+     *  @tparam Word The unsigned type of the numbers and of the integer.
+     *  @param[in] next What gives the numbers, uniform in the range of
+     *             `Word`.
+     *  @param[in] n The number of values.
+     *  @return The integer.
+     *  @pre `n` is not 0.
+     */
+    template <std::unsigned_integral Word, class Next>
+    constexpr Word masked(Next && next, const Word n) noexcept(noexcept(next()))
+    {
+      if (n == 1)
+        return 0; // no bit to cover, and no shift by all the bits
+
+      const auto mask = static_cast<Word>(static_cast<Word>(~Word{0})
+                                          >> std::countl_zero(static_cast<Word>(n - 1)));
+      Word k = static_cast<Word>(next() & mask);
+      while (k >= n)
+        k = static_cast<Word>(next() & mask);
+
+      return k;
+    }
+
+    /// A number that changes from a run of the program to another: the
+    /// time, to the precision of the clock; the processor time that the
+    /// program has taken; and the address of a variable of the stack,
+    /// which the system may place at random. The clocks are those of the
+    /// C library: `<chrono>` would be included by nearly every header of
+    /// Aleph, through the trees, and their units would take half as long
+    /// again to compile.
+    inline std::uint64_t entropy_of_the_run() noexcept
+    {
+      std::timespec now{}; // zeros, if the clock cannot be read
+      (void) std::timespec_get(&now, TIME_UTC);
+      const auto address = reinterpret_cast<std::uintptr_t>(&now);
+      constexpr std::uint64_t step = SplitMix64_Rng::increment;
+      return SplitMix64_Rng::mix(static_cast<std::uint64_t>(now.tv_sec))
+        ^ SplitMix64_Rng::mix(static_cast<std::uint64_t>(now.tv_nsec) + step)
+        ^ SplitMix64_Rng::mix(static_cast<std::uint64_t>(std::clock()) + 2 * step)
+        ^ SplitMix64_Rng::mix(static_cast<std::uint64_t>(address) + 3 * step);
+    }
+
+    /// The seed of a Random_Source that is given none: the next number of
+    /// a SplitMix64 of the process, which is seeded with
+    /// entropy_of_the_run() when it gives the first one. Each call takes
+    /// another number, from whatever thread.
+    inline std::uint64_t seed_of_its_own() noexcept
+    {
+      static std::atomic<std::uint64_t> state{entropy_of_the_run()};
+      return SplitMix64_Rng::mix(state.fetch_add(SplitMix64_Rng::increment,
+                                                 std::memory_order_relaxed)
+                                 + SplitMix64_Rng::increment);
+    }
+  } // namespace random_detail
+
+  /** @brief The source of random numbers of a randomized structure, which
+   *  draws from one of two generators.
+   *
+   *  | Engine | Generator | Its state | Who asks for it |
+   *  |---|---|---|---|
+   *  | Engine::SplitMix64 | SplitMix64_Rng | A word, inside the source | Random_Source(), Random_Source(s), seed(s) |
+   *  | Engine::Mersenne_Twister | Gsl_Compatible_Rng | About 2500 bytes, in dynamic memory | Random_Source(engine, s), seed(engine, s), mersenne_twister() |
+   *
+   *  A source built by default draws from a SplitMix64 with a seed of its
+   *  own: one that no other source of the program is given, and that
+   *  changes from a run of the program to another. It is built, moved and
+   *  swapped without allocating and without throwing, and so is the
+   *  structure that holds it. A source built with a seed alone draws from
+   *  the SplitMix64 of that seed: the same numbers on every run and on
+   *  every platform, without allocating either.
+   *
+   *  A source that is asked for the Mersenne Twister keeps it in memory of
+   *  `malloc()`, which the constructor or the member that asks for it
+   *  takes, and which may throw `std::bad_alloc`. Its numbers, and its
+   *  draws of uniform() and of uniform_int() up to 2^32 - 1 values, are
+   *  those of GSL for the seed, bit by bit: see Gsl_Compatible_Rng.
+   *
+   *  The numbers of operator()() and get() have 32 bits with both engines:
+   *  those of the Mersenne Twister, and the high half of those of
+   *  SplitMix64. It satisfies `std::uniform_random_bit_generator`.
+   *
+   *  It is not copied: a structure that is copied makes a source of its
+   *  own. A source that is moved from goes back to a SplitMix64 with a
+   *  seed of its own, and can be drawn from.
+   *
+   *  @note A draw changes the state of the generator, and
+   *        mersenne_twister() may make one: as any generator, a source
+   *        must not be used from two threads at once.
+   *
+   *  @ingroup Utilities
+   */
+  class Random_Source
+  {
+    SplitMix64_Rng small;         // the generator while big holds none
+    Gsl_Compatible_Rng_Owner big; // the Mersenne Twister, when it is the engine
+
+    // A number of 64 bits: one of SplitMix64, or two of the Mersenne
+    // Twister, the high half first
+    std::uint64_t next64() noexcept
+    {
+      Gsl_Compatible_Rng * const g = big.get();
+      if (g == nullptr)
+        return small();
+
+      const std::uint64_t high = (*g)();
+      return (high << 32) | (*g)();
+    }
+
+    // uniform_int_ne() for more than 2^32 - 1 values, out of line: a
+    // number of 64 bits under a mask
+    [[gnu::noinline, gnu::cold]] std::uint64_t wide_uniform_int(const std::uint64_t n) noexcept
+    {
+      return random_detail::masked<std::uint64_t>([this] () noexcept { return next64(); }, n);
+    }
+
+    // The error of uniform_int(), out of line, so that a draw does not pay
+    // for the frame of its message
+    [[noreturn, gnu::noinline, gnu::cold]] static void throw_no_values()
+    {
+      ah_domain_error() << "Random_Source::uniform_int(): n is 0";
+    }
+
+  public:
+    /// The type of the numbers of operator()().
+    using result_type = std::uint32_t;
+
+    /// The generators that a source draws from.
+    enum class Engine
+    {
+      SplitMix64,      ///< A SplitMix64_Rng, inside the source.
+      Mersenne_Twister ///< A Gsl_Compatible_Rng, in dynamic memory.
+    };
+
+    /// The least number of operator()().
+    [[nodiscard]] static constexpr result_type min() noexcept { return 0; }
+
+    /// The greatest number of operator()(): 2^32 - 1.
+    [[nodiscard]] static constexpr result_type max() noexcept { return 0xffffffffu; }
+
+    /// A source that draws from a SplitMix64 with a seed of its own, which
+    /// changes from a run of the program to another. It does not allocate.
+    Random_Source() noexcept : small(random_detail::seed_of_its_own()) {}
+
+    /** @brief A source that draws from the SplitMix64 of a seed.
+     *
+     *  It does not allocate.
+     *
+     *  @param[in] s The seed, as that of SplitMix64_Rng(s).
+     */
+    explicit Random_Source(const std::uint64_t s) noexcept : small(s) {}
+
+    /** @brief A source that draws from a generator with a seed.
+     *
+     *  @param[in] engine The generator.
+     *  @param[in] s The seed: of SplitMix64_Rng(s), or of
+     *             Gsl_Compatible_Rng(s), which takes 0 as 4357, and else
+     *             its low 32 bits.
+     *  @throw std::bad_alloc If the engine is the Mersenne Twister and
+     *         there is not enough memory for it.
+     */
+    Random_Source(const Engine engine, const std::uint64_t s)
+      : small(s),
+        big(engine == Engine::Mersenne_Twister
+            ? Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(s))
+            : Gsl_Compatible_Rng_Owner())
+    {
+      // empty
+    }
+
+    /// A source is not copied: what holds it makes one of its own.
+    Random_Source(const Random_Source &) = delete;
+
+    /// A source is not copied: what holds it makes one of its own.
+    Random_Source & operator = (const Random_Source &) = delete;
+
+    /** @brief Takes the generator of `o`, with its state, and leaves `o`
+     *  with a SplitMix64 with a seed of its own.
+     *
+     *  @param[in,out] o The source to move from.
+     */
+    Random_Source(Random_Source && o) noexcept
+      : small(o.small), big(std::move(o.big))
+    {
+      o.small.seed(random_detail::seed_of_its_own());
+    }
+
+    /** @brief Frees the Mersenne Twister, if it has one, takes the
+     *  generator of `o`, with its state, and leaves `o` with a SplitMix64
+     *  with a seed of its own.
+     *
+     *  @param[in,out] o The source to move from.
+     *  @return `*this`.
+     */
+    Random_Source & operator = (Random_Source && o) noexcept
+    {
+      if (this != &o)
+        {
+          small = o.small;
+          big = std::move(o.big);
+          o.small.seed(random_detail::seed_of_its_own());
+        }
+
+      return *this;
+    }
+
+    /** @brief Swaps the generators, with their states.
+     *
+     *  @param[in,out] o The other source.
+     */
+    void swap(Random_Source & o) noexcept
+    {
+      std::swap(small, o.small);
+      big.swap(o.big);
+    }
+
+    /// The generator that the source draws from.
+    [[nodiscard]] Engine engine() const noexcept
+    {
+      return big.get() == nullptr ? Engine::SplitMix64 : Engine::Mersenne_Twister;
+    }
+
+    /** @brief Draws from now on from the SplitMix64 of a seed.
+     *
+     *  It frees the Mersenne Twister, if it has one, with the `gsl_rng`
+     *  that gsl() gave.
+     *
+     *  @param[in] s The seed, as that of SplitMix64_Rng(s).
+     */
+    void seed(const std::uint64_t s) noexcept
+    {
+      big = Gsl_Compatible_Rng_Owner();
+      small.seed(s);
+    }
+
+    /** @brief Draws from now on from a generator with a seed.
+     *
+     *  A Mersenne Twister that the source already has is seeded again
+     *  where it is: a reference to it, and the `gsl_rng` of gsl(), are
+     *  still valid.
+     *
+     *  @param[in] engine The generator.
+     *  @param[in] s The seed, as in Random_Source(engine, s).
+     *  @throw std::bad_alloc If the engine is the Mersenne Twister, the
+     *         source has none and there is not enough memory for it; then
+     *         the source is unchanged.
+     */
+    void seed(const Engine engine, const std::uint64_t s)
+    {
+      if (engine == Engine::SplitMix64)
+        seed(s);
+      else if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
+        g->seed(static_cast<unsigned long>(s));
+      else
+        big = Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(s));
+    }
+
+    /** @brief The Mersenne Twister of the source, which is its engine
+     *  from now on.
+     *
+     *  A source that draws from SplitMix64 makes it, seeded with the high
+     *  32 bits of the next number of its SplitMix64, and draws from it
+     *  from then on. What is
+     *  done to it through the reference, as seeding it or drawing from
+     *  it, is done to the generator of the source.
+     *
+     *  @return The Mersenne Twister, valid until the source is destroyed,
+     *          moved from or given SplitMix64 with seed(); it follows the
+     *          source to which this one is moved or swapped.
+     *  @throw std::bad_alloc If the source has none and there is not
+     *         enough memory for it; then the source is unchanged.
+     */
+    [[nodiscard]] Gsl_Compatible_Rng & mersenne_twister()
+    {
+      if (big.get() == nullptr)
+        big = Gsl_Compatible_Rng_Owner(SplitMix64_Rng(small)() >> 32);
+
+      return *big;
+    }
+
+# if ALEPH_WITH_GSL
+    /** @brief A `gsl_rng` whose state is mersenne_twister(), for the
+     *  deprecated `gsl_rng_object()` of the structures. It goes in 8.0.0.
+     *
+     *  @return The `gsl_rng` of Gsl_Compatible_Rng_Owner::gsl(), which the
+     *          source frees with its Mersenne Twister.
+     *  @throw std::bad_alloc If there is not enough memory for the
+     *         Mersenne Twister or, the first time, for the `gsl_rng`.
+     */
+    [[nodiscard]] gsl_rng * gsl()
+    {
+      (void) mersenne_twister();
+      return big.gsl();
+    }
+# endif
+
+    /** @brief The next number, in [min(), max()].
+     *
+     *  @return That of the Mersenne Twister, as `gsl_rng_get()`, or the
+     *          high 32 bits of that of SplitMix64.
+     */
+    result_type operator () () noexcept
+    {
+      if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
+        return (*g)();
+
+      return static_cast<result_type>(small() >> 32);
+    }
+
+    /** @brief The next number, as operator()().
+     *
+     *  @return The number, in [min(), max()].
+     */
+    unsigned long get() noexcept { return (*this)(); }
+
+    /** @brief An integer in [0, n), each with the same probability,
+     *  without checking `n`.
+     *
+     *  For a caller that knows that `n` is not 0, as a structure that
+     *  draws a position among its items.
+     *
+     *  | Engine | n | The integer |
+     *  |---|---|---|
+     *  | Mersenne Twister | Up to 2^32 - 1 | That of `gsl_rng_uniform_int()`: Gsl_Compatible_Rng::uniform_int() |
+     *  | SplitMix64 | Up to 2^32 - 1 | The method of Lemire on a number of 32 bits |
+     *  | Both | Above 2^32 - 1 | A number of 64 bits under a mask, until one is below n; with the Mersenne Twister, of two of its numbers |
+     *
+     *  @param[in] n The number of values.
+     *  @return The integer.
+     *  @pre `n` is not 0: with 0, what it returns is not specified, and
+     *       with the Mersenne Twister it divides by zero.
+     */
+    [[gnu::always_inline]] std::uint64_t uniform_int_ne(const std::uint64_t n) noexcept
+    {
+      if (n > max()) [[unlikely]]
+        return wide_uniform_int(n);
+
+      if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
+        return g->uniform_int_ne(static_cast<unsigned long>(n));
+
+      return random_detail::bounded<std::uint32_t, std::uint64_t>
+        ([this] () noexcept { return static_cast<std::uint32_t>(small() >> 32); },
+         static_cast<std::uint32_t>(n));
+    }
+
+    /** @brief An integer in [0, n), each with the same probability.
+     *
+     *  @param[in] n The number of values, which may take the 64 bits with
+     *             both engines.
+     *  @return The integer of uniform_int_ne().
+     *  @throw std::domain_error If `n` is 0.
+     */
+    std::uint64_t uniform_int(const std::uint64_t n)
+    {
+      if (n == 0) [[unlikely]]
+        throw_no_values();
+
+      return uniform_int_ne(n);
+    }
+
+    /** @brief A real number in [0, 1).
+     *
+     *  @return With the Mersenne Twister, its next number divided by
+     *          2^32, as `gsl_rng_uniform()`; with SplitMix64, the high 53
+     *          bits of its next number divided by 2^53.
+     */
+    double uniform() noexcept
+    {
+      if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
+        return g->uniform();
+
+      return static_cast<double>(small() >> 11) * 0x1.0p-53;
+    }
+
+    /** @brief Whether two sources give the same numbers from now on.
+     *
+     *  @param[in] a A source.
+     *  @param[in] b Another one.
+     *  @return Whether they draw from the same engine, and the states of
+     *          their generators are equal.
+     */
+    friend bool operator == (const Random_Source & a, const Random_Source & b)
+    {
+      const Gsl_Compatible_Rng * const ga = a.big.get();
+      const Gsl_Compatible_Rng * const gb = b.big.get();
+      if (ga == nullptr or gb == nullptr)
+        return ga == gb and a.small == b.small;
+
+      return *ga == *gb;
+    }
+  };
+
+  static_assert(std::uniform_random_bit_generator<Random_Source>);
+  static_assert(std::is_nothrow_default_constructible_v<Random_Source>
+                and std::is_nothrow_move_constructible_v<Random_Source>
+                and std::is_nothrow_move_assignable_v<Random_Source>
+                and not std::is_copy_constructible_v<Random_Source>);
 } // namespace Aleph
 
 # endif // AH_RANDOM_H

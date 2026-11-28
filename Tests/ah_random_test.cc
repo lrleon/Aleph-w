@@ -442,6 +442,62 @@ TEST(GslCompatibleRng, UniformIntRejectsZeroAndTooLargeBounds)
     }
 }
 
+TEST(GslCompatibleRng, UniformIntIsItsDefinitionWhereTheQuotientReachesTheBound)
+{
+  // The quotient of a number by (2^32 - 1) / n may be n or more, and then
+  // another number is taken. With n = 92682, one number in 100000 gives n
+  // itself, and nearly as many give n + 1: in 2 million draws, both are
+  // seen some twenty times. The draws are those of the definition, from
+  // the numbers of a twin, with and without the check of n
+  const unsigned long n = 92682;
+  const unsigned long scale = 0xffffffffUL / n;
+  Gsl_Compatible_Rng checked(7), unchecked(7), twin(7);
+  size_t quotients_at_the_bound = 0, quotients_above_it = 0;
+  for (int i = 0; i < 2000000; ++i)
+    {
+      unsigned long k = twin.get() / scale;
+      while (k >= n)
+        {
+          ++(k == n ? quotients_at_the_bound : quotients_above_it);
+          k = twin.get() / scale;
+        }
+      ASSERT_EQ(checked.uniform_int(n), k) << "draw " << i;
+      ASSERT_EQ(unchecked.uniform_int_ne(n), k) << "draw " << i;
+    }
+  EXPECT_GT(quotients_at_the_bound, 5u);
+  EXPECT_GT(quotients_above_it, 5u);
+  EXPECT_EQ(checked, twin);
+  EXPECT_EQ(unchecked, twin);
+  static_assert(noexcept(unchecked.uniform_int_ne(n)) and not noexcept(checked.uniform_int(n)));
+}
+
+TEST(GslCompatibleRng, UniformIntTakesAnotherNumberAfterTheBoundInANewState)
+{
+  // The first number of a generator comes after its words are generated.
+  // With these seeds, the first ones found by trying them in order, the
+  // quotient of that number is the bound itself, 92682: the draw must
+  // take the next number, whose quotient is the one given with each seed
+  const unsigned long n = 92682;
+  const unsigned long scale = 0xffffffffUL / n;
+  struct Case
+  {
+    unsigned long seed, draw;
+  };
+  for (const Case & c : {Case{120249, 82262}, Case{131651, 64705}, Case{176754, 71349},
+                         Case{194136, 85450}, Case{381252, 37245}})
+    {
+      Gsl_Compatible_Rng twin(c.seed);
+      ASSERT_EQ(twin.get() / scale, n) << "seed " << c.seed;
+      ASSERT_EQ(twin.get() / scale, c.draw) << "seed " << c.seed;
+
+      Gsl_Compatible_Rng checked(c.seed), unchecked(c.seed);
+      EXPECT_EQ(checked.uniform_int(n), c.draw) << "seed " << c.seed;
+      EXPECT_EQ(unchecked.uniform_int_ne(n), c.draw) << "seed " << c.seed;
+      EXPECT_EQ(checked, twin);
+      EXPECT_EQ(unchecked, twin);
+    }
+}
+
 TEST(GslCompatibleRng, RangesOfTheDraws)
 {
   Gsl_Compatible_Rng g(7);

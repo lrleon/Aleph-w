@@ -238,6 +238,7 @@ GSL, which the other cases check, stand for it.
 |------|---------------------------|
 | `ah_random_test` | `EveryDrawIsTheOneOfGsl`; `TheDrawsOfGslByTheirHashes` checks the hashes of its draws. |
 | `random_structures_test` | `TheTreapPrioritiesAreTheNumbersOfGsl`, and the four `TheDeprecatedGslRng*`, which need the deprecated `gsl_rng_object()`. |
+| `random_source_test` | `ItsGslRngActsOnItsMersenneTwister`, which needs the `gsl_rng` of a source. |
 | `random_generators_test` | `TheSeedsOfABloomFilterAreTheNumbersOfGsl`, `TheTableOfJswHashHasTheNumbersOfGsl` and `TheSampleOfAReservoirIsThatOfGsl`. |
 | `lfit_test` | `TheFitIsThatOfGsl`. |
 
