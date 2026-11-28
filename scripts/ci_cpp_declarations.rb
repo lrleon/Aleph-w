@@ -13,14 +13,17 @@
 # It has no symbol table, so "Type f(a, b);" is read as a function even if a
 # and b are variables.
 module CppDeclarations
-  # ends_line marks the ";" or "}" that is the last one of its line
-  Token = Struct.new(:text, :line, :ends_line)
+  # ends_line marks the ";" or "}" that is the last one of its line; leads, a
+  # token with no ";", "{" or "}" right before it on its line
+  Token = Struct.new(:text, :line, :ends_line, :leads)
 
   # start_line and end_line bound the signature; close_line is that of the
   # ";" or the "}" that ends the declaration, and trails tells whether a "///<"
-  # on that line would be its own
+  # on that line would be its own. leads tells whether a comment above may be
+  # its own, since nothing is declared before it on its line; comment_from is
+  # the line from which a comment inside the statement may be
   Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :trails,
-                           :name_line, :public, keyword_init: true) do
+                           :leads, :comment_from, :name_line, :public, keyword_init: true) do
     def type?
       TYPE_KINDS.include?(kind)
     end
@@ -100,7 +103,9 @@ module CppDeclarations
     end
     list.reverse_each.select { |t| t.text == ';' || t.text == '}' }.uniq(&:line)
         .each { |t| t.ends_line = true }
-    list
+    list.each_with_index do |t, k|
+      t.leads = k.zero? || list[k - 1].line != t.line || !%w[; { }].include?(list[k - 1].text)
+    end
   end
 
   # [the index of the newline that ends the line from i, the number of lines
@@ -380,8 +385,8 @@ module CppDeclarations
 
   def declaration(kind, name, statement, last, close, name_line, scope)
     Declaration.new(kind: kind, name: name, start_line: statement.first.line, end_line: last.line,
-                    close_line: close.line, trails: close.ends_line, name_line: name_line,
-                    public: visible?(scope))
+                    close_line: close.line, trails: close.ends_line, leads: statement.first.leads,
+                    comment_from: statement.first.line, name_line: name_line, public: visible?(scope))
   end
 
   # The token that ends a declaration whose body closes at i: a ";" right after
@@ -402,22 +407,67 @@ module CppDeclarations
     declaration(kind, list[2], statement, last, close, core[list[3]].line, scope)
   end
 
-  # The declaration that a statement ending in ";" makes, or nil
+  # The commas after i that no bracket nor angle encloses
+  def top_level_commas(core, i)
+    commas = []
+    while (i += 1) < core.size
+      case core[i].text
+      when '(', '[', '{' then i = closing(core, i)
+      when '<' then i = past_angles(core, i) - 1 if identifier?(core[i - 1].text)
+      when ',' then commas << i
+      end
+    end
+    commas
+  end
+
+  # [tokens, the "," before, the "," after] of the statement, or of each of its
+  # declarators when it has more than one, as "int f(), *g(long);": each of
+  # the ones after the first after what precedes the first name
+  def declarators(statement)
+    core = strip_prefix(statement)
+    list = parameter_list(core)
+    commas = list ? top_level_commas(core, list[1]) : []
+    return [[statement, nil, nil]] if commas.empty?
+
+    offset = statement.size - core.size
+    # all that precedes the first name: a "*" or "(" of its declarator that
+    # remains there does not keep the next parameter list from being found
+    type = statement[0...(offset + list[3])]
+    at = commas.map { |c| c + offset }
+    later = at.zip(at.drop(1)).map do |from, to|
+      [type + statement[(from + 1)...(to || statement.size)], statement[from], to && statement[to]]
+    end
+    [[statement[0...at.first], nil, statement[at.first]]] + later
+  end
+
+  # The functions that a statement ending in ";" declares: a comment above may
+  # only be that of the first, and a "///<" that of the last
+  def functions_in(statement, semicolon, scope)
+    found = declarators(statement).map do |tokens, before, after|
+      function_in(tokens, scope, after || semicolon, semicolon)&.tap do |d|
+        d.trails &&= after.nil?
+        d.leads, d.comment_from = false, before.line if before
+      end
+    end
+    found.first ? found.compact : [] # as "int x(1), y(a);", which declares variables
+  end
+
+  # The declarations that a statement ending in ";" makes
   def finish(statement, semicolon, scope)
     core = strip_prefix(statement)
-    return nil if core.empty?
+    return [] if core.empty?
 
     word = keyword(core)
-    return nil if %w[using typedef static_assert namespace asm template].include?(word)
+    return [] if %w[using typedef static_assert namespace asm template].include?(word)
 
     if word == 'concept'
       at = core.index { |t| t.text == 'concept' }
-      return declaration('concept', core[at + 1].text, statement, semicolon, semicolon,
-                         core[at].line, scope)
+      return [declaration('concept', core[at + 1].text, statement, semicolon, semicolon,
+                          core[at].line, scope)]
     end
-    return nil if %w[class struct union enum].include?(word) && parameter_list(core).nil?
+    return [] if %w[class struct union enum].include?(word) && parameter_list(core).nil?
 
-    function_in(statement, scope, semicolon, semicolon)
+    functions_in(statement, semicolon, scope)
   end
 
   # The declarations of a header, public or not, in order
@@ -477,7 +527,7 @@ module CppDeclarations
         end
       when ';'
         if depth.zero?
-          found << finish(statement, token, scopes.last) unless statement.empty?
+          found.concat(finish(statement, token, scopes.last)) unless statement.empty?
           statement = []
         else
           statement << token
@@ -521,14 +571,29 @@ module CppDeclarations
     !text.gsub(STRUCTURAL, '').strip.empty?
   end
 
+  # The lines of the "///<" or "/**<" comment right after a ";" or "}" of line
+  # i, with those that go on, or nil
+  def trailing_comment(lines, i)
+    first = lines[i].to_s[%r{[;\}]\s*(//[/!]<.*|/\*[*!]<.*)}, 1]
+    return nil unless first
+
+    comment = [first]
+    if first.start_with?('//')
+      comment << lines[i] while lines[i += 1].to_s.strip.match?(%r{\A//[/!]<})
+    else
+      comment << lines[i += 1] while !comment.last.include?('*/') && i + 1 < lines.size
+    end
+    comment
+  end
+
   # Whether the text documents a declaration that Doxygen does not report: a
   # Doxygen comment right before its signature or between its template header
   # and its name, or a trailing one after the ";" or "}" that ends it
   def documented_by_text?(lines, found)
-    return true if found.trails && lines[found.close_line - 1].to_s.match?(%r{[;\}]\s*//[/!]<})
+    return true if found.trails && documents?(trailing_comment(lines, found.close_line - 1), found.name)
 
-    start = found.start_line - 1
-    if lines[start].to_s.strip.match?(%r{\A/\*[*!](?!<)})
+    start = found.comment_from - 1
+    if found.leads && lines[start].to_s.strip.match?(%r{\A/\*[*!](?!<)})
       finish = start
       finish += 1 while finish < lines.size - 1 && !lines[finish].include?('*/')
       return true if documents?(lines[start..finish], found.name)
@@ -537,6 +602,8 @@ module CppDeclarations
       next unless lines[k].strip.match?(%r{(?:\A(?://[/!])|\*/\z)})
       return true if documents?(doc_comment_ending_at(lines, k), found.name)
     end
+    return false unless found.leads
+
     above = start - 1
     above -= 1 while above >= 0 && lines[above].strip.empty?
     above >= 0 && documents?(doc_comment_ending_at(lines, above), found.name)
