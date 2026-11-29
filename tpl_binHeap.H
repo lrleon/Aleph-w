@@ -1079,7 +1079,7 @@ namespace Aleph
       return getMin_ne();
     }
 
-    /// \overload getMin() to use when the priority order is reversed
+    /// @brief See `getMin()`; to use when the priority order is reversed.
     Node * getMax()
     {
       return getMin();

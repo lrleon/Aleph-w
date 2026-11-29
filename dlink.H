@@ -240,7 +240,7 @@ public:
     next = prev = this;
   }
 
-  /// \overload reset()
+  /// @brief See `reset()`.
   void init() noexcept
   {
     reset();
@@ -281,7 +281,7 @@ public:
     next = node;
   }
 
-  /// \overload insert(Dlink * node)
+  /// @brief See `insert(Dlink * node)`.
   void push(Dlink *node) noexcept
   {
     insert(node);
@@ -458,7 +458,7 @@ public:
     head->reset();
   }
 
-  /// \overload concat_list(Dlink * head)
+  /// @brief See `concat_list(Dlink * head)`.
   void concat_list(Dlink &head) noexcept
   {
     concat_list(&head);
@@ -475,7 +475,7 @@ public:
     return this;
   }
 
-  /// \overload del()
+  /// @brief See `del()`.
   void erase() noexcept
   {
     del();
@@ -523,38 +523,38 @@ public:
     return retValue;
   }
 
-  /// \overload remove_prev()
+  /// @brief See `remove_prev()`.
   Dlink *remove_last_ne() noexcept
   {
     return remove_prev();
   }
 
-  /// \overload remove_next()
+  /// @brief See `remove_next()`.
   Dlink *remove_first_ne() noexcept
   {
     return remove_next();
   }
 
-  /// \overload remove_prev()
+  /// @brief See `remove_prev()`.
   Dlink *remove_last() noexcept
   {
     return remove_prev();
   }
 
-  /// \overload remove_next()
+  /// @brief See `remove_next()`.
   Dlink *remove_first() noexcept
   {
     return remove_next();
   }
 
-  /// \overload get_next()
+  /// @brief See `get_next()`.
   Dlink *top() const
   {
     ah_underflow_error_if(is_empty()) << "Dlink as stack is empty";
     return get_next();
   }
 
-  /// \overload remove_next()
+  /// @brief See `remove_next()`.
   Dlink *pop()
   {
     ah_underflow_error_if(is_empty()) << "Dlink as stack is empty";
@@ -580,7 +580,7 @@ public:
     return counter;
   }
 
-  /// \overload reverse_list
+  /// @brief See `reverse_list`.
   size_t reverse() noexcept
   {
     return reverse_list();

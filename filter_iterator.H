@@ -466,7 +466,7 @@ public:
     cookie = __cookie;
   }
 
-  /// \overload Filter_Iterator(const Container &, void *, Show_Item), over a modifiable container.
+  /// @brief See `Filter_Iterator(const Container &, void *, Show_Item)`; over a modifiable container.
   Filter_Iterator(Container & c, void *__cookie,
                   Show_Item si = Show_Item())
     : Filter_Iterator(c, si)

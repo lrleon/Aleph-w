@@ -1168,7 +1168,7 @@ public:
   /** Searches a negative cycle using the faster version of Bellman-Ford
       algorithm and iteratively searching the cycle before finishing up.
 
-      \overload search_negative_cycle(Node * start, double it_factor, const size_t step)
+      @see `search_negative_cycle(Node * start, double it_factor, const size_t step)`
 
       This overloaded version searches for negatives cycles in all the
       graph: every node is a source, at distance 0, as if a virtual source
@@ -1180,7 +1180,7 @@ public:
   }
 
   /**
-     \overload search_negative_cycle(Node * start)
+     @brief See `search_negative_cycle(Node * start)`.
   */
   Path<GT> search_negative_cycle()
   {

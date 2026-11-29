@@ -181,7 +181,7 @@ public:
       return {};
     }
 
-    /// \overload yield_value(std::remove_reference_t<T> &) for rvalues.
+    /// @brief See `yield_value(std::remove_reference_t<T> &)`; for rvalues.
     std::suspend_always yield_value(std::remove_reference_t<T> &&value) noexcept
     {
       current_value = std::addressof(value);

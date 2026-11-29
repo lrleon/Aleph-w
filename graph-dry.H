@@ -202,10 +202,10 @@ namespace Aleph::graph_dry_detail
     /// Return the current arc, which must exist.
     Arc * get_curr_ne() const noexcept { return arcs->get_curr_ne(); }
 
-    /// \overload get_curr()
+    /// @brief See `get_curr()`.
     Arc * get_current_arc() const { return get_curr(); }
 
-    /// \overload get_curr_ne()
+    /// @brief See `get_curr_ne()`.
     Arc * get_current_arc_ne() const noexcept { return get_curr_ne(); }
 
     /// Return the source of `a`.
@@ -980,7 +980,7 @@ public:
   */
   [[nodiscard]] constexpr bool is_empty() const noexcept { return num_nodes == 0; }
 
-  /// \overload get_num_nodes()
+  /// @brief See `get_num_nodes()`.
   [[nodiscard]] constexpr size_t vsize() const noexcept { return get_num_nodes(); }
 
   /** Return any node in the graph.
@@ -1060,7 +1060,7 @@ public:
     return static_cast<Node *>(arc->get_connected_node(node));
   }
 
-  /// \overload degree()
+  /// @brief Return the number of arcs of the graph.
   [[nodiscard]] constexpr size_t get_num_arcs() const noexcept { return num_arcs; }
 
   /// Return the total of arcs of a node. Only has sense for non-
@@ -3363,7 +3363,7 @@ public:
 
     typename GT::Arc * get_curr_ne() const noexcept { return it.get_curr_ne(); }
 
-    /// \overload get_curr()
+    /// @brief See `get_curr()`.
     auto get_current_arc() const { return get_curr(); }
 
     auto get_current_arc_ne() const noexcept { return get_curr_ne(); }
@@ -4184,6 +4184,23 @@ public:
   // Sorting Methods (for Dlink-based graphs)
   // ===========================================================================
 
+  /// @brief Whether `U::get_node_dlink()` returns a `Dlink &`.
+  template <class U>
+  static constexpr bool has_node_dlink_v =
+    requires(U & u) { { u.get_node_dlink() } -> std::same_as<Dlink&>; };
+
+  template <class U>
+  static constexpr bool has_arc_dlink_v =
+    requires(U & u) { { u.get_arc_dlink() } -> std::same_as<Dlink&>; };
+
+  // Whether cmp, which compares pointers to T, does not throw, nor the
+  // conversion of what it returns to bool: what Cmp_Dlink_Node and
+  // Cmp_Dlink_Arc do with it
+  template <class Compare, class T>
+  static constexpr bool nothrow_cmp_v =
+    noexcept(static_cast<bool>(std::declval<Compare &>()(std::declval<T *&>(),
+                                                         std::declval<T *&>())));
+
   /** Sort all the nodes of the graph according to a specific criteria.
 
       This method is available only for graph implementations that use
@@ -4204,22 +4221,6 @@ public:
       in an unspecified order.
       @note Not available for List_SGraph (uses DynSetTree instead of Dlink)
   */
-  template <class U>
-  static constexpr bool has_node_dlink_v =
-    requires(U & u) { { u.get_node_dlink() } -> std::same_as<Dlink&>; };
-
-  template <class U>
-  static constexpr bool has_arc_dlink_v =
-    requires(U & u) { { u.get_arc_dlink() } -> std::same_as<Dlink&>; };
-
-  // Whether cmp, which compares pointers to T, does not throw, nor the
-  // conversion of what it returns to bool: what Cmp_Dlink_Node and
-  // Cmp_Dlink_Arc do with it
-  template <class Compare, class T>
-  static constexpr bool nothrow_cmp_v =
-    noexcept(static_cast<bool>(std::declval<Compare &>()(std::declval<T *&>(),
-                                                         std::declval<T *&>())));
-
   template <class Compare>
   void sort_nodes(Compare & cmp) noexcept(nothrow_cmp_v<Compare, Node>)
     requires(has_node_dlink_v<GT>)
@@ -4228,7 +4229,7 @@ public:
     mergesort(me()->get_node_dlink(), c);
   }
 
-  /// \overload sort_nodes(Compare & cmp)
+  /// @brief See `sort_nodes(Compare & cmp)`.
   template <class Compare>
   void sort_nodes(Compare && cmp = Compare()) noexcept(nothrow_cmp_v<Compare, Node>)
     requires(has_node_dlink_v<GT>)
@@ -4264,7 +4265,7 @@ public:
     mergesort(me()->get_arc_dlink(), c);
   }
 
-  /// \overload sort_arcs(Compare & cmp)
+  /// @brief See `sort_arcs(Compare & cmp)`.
   template <class Compare>
   void sort_arcs(Compare && cmp = Compare()) noexcept(nothrow_cmp_v<Compare, Arc>)
     requires(has_arc_dlink_v<GT>)

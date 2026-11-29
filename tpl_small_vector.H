@@ -487,7 +487,7 @@ public:
     return ptr_[0];
   }
 
-  /// \overload get_first()
+  /// @brief See `get_first()`.
   [[nodiscard]] const T &get_first() const
   {
     ah_underflow_error_if(n_ == 0) << "SmallVector::get_first(): empty";
@@ -504,7 +504,7 @@ public:
     return ptr_[n_ - 1];
   }
 
-  /// \overload get_last()
+  /// @brief See `get_last()`.
   [[nodiscard]] const T &get_last() const
   {
     ah_underflow_error_if(n_ == 0) << "SmallVector::get_last(): empty";
@@ -517,7 +517,7 @@ public:
     return ptr_;
   }
 
-  /// \overload data()
+  /// @brief See `data()`.
   [[nodiscard]] const T *data() const noexcept
   {
     return ptr_;

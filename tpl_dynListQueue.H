@@ -264,7 +264,7 @@ public:
     return q.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation & operation) const
@@ -273,7 +273,7 @@ public:
     return q.traverse(operation);
   }
 
-  /// \overload traverse (Operation & operation)
+  /// @brief See `traverse (Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation && operation = Operation()) const
@@ -282,7 +282,7 @@ public:
     return q.traverse(std::forward<Operation>(operation));
   }
 
-  /// \overload traverse (Operation & operation)
+  /// @brief See `traverse (Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation && operation = Operation())
@@ -304,7 +304,7 @@ public:
     return this->find_ptr([&key](const T & item) { return static_cast<bool>(item == key); });
   }
 
-  /// \overload search(const T & key)
+  /// @brief See `search(const T & key)`.
   const T * search(const T & key) const
     noexcept(noexcept(static_cast<bool>(std::declval<const T &>() == std::declval<const T &>())))
   {

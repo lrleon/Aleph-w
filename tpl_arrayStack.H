@@ -151,25 +151,25 @@ public:
     return array.put(std::forward<T>(data));
   }
 
-  /// \overload push(const T & data)
+  /// @brief See `push(const T & data)`.
   T &append(const T &data)
   {
     return push(data);
   }
 
-  /// \overload push(T && data)
+  /// @brief See `push(T && data)`.
   T &append(T &&data)
   {
     return push(std::forward<T>(data));
   }
 
-  /// \overload push(const T & data)
+  /// @brief See `push(const T & data)`.
   T &insert(const T &data)
   {
     return push(data);
   }
 
-  /// \overload push(T && data)
+  /// @brief See `push(T && data)`.
   T &insert(T &&data)
   {
     return push(std::forward<T>(data));
@@ -331,7 +331,7 @@ public:
     return array.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &operation) const noexcept(noexcept(array.traverse(operation)))
@@ -339,7 +339,7 @@ public:
     return array.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation = Operation()) const
@@ -348,7 +348,7 @@ public:
     return array.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation = Operation()) noexcept(noexcept(array.traverse(operation)))
@@ -498,25 +498,25 @@ public:
     return array[head - 1];
   }
 
-  /// \overload push(const T & data)
+  /// @brief See `push(const T & data)`.
   T &append(const T &data) noexcept(std::is_nothrow_copy_assignable_v<T>)
   {
     return push(data);
   }
 
-  /// \overload push(T && data)
+  /// @brief See `push(T && data)`.
   T &append(T &&data) noexcept(std::is_nothrow_move_assignable_v<T>)
   {
     return push(std::forward<T>(data));
   }
 
-  /// \overload push(const T & data)
+  /// @brief See `push(const T & data)`.
   T &insert(const T &data) noexcept(std::is_nothrow_copy_assignable_v<T>)
   {
     return push(data);
   }
 
-  /// \overload push(T && data)
+  /// @brief See `push(T && data)`.
   T &insert(T &&data) noexcept(std::is_nothrow_move_assignable_v<T>)
   {
     return push(std::forward<T>(data));
@@ -660,7 +660,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &operation) const
@@ -672,7 +672,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation = Operation()) const
@@ -681,7 +681,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation = Operation()) noexcept(
@@ -819,7 +819,7 @@ public:
     return array[head - 1];
   }
 
-  /// \overload top()
+  /// @brief See `top()`.
   [[nodiscard]] const T &top() const noexcept
   {
     assert(head > 0);
@@ -836,7 +836,7 @@ public:
     return array[head - i - 1];
   }
 
-  /// \overload top(const size_t i)
+  /// @brief See `top(const size_t i)`.
   [[nodiscard]] const T &top(const size_t i) const noexcept
   {
     assert(i < head);
@@ -850,7 +850,7 @@ public:
     return array[0];
   }
 
-  /// \overload base()
+  /// @brief See `base()`.
   [[nodiscard]] const T &base() const noexcept
   {
     assert(head > 0);
@@ -875,7 +875,7 @@ public:
     head = 0;
   }
 
-  /// \overload empty()
+  /// @brief See `empty()`.
   void clear() noexcept
   {
     head = 0;

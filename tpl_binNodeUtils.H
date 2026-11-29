@@ -331,14 +331,14 @@ public:
     for_each_inorder(root, std::forward<Op>(op));
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     for_each_inorder(root, op);
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op) const
   {
@@ -396,14 +396,14 @@ public:
     return preorder(root, std::forward<Op>(op));
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     preorder(root, op);
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op = Op()) const
   {
@@ -460,14 +460,14 @@ public:
     return postorder(root, std::forward<Op>(op));
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     postorder(root, op);
   }
 
-  /// \overload traverse(Node * root, Op & op)
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op = Op()) const
   {
@@ -581,7 +581,7 @@ inline size_t compute_cardinality_rec(Node *root) noexcept
   return compute_cardinality_rec(LLINK(root)) + 1 + compute_cardinality_rec(RLINK(root));
 }
 
-/// \overload compute_cardinality_rec(Node * root)
+/// @brief See `compute_cardinality_rec(Node * root)`.
 template <BinNodeLike Node>
 inline size_t size(Node *root) noexcept
 {
@@ -947,7 +947,7 @@ inline bool areEquivalents(Node *t1, Node *t2, Equal &op) noexcept
   return areEquivalents(LLINK(t1), LLINK(t2), op) and areEquivalents(RLINK(t1), RLINK(t2), op);
 }
 
-/// \overload areEquivalents(Node * t1, Node * t2, Equal & op)
+/// @brief See `areEquivalents(Node * t1, Node * t2, Equal & op)`.
 template <BinNodeLike Node, class Equal = std::equal_to<typename Node::key_type>>
 inline bool areEquivalents(Node *t1, Node *t2, Equal &&op = Equal()) noexcept
 {
@@ -3194,7 +3194,7 @@ bool infix_traverse(Node *root, Op op)
   return true;
 }
 
-/** \overload infix_traverse()
+/** @brief See `infix_traverse()`.
 
     @ingroup Trees
  */

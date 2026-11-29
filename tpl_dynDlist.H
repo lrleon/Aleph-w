@@ -278,7 +278,7 @@ public:
     _insert(l);
   }
 
-  /// \overload insert(const DynDlist & list)
+  /// @brief See `insert(const DynDlist & list)`.
   void insert(DynDlist &&list) noexcept
   {
     _insert(list);
@@ -294,7 +294,7 @@ public:
     _append(l);
   }
 
-  /// \overload append(const DynDlist & list)
+  /// @brief See `append(const DynDlist & list)`.
   void append(DynDlist &&list) noexcept
   {
     _append(list);
@@ -455,19 +455,19 @@ public:
     return remove_last_ne();
   }
 
-  /// \overload append(const T & item)
+  /// @brief See `append(const T & item)`.
   T &put(const T &item)
   {
     return append(item);
   }
 
-  /// \overload append(T && item)
+  /// @brief See `append(T && item)`.
   T &put(T &&item)
   {
     return append(std::forward<T>(item));
   }
 
-  /// \overload remove_first()
+  /// @brief See `remove_first()`.
   T get()
   {
     return remove_first();
@@ -487,25 +487,25 @@ public:
     return get_first();
   }
 
-  /// \overload append(const T & item)
+  /// @brief See `insert(const T & item)`.
   T &push(const T &item)
   {
     return insert(item);
   }
 
-  /// \overload  append(T && item)
+  /// @brief See `insert(T && item)`.
   T &push(T &&item)
   {
     return insert(std::forward<T>(item));
   }
 
-  /// \overload remove_first()
+  /// @brief See `remove_first()`.
   T pop()
   {
     return remove_first();
   }
 
-  /// \overload get_first()
+  /// @brief See `get_first()`.
   T &top()
   {
     return get_first();
@@ -539,7 +539,7 @@ public:
     --num_elem;
   }
 
-  /// \overload remove(T & data)
+  /// @brief See `remove(T & data)`.
   void erase(T &data) noexcept
   {
     remove(data);

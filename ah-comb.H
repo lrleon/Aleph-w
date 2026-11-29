@@ -459,9 +459,7 @@ inline bool traverse_perm(const DynList<DynList<T>> &l, Op &op)
   return traverse_perm_impl(ll, its, op);
 }
 
-/** \overload traverse_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Op>
 inline bool traverse_perm(const DynList<DynList<T>> &l, Op &&op)
@@ -490,9 +488,7 @@ inline void for_each_perm(const DynList<DynList<T>> &l, Op &op)
     });
 }
 
-/** \overload for_each_perm
-
-    Convenience overload accepting a rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Op>
 inline void for_each_perm(const DynList<DynList<T>> &l, Op &&op)
@@ -580,9 +576,7 @@ T fold_perm(const T &init, const DynList<DynList<Tc>> &l, Op &op)
   return acu;
 }
 
-/** \overload fold_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, typename Tc, class Op = Dft_Fold_Op<Tc, T>>
 [[nodiscard]]
@@ -646,9 +640,7 @@ bool exists_perm(const DynList<DynList<T>> &l, Pred &pred)
   return found;
 }
 
-/** \overload exists_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Pred>
 [[nodiscard]]
@@ -676,9 +668,7 @@ bool all_perm(const DynList<DynList<T>> &l, Pred &pred)
   return traverse_perm(l, pred);
 }
 
-/** \overload all_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Pred>
 [[nodiscard]]
@@ -706,9 +696,7 @@ bool none_perm(const DynList<DynList<T>> &l, Pred &pred)
   return not exists_perm(l, pred);
 }
 
-/** \overload none_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Pred>
 [[nodiscard]]
@@ -740,9 +728,7 @@ DynList<DynList<T>> filter_perm(const DynList<DynList<T>> &l, Pred &pred)
   return ret;
 }
 
-/** \overload filter_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename T, class Pred>
 [[nodiscard]]
@@ -774,9 +760,7 @@ DynList<R> map_perm(const DynList<DynList<T>> &l, Op &op)
   return ret;
 }
 
-/** \overload map_perm
-
-    Convenience overload accepting an rvalue callable.
+/** @brief Convenience overload accepting an rvalue callable.
 */
 template <typename R, typename T, class Op>
 [[nodiscard]]
@@ -819,7 +803,7 @@ template <typename T, class Compare = Aleph::less<T>>
   return comb_detail::next_permutation_impl(a, cmp, reset_on_last);
 }
 
-/** \overload next_permutation for `DynArray`. */
+/** @brief Overload of `next_permutation` for `DynArray`. */
 template <typename T, class Compare = Aleph::less<T>>
 [[nodiscard]] inline bool next_permutation(DynArray<T> &a, Compare cmp = Compare(),
                                            const bool reset_on_last = true)
@@ -897,7 +881,7 @@ template <typename T, class Compare = Aleph::less<T>>
   return comb_detail::next_combination_indices_impl(idx, n, reset_on_last);
 }
 
-/** \overload next_combination_indices for `DynArray<size_t>`. */
+/** @brief Overload of `next_combination_indices` for `DynArray<size_t>`. */
 [[nodiscard]] inline bool next_combination_indices(DynArray<size_t> &idx, const size_t n,
                                                    const bool reset_on_last = true)
 {
@@ -1031,7 +1015,7 @@ template <typename T, class Op>
   return for_each_combination_impl(values, k, std::forward<Op>(op));
 }
 
-/** \overload for_each_combination for `DynArray<T>`. */
+/** @brief Overload of `for_each_combination` for `DynArray<T>`. */
 template <typename T, class Op>
 [[nodiscard]] inline bool for_each_combination(const DynArray<T> &values, const size_t k, Op &&op)
 {
@@ -1059,7 +1043,7 @@ template <typename T>
   return ret;
 }
 
-/** \overload build_combinations for `DynArray<T>`. */
+/** @brief Overload of `build_combinations` for `DynArray<T>`. */
 template <typename T>
 [[nodiscard]] inline Array<Array<T>> build_combinations(const DynArray<T> &values, const size_t k)
 {

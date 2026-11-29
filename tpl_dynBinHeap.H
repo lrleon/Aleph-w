@@ -124,7 +124,7 @@ namespace Aleph {
     DynBinHeap(Compare & cmp) noexcept(std::is_nothrow_constructible_v<Base, Compare &>)
       : Base(cmp) { /* empty */ }
 
-    /// \overload DynBinHeap(Compare & cmp)
+    /// @brief See `DynBinHeap(Compare & cmp)`.
     DynBinHeap(Compare && cmp = Compare())
       noexcept(std::is_nothrow_constructible_v<Base, Compare &>)
       : BinHeap<T, Compare>(cmp)
@@ -224,7 +224,7 @@ namespace Aleph {
       return std::move(node->get_key());
     }
 
-    /// \overload getMin() to use if the order of priority is reversed
+    /// @brief See `getMin()`; to use if the order of priority is reversed.
     T getMax()
     {
       return getMin();

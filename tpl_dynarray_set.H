@@ -139,7 +139,7 @@ namespace Aleph
       return &this->append(item);
     }
 
-    /// \overload insert(const T &)
+    /// @brief See `insert(const T &)`.
     T * insert(T && item)
     {
       return &this->append(std::forward<T>(item));
@@ -157,7 +157,7 @@ namespace Aleph
       return nullptr;
     }
 
-    /// \overload search(const T &)
+    /// @brief See `search(const T &)`.
     const T * search(const T & key) const noexcept
     {
       return const_cast<DynArray_Set *>(this)->search(key);
@@ -183,7 +183,7 @@ namespace Aleph
       return *p;
     }
 
-    /// \overload find(const T &)
+    /// @brief See `find(const T &)`.
     const T & find(const T & key) const
     {
       return const_cast<DynArray_Set *>(this)->find(key);

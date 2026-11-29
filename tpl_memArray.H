@@ -189,7 +189,7 @@ public:
     return ptr;
   }
 
-  /// \overload get_ptr()
+  /// @brief See `get_ptr()`.
   const T *get_ptr() const noexcept
   {
     return ptr;
@@ -719,27 +719,27 @@ public:
     return remove_first();
   }
 
-  /// \overload put(const T & item)
+  /// @brief See `put(const T & item)`.
   T &append(const T &item)
     requires std::is_copy_assignable_v<T>
   {
     return put(item);
   }
 
-  /// \overload put(T && item)
+  /// @brief See `put(T && item)`.
   T &append(T &&item)
   {
     return put(std::forward<T>(item));
   }
 
-  /// \overload push(const T & item)
+  /// @brief See `push(const T & item)`.
   T &insert(const T &item)
     requires std::is_copy_assignable_v<T>
   {
     return push(item);
   }
 
-  /// \overload push(T && item)
+  /// @brief See `push(T && item)`.
   T &insert(T &&item)
   {
     return push(std::forward<T>(item));
@@ -838,7 +838,7 @@ public:
     return ret;
   }
 
-  /// \overload get()
+  /// @brief See `get()`.
   T remove_last()
   {
     return get();
@@ -874,7 +874,7 @@ public:
     return ptr[0];
   }
 
-  /// \overload first
+  /// @brief See `first`.
   T &get_first()
   {
     return first();
@@ -887,7 +887,7 @@ public:
     return first();
   }
 
-  /// \overload last
+  /// @brief See `last`.
   T &get_last()
   {
     return last();
@@ -945,10 +945,12 @@ public:
     return ptr[i];
   }
 
-  /// \overload access(const size_t i)
+  /// @brief Unlike `access()`, which also reaches the reserved slots beyond the
+  /// logical size (a build with AddressSanitizer and
+  /// `ALEPH_ANNOTATE_CONTAINERS` reports that), debug builds assert that `i` is
+  /// a live item (`i < n`).
   ///
-  /// Unlike `access()`, which also reaches the reserved slots beyond the
-  /// logical size, debug builds assert that `i` is a live item (`i < n`).
+  /// @see `access(const size_t i)`
   T &operator()(const size_t i) noexcept
   {
     assert(ptr);
@@ -1008,7 +1010,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation) const
+  /// @brief See `traverse(Operation & operation) const`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation) const
@@ -1017,7 +1019,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation) noexcept(Aleph::NothrowPredicateWith<Operation &, T &>)

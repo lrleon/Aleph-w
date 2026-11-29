@@ -1089,9 +1089,9 @@ components as well as the cross arcs.
     return Compute_Bridges<GT, SA>(g, sa).find_bridges(start);
   }
 
-  /** \overload find_bridges(const GT &, typename GT::Node *, SA)
+  /** @brief Starts from the first node of the graph.
    *
-   *  Starts from the first node of the graph.
+   *  @see `find_bridges(const GT &, typename GT::Node *, SA)`
    */
   template <AlephGraph GT>
   DynList<typename GT::Arc *> find_bridges(const GT & g)

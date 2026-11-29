@@ -124,7 +124,7 @@ namespace Aleph {
     return counter;
   }
 
-  /// \overload depth_first_traversal(const GT&, typename GT::Node*, bool (*)(...))
+  /// @brief See `depth_first_traversal(const GT&, typename GT::Node*, bool (*)(...))`.
   template <AlephGraph GT> inline 
   size_t depth_first_traversal(const GT & g, 
                                bool (*visit)(const GT &, typename GT::Node *, 
@@ -456,7 +456,7 @@ namespace Aleph {
     return node_counter;
   }
 
-  /// \overload breadth_first_traversal(const GT&, typename GT::Node*, bool (*)(...))
+  /// @brief See `breadth_first_traversal(const GT&, typename GT::Node*, bool (*)(...))`.
   template <AlephGraph GT> inline size_t
   breadth_first_traversal(GT & g, 
                           bool (*visit)(const GT &, typename GT::Node *, 
@@ -1322,7 +1322,7 @@ namespace Aleph {
     return tree;
   }
 
-  /// \overload find_depth_first_spanning_tree()
+  /// @brief See `find_depth_first_spanning_tree()`.
   template <AlephGraph GT> inline
   GT find_depth_first_spanning_tree(const GT & g)
   {
@@ -1756,7 +1756,7 @@ namespace Aleph {
     return list;
   }
 
-  /// \overload compute_cut_nodes(const GT & g, typename GT::Node * start)
+  /// @brief See `compute_cut_nodes(const GT & g, typename GT::Node * start)`.
   template <AlephGraph GT>
   DynList<typename GT::Node*> compute_cut_nodes(const GT & g)
   {
@@ -2609,7 +2609,7 @@ namespace Aleph {
       return sum;
     }
 
-    /// \overload total_cost
+    /// @brief See `total_cost`.
     typename Distance::Distance_Type operator () (GT & g)
     {
       return total_cost (g);

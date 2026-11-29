@@ -517,7 +517,7 @@ public:
     return write_array_entry(get_index(i, j), data);
   }
 
-  /// @overload write(const size_t i, const size_t j, const T & data)
+  /// @brief See `write(const size_t i, const size_t j, const T & data)`.
   T & write(const size_t i, const size_t j, T && data)
   {
     check_indices(i, j);
@@ -741,7 +741,7 @@ public:
     return const_cast<const DynMatrix*>(this)->traverse(operation);
   }
 
-  /// @overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation && operation) const
@@ -749,7 +749,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// @overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation && operation)
@@ -789,7 +789,7 @@ public:
     return true;
   }
 
-  /// \overload traverse_allocated(Operation && operation)
+  /// @brief See `traverse_allocated(Operation && operation)`.
   template <class Operation>
   bool traverse_allocated(Operation && operation) const
   {

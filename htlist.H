@@ -346,7 +346,7 @@ public:
     return reinterpret_cast<Snodenc *&>(Slinknc::get_next());
   }
 
-  /// \overload remove_next()
+  /// @brief See `remove_next()`.
   Snodenc *remove_first() noexcept
   {
     return Snodenc::remove_next();
@@ -563,7 +563,7 @@ public:
     append(l);
   }
 
-  /// \overload concat(HTList & l)
+  /// @brief See `concat(HTList & l)`.
   void concat_list(HTList &l) noexcept
   {
     append(l);
@@ -645,6 +645,11 @@ public:
     return ret_val;
   }
 
+  /** @brief Remove the header item from the list.
+
+      @return a pointer to the removed item
+      @throw underflow_error if the list is empty
+  */
   Slinknc *remove_head()
   {
     ah_underflow_error_if(is_empty()) << "HTList is empty";
@@ -652,12 +657,12 @@ public:
   }
 
   /**
-          Remove the header item from the list.
+      @brief Remove the header item from the list.
 
-      \overload remove_head()
+      @see `remove_head()`
 
       \return a pointer to the removed item
-      \throw underflow_error if the list is empty
+      \pre the list is not empty
 
     */
   Slinknc *remove_first_ne() noexcept
@@ -716,9 +721,9 @@ public:
   }
 
   /**
-          Remove the first item of `this`.
+     @brief Remove the first item of `this`.
 
-     \overload remove_head()
+     @see `remove_head()`
 
      This synonym is adequate when `this` is dealed as a stack.
 
@@ -801,7 +806,7 @@ public:
     return split_list(l, r);
   }
 
-  /// \overload split_list(HTList & l, HTList & r)
+  /// @brief See `split_list(HTList & l, HTList & r)`.
   size_t split(HTList &l, HTList &r) noexcept
   {
     return split_list(l, r);
@@ -825,7 +830,7 @@ public:
     return count;
   }
 
-  /// \overload reverse()
+  /// @brief See `reverse()`.
   size_t reverse_list() noexcept
   {
     return reverse();
@@ -853,7 +858,7 @@ public:
     NEXT(link) = nullptr;
   }
 
-  /// \overload cut(Slinknc * link, HTList & list)
+  /// @brief See `cut(Slinknc * link, HTList & list)`.
   void cut_list(Slinknc *link, HTList &list) noexcept
   {
     cut(link, list);
@@ -923,7 +928,7 @@ public:
       return pos;
     }
 
-    /// \overload reset()
+    /// @brief See `reset()`.
     void reset_first() noexcept
     {
       reset();
@@ -1321,25 +1326,25 @@ public:
     return __insert(new Snodenc<T>(std::forward<T>(item)));
   }
 
-  /// \overload insert(const T & item)
+  /// @brief See `insert(const T & item)`.
   T &push(const T &item)
   {
     return insert(item);
   }
 
-  /// \overload insert(T && item)
+  /// @brief See `insert(T && item)`.
   T &push(T &&item)
   {
     return insert(std::forward<T>(item));
   }
 
-  /// \overload insert(const T & item)
+  /// @brief See `insert(const T & item)`.
   T &put(const T &item)
   {
     return push(item);
   }
 
-  /// \overload insert(T && item)
+  /// @brief See `insert(T && item)`.
   T &put(T &&item)
   {
     return push(std::forward<T>(item));
@@ -1459,25 +1464,25 @@ public:
       }
   }
 
-  /// \overload remove()
+  /// @brief See `remove_ne()`.
   T remove_first_ne() noexcept(std::is_nothrow_move_constructible_v<T>)
   {
     return remove_ne();
   }
 
-  /// \overload remove()
+  /// @brief See `remove()`.
   T remove_first()
   {
     return remove();
   }
 
-  /// \overload remove()
+  /// @brief See `remove()`.
   T pop()
   {
     return remove_first();
   }
 
-  /// \overload remove()
+  /// @brief See `remove()`.
   T get()
   {
     return remove();
@@ -1555,7 +1560,7 @@ public:
     return get_first_ne();
   }
 
-  /// \overload get_first()
+  /// @brief See `get_first()`.
   T &top()
   {
     return get_first();
@@ -1945,7 +1950,7 @@ public:
     append(std::move(l));
   }
 
-  /// \overload concat(DynList & l)
+  /// @brief See `concat(DynList & l)`.
   void concat_list(DynList &l) noexcept
   {
     append(std::move(l));
@@ -1971,7 +1976,7 @@ public:
     list.num_items = k;
   }
 
-  /// \overload cut(Slinknc * link, DynList & list)
+  /// @brief See `cut(Slinknc * link, DynList & list)`.
   void cut_list(Slinknc *link, DynList &list) noexcept
   {
     cut(link, list);
@@ -2047,13 +2052,13 @@ public:
     return n;
   }
 
-  /// \overload split_list_ne(DynList & l, DynList & r)
+  /// @brief See `split_list_ne(DynList & l, DynList & r)`.
   size_t split_list(DynList &l, DynList &r) noexcept
   {
     return split_list_ne(l, r);
   }
 
-  /// \overload split_list_ne(DynList & l, DynList & r)
+  /// @brief See `split_list_ne(DynList & l, DynList & r)`.
   size_t split(DynList &l, DynList &r) noexcept
   {
     return split_list_ne(l, r);

@@ -503,7 +503,7 @@ public:
     return buf_[head_];
   }
 
-  /// \overload get_first()
+  /// @brief See `get_first()`.
   [[nodiscard]] const T &get_first() const
   {
     ah_underflow_error_if(n_ == 0) << "RingBuffer::get_first(): empty";
@@ -520,7 +520,7 @@ public:
     return buf_[phys(n_ - 1)];
   }
 
-  /// \overload get_last()
+  /// @brief See `get_last()`.
   [[nodiscard]] const T &get_last() const
   {
     ah_underflow_error_if(n_ == 0) << "RingBuffer::get_last(): empty";
@@ -533,7 +533,7 @@ public:
     return get_first();
   }
 
-  /// \overload front()
+  /// @brief See `front()`.
   [[nodiscard]] const T &front() const
   {
     return get_first();
@@ -545,7 +545,7 @@ public:
     return get_last();
   }
 
-  /// \overload back()
+  /// @brief See `back()`.
   [[nodiscard]] const T &back() const
   {
     return get_last();
@@ -629,7 +629,7 @@ public:
     return true;
   }
 
-  /// \overload put_overwrite(const T & item) moving `item`.
+  /// @brief See `put_overwrite(const T & item)`; moving `item`.
   bool put_overwrite(T &&item)
     requires std::is_move_assignable_v<T>
   {

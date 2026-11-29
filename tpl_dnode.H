@@ -271,10 +271,10 @@ public:
      /// The data type 
   using key_type = T;
 
-  /// \overload get_data()
+  /// @brief See `get_data()`.
   T & get_key() noexcept { return data; }
 
-  /// \overload get_data()
+  /// @brief See `get_data()`.
   const T & get_key() const noexcept { return data; }
 
  /// Given an reference to the data in the node, returns a pointer to
