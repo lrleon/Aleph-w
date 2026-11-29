@@ -31,6 +31,10 @@ module HeaderDocCases
                                          ['{', :brace], ['}', :close]],
     'requires expression' => [['template <typename T>', :sig], ['  requires requires(T t) { t.size(); }', :sig],
                               ['void FN(T)', :sig], ['{', :brace], ['}', :close]],
+    'trailing requires clause' => [['template <typename T>', :sig], ['void FN(T)', :sig],
+                                   ['  requires (sizeof(T) > 1)', :sig], ['{', :brace], ['}', :close]],
+    'trailing requires clause before the brace' => [['template <typename T>', :sig],
+                                                    ['void FN(T) requires (sizeof(T) > 1) {', :sig], ['}', :close]],
     'attribute on its own line' => [['[[nodiscard]]', :sig], ['inline int FN()', :sig], ['{', :brace],
                                     ['  return 1;', :body], ['}', :close]],
     'split noexcept' => [['int FN(int x) noexcept(noexcept(', :sig], ['    int(x)))', :sig],
@@ -46,7 +50,8 @@ module HeaderDocCases
                           ['  for (int i = 0; i < x; ++i) { h(i); }', :body], ['}', :close]]
   }.freeze
 
-  TEMPLATE_LAYOUTS = ['split template header', 'requires clause in parentheses', 'requires expression'].freeze
+  TEMPLATE_LAYOUTS = ['split template header', 'requires clause in parentheses', 'requires expression',
+                      'trailing requires clause', 'trailing requires clause before the brace'].freeze
 
   # A documentation form: [lines before, text after the last :sig line, documented?]
   DOCS = {
@@ -446,6 +451,76 @@ module HeaderDocCases
       k.('a function that returns a pointer to function, and another', 'int (*gf_ID())(int), gg_ID();',
          [[:fn, 'gf_ID', false], [:fn, 'gg_ID', false]]),
       n.('variables with direct initializers', 'Foo_ID y1_ID(1), y2_ID(k_ID);'),
+      # a "requires (...)" between the parameters and the body is a clause, not
+      # the start of a requires expression, whose braces would be the signature
+      k.('a trailing requires clause, then another member',
+         "struct S6_ID {\n  void a6_ID() const requires (sizeof(int) > 1)\n  {\n  }\n  void b6_ID();\n};",
+         [[:type, 'S6_ID', false], [:fn, 'a6_ID', false], [:fn, 'b6_ID', false]]),
+      k.('ref-qualified methods with trailing requires clauses',
+         "struct S7_ID {\n  void a7_ID() && requires (true) {}\n  void c7_ID() const && requires (true) {}\n" \
+         "  void b7_ID();\n};",
+         [[:type, 'S7_ID', false], [:fn, 'a7_ID', false], [:fn, 'c7_ID', false], [:fn, 'b7_ID', false]]),
+      k.('requires expressions in trailing clauses',
+         "template <class T>\nvoid a8_ID(T t) requires (sizeof(T) > 1) && requires (T u) { u.x(); }\n{\n}\n" \
+         "template <class T>\nvoid b8_ID(T) requires Has_ID<T> || requires (T u) { u.y(); } {}\n" \
+         "template <class T>\nvoid c8_ID(T) requires Has_ID<T> or requires (T u) { u.z(); } {}\n" \
+         "template <class T>\nvoid d8_ID(T) requires requires (T u) { u.w(); } {}\n" \
+         "template <class T>\nvoid e8_ID(T) requires Has_ID<T> and requires (T u) { u.v(); } {}\nvoid f8_ID();",
+         %w[a8_ID b8_ID c8_ID d8_ID e8_ID f8_ID].map { |name| [:fn, name, false] }),
+      k.('requires expressions as template arguments of a return type',
+         "auto a9_ID() -> Tag_ID<requires (int t) { t + 1; }> { return {}; }\n" \
+         "auto b9_ID() -> Tag_ID<int, requires (int t) { t + 2; }> { return {}; }\nvoid c9_ID();",
+         %w[a9_ID b9_ID c9_ID].map { |name| [:fn, name, false] }),
+      k.('a requires expression that initializes a variable',
+         "template <class T>\nconstexpr bool has_ID = requires (T t) { t.size(); };\nvoid after9_ID();",
+         [[:fn, 'after9_ID', false]]),
+      k.('a constructor with a trailing requires clause and initializers',
+         "struct T9_ID {\n  int x;\n  T9_ID() noexcept requires (true) : x(0) {}\n  void i9_ID();\n};",
+         [[:type, 'T9_ID', false], [:fn, 'T9_ID', false], [:fn, 'i9_ID', false]]),
+      # a requires expression is part of the signature: a change of a line of
+      # its braces touches the declaration (the "}" of the expression ends it)
+      *{ 'requires' => 'requires', '||' => 'requires Has_ID<T> ||', 'or' => 'requires Has_ID<T> or',
+         '&&' => 'requires (sizeof(T) > 1) &&', 'and' => 'requires Has_ID<T> and' }.map do |after, clause|
+        touched.("a line of a requires expression after '#{after}'",
+                 in_namespace("template <class T>\nvoid a21_ID(T) #{clause} requires (T u) {\n  u.x(); }\n{\n  int y = 0;\n}"),
+                 5, [[:fn, 'a21_ID', false]])
+      end,
+      *{ '<' => 'Tag_ID<', ',' => 'Tag_ID<int,' }.map do |after, type|
+        touched.("a line of a requires expression after '#{after}'",
+                 in_namespace("auto b21_ID() -> #{type} requires (int t) {\n  t + 1; }>\n{\n  return {};\n}"),
+                 4, [[:fn, 'b21_ID', false]])
+      end,
+      touched.('only the body after a trailing requires clause',
+               in_namespace("void a10_ID() requires (true)\n{\n  int x = 0;\n}"), 5, []),
+      k.('names in parentheses, against macros of those names',
+         "int (max11_ID)(int, int);\nstruct L11_ID {\n  static constexpr int (min11_ID)() noexcept { return 0; }\n};\n" \
+         'int (m12_ID)(int), n12_ID();',
+         [[:fn, 'max11_ID', false], [:type, 'L11_ID', false], [:fn, 'min11_ID', false], [:fn, 'm12_ID', false],
+          [:fn, 'n12_ID', false]]),
+      n.('a macro call followed by arguments', 'DECLARE_OP_ID(plus13_ID)(int);'),
+      # a call to a macro with no ";", on a line of its own, does not go on
+      k.('a macro call with no ";" before declarations',
+         "struct M15_ID {\n  DEFINE_CTORS_ID(M15_ID)\n  virtual ~M15_ID();\n  DEFINE_CTORS_ID(M15_ID)\n" \
+         "  class Nested15_ID\n  {\n  public:\n    int n15_ID();\n  };\n  DEFINE_CTORS_ID(M15_ID)\n" \
+         "  const int &c15_ID() const;\n};",
+         [[:type, 'M15_ID', false], [:fn, '~M15_ID', false], [:type, 'Nested15_ID', false],
+          [:fn, 'n15_ID', false], [:fn, 'c15_ID', false]]),
+      k.('calls to macros named after underscores, with no ";"',
+         "__DEFINE_OP_ID(plus20_ID)\n__DEFINE_OP_ID(minus20_ID)\nclass U20_ID { };\nvoid after20_ID();",
+         [[:type, 'U20_ID', false], [:fn, 'after20_ID', false]]),
+      k.('constructor prototypes of a class named as a macro',
+         "struct AB18_ID {\n  AB18_ID(int y);\n  AB18_ID();\n};",
+         [[:type, 'AB18_ID', false], [:fn, 'AB18_ID', false], [:fn, 'AB18_ID', false]]),
+      k.('a call to a macro before a declaration on its line', 'ALEPH_ALIGNED_ID(16) int a19_ID();',
+         [[:fn, 'a19_ID', false]]),
+      k.('constructors of a class named as a macro, whose signature goes on',
+         "struct AB16_ID {\n  int x;\n  AB16_ID(int y)\n    : x(y) {}\n  AB16_ID()\n  {\n  }\n};",
+         [[:type, 'AB16_ID', false], [:fn, 'AB16_ID', false], [:fn, 'AB16_ID', false]]),
+      k.('bodies of types declared with typedef',
+         "typedef struct Api14_ID { int f14_ID(); } Api14_ID;\ntypedef struct\n{\n  void g14_ID() {}\n} Anon14_ID;\n" \
+         "typedef union U14_ID {\n  void h14_ID();\n} U14_ID;\ntypedef enum { E14_ID } Enum14_ID;\nvoid after14_ID();",
+         [[:type, 'Api14_ID', false], [:fn, 'f14_ID', false], [:fn, 'g14_ID', false], [:type, 'U14_ID', false],
+          [:fn, 'h14_ID', false], [:fn, 'after14_ID', false]]),
       touched.('only the second declarator of a statement', in_namespace("int t1_ID(int a),\n    t2_ID(int b);"),
                4, [[:fn, 't2_ID', false]])
     ]

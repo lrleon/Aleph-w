@@ -40,6 +40,10 @@ module CppDeclarations
   NOT_PARAMETERS = %w[decltype __attribute__ __declspec alignas explicit requires noexcept
                       sizeof alignof throw __typeof__ static_assert].freeze
   CLOSERS = { '(' => ')', '[' => ']', '{' => '}' }.freeze
+  MACRO_NAME = /\A_*[A-Z][A-Z0-9_]{2,}\z/
+  # What may follow a call that goes on, as "NAME(x)" does in the signature
+  # of a function named in capitals
+  GOES_ON = %w[; ( { : noexcept override final -> = , ) && || and or ? + - . requires].freeze
   # Doxygen commands that group or hide code and document nothing
   STRUCTURAL = /[@\\](?:cond|endcond|name|addtogroup|defgroup|ingroup|weakgroup)\b[^\n]*|[@\\][{}]/
   # Commands that send a comment elsewhere, so that Doxygen documents nothing
@@ -230,6 +234,8 @@ module CppDeclarations
       elsif text == '('
         previous = i.positive? ? core[i - 1].text : nil
         unless angles.positive? || NOT_PARAMETERS.include?(previous)
+          return [i + 3, closing(core, i + 3), core[i + 1].text, i + 1] if parenthesized_name?(core, i)
+
           return grouped?(core, i) ? grouped_parameters(core, i) : named_parameters(core, i)
         end
 
@@ -238,6 +244,14 @@ module CppDeclarations
       i += 1
     end
     nil
+  end
+
+  # Whether the "(" at open only encloses the name of a function, as in
+  # "T (max)(T, T)", written so against a macro of that name; not as in
+  # "MACRO(x)(y)", after the name of a macro
+  def parenthesized_name?(core, open)
+    open.positive? && identifier?(core[open + 1]&.text) && core[open + 2]&.text == ')' &&
+      core[open + 3]&.text == '(' && !core[open - 1].text.match?(MACRO_NAME)
   end
 
   # Whether the "(" at open groups a declarator, as "(*p)" or "(C::*p)", which
@@ -334,9 +348,28 @@ module CppDeclarations
     (statement.size - 1).downto(0) do |k|
       depth += 1 if statement[k].text == ')'
       depth -= 1 if statement[k].text == '('
-      return k.positive? && statement[k - 1].text == 'requires' if depth.zero?
+      return k > 1 && statement[k - 1].text == 'requires' && operand?(statement, k - 1) if depth.zero?
     end
     false
+  end
+
+  # Whether the "requires" at k is an operand, so that "requires (...)" starts
+  # an expression rather than the clause of a declaration, as in
+  # "f() const requires (cond) {": an operand follows another "requires", an
+  # operator, or the "<" or "," of template arguments; "&&" is one unless it
+  # qualifies the function before the clause
+  def operand?(statement, k)
+    previous = statement[k - 1].text
+    return !ref_qualifier?(statement[0...(k - 1)]) if previous == '&&'
+
+    %w[requires || or and < ,].include?(previous)
+  end
+
+  # Whether a "&&" after these tokens qualifies the function that they declare
+  def ref_qualifier?(before)
+    before = before[0...-1] while %w[const volatile].include?(before.last&.text)
+    list = parameter_list(before)
+    !list.nil? && list[1] == before.size - 1
   end
 
   # What the "{" after the statement opens; :skip is part of the statement
@@ -349,6 +382,7 @@ module CppDeclarations
     return :skip if requires_expression?(statement)
 
     core = strip_prefix(statement)
+    core = core.drop(1) if core.first&.text == 'typedef' # the body may be a type's
     word = keyword(core)
     return :skip if %w[enum concept].include?(word)
 
@@ -430,9 +464,12 @@ module CppDeclarations
     return [[statement, nil, nil]] if commas.empty?
 
     offset = statement.size - core.size
-    # all that precedes the first name: a "*" or "(" of its declarator that
-    # remains there does not keep the next parameter list from being found
-    type = statement[0...(offset + list[3])]
+    # all that precedes the first name, but not the "(" around it; a "*" or
+    # "(*" of its declarator that remains does not keep the next parameter list
+    # from being found
+    name_at = list[3]
+    name_at -= 1 if core[name_at + 1]&.text == ')'
+    type = statement[0...(offset + name_at)]
     at = commas.map { |c| c + offset }
     later = at.zip(at.drop(1)).map do |from, to|
       [type + statement[(from + 1)...(to || statement.size)], statement[from], to && statement[to]]
@@ -470,6 +507,13 @@ module CppDeclarations
     functions_in(statement, semicolon, scope)
   end
 
+  # Whether the statement is a call to a macro that ends with no ";", since
+  # following does not go on with it
+  def ended_macro_call?(statement, following)
+    statement.size > 2 && statement[0].text.match?(MACRO_NAME) && statement[1].text == '(' &&
+      closing(statement, 1) == statement.size - 1 && !GOES_ON.include?(following.text)
+  end
+
   # The declarations of a header, public or not, in order
   def parse(source)
     list = tokens(source)
@@ -480,6 +524,7 @@ module CppDeclarations
     i = 0
     while i < list.size
       token = list[i]
+      statement = [] if depth.zero? && ended_macro_call?(statement, token)
       case token.text
       when '(', '['
         depth += 1
@@ -574,14 +619,18 @@ module CppDeclarations
   end
 
   # The lines of the "///<" or "/**<" comment right after the ";" or "}" at
-  # column of line i, or nil: for a "//" one, with those that go on; for a
-  # block, with all that follows, which documents? cuts at its "*/"
+  # column of line i, with those that go on, or nil: those of a block, up to
+  # the line with its "*/", where documents? cuts it
   def trailing_comment(lines, i, column)
     first = lines[i].to_s[(column + 1)..].to_s[%r{\A\s*(//[/!]<.*|/\*[*!]<.*)}, 1]
     return nil unless first
-    return [first, *lines.drop(i + 1)] if first.start_with?('/*')
 
     comment = [first]
+    if first.start_with?('/*')
+      comment << lines[i += 1] until comment.last.include?('*/') || i + 1 >= lines.size
+      return comment
+    end
+
     comment << lines[i] while lines[i += 1].to_s.strip.match?(%r{\A//[/!]<})
     comment
   end
