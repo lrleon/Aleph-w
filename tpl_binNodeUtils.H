@@ -331,14 +331,14 @@ public:
     for_each_inorder(root, std::forward<Op>(op));
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     for_each_inorder(root, op);
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op) const
   {
@@ -396,14 +396,14 @@ public:
     return preorder(root, std::forward<Op>(op));
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     preorder(root, op);
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op = Op()) const
   {
@@ -460,14 +460,14 @@ public:
     return postorder(root, std::forward<Op>(op));
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &op) const
   {
     postorder(root, op);
   }
 
-  /// @brief See `traverse(Node * root, Op & op)`.
+  /// @brief See `traverse(Node * root, Op && op)`.
   template <class Op>
   void operator () (Node *root, Op &&op = Op()) const
   {

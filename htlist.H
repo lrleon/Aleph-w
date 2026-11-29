@@ -1464,7 +1464,7 @@ public:
       }
   }
 
-  /// @brief See `remove()`.
+  /// @brief See `remove_ne()`.
   T remove_first_ne() noexcept(std::is_nothrow_move_constructible_v<T>)
   {
     return remove_ne();

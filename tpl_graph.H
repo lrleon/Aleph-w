@@ -887,7 +887,7 @@ namespace Aleph
         return static_cast<Arc *>(get_current_arc_node()->arc);
       }
 
-      ///@brief See `get_current_arc()`.
+      ///@brief Return the current arc, which must exist.
       Arc * get_curr_ne() const noexcept
       {
         return static_cast<Arc *>(get_current_arc_node_ne()->arc);
@@ -4449,7 +4449,7 @@ namespace Aleph
         return this->get_curr_path_desc_ne().arc;
       }
 
-      ///@brief See `get_current_node()`.
+      ///@brief Return the current node, which must exist.
       Node * get_curr_ne() const noexcept
       {
         return get_current_node_ne();

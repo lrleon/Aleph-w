@@ -487,13 +487,13 @@ public:
     return get_first();
   }
 
-  /// @brief See `append(const T & item)`.
+  /// @brief See `insert(const T & item)`.
   T &push(const T &item)
   {
     return insert(item);
   }
 
-  /// @brief See `append(T && item)`.
+  /// @brief See `insert(T && item)`.
   T &push(T &&item)
   {
     return insert(std::forward<T>(item));

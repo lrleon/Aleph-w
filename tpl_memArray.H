@@ -946,7 +946,9 @@ public:
   }
 
   /// @brief Unlike `access()`, which also reaches the reserved slots beyond the
-  /// logical size, debug builds assert that `i` is a live item (`i < n`).
+  /// logical size (a build with AddressSanitizer and
+  /// `ALEPH_ANNOTATE_CONTAINERS` reports that), debug builds assert that `i` is
+  /// a live item (`i < n`).
   ///
   /// @see `access(const size_t i)`
   T &operator()(const size_t i) noexcept

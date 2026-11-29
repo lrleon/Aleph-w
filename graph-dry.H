@@ -1060,7 +1060,7 @@ public:
     return static_cast<Node *>(arc->get_connected_node(node));
   }
 
-  /// @brief See `degree()`.
+  /// @brief Return the number of arcs of the graph.
   [[nodiscard]] constexpr size_t get_num_arcs() const noexcept { return num_arcs; }
 
   /// Return the total of arcs of a node. Only has sense for non-
