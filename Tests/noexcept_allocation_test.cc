@@ -49,12 +49,13 @@
 // capacity, which a move leaves without array.
 //
 // The allocations are those of operator new, which allocation_failure.H
-// replaces. Those of malloc() are not seen: the generator of random
-// numbers of Treap, Treap_Rk and Rand_Tree, which a move of a DynSetTree
-// on them makes for the set that it moves from, and the directory of the
-// DynArray of a linear hash table, which a move of a DynSetLinHash makes
-// for its new table.
-// TODO (7.9.0): count them too, once those moves do not allocate.
+// replaces. Those of malloc() are not seen: the directory of the DynArray
+// of a linear hash table, which a move of a DynSetLinHash makes for its
+// new table. The generator of random numbers of Treap, Treap_Rk and
+// Rand_Tree is inside the tree, and takes memory of malloc() only when it
+// is asked for the Mersenne Twister: random_structures_test looks at the
+// heap of malloc() when each randomized structure is built and moved.
+// TODO (7.9.0): count that directory too, once that move does not allocate.
 
 #include <gtest/gtest.h>
 

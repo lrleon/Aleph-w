@@ -258,11 +258,11 @@ namespace
     }
   };
 
-  // A tree template, whether its default construction allocates (and so
-  // is never noexcept), whether it has a move constructor, and whether it
+  // A tree template, whether it has a move constructor, and whether it
   // keeps header nodes, whose keys it builds; and the sets and the maps
-  // on it
-  template <template <typename, class> class T, bool Allocates, bool Movable, bool Header = true>
+  // on it. None allocates when it is built: a randomized one keeps its
+  // generator of random numbers inside it
+  template <template <typename, class> class T, bool Movable, bool Header = true>
   struct Of
   {
     template <typename Key, class Compare>
@@ -274,7 +274,6 @@ namespace
     template <typename Key, typename Data, class Compare = Aleph::less<Key>>
     using Map = DynMapTree<Key, Data, T, Compare>;
 
-    static constexpr bool allocates = Allocates;
     static constexpr bool movable = Movable;
     static constexpr bool header = Header;
   };
@@ -283,40 +282,39 @@ namespace
   class Noexcept_Construction : public ::testing::Test {};
 
   using Tree_Kinds = ::testing::Types<
-    Of<BinTree, false, false>, Of<Avl_Tree, false, false>, Of<Avl_Tree_Rk, false, false>,
-    Of<Rb_Tree, false, true>, Of<Rb_Tree_Rk, false, true>, Of<HtdRbTree, false, true>,
-    Of<HtdRbTreeRk, false, true>, Of<TdRbTree, false, true>, Of<TdRbTreeRk, false, true>,
-    Of<Splay_Tree, false, false>, Of<Splay_Tree_Rk, false, false, false>,
-    Of<Treap, true, true>, Of<Treap_Rk, true, true>, Of<Rand_Tree, true, false, false>>;
+    Of<BinTree, false>, Of<Avl_Tree, false>, Of<Avl_Tree_Rk, false>,
+    Of<Rb_Tree, true>, Of<Rb_Tree_Rk, true>, Of<HtdRbTree, true>,
+    Of<HtdRbTreeRk, true>, Of<TdRbTree, true>, Of<TdRbTreeRk, true>,
+    Of<Splay_Tree, false>, Of<Splay_Tree_Rk, false, false>,
+    Of<Treap, true>, Of<Treap_Rk, true>, Of<Rand_Tree, true, false>>;
   TYPED_TEST_SUITE(Noexcept_Construction, Tree_Kinds);
 
   template <class Tree>
   constexpr bool nothrow_swap = noexcept(std::declval<Tree &>().swap(std::declval<Tree &>()));
 } // namespace
 
-// With a key and a comparison that cannot throw, a tree that does not
-// allocate is built, moved and swapped without throwing
+// With a key and a comparison that cannot throw, a tree is built, moved
+// and swapped without throwing
 TYPED_TEST(Noexcept_Construction, IsNoexceptWithTypesThatDoNotThrow)
 {
   using Tree = typename TypeParam::template Tree<int, Aleph::less<int>>;
-  EXPECT_EQ(std::is_nothrow_default_constructible_v<Tree>, not TypeParam::allocates);
+  EXPECT_TRUE(std::is_nothrow_default_constructible_v<Tree>);
   EXPECT_TRUE(nothrow_swap<Tree>);
   if constexpr (TypeParam::movable)
     EXPECT_TRUE(std::is_nothrow_move_constructible_v<Tree>);
 }
 
 // A key whose default construction may throw makes the constructions that
-// build the header nodes of a tree potentially throwing, but not its swap.
-// A tree without header nodes builds no key
+// build the header nodes of a tree potentially throwing, the move among
+// them, but not its swap. A tree without header nodes builds no key
 TYPED_TEST(Noexcept_Construction, FollowsTheDefaultConstructionOfTheKey)
 {
   using Key = Key_Default_Throws;
   using Tree = typename TypeParam::template Tree<Key, Aleph::less<Key>>;
-  EXPECT_EQ(std::is_nothrow_default_constructible_v<Tree>,
-            not TypeParam::header and not TypeParam::allocates);
+  EXPECT_EQ(std::is_nothrow_default_constructible_v<Tree>, not TypeParam::header);
   EXPECT_TRUE(nothrow_swap<Tree>);
   if constexpr (TypeParam::movable)
-    EXPECT_FALSE(std::is_nothrow_move_constructible_v<Tree>);
+    EXPECT_EQ(std::is_nothrow_move_constructible_v<Tree>, not TypeParam::header);
 }
 
 // A comparison whose copy, move or swap may throw makes the constructions,
@@ -352,7 +350,7 @@ TYPED_TEST(Noexcept_Construction, LetsTheFailureOfTheComparisonThrough)
 }
 
 // With keys, values and a comparison that cannot throw, a set and a map
-// move without throwing, and are built so on a tree that does not allocate.
+// are built and move without throwing, on every tree.
 // The key of the nodes of a map is a std::pair, whose default constructor
 // libstdc++ does not declare noexcept: the nodes look into it
 TYPED_TEST(Noexcept_Construction, ASetAndAMapAreNoexceptWithTypesThatDoNotThrow)
@@ -360,12 +358,11 @@ TYPED_TEST(Noexcept_Construction, ASetAndAMapAreNoexceptWithTypesThatDoNotThrow)
   using Set = typename TypeParam::template Set<int>;
   using Map = typename TypeParam::template Map<int, std::string>;
   using Map_Of_Pairs = typename TypeParam::template Map<std::string, std::pair<int, long>>;
-  EXPECT_EQ(std::is_nothrow_default_constructible_v<Set>, not TypeParam::allocates);
-  EXPECT_EQ(std::is_nothrow_default_constructible_v<Map>, not TypeParam::allocates);
+  EXPECT_TRUE(std::is_nothrow_default_constructible_v<Set>);
+  EXPECT_TRUE(std::is_nothrow_default_constructible_v<Map>);
   // and so is a set built with a comparison, as the copy of that one
   using Set_Whose_Comparison_Throws = typename TypeParam::template Set<int, Less_Copy_Throws>;
-  EXPECT_EQ((std::is_nothrow_constructible_v<Set, const Aleph::less<int> &>),
-            not TypeParam::allocates);
+  EXPECT_TRUE((std::is_nothrow_constructible_v<Set, const Aleph::less<int> &>));
   EXPECT_FALSE((std::is_nothrow_constructible_v<Set_Whose_Comparison_Throws,
                                                  const Less_Copy_Throws &>));
   EXPECT_TRUE(std::is_nothrow_move_constructible_v<Set>);
@@ -387,8 +384,7 @@ TYPED_TEST(Noexcept_Construction, TheMoveOfASetFollowsTheDefaultConstructionOfTh
   using Set = typename TypeParam::template Set<Key>;
   using Map_To_It = typename TypeParam::template Map<int, Key>;
   using Map_From_It = typename TypeParam::template Map<Key, int>;
-  // a randomized tree is asked for its node, though one has no header
-  const bool nothrow = not TypeParam::header and not TypeParam::allocates;
+  const bool nothrow = not TypeParam::header;
   EXPECT_EQ(std::is_nothrow_move_constructible_v<Set>, nothrow);
   EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_To_It>, nothrow);
   EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_From_It>, nothrow);
@@ -689,9 +685,9 @@ TEST(Noexcept_Construction_Maps, TheComparisonOfThePairsFollowsThatOfTheKeys)
 
 // A map moves without throwing when the default construction of its
 // values cannot throw: so do the containers that allocate nothing when
-// they are built, a list and a set or a map on a tree. With values that
-// allocate, as an Array or a set on a randomized tree, whose generator of
-// random numbers is in the heap, the move may throw
+// they are built, a list and a set or a map on a tree, a randomized one
+// too, whose generator of random numbers is inside it. With values that
+// allocate, as an Array, the move may throw
 TEST(Noexcept_Construction_Maps, AMapOfContainersMovesAsTheyAreBuilt)
 {
   EXPECT_TRUE(std::is_nothrow_default_constructible_v<DynList<int>>);
@@ -701,10 +697,14 @@ TEST(Noexcept_Construction_Maps, AMapOfContainersMovesAsTheyAreBuilt)
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynSetTree<int>>>));
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynMapTree<int, int>>>));
 
+  EXPECT_TRUE((std::is_nothrow_default_constructible_v<DynSetTree<int, Treap>>));
+  EXPECT_TRUE((std::is_nothrow_default_constructible_v<DynSetTree<int, Treap_Rk>>));
+  EXPECT_TRUE((std::is_nothrow_default_constructible_v<DynSetTree<int, Rand_Tree>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynSetTree<int, Treap>>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynSetTree<int, Rand_Tree>>>));
+
   EXPECT_FALSE(std::is_nothrow_default_constructible_v<Array<int>>);
-  EXPECT_FALSE((std::is_nothrow_default_constructible_v<DynSetTree<int, Treap>>));
   EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Array<int>>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynSetTree<int, Treap>>>));
 }
 
 // A mapping moves its map: its move is noexcept exactly when that one is

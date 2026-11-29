@@ -612,7 +612,7 @@ namespace Aleph
     Node head;
     Node *head_ptr;
     Node *& tree_root;
-    Gsl_Compatible_Rng_Owner r;
+    mutable Random_Source r; // const members give its Mersenne Twister
     Compare cmp;
     size_t num_nodes;
 
@@ -953,8 +953,19 @@ namespace Aleph
     }
 
   public:
-    /// Set the random number generator seed, as `gsl_rng_set()` did
-    void set_seed(const unsigned long seed) noexcept { r->seed(seed); }
+    /** @brief Seeds the Mersenne Twister of the tree, as `gsl_rng_set()`
+     *  did: the priorities are from then on those of GSL for the seed.
+     *
+     *  A tree that was given no seed makes its Mersenne Twister here.
+     *
+     *  @param[in] seed The seed.
+     *  @throws std::bad_alloc if the tree has no Mersenne Twister and
+     *  there is not enough memory for it; then it is unchanged.
+     */
+    void set_seed(const unsigned long seed)
+    {
+      r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+    }
 
     /// Return the interval comparison functor (over Interval<T> keys). It
     /// holds a copy of the endpoint comparator, so it throws what copying
@@ -983,29 +994,33 @@ namespace Aleph
       std::swap(num_nodes, tree.num_nodes);
     }
 
-    /** @brief Construct with explicit seed and comparator.
-     *  @param[in] seed Random seed.
+    /** @brief Construct with explicit seed and comparator: the priorities
+     *  are those of GSL for the seed, drawn from a Mersenne Twister in
+     *  dynamic memory.
+     *  @param[in] seed Random seed, taken through an unsigned int, modulo
+     *  2^32 - 1, as it was for GSL.
      *  @param[in] _cmp Comparison functor.
-     *  @throws std::bad_alloc if the random number generator cannot be
+     *  @throws std::bad_alloc if the Mersenne Twister cannot be
      *  allocated.
      */
     Gen_Interval_Tree(const unsigned long seed,
                       const Compare & _cmp = Compare())
-      : head_ptr(&head), tree_root(RLINK(head_ptr)), r(generator_seed(seed)),
+      : head_ptr(&head), tree_root(RLINK(head_ptr)),
+        r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)),
         cmp(_cmp), num_nodes(0)
     {
       PRIO(head_ptr) = Min_Priority;
     }
 
-    /** @brief Construct with default seed (from system time).
+    /** @brief Construct without a seed: the priorities are drawn from a
+     *  SplitMix64 with a seed of its own, inside the tree, which allocates
+     *  nothing.
      *  @param[in] _cmp Comparison functor.
-     *  @throws std::bad_alloc if the random number generator cannot be
-     *  allocated.
      */
     Gen_Interval_Tree(const Compare & _cmp = Compare())
-      : Gen_Interval_Tree(static_cast<unsigned long>(time(nullptr)), _cmp)
+      : head_ptr(&head), tree_root(RLINK(head_ptr)), cmp(_cmp), num_nodes(0)
     {
-      /* empty */
+      PRIO(head_ptr) = Min_Priority;
     }
 
     /** @brief Deleted copy constructor. */
@@ -1017,18 +1032,39 @@ namespace Aleph
     /** @brief Deleted move assignment. */
     Gen_Interval_Tree &operator =(Gen_Interval_Tree &&) = delete;
 
-    /// The random number generator, which gives the priorities
-    [[nodiscard]] Gsl_Compatible_Rng & rng() const noexcept { return *r; }
+    /// The source of random numbers, which gives the priorities.
+    [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+    /// The source of random numbers, to look at it: its engine, or whether
+    /// it is equal to another one.
+    [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+    /** @brief The Mersenne Twister of the tree, which a tree that was
+        given no seed makes here, and draws from it from then on.
+
+        @deprecated It makes a generator of some 2500 bytes in a tree that
+        has none; use random_source(). It goes in 8.0.0.
+        @return The Mersenne Twister: Random_Source::mersenne_twister().
+        @throw std::bad_alloc If the tree has no Mersenne Twister and
+               there is not enough memory for it.
+        @note It changes a constant tree that has no Mersenne Twister, as
+              gsl_rng_object() does: neither may run at the same time as
+              another use of the tree.
+    */
+    [[deprecated("it makes a Mersenne Twister in a tree that has none: "
+                 "use random_source(); it goes in 8.0.0")]]
+    [[nodiscard]] Gsl_Compatible_Rng & rng() const { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-    /** @brief A `gsl_rng` whose numbers come from rng().
+    /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+        the tree, which a tree that was given no seed makes here.
 
-        @deprecated The generator is no longer of GSL; use rng(). It goes
-        in 8.0.0.
+        @deprecated The generator is no longer of GSL; use
+        random_source(). It goes in 8.0.0.
         @return The `gsl_rng`, which the tree frees.
         @throw std::bad_alloc If there is not enough memory, the first time.
     */
-    [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+    [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
     [[nodiscard]] gsl_rng * gsl_rng_object() const { return r.gsl(); }
 # endif
 
@@ -1080,7 +1116,7 @@ namespace Aleph
     Node * insert(Node *p)
     {
       assert(p != Node::NullPtr);
-      PRIO(p) = r->get();
+      PRIO(p) = r.get();
       p->getMaxEndpoint() = KEY(p).high;
       if (insert(tree_root, p, nullptr) == Node::NullPtr)
         return nullptr;
@@ -1100,7 +1136,7 @@ namespace Aleph
     Node * insert_dup(Node *p)
     {
       assert(p != Node::NullPtr);
-      PRIO(p) = r->get();
+      PRIO(p) = r.get();
       p->getMaxEndpoint() = KEY(p).high;
       insert_dup(tree_root, p, nullptr);
       ++num_nodes;
@@ -1346,7 +1382,7 @@ namespace Aleph
      *
      *  Not declared noexcept because the initializer
      *  `tree(src.tree.endpoint_comp())` constructs a new Tree, which
-     *  allocates a random number generator and copies the comparator —
+     *  builds the key of its header node and copies the comparator —
      *  both can throw.
      *
      *  @param[in,out] src Source tree to move from.
