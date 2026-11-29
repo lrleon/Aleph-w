@@ -58,19 +58,21 @@ namespace Aleph {
         Random_Set<T> implements a random set of items which are
         inserted and extracted in a random order.
 
-	The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
-	numbers of the one of [GSL - GNU Scientific
+	The positions come from a Random_Source: by default, from a
+	SplitMix64 inside the set, with a seed of its own; after set_seed(),
+	from a Gsl_Compatible_Rng, the Mersenne twister with the numbers of
+	the one of [GSL - GNU Scientific
 	Library](\https://www.gnu.org/software/gsl/), which it used before:
-	for a seed, the order is the same. By default, the seed is taken from
-	system time.
+	for a seed, the order is the same. random_source() gives the source,
+	which can be asked for a SplitMix64 with a seed.
 
 	@ingroup Sequences 
 
 	@note A growing `std::vector` copies these objects instead of moving them:
 	their move constructor is not `noexcept`, because it leaves the source empty
-	and usable, which allocates, and `std::vector` moves only what cannot throw.
-	The containers of Aleph do not copy them to grow: `Array` moves its items, and
-	`DynList` and `DynArray` never relocate them.
+	and usable, which allocates its array, and `std::vector` moves only what
+	cannot throw. The containers of Aleph do not copy them to grow: `Array` moves
+	its items, and `DynList` and `DynArray` never relocate them.
      */
     template <class T> 
 class Random_Set
@@ -82,7 +84,7 @@ class Random_Set
 private:
 
   DynArray<T> array;
-  Gsl_Compatible_Rng_Owner r;
+  mutable Random_Source r; // drawn from, and seeded, by const members
 
 public:
 
@@ -90,32 +92,63 @@ public:
 
   using Item_Type = T; /// The type of data contained in the queue
 
-  /// The random number generator, which draws the positions
-  [[nodiscard]] Gsl_Compatible_Rng & rng() const noexcept { return *r; }
+  /// The source of random numbers, which draws the positions.
+  [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+  /// The source of random numbers, to look at it: its engine, or whether
+  /// it is equal to another one.
+  [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+  /** @brief The Mersenne Twister of the set, which a set that was given
+      no seed makes here, and draws from it from then on.
+
+      @deprecated It makes a generator of some 2500 bytes in a set that
+      has none; use random_source(). It goes in 8.0.0.
+      @return The Mersenne Twister: Random_Source::mersenne_twister().
+      @throw std::bad_alloc If the set has no Mersenne Twister and there
+             is not enough memory for it.
+      @note It changes a constant set that has no Mersenne Twister, as
+            get_rng() and set_seed() do: none of them may run at the same
+            time as another use of the set.
+  */
+  [[deprecated("it makes a Mersenne Twister in a set that has none: "
+               "use random_source(); it goes in 8.0.0")]]
+  [[nodiscard]] Gsl_Compatible_Rng & rng() const { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-  /** @brief A `gsl_rng` whose numbers come from rng().
+  /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+      the set, which a set that was given no seed makes here.
 
-      @deprecated The generator is no longer of GSL; use rng(). It goes in
-      8.0.0.
+      @deprecated The generator is no longer of GSL; use random_source().
+      It goes in 8.0.0.
       @return The `gsl_rng`, which the set frees.
       @throw std::bad_alloc If there is not enough memory, the first time.
   */
-  [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+  [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
   [[nodiscard]] gsl_rng * get_rng() const { return r.gsl(); }
 # endif
 
-  /// Set the seed of random number generator, as `gsl_rng_set()` did
-  void set_seed(unsigned long seed) const noexcept { r->seed(seed); }
+  /** @brief Seeds the Mersenne Twister of the set, as `gsl_rng_set()`
+      did: the positions are from then on those of GSL for the seed.
+
+      A set that was given no seed makes its Mersenne Twister here.
+
+      @param[in] seed The seed.
+      @throw std::bad_alloc If the set has no Mersenne Twister and there
+             is not enough memory for it; then it is unchanged.
+  */
+  void set_seed(unsigned long seed) const
+  {
+    r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+  }
 
   /// Return the number of items in the queue
   [[nodiscard]] size_t size() const { return array.size(); }
   
-  /// A random queue whose generator is seeded with the system time,
-  /// modulo 2^32 - 1, as it was for GSL
+  /// A random queue that draws its positions from a SplitMix64 with a
+  /// seed of its own
   Random_Set()
-    : array(0),
-      r(time(nullptr) % static_cast<unsigned long>(Gsl_Compatible_Rng::max()))
+    : array(0)
   {
     // empty
   }
@@ -134,16 +167,14 @@ public:
   }
 
   /** @brief Take the items and the generator of another set, which is left
-      empty, with a generator of its own seeded with the time.
-
-      The previous move swapped with a set without a generator: the source
-      then drew from a null generator in its next append(), get() or pick().
+      empty, and draws from then on from a SplitMix64 with a seed of its
+      own.
 
       @param[in,out] s the set to move from.
-      @throw bad_alloc if there is not enough memory for the array and the
-             generator left to `s`; then `s` is unchanged.
-      @note It allocates the array and the generator left to `s`, as
-            Random_Set() does.
+      @throw bad_alloc if there is not enough memory for the array left to
+             `s`; then `s` is unchanged.
+      @note It allocates the array left to `s`, as Random_Set() does, and
+            no generator.
   */
   Random_Set(Random_Set && s) : Random_Set() { swap(s); }
 
@@ -233,7 +264,7 @@ public:
   {
     put(item);
     const size_t last_index = array.size() - 1;
-    const size_t pos = r->uniform_int(array.size()); // at random
+    const size_t pos = r.uniform_int_ne(array.size()); // at random
     if (pos != last_index)
       std::swap(array(pos), array(last_index));
     return array(pos);
@@ -249,7 +280,7 @@ public:
   {
     put(std::forward<T>(item));
     const size_t last_index = array.size() - 1;
-    const size_t pos = r->uniform_int(array.size()); // at random
+    const size_t pos = r.uniform_int_ne(array.size()); // at random
     if (pos != last_index)
       std::swap(array(pos), array(last_index));
     return array(pos);
@@ -260,7 +291,7 @@ public:
   {
     ah_underflow_error_if(array.size() == 0) << "Random set is empty";
 
-    const size_t pos = r->uniform_int(array.size()); // at random
+    const size_t pos = r.uniform_int_ne(array.size()); // at random
     T ret_val = array.access(pos);
     array.access(pos) = array.access(array.size() - 1);
     array.cut(array.size() - 1);
@@ -272,7 +303,7 @@ public:
   {
     ah_underflow_error_if(array.size() == 0) << "Random set is empty";
 
-    const size_t pos = r->uniform_int(array.size()); // at random
+    const size_t pos = r.uniform_int_ne(array.size()); // at random
     return array.access(pos);
   }
 

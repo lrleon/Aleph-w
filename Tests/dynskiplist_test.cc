@@ -165,7 +165,7 @@ TEST_F(DynSkipListTest, ConstructorWithSeed)
 TEST_F(DynSkipListTest, SetSeed)
 {
   sl.set_seed(123);
-  EXPECT_EQ(sl.rng(), Gsl_Compatible_Rng(123));
+  EXPECT_EQ(sl.random_source(), Random_Source(Random_Source::Engine::Mersenne_Twister, 123));
 }
 
 TEST_F(DynSkipListTest, TheGeneratorDrawsTheLevels)
@@ -173,14 +173,15 @@ TEST_F(DynSkipListTest, TheGeneratorDrawsTheLevels)
   // inserting draws from the generator, and the same seed draws the same
   sl.set_seed(5);
   DynSkipList<int> other(5UL);
-  EXPECT_EQ(sl.rng(), other.rng());
+  EXPECT_EQ(sl.random_source(), other.random_source());
   for (int i = 0; i < 50; ++i)
     {
       sl.insert(i);
       other.insert(i);
     }
-  EXPECT_EQ(sl.rng(), other.rng());
-  EXPECT_FALSE(sl.rng() == Gsl_Compatible_Rng(5));
+  EXPECT_EQ(sl.random_source(), other.random_source());
+  EXPECT_FALSE(sl.random_source()
+               == Random_Source(Random_Source::Engine::Mersenne_Twister, 5));
 }
 
 TEST_F(DynSkipListTest, CopyConstruction)
@@ -811,6 +812,18 @@ TEST(DynSkipListProbability, MustBeBetweenZeroAndOne)
   EXPECT_THROW(DynSkipList<int>(1, -0.5), std::domain_error);
   EXPECT_THROW(DynSkipList<int>(1, 7.0), std::domain_error);
   EXPECT_THROW(DynSkipList<int>(1, std::numeric_limits<double>::quiet_NaN()), std::domain_error);
+
+  // and so does the constructor without a seed, which checks it by itself
+  EXPECT_THROW(DynSkipList<int>(0.0), std::domain_error);
+  EXPECT_THROW(DynSkipList<int>(1.0), std::domain_error);
+  EXPECT_THROW(DynSkipList<int>(-0.5), std::domain_error);
+  EXPECT_THROW(DynSkipList<int>(7.0), std::domain_error);
+  // through a variable: with the call as its argument, the statement
+  // would declare a function
+  const double not_a_number = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW((void) DynSkipList<int>(not_a_number), std::domain_error);
+  EXPECT_NO_THROW(DynSkipList<int>(0.25));
+  EXPECT_EQ(DynSkipList<int>(0.25).random_source().engine(), Random_Source::Engine::SplitMix64);
   EXPECT_THROW(DynSkipList<int>(1.5), std::domain_error);
   EXPECT_NO_THROW(DynSkipList<int>(1, 0.25));
   EXPECT_NO_THROW(DynSkipList<int>(0.75));

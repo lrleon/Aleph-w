@@ -142,7 +142,7 @@ TEST_F(SkipListTest, ConstructorWithProbability)
 
 TEST_F(SkipListTest, ConstructorWithDefaultSeed)
 {
-  SkipList<int, int> sl;  // Uses time-based seed
+  SkipList<int, int> sl;  // Without a seed: a SplitMix64 of its own
   EXPECT_TRUE(sl.checkSkipList());
 }
 
@@ -158,7 +158,8 @@ TEST_F(SkipListTest, SetSeed)
 TEST_F(SkipListTest, SetSeedSeedsTheGenerator)
 {
   skiplist->set_seed(123);
-  EXPECT_EQ(skiplist->rng(), Gsl_Compatible_Rng(123));
+  EXPECT_EQ(skiplist->random_source(),
+            Random_Source(Random_Source::Engine::Mersenne_Twister, 123));
 }
 
 // ============================================================================

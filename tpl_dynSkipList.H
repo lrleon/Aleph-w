@@ -51,11 +51,11 @@
  *  - Both provide O(log n) operations (expected vs worst-case)
  *  - Skip lists are easier to make concurrent (not implemented here)
  *
- *  The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
- *  numbers of the one of [GSL - GNU Scientific
- *  Library](https://www.gnu.org/software/gsl/), which it used before: for a
- *  seed, the levels are the same. By default, the seed is taken from system
- *  time.
+ *  The levels come from a Random_Source: by default, from a SplitMix64
+ *  inside the list, with a seed of its own; with a seed, from a
+ *  Gsl_Compatible_Rng, the Mersenne twister with the numbers of the one of
+ *  [GSL - GNU Scientific Library](https://www.gnu.org/software/gsl/), which
+ *  it used before: for a seed, the levels are the same.
  *
  *  @see DynSetTree DynSetHash
  *  @see Pugh, W. "Skip Lists: A Probabilistic Alternative to Balanced Trees" (1990)
@@ -91,11 +91,13 @@ namespace Aleph {
  *  structure, providing expected O(log n) time for search, insert, and
  *  delete operations.
  *
- *  The class uses a Gsl_Compatible_Rng, the Mersenne twister with the
- *  numbers of the one of [GSL - GNU Scientific
+ *  The levels come from a Random_Source: by default, from a SplitMix64
+ *  inside the list, with a seed of its own; with a seed, that of a
+ *  constructor or of set_seed(), from a Gsl_Compatible_Rng, the Mersenne
+ *  twister with the numbers of the one of [GSL - GNU Scientific
  *  Library](https://www.gnu.org/software/gsl/), which it used before: for a
- *  seed, the levels are the same. By default, the seed is taken from system
- *  time.
+ *  seed, the levels are the same. random_source() gives the source, which
+ *  can be asked for a SplitMix64 with a seed.
  *
  *  @tparam Key Type of elements stored in the set.
  *  @tparam Compare Comparison functor (default: std::less<Key>).
@@ -112,9 +114,9 @@ namespace Aleph {
  *
  *  @note A growing `std::vector` copies these objects instead of moving them:
  *  their move constructor is not `noexcept`, because it leaves the source
- *  empty and usable, which allocates, and `std::vector` moves only what cannot
- *  throw. The containers of Aleph do not copy them to grow: `Array` moves its
- *  items, and `DynList` and `DynArray` never relocate them.
+ *  empty and usable, which allocates its header, and `std::vector` moves only
+ *  what cannot throw. The containers of Aleph do not copy them to grow:
+ *  `Array` moves its items, and `DynList` and `DynArray` never relocate them.
  */
 template <typename Key, class Compare = std::less<Key>>
 class DynSkipList
@@ -180,7 +182,7 @@ private:
   };
 
   Node * header;
-  Gsl_Compatible_Rng_Owner r;  // random number generator
+  mutable Random_Source r;  // random number generator, drawn from by const members
   size_t num_nodes = 0;
   int current_level = 1;
   double probability;
@@ -195,7 +197,7 @@ private:
   int random_level() const noexcept
   {
     int lvl = 1;
-    while (r->uniform() < probability and lvl < maxLevel)
+    while (r.uniform() < probability and lvl < maxLevel)
       ++lvl;
     return lvl;
   }
@@ -207,16 +209,17 @@ private:
   }
 
   // An empty list of probability p, whose comparison is a copy of c: the
-  // one that a move builds, without a copy assignment of the comparison
-  DynSkipList(const unsigned long seed, const double p, const Compare & c)
-    : r(generator_seed(seed)), probability(p), cmp(c)
+  // one that a move builds, without a copy assignment of the comparison.
+  // Its generator is not seeded
+  DynSkipList(const double p, const Compare & c)
+    : probability(p), cmp(c)
   {
     header = new Node(maxLevel);
   }
 
   // The same, with c moved: for a comparison that cannot be copied
-  DynSkipList(const unsigned long seed, const double p, Compare && c)
-    : r(generator_seed(seed)), probability(p), cmp(std::move(c))
+  DynSkipList(const double p, Compare && c)
+    : probability(p), cmp(std::move(c))
   {
     header = new Node(maxLevel);
   }
@@ -243,26 +246,58 @@ private:
 
 public:
 
-  /// Set the random number generator seed, as `gsl_rng_set()` did
-  void set_seed(unsigned long seed) noexcept { r->seed(seed); }
+  /** @brief Seeds the Mersenne Twister of the list, as `gsl_rng_set()`
+      did: the levels are from then on those of GSL for the seed.
 
-  /// The random number generator, which draws the levels
-  [[nodiscard]] Gsl_Compatible_Rng & rng() noexcept { return *r; }
+      A list that was given no seed makes its Mersenne Twister here.
+
+      @param[in] seed The seed.
+      @throw std::bad_alloc If the list has no Mersenne Twister and there
+             is not enough memory for it; then it is unchanged.
+  */
+  void set_seed(unsigned long seed)
+  {
+    r.seed(Random_Source::Engine::Mersenne_Twister, seed);
+  }
+
+  /// The source of random numbers, which draws the levels.
+  [[nodiscard]] Random_Source & random_source() noexcept { return r; }
+
+  /// The source of random numbers, to look at it: its engine, or whether
+  /// it is equal to another one.
+  [[nodiscard]] const Random_Source & random_source() const noexcept { return r; }
+
+  /** @brief The Mersenne Twister of the list, which a list that was given
+      no seed makes here, and draws from it from then on.
+
+      @deprecated It makes a generator of some 2500 bytes in a list that
+      has none; use random_source(). It goes in 8.0.0.
+      @return The Mersenne Twister: Random_Source::mersenne_twister().
+      @throw std::bad_alloc If the list has no Mersenne Twister and there
+             is not enough memory for it.
+  */
+  [[deprecated("it makes a Mersenne Twister in a list that has none: "
+               "use random_source(); it goes in 8.0.0")]]
+  [[nodiscard]] Gsl_Compatible_Rng & rng() { return r.mersenne_twister(); }
 
 # if ALEPH_WITH_GSL
-  /** @brief A `gsl_rng` whose numbers come from rng().
+  /** @brief A `gsl_rng` whose numbers come from the Mersenne Twister of
+      the list, which a list that was given no seed makes here.
 
-      @deprecated The generator is no longer of GSL; use rng(). It goes in
-      8.0.0.
+      @deprecated The generator is no longer of GSL; use random_source().
+      It goes in 8.0.0.
       @return The `gsl_rng`, which the list frees.
       @throw std::bad_alloc If there is not enough memory, the first time.
   */
-  [[deprecated("the generator is no longer of GSL: use rng(); it goes in 8.0.0")]]
+  [[deprecated("the generator is no longer of GSL: use random_source(); it goes in 8.0.0")]]
   gsl_rng * gsl_rng_object() { return r.gsl(); }
 # endif
 
-  /** @brief Construct a DynSkipList with given seed and probability.
-   *  @param[in] seed Random seed for level generation.
+  /** @brief Construct a DynSkipList with given seed and probability, whose
+   *         levels are those of GSL for the seed: it draws them from a
+   *         Mersenne Twister, in dynamic memory.
+   *  @param[in] seed Random seed for level generation, taken modulo
+   *             2^32 - 1, as it was for GSL.
    *  @param[in] p Probability for level increase (default 0.5); it must be
    *             strictly between 0 and 1.
    *  @throw domain_error if `p` is not in (0, 1): with `p >= 1` every node
@@ -271,26 +306,34 @@ public:
    *  @throw bad_alloc if there is not enough memory.
    */
   DynSkipList(unsigned long seed, double p = defaultProbability)
-    : r(generator_seed(seed)), probability(p)
+    : r(Random_Source::Engine::Mersenne_Twister, generator_seed(seed)), probability(p)
   {
     ah_domain_error_if(not (p > 0.0 and p < 1.0))
       << "DynSkipList: probability " << p << " is not in (0, 1)";
     header = new Node(maxLevel);
   }
 
-  /** @brief Construct a DynSkipList with time-based seed.
-   *  @param[in] p Probability for level increase (default 0.5).
+  /** @brief Construct a DynSkipList that draws its levels from a SplitMix64
+   *         with a seed of its own.
+   *  @param[in] p Probability for level increase (default 0.5); it must be
+   *             strictly between 0 and 1.
+   *  @throw domain_error if `p` is not in (0, 1), as the constructor with
+   *         a seed.
+   *  @throw bad_alloc if there is not enough memory for the header.
    */
   explicit DynSkipList(double p = defaultProbability)
-    : DynSkipList(time(nullptr), p)
+    : probability(p)
   {
-    // Empty
+    ah_domain_error_if(not (p > 0.0 and p < 1.0))
+      << "DynSkipList: probability " << p << " is not in (0, 1)";
+    header = new Node(maxLevel);
   }
 
   Special_Ctors(DynSkipList, Key);
 
   /** @brief Copy constructor: the copy draws the levels of its nodes
-   *         with a generator of its own, seeded with the time.
+   *         from a SplitMix64 with a seed of its own, whatever the
+   *         generator of the list that it copies.
    *  @param[in] other the list to copy.
    *  @throw bad_alloc if there is not enough memory, or what the copy of a
    *         key throws; then the copy frees what it took.
@@ -302,8 +345,7 @@ public:
       FunctionalMethods<DynSkipList<Key, Compare>, Key>(),
       GenericItems<DynSkipList<Key, Compare>, Key>(),
       StlAlephIterator<DynSkipList<Key, Compare>>(),
-      r(generator_seed(time(nullptr))), // a new generator for the copy
-      probability(other.probability), cmp(other.cmp)
+      probability(other.probability), cmp(other.cmp) // and a generator of its own
   {
     header = new Node(maxLevel);
     try
@@ -322,25 +364,23 @@ public:
   }
 
   /** @brief Move constructor: take the nodes, the generator and the
-   *         comparison criterion of another list, which is left empty, with
-   *         a generator of its own seeded with the time, as a copy gets.
-   *
-   *  The previous move left the source without a generator: its next
-   *  insert() drew a level from a null generator.
+   *         comparison criterion of another list, which is left empty, and
+   *         draws from then on from a SplitMix64 with a seed of its own, as
+   *         a copy does.
    *
    *  The comparison criterion is copied, if it can be copied, so that
    *  @p other keeps its own; else it is moved, and @p other is left with
    *  one moved from.
    *
    *  @param[in,out] other the list to move from.
-   *  @throw bad_alloc if there is not enough memory for the header and the
-   *         generator left to @p other, or what the copy or the move of the
-   *         comparison criterion throws; then @p other is unchanged, but for
-   *         a comparison criterion that was moved.
-   *  @note It allocates the header and the generator left to @p other.
+   *  @throw bad_alloc if there is not enough memory for the header left to
+   *         @p other, or what the copy or the move of the comparison
+   *         criterion throws; then @p other is unchanged, but for a
+   *         comparison criterion that was moved.
+   *  @note It allocates the header left to @p other, and no generator.
    */
   DynSkipList(DynSkipList && other)
-    : DynSkipList(time(nullptr), other.probability, comparison_to_take(other.cmp))
+    : DynSkipList(other.probability, comparison_to_take(other.cmp))
   {
     // the comparison is already taken from other: exchanging it again would
     // need its move assignment

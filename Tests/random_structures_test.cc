@@ -40,6 +40,11 @@
  * before: each line of output is compared, by its FNV-1a hash, with the one
  * of GSL. The deprecated accessors to a `gsl_rng` are checked too.
  *
+ * Each structure draws from a Random_Source: without a seed, from a
+ * SplitMix64 inside it; with one, from the Mersenne Twister of GSL. The
+ * typed tests at the end build, seed, copy, move and swap each of the
+ * seven, and look at the generator that each one is left with.
+ *
  * tpl_skipList.H makes the header node of a SkipList with a zero-sized array
  * in a base class, which MSVC rejects, as it rejects skiplist_test, which is
  * not built on Windows: with MSVC, the SkipList is left out.
@@ -47,6 +52,7 @@
 
 #include <gtest/gtest.h>
 #include <ah-random.H>
+#include <ah_init_guard.H>
 #include <tpl_dynSkipList.H>
 #include <tpl_interval_tree.H>
 #include <tpl_rand_tree.H>
@@ -63,11 +69,46 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
+#include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+// The heap of malloc() is looked at where glibc reports it and no
+// sanitizer replaces malloc(): there, a structure that makes a Mersenne
+// Twister is seen to take its bytes
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#  define TEST_UNDER_A_SANITIZER 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || \
+      __has_feature(memory_sanitizer)
+#    define TEST_UNDER_A_SANITIZER 1
+#  endif
+#endif
+#ifndef TEST_UNDER_A_SANITIZER
+#  define TEST_UNDER_A_SANITIZER 0
+#endif
+
+#define TEST_SEES_THE_HEAP 0
+#if defined(__GLIBC__) && !TEST_UNDER_A_SANITIZER
+#  if __GLIBC_PREREQ(2, 33)
+#    include <malloc.h>
+#    undef TEST_SEES_THE_HEAP
+#    define TEST_SEES_THE_HEAP 1
+#  endif
+#endif
+
+// The tests call on purpose the deprecated accessors of the structures:
+// rng(), gsl_rng_object() and get_rng()
+#if defined(__GNUC__)
+#  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#  pragma warning(disable: 4996)
+#endif
 
 using namespace Aleph;
 
@@ -602,4 +643,751 @@ TEST(RandomStructures, TheSeedsAreTakenAsForGsl)
   sl.set_seed(0xffffffffUL);
   EXPECT_EQ(sl.rng(), Gsl_Compatible_Rng(0xffffffffUL));
 #endif
+}
+
+// ---------------------------------------------------------------------------
+// The source of random numbers of each structure
+// ---------------------------------------------------------------------------
+
+namespace
+{
+  using Engine = Random_Source::Engine;
+
+  // The seed that the Mersenne Twister of a structure takes for the seed
+  // of its constructor or of its set_seed(), as each one took it for GSL
+  unsigned long through_an_unsigned_int(const unsigned long s)
+  {
+    return static_cast<unsigned int>(s) % 0xffffffffUL;
+  }
+
+  unsigned long modulo_the_greatest_number(const unsigned long s) { return s % 0xffffffffUL; }
+
+  unsigned long as_it_is(const unsigned long s) { return s; }
+
+  // What the tests need of each randomized structure: how it is built with
+  // a seed, in place, as some cannot be moved; the seeds that it takes;
+  // how it takes an item; whether it is right; a line with what it holds,
+  // if that depends on its numbers; and how the nodes that it does not
+  // own are freed
+  template <class S> struct Randomized;
+
+  // The trees that take and give nodes
+  template <class Tree, bool Priorities>
+  struct Of_A_Tree
+  {
+    static void build_with_seed(std::optional<Tree> & tree, const unsigned long s)
+    {
+      tree.emplace(s);
+    }
+    static unsigned long seed_of_the_constructor(const unsigned long s)
+    {
+      return through_an_unsigned_int(s);
+    }
+    static unsigned long seed_of_set_seed(const unsigned long s) { return as_it_is(s); }
+    static void put(Tree & tree, const int k) { (void) tree.insert(new typename Tree::Node(k)); }
+    static bool is_right(const Tree & tree) { return tree.verify(); }
+    static std::string shape(Tree & tree)
+    {
+      std::string out;
+      pre<Priorities>(tree.getRoot(), out);
+      return out;
+    }
+    static void empty(Tree & tree) { destroyRec(tree.getRoot()); }
+    static constexpr bool has_a_shape = true;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
+  };
+
+  template <> struct Randomized<Treap<int>> : Of_A_Tree<Treap<int>, true> {};
+
+  template <> struct Randomized<Treap_Rk<int>> : Of_A_Tree<Treap_Rk<int>, true> {};
+
+  template <> struct Randomized<Rand_Tree<int>> : Of_A_Tree<Rand_Tree<int>, false>
+  {
+    static void build_with_seed(std::optional<Rand_Tree<int>> & tree, const unsigned long s)
+    {
+      tree.emplace(static_cast<unsigned int>(s));
+    }
+    static unsigned long seed_of_set_seed(const unsigned long s)
+    {
+      return modulo_the_greatest_number(s);
+    }
+  };
+
+#if TEST_SKIP_LIST
+  // Its user allocates the nodes, with the room for their pointers: the
+  // tests draw their levels
+  template <> struct Randomized<SkipList<int, int>>
+  {
+    using List = SkipList<int, int>;
+
+    static void build_with_seed(std::optional<List> & list, const unsigned long s)
+    {
+      list.emplace(s);
+    }
+    static unsigned long seed_of_the_constructor(const unsigned long s)
+    {
+      return modulo_the_greatest_number(s);
+    }
+    static unsigned long seed_of_set_seed(const unsigned long s) { return as_it_is(s); }
+    static void put(List & list, int) { (void) list.generateRandomLevel(); }
+    static bool is_right(const List & list) { return list.checkSkipList(); }
+    static std::string shape(List &) { return ""; }
+    static void empty(List &) {}
+    static constexpr bool has_a_shape = false;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
+  };
+#endif
+
+  template <> struct Randomized<DynSkipList<int>>
+  {
+    using List = DynSkipList<int>;
+
+    static void build_with_seed(std::optional<List> & list, const unsigned long s)
+    {
+      list.emplace(s);
+    }
+    static unsigned long seed_of_the_constructor(const unsigned long s)
+    {
+      return modulo_the_greatest_number(s);
+    }
+    static unsigned long seed_of_set_seed(const unsigned long s) { return as_it_is(s); }
+    static void put(List & list, const int k) { (void) list.insert(k); }
+    static bool is_right(const List & list)
+    {
+      size_t count = 0;
+      long last = std::numeric_limits<long>::min();
+      for (auto it = list.begin(); it.has_curr(); it.next())
+        {
+          if (it.get_curr() <= last)
+            return false;
+          last = it.get_curr();
+          ++count;
+        }
+      return count == list.size();
+    }
+    static std::string shape(List &) { return ""; }
+    static void empty(List & list) { list.empty(); }
+    static constexpr bool has_a_shape = false;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = true; // its header
+  };
+
+  template <> struct Randomized<Random_Set<int>>
+  {
+    using Set = Random_Set<int>;
+
+    // it has no constructor with a seed
+    static void build_with_seed(std::optional<Set> & set, const unsigned long s)
+    {
+      set.emplace();
+      set->set_seed(s);
+    }
+    static unsigned long seed_of_the_constructor(const unsigned long s) { return as_it_is(s); }
+    static unsigned long seed_of_set_seed(const unsigned long s) { return as_it_is(s); }
+    static void put(Set & set, const int k) { (void) set.append(k); }
+    static bool is_right(const Set &) { return true; }
+    static std::string shape(Set & set)
+    {
+      std::string out;
+      set.for_each([&out] (const int k) { add(out, " %lu", static_cast<unsigned long>(k)); });
+      return out;
+    }
+    static void empty(Set &) {}
+    static constexpr bool has_a_shape = true;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = true; // its array
+  };
+
+  template <> struct Randomized<Interval_Tree<int>>
+  {
+    using Tree = Interval_Tree<int>;
+
+    static void build_with_seed(std::optional<Tree> & tree, const unsigned long s)
+    {
+      tree.emplace(s);
+    }
+    static unsigned long seed_of_the_constructor(const unsigned long s)
+    {
+      return through_an_unsigned_int(s);
+    }
+    static unsigned long seed_of_set_seed(const unsigned long s) { return as_it_is(s); }
+    static void put(Tree & tree, const int k)
+    {
+      (void) tree.insert(new Tree::Node(Interval<int>(k, k + (k % 5))));
+    }
+    static bool is_right(const Tree & tree) { return tree.verify(); }
+    static std::string shape(Tree & tree)
+    {
+      std::string out;
+      interval_pre(tree.getRoot(), out);
+      return out;
+    }
+    static void empty(Tree & tree) { destroyRec(tree.getRoot()); }
+    static constexpr bool has_a_shape = true;
+    // read only where the heap of malloc() is seen
+    [[maybe_unused]] static constexpr bool allocates_when_built = false;
+  };
+
+  template <class S> class Randomized_Structure : public ::testing::Test {};
+
+#if TEST_SKIP_LIST
+  using Randomized_Structures = ::testing::Types<Treap<int>, Treap_Rk<int>, Rand_Tree<int>,
+                                                 SkipList<int, int>, DynSkipList<int>,
+                                                 Random_Set<int>, Interval_Tree<int>>;
+#else
+  using Randomized_Structures = ::testing::Types<Treap<int>, Treap_Rk<int>, Rand_Tree<int>,
+                                                 DynSkipList<int>, Random_Set<int>,
+                                                 Interval_Tree<int>>;
+#endif
+  TYPED_TEST_SUITE(Randomized_Structure, Randomized_Structures);
+
+  // n keys from `first` on, in a fixed scramble
+  template <class S>
+  void fill(S & s, const int first, const int n)
+  {
+    for (int i = 0; i < n; ++i)
+      Randomized<S>::put(s, first + (i * 37 + 11) % n);
+  }
+
+  // What a structure built by default is given before it is used
+  enum class Given { nothing, a_seed_for_splitmix64, a_seed_for_the_mersenne_twister };
+
+  constexpr Given every_gift[] = {Given::nothing, Given::a_seed_for_splitmix64,
+                                  Given::a_seed_for_the_mersenne_twister};
+
+  template <class S>
+  void give(S & s, const Given what, const unsigned long seed)
+  {
+    if (what == Given::a_seed_for_splitmix64)
+      s.random_source().seed(seed);
+    else if (what == Given::a_seed_for_the_mersenne_twister)
+      s.set_seed(seed);
+  }
+
+  Engine engine_of(const Given what)
+  {
+    return what == Given::a_seed_for_the_mersenne_twister ? Engine::Mersenne_Twister
+                                                          : Engine::SplitMix64;
+  }
+
+#if TEST_SEES_THE_HEAP
+  // The bytes of malloc() in use, those of operator new included
+  size_t heap_in_use()
+  {
+    const struct mallinfo2 m = mallinfo2();
+    return m.uordblks + m.hblkhd;
+  }
+#endif
+} // namespace
+
+TYPED_TEST(Randomized_Structure, BuiltWithoutASeedItDrawsFromASplitMix64OfItsOwn)
+{
+  using R = Randomized<TypeParam>;
+  TypeParam a, b;
+  EXPECT_EQ(a.random_source().engine(), Engine::SplitMix64);
+  EXPECT_EQ(b.random_source().engine(), Engine::SplitMix64);
+  EXPECT_FALSE(a.random_source() == b.random_source());
+
+  // drawing makes no Mersenne Twister, and each one draws its own numbers
+  fill(a, 0, 200);
+  fill(b, 0, 200);
+  EXPECT_EQ(a.random_source().engine(), Engine::SplitMix64);
+  EXPECT_EQ(b.random_source().engine(), Engine::SplitMix64);
+  EXPECT_FALSE(a.random_source() == b.random_source());
+  EXPECT_TRUE(R::is_right(a));
+  EXPECT_TRUE(R::is_right(b));
+  if (R::has_a_shape)
+    EXPECT_NE(R::shape(a), R::shape(b));
+  R::empty(a);
+  R::empty(b);
+
+  // a constant one gives its source to read
+  const TypeParam & c = a;
+  static_assert(std::is_same_v<decltype(c.random_source()), const Random_Source &>);
+  static_assert(std::is_same_v<decltype(a.random_source()), Random_Source &>);
+  EXPECT_EQ(c.random_source().engine(), Engine::SplitMix64);
+}
+
+TYPED_TEST(Randomized_Structure, WithASeedItDrawsFromTheMersenneTwisterOfThatSeed)
+{
+  using R = Randomized<TypeParam>;
+  // 0, which GSL takes as 4357; the ends of the 32 bits, where the seeds
+  // of the constructors wrap around; and one above them, where unsigned
+  // long has the bits
+  for (const unsigned long long seed : {0ULL, 1ULL, 12345ULL, 0xfffffffeULL, 0xffffffffULL,
+                                        0x100000005ULL})
+    {
+      if (seed > std::numeric_limits<unsigned long>::max())
+        continue;
+      const auto s = static_cast<unsigned long>(seed);
+
+      std::optional<TypeParam> built;
+      R::build_with_seed(built, s);
+      EXPECT_EQ(built->random_source().engine(), Engine::Mersenne_Twister) << "seed " << s;
+      EXPECT_EQ(built->random_source(),
+                Random_Source(Engine::Mersenne_Twister, R::seed_of_the_constructor(s)))
+        << "seed " << s;
+
+      // set_seed() makes the Mersenne Twister of one built without a seed
+      const Random_Source expected(Engine::Mersenne_Twister, R::seed_of_set_seed(s));
+      TypeParam seeded_later;
+      seeded_later.set_seed(s);
+      EXPECT_EQ(seeded_later.random_source(), expected) << "seed " << s;
+
+      // and seeds again, where it is, that of one that has it
+      const Gsl_Compatible_Rng * const mt = &built->random_source().mersenne_twister();
+      fill(*built, 0, 20);
+      built->set_seed(s);
+      EXPECT_EQ(built->random_source(), expected) << "seed " << s;
+      EXPECT_EQ(&built->random_source().mersenne_twister(), mt) << "seed " << s;
+      R::empty(*built);
+    }
+
+  // neither may be noexcept: they may make a Mersenne Twister
+  TypeParam s;
+  static_assert(not noexcept(s.set_seed(1UL)));
+  static_assert(not noexcept(s.rng()));
+  static_assert(noexcept(s.random_source()));
+}
+
+TYPED_TEST(Randomized_Structure, WithTheSameSeedTwoMakeTheSameWithEachEngine)
+{
+  using R = Randomized<TypeParam>;
+  for (const Engine engine : {Engine::SplitMix64, Engine::Mersenne_Twister})
+    {
+      TypeParam a, b, c;
+      a.random_source().seed(engine, 42);
+      b.random_source().seed(engine, 42);
+      c.random_source().seed(engine, 43);
+      fill(a, 0, 200);
+      fill(b, 0, 200);
+      fill(c, 0, 200);
+      EXPECT_EQ(a.random_source().engine(), engine);
+      EXPECT_EQ(a.random_source(), b.random_source());
+      EXPECT_FALSE(a.random_source() == c.random_source());
+      EXPECT_FALSE(a.random_source() == Random_Source(engine, 42)); // it drew
+      if (R::has_a_shape)
+        {
+          EXPECT_EQ(R::shape(a), R::shape(b));
+          EXPECT_NE(R::shape(a), R::shape(c));
+        }
+      EXPECT_TRUE(R::is_right(a));
+      EXPECT_TRUE(R::is_right(c));
+      R::empty(a);
+      R::empty(b);
+      R::empty(c);
+    }
+}
+
+TYPED_TEST(Randomized_Structure, TheDeprecatedRngMakesTheMersenneTwisterOfOneWithoutASeed)
+{
+  using R = Randomized<TypeParam>;
+  // a SplitMix64 with a seed, so that the Mersenne Twister that it makes
+  // is known: that of a source with the same seed
+  TypeParam a;
+  a.random_source().seed(7);
+  Random_Source twin(7);
+  Gsl_Compatible_Rng & mt = a.rng();
+  EXPECT_EQ(a.random_source().engine(), Engine::Mersenne_Twister);
+  EXPECT_EQ(mt, twin.mersenne_twister());
+  EXPECT_EQ(&mt, &a.random_source().mersenne_twister());
+  EXPECT_EQ(&a.rng(), &mt); // one alone
+
+  // it is the generator of the structure: seeded through it, the
+  // structure makes what one seeded with set_seed() makes
+  mt.seed(99);
+  TypeParam b;
+  b.set_seed(99);
+  fill(a, 0, 100);
+  fill(b, 0, 100);
+  EXPECT_EQ(a.random_source(), b.random_source());
+  if (R::has_a_shape)
+    EXPECT_EQ(R::shape(a), R::shape(b));
+  R::empty(a);
+  R::empty(b);
+
+  // and so on a constant one, where rng() is a member of constant ones
+  if constexpr (requires (const TypeParam & c) { c.rng(); })
+    {
+      const TypeParam c;
+      (void) c.rng();
+      EXPECT_EQ(c.random_source().engine(), Engine::Mersenne_Twister);
+    }
+}
+
+TYPED_TEST(Randomized_Structure, TheDeprecatedGslRngMakesTheMersenneTwisterOfOneWithoutASeed)
+{
+#if ALEPH_WITH_GSL
+  TypeParam a;
+  gsl_rng * r = nullptr;
+  if constexpr (requires { a.gsl_rng_object(); })
+    r = a.gsl_rng_object();
+  else if constexpr (requires { a.get_rng(); })
+    r = a.get_rng();
+  else
+    {
+      // the treap with ranks alone never gave a gsl_rng
+      EXPECT_TRUE((std::is_same_v<TypeParam, Treap_Rk<int>>));
+      return;
+    }
+
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(a.random_source().engine(), Engine::Mersenne_Twister);
+  EXPECT_EQ(gsl_rng_state(r), static_cast<void *>(&a.random_source().mersenne_twister()));
+  gsl_rng_set(r, 99);
+  EXPECT_EQ(a.random_source(), Random_Source(Engine::Mersenne_Twister, 99));
+#else
+  GTEST_SKIP() << "without GSL (ALEPH_WITH_GSL is 0)";
+#endif
+}
+
+TYPED_TEST(Randomized_Structure, ACopyDrawsFromASplitMix64OfItsOwn)
+{
+  using R = Randomized<TypeParam>;
+  // the two that are copied, as before
+  const bool copied = std::is_same_v<TypeParam, DynSkipList<int>>
+    or std::is_same_v<TypeParam, Random_Set<int>>;
+  EXPECT_EQ(std::is_copy_constructible_v<TypeParam>, copied);
+  EXPECT_EQ(std::is_copy_assignable_v<TypeParam>, copied);
+
+  if constexpr (std::is_copy_constructible_v<TypeParam>)
+    for (const Given what : every_gift)
+      {
+        TypeParam a, twin;
+        give(a, what, 5);
+        give(twin, what, 5);
+        fill(a, 0, 50);
+        fill(twin, 0, 50);
+
+        // the copy holds the items, and draws from a generator of its
+        // own, whatever that of the one copied, which keeps its own
+        TypeParam c(a);
+        EXPECT_EQ(c.size(), a.size());
+        EXPECT_EQ(c.random_source().engine(), Engine::SplitMix64);
+        EXPECT_FALSE(c.random_source() == a.random_source());
+        EXPECT_EQ(a.random_source().engine(), engine_of(what));
+        if (what != Given::nothing)
+          EXPECT_EQ(a.random_source(), twin.random_source());
+        fill(c, 1000, 50);
+        EXPECT_TRUE(R::is_right(c));
+
+        // a copy assignment keeps the engine of the target, whichever
+        // the one of the source
+        for (const Given target : every_gift)
+          {
+            TypeParam d;
+            give(d, target, 6);
+            d = a;
+            EXPECT_EQ(d.size(), a.size());
+            EXPECT_EQ(d.random_source().engine(), engine_of(target));
+            EXPECT_FALSE(d.random_source() == a.random_source());
+            if (what != Given::nothing)
+              EXPECT_EQ(a.random_source(), twin.random_source());
+          }
+      }
+}
+
+TYPED_TEST(Randomized_Structure, AMoveTakesTheGeneratorAndTheOneMovedFromDrawsFromAnother)
+{
+  using R = Randomized<TypeParam>;
+  // all but the interval tree, as before
+  const bool moved = not std::is_same_v<TypeParam, Interval_Tree<int>>;
+  EXPECT_EQ(std::is_move_constructible_v<TypeParam>, moved);
+
+  if constexpr (std::is_move_constructible_v<TypeParam>)
+    for (const Given what : every_gift)
+      {
+        TypeParam a, twin;
+        give(a, what, 5);
+        give(twin, what, 5);
+        fill(a, 0, 50);
+        fill(twin, 0, 50);
+
+        TypeParam b(std::move(a));
+        EXPECT_EQ(b.random_source().engine(), engine_of(what));
+        if (what != Given::nothing)
+          EXPECT_EQ(b.random_source(), twin.random_source());
+
+        // the one moved from draws from a SplitMix64 of its own
+        EXPECT_EQ(a.random_source().engine(), Engine::SplitMix64);
+        EXPECT_FALSE(a.random_source() == b.random_source());
+        if (what == Given::a_seed_for_splitmix64)
+          EXPECT_FALSE(a.random_source() == Random_Source(5));
+
+        // both take items again: the target goes on as its twin
+        fill(a, 1000, 50);
+        fill(b, 2000, 50);
+        fill(twin, 2000, 50);
+        EXPECT_TRUE(R::is_right(a));
+        EXPECT_TRUE(R::is_right(b));
+        EXPECT_EQ(a.random_source().engine(), Engine::SplitMix64);
+        if (what != Given::nothing)
+          {
+            EXPECT_EQ(b.random_source(), twin.random_source());
+            if (R::has_a_shape)
+              EXPECT_EQ(R::shape(b), R::shape(twin));
+          }
+
+        // a move assignment, where there is one, gives the generator too,
+        // and leaves the source with one of SplitMix64
+        if constexpr (std::is_move_assignable_v<TypeParam>)
+          {
+            TypeParam c;
+            c = std::move(b);
+            EXPECT_EQ(c.random_source().engine(), engine_of(what));
+            if (what != Given::nothing)
+              EXPECT_EQ(c.random_source(), twin.random_source());
+            EXPECT_EQ(b.random_source().engine(), Engine::SplitMix64);
+            EXPECT_FALSE(b.random_source() == c.random_source());
+            fill(b, 3000, 20);
+            EXPECT_TRUE(R::is_right(b));
+            EXPECT_TRUE(R::is_right(c));
+            R::empty(c);
+          }
+        R::empty(a);
+        R::empty(b);
+        R::empty(twin);
+      }
+}
+
+TYPED_TEST(Randomized_Structure, ASwapExchangesTheGenerators)
+{
+  using R = Randomized<TypeParam>;
+  TypeParam a, b, twin;
+  a.set_seed(5);
+  twin.set_seed(5);
+  b.random_source().seed(6);
+  fill(a, 0, 30);
+  fill(twin, 0, 30);
+
+  a.swap(b);
+  EXPECT_EQ(b.random_source().engine(), Engine::Mersenne_Twister);
+  EXPECT_EQ(b.random_source(), twin.random_source());
+  EXPECT_EQ(a.random_source(), Random_Source(6));
+  EXPECT_TRUE(R::is_right(a));
+  EXPECT_TRUE(R::is_right(b));
+  R::empty(a);
+  R::empty(b);
+  R::empty(twin);
+}
+
+#if TEST_SEES_THE_HEAP
+namespace
+{
+  // What a structure built by default holds in the heap of malloc() at
+  // each step, counted from before it is built, and what a move takes
+  struct Heap_Seen
+  {
+    long built = 0;             // once it is built
+    long after_drawing = 0;     // once it has drawn numbers
+    long with_a_generator = 0;  // once it is asked for the Mersenne Twister
+    long back = 0;              // once its source goes back to SplitMix64
+    long with_a_seeded_one = 0; // with another one, built with a seed
+    long at_the_end = 0;        // once both are destroyed
+    long of_a_move = 0;         // what the move of another one takes
+    long after_the_move = 0;    // once the two of the move are destroyed
+  };
+
+  template <class S>
+  Heap_Seen look_at_the_heap()
+  {
+    Heap_Seen seen;
+    const auto since = [before = heap_in_use()]
+      {
+        return static_cast<long>(heap_in_use()) - static_cast<long>(before);
+      };
+    {
+      std::optional<S> s;
+      s.emplace();
+      seen.built = since();
+      for (int i = 0; i < 100; ++i)
+        (void) s->random_source().uniform_int(1000);
+      seen.after_drawing = since();
+      s->set_seed(1);
+      seen.with_a_generator = since();
+      s->random_source().seed(1);
+      seen.back = since();
+      std::optional<S> seeded;
+      Randomized<S>::build_with_seed(seeded, 1);
+      seen.with_a_seeded_one = since();
+    }
+    seen.at_the_end = since();
+
+    if constexpr (std::is_move_constructible_v<S>)
+      {
+        std::optional<S> a, b;
+        a.emplace();
+        const long with_one = since();
+        b.emplace(std::move(*a));
+        seen.of_a_move = since() - with_one;
+      }
+    seen.after_the_move = since();
+    return seen;
+  }
+} // namespace
+#endif
+
+TYPED_TEST(Randomized_Structure, ItHoldsNoMersenneTwisterUntilItIsAskedForOne)
+{
+#if TEST_SEES_THE_HEAP
+  using R = Randomized<TypeParam>;
+  constexpr long generator = sizeof(Gsl_Compatible_Rng);
+
+  // glibc keeps the small blocks that a thread frees in a cache of the
+  // thread, and reports them as in use. A first round leaves there those
+  // that a structure takes for itself, as its header; the second one,
+  // which is the one looked at, takes them from the cache and gives them
+  // back to it, so that the heap moves only with what the cache does not
+  // keep: a Mersenne Twister, of 2500 bytes. That holds with the cache as
+  // glibc sizes it by default: its tunables may make it keep larger blocks
+  if (std::getenv("GLIBC_TUNABLES") != nullptr)
+    GTEST_SKIP() << "GLIBC_TUNABLES is set: the cache of malloc() may keep a Mersenne Twister";
+  (void) look_at_the_heap<TypeParam>();
+  const Heap_Seen seen = look_at_the_heap<TypeParam>();
+
+  // built, it holds no generator, and its numbers take nothing
+  if (not R::allocates_when_built)
+    EXPECT_EQ(seen.built, 0);
+  EXPECT_LT(seen.built, generator);
+  EXPECT_EQ(seen.after_drawing, seen.built);
+
+  // asked for the Mersenne Twister, it takes its bytes, which it gives
+  // back when its source goes back to SplitMix64
+  EXPECT_GE(seen.with_a_generator, seen.built + generator);
+  EXPECT_EQ(seen.back, seen.built);
+
+  // one built with a seed holds it from the start
+  EXPECT_GE(seen.with_a_seeded_one, 2 * seen.built + generator);
+  EXPECT_LT(seen.with_a_seeded_one, 2 * seen.built + 2 * generator);
+  EXPECT_EQ(seen.at_the_end, 0);
+
+  // a move builds what one built by default holds, for the one that it
+  // moves from, and no generator
+  if constexpr (std::is_move_constructible_v<TypeParam>)
+    EXPECT_EQ(seen.of_a_move, seen.built);
+  EXPECT_EQ(seen.after_the_move, 0);
+#else
+  GTEST_SKIP() << "the heap of malloc() is not seen: not glibc, or under a sanitizer";
+#endif
+}
+
+TEST(RandomStructures, ThePrioritiesAreTheNumbersOfTheSource)
+{
+  // a treap takes a number of its source for each node that it is given,
+  // with each engine: the priorities are those of a twin source
+  for (const Engine engine : {Engine::SplitMix64, Engine::Mersenne_Twister})
+    {
+      Treap<int> treap;
+      Treap_Rk<int> treap_rk;
+      Interval_Tree<int> interval_tree;
+      treap.random_source().seed(engine, 2026);
+      treap_rk.random_source().seed(engine, 2026);
+      interval_tree.random_source().seed(engine, 2026);
+      Random_Source twin(engine, 2026);
+      // the trees, which do not own their nodes, free them also when an
+      // assertion ends the test; a node that its tree does not take is
+      // freed at once
+      Init_Guard free_the_nodes([&]
+        {
+          destroyRec(treap.getRoot());
+          destroyRec(treap_rk.getRoot());
+          destroyRec(interval_tree.getRoot());
+        });
+      const auto put = [] (auto & tree, auto * node)
+        {
+          const bool taken = tree.insert(node) == node;
+          if (not taken)
+            delete node;
+          return taken;
+        };
+      for (const int k : keys(100))
+        {
+          auto * p = new Treap<int>::Node(k);
+          ASSERT_TRUE(put(treap, p)) << "key " << k;
+          auto * q = new Treap_Rk<int>::Node(k);
+          ASSERT_TRUE(put(treap_rk, q)) << "key " << k;
+          auto * i = new Interval_Tree<int>::Node(Interval<int>(k, k + 1));
+          ASSERT_TRUE(put(interval_tree, i)) << "key " << k;
+          const unsigned long priority = twin.get();
+          ASSERT_EQ(PRIO(p), priority) << "key " << k;
+          ASSERT_EQ(PRIO(q), priority) << "key " << k;
+          ASSERT_EQ(PRIO(i), priority) << "key " << k;
+        }
+      EXPECT_TRUE(treap.verify());
+      EXPECT_TRUE(treap_rk.verify());
+      EXPECT_TRUE(interval_tree.verify());
+    }
+}
+
+TEST(RandomStructures, TheTreesWithoutASeedAreBalanced)
+{
+  // 4096 keys in order, the worst case of a tree that is not balanced:
+  // with the numbers of SplitMix64, a treap and a randomized tree are as
+  // shallow as with those of the Mersenne Twister, well under the 60
+  // levels that a tree of that size reaches once in 10^9 times. Without a
+  // seed they draw from SplitMix64, which is seeded here, so that a
+  // failure can be reproduced
+  const int n = 4096;
+  for (const bool mersenne : {false, true})
+    {
+      Treap<int> treap;
+      Treap_Rk<int> treap_rk;
+      Rand_Tree<int> rand_tree;
+      EXPECT_EQ(treap.random_source().engine(), Engine::SplitMix64);
+      EXPECT_EQ(treap_rk.random_source().engine(), Engine::SplitMix64);
+      EXPECT_EQ(rand_tree.random_source().engine(), Engine::SplitMix64);
+      if (mersenne)
+        {
+          treap.set_seed(1);
+          treap_rk.set_seed(1);
+          rand_tree.set_seed(1);
+        }
+      else
+        {
+          treap.random_source().seed(2026);
+          treap_rk.random_source().seed(2026);
+          rand_tree.random_source().seed(2026);
+        }
+      for (int k = 0; k < n; ++k)
+        {
+          (void) treap.insert(new Treap<int>::Node(k));
+          (void) treap_rk.insert(new Treap_Rk<int>::Node(k));
+          (void) rand_tree.insert(new Rand_Tree<int>::Node(k));
+        }
+      const char * const engine = mersenne ? "Mersenne Twister" : "SplitMix64";
+      EXPECT_LT(computeHeightRec(treap.getRoot()), 60u) << engine;
+      EXPECT_LT(computeHeightRec(treap_rk.getRoot()), 60u) << engine;
+      EXPECT_LT(computeHeightRec(rand_tree.getRoot()), 60u) << engine;
+      EXPECT_EQ(treap.random_source().engine(),
+                mersenne ? Engine::Mersenne_Twister : Engine::SplitMix64);
+      destroyRec(treap.getRoot());
+      destroyRec(treap_rk.getRoot());
+      destroyRec(rand_tree.getRoot());
+    }
+}
+
+TEST(RandomStructures, TheTreesAreBuiltAndMovedWithoutThrowing)
+{
+  // a tree that is given no seed allocates nothing: with a key and a
+  // comparison that do not throw, it is built and moved without throwing,
+  // and so are a set and a map on it
+  static_assert(std::is_nothrow_default_constructible_v<Treap<int>>);
+  static_assert(std::is_nothrow_default_constructible_v<Treap_Vtl<int>>);
+  static_assert(std::is_nothrow_default_constructible_v<Treap_Rk<int>>);
+  static_assert(std::is_nothrow_default_constructible_v<Treap_Rk_Vtl<int>>);
+  static_assert(std::is_nothrow_default_constructible_v<Rand_Tree<int>>);
+  static_assert(std::is_nothrow_default_constructible_v<Rand_Tree_Vtl<int>>);
+  static_assert((std::is_nothrow_constructible_v<Treap<int>, const Aleph::less<int> &>));
+  static_assert((std::is_nothrow_constructible_v<Treap_Rk<int>, Aleph::less<int>>));
+  static_assert((std::is_nothrow_constructible_v<Rand_Tree<int>, const Aleph::less<int> &>));
+  static_assert(std::is_nothrow_move_constructible_v<Treap<int>>);
+  static_assert(std::is_nothrow_move_constructible_v<Treap_Rk<int>>);
+  static_assert(std::is_nothrow_move_constructible_v<Rand_Tree<int>>);
+  // one built with a seed makes its Mersenne Twister, and may throw
+  static_assert(not std::is_nothrow_constructible_v<Treap<int>, unsigned long>);
+  static_assert(not std::is_nothrow_constructible_v<Treap_Rk<int>, unsigned long>);
+  static_assert(not std::is_nothrow_constructible_v<Rand_Tree<int>, unsigned int>);
+  SUCCEED();
 }
