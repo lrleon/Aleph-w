@@ -247,7 +247,7 @@ public:
   /// return the comparison criteria
   Compare & key_comp() noexcept { return cmp; }
 
-      /// \overload key_comp()
+      /// @brief See `key_comp()`.
   Compare & get_compare() noexcept { return key_comp(); }
 
   /** @brief Builds an empty treap whose priorities are those of GSL for
@@ -1187,7 +1187,7 @@ public:
       return curr_pos;
     }
 
-    /// \overload get_current_position()
+    /// @brief See `get_current_position()`.
     size_t get_pos() const { return get_current_position(); }
 
     /** Return `true` if the iterator has a current node.

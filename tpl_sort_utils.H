@@ -797,7 +797,7 @@ inline long search_max(T *a, const long l, const long r, const Compare &cmp = Co
   return search_extreme<T, Compare>(a, l, r, cmp);
 }
 
-/** \overload search_extreme
+/** @brief Overload of `search_extreme`.
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
@@ -3600,7 +3600,7 @@ inline void insertion_sort(C<T> &a, const long l, const long r, const Compare &c
 }
 
 /**
-   \overload insertion_sort()
+   @brief See `insertion_sort()`.
    \ingroup Algorithms
 */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>

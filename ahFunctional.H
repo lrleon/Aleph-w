@@ -351,7 +351,7 @@ template <typename T = int, template <typename> class Container = DynList, class
   return ret_val;
 }
 
-/** @overload set_range */
+/** @brief Overload of `set_range`. */
 template <typename T = int, template <typename> class Container = DynList, class Op>
 [[nodiscard]] inline auto set_range(const T start, const T end, const T step = 1, Op &&op = Op())
   -> Container<std::decay_t<decltype(op(start))>>
@@ -420,7 +420,7 @@ template <typename T = int>
   return ret_val;
 }
 
-/** @overload rep */
+/** @brief Overload of `rep`. */
 template <typename T = int>
 [[nodiscard]] inline DynList<T> rep(const size_t n, T &&item = T())
 {
@@ -572,8 +572,7 @@ DynList<typename Container::Item_Type *> pointers_list(Container &c)
   return ret;
 }
 
-/** @overload pointers_list
-    @brief Const container overload.
+/** @brief Const container overload.
     @return DynList of const pointers.
 */
 template <class Container>
@@ -613,7 +612,7 @@ void each(const size_t start, const size_t end, Op &op)
     op();
 }
 
-/** @overload each */
+/** @brief Overload of `each`. */
 template <class Op>
   requires CallableWith<Op &>
 void each(size_t start, size_t end, Op &&op)
@@ -621,7 +620,7 @@ void each(size_t start, size_t end, Op &&op)
   each(start, end, op);
 }
 
-/** @overload each */
+/** @brief Overload of `each`. */
 template <class Op>
   requires CallableWith<Op &>
 void each(const size_t n, Op &op)
@@ -631,7 +630,7 @@ void each(const size_t n, Op &op)
   each(0, n - 1, op);
 }
 
-/** @overload each */
+/** @brief Overload of `each`. */
 template <class Op>
   requires CallableWith<Op &>
 void each(size_t n, Op &&op)
@@ -666,7 +665,7 @@ DynList<typename Container::Item_Type> sublist(const Container &c, size_t pos, c
   return ret;
 }
 
-/** @overload sublist from start. */
+/** @brief Overload of `sublist` from start. */
 template <class Container>
 [[nodiscard]]
 DynList<typename Container::Item_Type> sublist(const Container &c, size_t stride)
@@ -707,7 +706,7 @@ inline Container &for_each(Container &container, Operation &operation)
   return container;
 }
 
-/** @overload for_each */
+/** @brief Overload of `for_each`. */
 template <class Container, class Operation>
 inline const Container &for_each(const Container &container, Operation &operation)
 {
@@ -719,14 +718,14 @@ inline const Container &for_each(const Container &container, Operation &operatio
   return container;
 }
 
-/** @overload for_each */
+/** @brief Overload of `for_each`. */
 template <class Container, class Operation>
 inline Container &for_each(Container &container, Operation &&operation = Operation())
 {
   return for_each<Container, Operation>(container, operation);
 }
 
-/** @overload for_each */
+/** @brief Overload of `for_each`. */
 template <class Container, class Operation>
 inline const Container &for_each(const Container &container, Operation &&operation = Operation())
 {
@@ -769,7 +768,7 @@ inline void enum_for_each(const Container &container, Operation &operation)
     operation(it.get_curr(), i);
 }
 
-/** @overload enum_for_each */
+/** @brief Overload of `enum_for_each`. */
 template <class Container, class Operation>
   requires CallableWith<Operation &, functional_detail::get_curr_t<Container>, std::size_t &>
 inline void enum_for_each(const Container &container, Operation &&operation)
@@ -807,7 +806,7 @@ inline bool all(Container &container, Operation &operation)
   return container.traverse(operation);
 }
 
-/** @overload all */
+/** @brief Overload of `all`. */
 template <class Container, class Operation>
   requires requires(const Container &c, Operation &op) { { c.template traverse<Operation>(op) } -> std::convertible_to<bool>; }
 inline bool all(const Container &container, Operation &operation)
@@ -815,7 +814,7 @@ inline bool all(const Container &container, Operation &operation)
   return container.template traverse<Operation>(operation);
 }
 
-/** @overload all */
+/** @brief Overload of `all`. */
 template <class Container, class Operation>
   requires requires(Container &c, Operation &op) { { c.traverse(op) } -> std::convertible_to<bool>; }
 inline bool all(Container &container, Operation &&operation = Operation())
@@ -823,7 +822,7 @@ inline bool all(Container &container, Operation &&operation = Operation())
   return all<Container, Operation>(container, operation);
 }
 
-/** @overload all */
+/** @brief Overload of `all`. */
 template <class Container, class Operation>
   requires requires(const Container &c, Operation &op) { { c.template traverse<Operation>(op) } -> std::convertible_to<bool>; }
 inline bool all(const Container &container, Operation &&operation = Operation())
@@ -863,7 +862,7 @@ inline bool exists(Container &container, Operation &operation)
   });
 }
 
-/** @overload exists */
+/** @brief Overload of `exists`. */
 template <class Container, class Operation>
 inline bool exists(const Container &container, Operation &operation)
 {
@@ -873,14 +872,14 @@ inline bool exists(const Container &container, Operation &operation)
   });
 }
 
-/** @overload exists */
+/** @brief Overload of `exists`. */
 template <class Container, class Operation>
 inline bool exists(Container &container, Operation &&operation = Operation())
 {
   return exists<Container, Operation>(container, operation);
 }
 
-/** @overload exists */
+/** @brief Overload of `exists`. */
 template <class Container, class Operation>
 inline bool exists(const Container &container, Operation &&operation = Operation())
 {
@@ -921,7 +920,7 @@ template <class Container1,
   return ret_val;
 }
 
-/** @overload filter */
+/** @brief Overload of `filter`. */
 template <class Container1,
           template <typename> class Container2 = Aleph::DynList,
           class Operation = Dft_Filter_Op<typename Container1::Item_Type>>
@@ -937,7 +936,7 @@ template <class Container1,
   return ret_val;
 }
 
-/** @overload filter */
+/** @brief Overload of `filter`. */
 template <class Container1,
           template <typename> class Container2 = Aleph::DynList,
           class Operation = Dft_Filter_Op<typename Container1::Item_Type>>
@@ -947,7 +946,7 @@ template <class Container1,
   return filter<Container1, Container2, Operation>(container, operation);
 }
 
-/** @overload filter */
+/** @brief Overload of `filter`. */
 template <class Container1,
           template <typename> class Container2 = Aleph::DynList,
           class Operation = Dft_Filter_Op<typename Container1::Item_Type>>
@@ -1246,7 +1245,7 @@ template <typename T>
   return eq(l1, l2);
 }
 
-/** @overload eq */
+/** @brief See `eq`. */
 template <class C1, class C2, class Eq>
 [[nodiscard]] inline bool containers_eq(const C1 &c1, const C2 &c2, Eq e)
 {
@@ -1637,7 +1636,7 @@ template <typename T, template <typename> class Container, class Equal>
   return P(ret, count);
 }
 
-/** @overload sequential_groups */
+/** @brief Overload of `sequential_groups`. */
 template <typename T, template <typename> class Container, class Equal = std::equal_to<T>>
 [[nodiscard]] std::pair<DynList<DynList<T>>, size_t> sequential_groups(const Container<T> &c,
                                                                        Equal &&eq = Equal())
@@ -1701,7 +1700,7 @@ template <typename T, template <typename> class Container, class Equal>
   return P(ret, count);
 }
 
-/** @overload unique_sequential */
+/** @brief Overload of `unique_sequential`. */
 template <typename T, template <typename> class Container, class Equal = std::equal_to<T>>
 [[nodiscard]] std::pair<DynList<T>, size_t> unique_sequential(const Container<T> &c,
                                                               Equal &&eq = Equal())
@@ -1846,7 +1845,7 @@ template <class C1, class C2>
   return Pair_Iterator<decltype(i1), decltype(i2)>(i1, i2);
 }
 
-/** @overload get_pair_it with start position. */
+/** @brief Overload of `get_pair_it` with start position. */
 template <class C1, class C2>
 [[nodiscard]] inline auto get_pair_it(C1 &c1, C2 &c2, const size_t pos)
 {
@@ -2168,7 +2167,7 @@ template <typename T>
   return false;
 }
 
-/** @overload is_equal
+/** @brief Overload of `is_equal`.
     @param val Value to compare.
     @param rhs First comparison value.
     @param args Additional comparison values.
@@ -2192,7 +2191,7 @@ template <class Container, class Operation>
   return not exists(container, operation);
 }
 
-/** @overload none */
+/** @brief Overload of `none`. */
 template <class Container, class Operation>
 [[nodiscard]] inline bool none(const Container &container, Operation &&operation = Operation())
 {
@@ -2244,7 +2243,7 @@ template <class Container, class Pred>
   return result;
 }
 
-/** @overload find_ptr */
+/** @brief Overload of `find_ptr`. */
 template <class Container, class Pred>
 [[nodiscard]] inline const typename Container::Item_Type *find_ptr(const Container &container,
                                                                    Pred &pred)
@@ -2262,14 +2261,14 @@ template <class Container, class Pred>
   return result;
 }
 
-/** @overload find_ptr */
+/** @brief Overload of `find_ptr`. */
 template <class Container, class Pred>
 [[nodiscard]] inline typename Container::Item_Type *find_ptr(Container &container, Pred &&pred)
 {
   return find_ptr<Container, Pred>(container, pred);
 }
 
-/** @overload find_ptr */
+/** @brief Overload of `find_ptr`. */
 template <class Container, class Pred>
 [[nodiscard]] inline const typename Container::Item_Type *find_ptr(const Container &container,
                                                                    Pred &&pred)
@@ -2316,7 +2315,7 @@ template <class Container, class Pred>
   return result;
 }
 
-/** @overload find_opt */
+/** @brief Overload of `find_opt`. */
 template <class Container, class Pred>
 [[nodiscard]] inline std::optional<typename Container::Item_Type> find_opt(const Container &container,
                                                                            Pred &&pred)
@@ -2670,9 +2669,9 @@ template <AlephSequentialIterableContainer Container, class Equal>
 
 /** @brief Check if all elements in a container are unique using an rvalue/lvalue comparator.
 
-    @overload of `all_unique(const Container &, Equal &)`.
     This overload accepts comparators by forwarding reference and also
     provides a default comparator (`std::equal_to<Item_Type>`).
+    @see `all_unique(const Container &, Equal &)`
 
     This function determines whether all elements in the container are unique
     according to the provided equality comparator.
@@ -2715,13 +2714,13 @@ template <AlephSequentialIterableContainer Container, class Hash, class Equal>
   return functional_detail::all_unique_hash_path(container, hash, eq);
 }
 
-/** @overload all_unique(container, hash, eq) */
 template <AlephSequentialIterableContainer Container, class Hash, class Equal>
   requires std::copy_constructible<typename Container::Item_Type>
        and requires(const typename Container::Item_Type &v, Hash h, Equal e) {
              { h(v) } -> std::convertible_to<size_t>;
              { e(v, v) } -> std::convertible_to<bool>;
            }
+/** @brief See `all_unique(container, hash, eq)`. */
 [[nodiscard]] inline bool all_unique(const Container &container, Hash &&hash, Equal &&eq)
 {
   using Hash_Type = std::remove_reference_t<Hash>;

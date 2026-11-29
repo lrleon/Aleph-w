@@ -252,7 +252,7 @@ public:
   /// Returns a reference to the comparison criteria
   Compare &key_comp() noexcept { return cmp; }
 
-  /// \overload key_comp()
+  /// @brief See `key_comp()`.
   Compare &get_compare() noexcept { return key_comp(); }
 
   /** @brief Search `key` within the tree and splay that node; if `key` is

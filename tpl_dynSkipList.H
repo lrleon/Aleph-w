@@ -604,7 +604,7 @@ public:
     return *ptr;
   }
 
-  /// \overload append(const Key & key)
+  /// @brief See `append(const Key & key)`.
   Key & append(Key && key)
   {
     if (Key * ptr = insert(std::move(key)); ptr != nullptr)
@@ -969,7 +969,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & op) const
+  /// @brief See `traverse(Operation & op) const`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const Key &>
   bool traverse(Operation && op = Operation()) const

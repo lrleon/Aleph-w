@@ -297,7 +297,7 @@ public:
    */
   T & append(const T & data) { return push(data); }
 
-  /// @overload append(const T & data)
+  /// @brief See `append(const T & data)`.
   T & append(T && data) { return push(std::forward<T>(data)); }
 
   /** @brief Alias for push() - for compatibility with queue-like interfaces.
@@ -306,7 +306,7 @@ public:
    */
   T & put(const T & data) { return push(data); }
 
-  /// @overload put(const T & data)
+  /// @brief See `put(const T & data)`.
   T & put(T && data) { return push(std::forward<T>(data)); }
 
   /** @brief Alias for push() - for STL-like insert semantics.
@@ -315,7 +315,7 @@ public:
    */
   T & insert(const T & data) { return push(data); }
 
-  /// @overload insert(const T & data)
+  /// @brief See `insert(const T & data)`.
   T & insert(T && data) { return push(std::forward<T>(data)); }
 
   /** @brief Remove and return the top item of the stack.
@@ -425,7 +425,7 @@ public:
     return s.traverse(operation);
   }
 
-  /// @overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation & operation) const
@@ -434,7 +434,7 @@ public:
     return s.traverse(operation);
   }
 
-  /// @overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation && operation = Operation()) const
@@ -443,7 +443,7 @@ public:
     return s.traverse(std::forward<Operation>(operation));
   }
 
-  /// @overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation && operation = Operation())
@@ -470,7 +470,7 @@ public:
     return this->find_ptr([&key](const T & item) { return static_cast<bool>(item == key); });
   }
 
-  /// @overload search(const T & key)
+  /// @brief See `search(const T & key)`.
   const T * search(const T & key) const
     noexcept(noexcept(static_cast<bool>(std::declval<const T &>() == std::declval<const T &>())))
   {

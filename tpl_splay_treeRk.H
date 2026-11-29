@@ -222,7 +222,7 @@ public:
   /// Returns a reference to the comparison functor
   Compare &key_comp() { return cmp; }
 
-  /// \overload key_comp()
+  /// @brief See `key_comp()`.
   Compare &get_compare() { return key_comp(); }
 
   /** @brief Search `key` within the tree and splay that node; if `key` is

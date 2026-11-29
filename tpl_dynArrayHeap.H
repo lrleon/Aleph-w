@@ -546,13 +546,13 @@ namespace Aleph
       return ret_val;
     }
 
-    /// \overload getMin()
+    /// @brief See `getMin()`.
     T get()
     {
       return getMin();
     }
 
-    /// \overload getMin() (useful if priority order is inverted).
+    /// @brief See `getMin()`; useful if priority order is inverted.
     T getMax()
     {
       return getMin();

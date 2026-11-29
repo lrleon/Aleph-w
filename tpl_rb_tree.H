@@ -434,7 +434,7 @@ public:
   Compare & key_comp() noexcept { return cmp; }
   const Compare & key_comp() const noexcept { return cmp; }
 
-  /// \overload key_comp()
+  /// @brief See `key_comp()`.
   Compare & get_compare() noexcept { return cmp; }
   const Compare & get_compare() const noexcept { return cmp; }
 

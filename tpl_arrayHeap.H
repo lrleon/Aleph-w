@@ -762,13 +762,13 @@ namespace Aleph
       return ret_val;
     }
 
-    /** \overload getMin() */
+    /** @brief See `getMin()`. */
     T get()
     {
       return getMin();
     }
 
-    /** \overload getMin() */
+    /** @brief See `getMin()`. */
     T getMax()
     {
       return getMin();
@@ -914,7 +914,7 @@ namespace Aleph
       /// The current item, read-only: the heap order must not be broken.
       [[nodiscard]] const T & get_curr() const { return Array_Iterator<T>::get_curr(); }
 
-      /// \overload get_curr()
+      /// @brief See `get_curr()`.
       [[nodiscard]] const T & get_curr_ne() const noexcept
       {
         return Array_Iterator<T>::get_curr_ne();

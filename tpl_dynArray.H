@@ -766,7 +766,7 @@ public:
     default_initial_value_ptr = &default_initial_value;
   }
 
-  /** \overload set_default_initial_value(const T & value)
+  /** @brief See `set_default_initial_value(const T & value)`.
       @throw anything that swapping two `T` throws.
   */
   void set_default_initial_value(T &&value = T()) noexcept(std::is_nothrow_swappable_v<T>)
@@ -1041,7 +1041,7 @@ public:
     return dir[index_in_dir(i)][index_in_seg(i)][index_in_block(i)];
   }
 
-  /// \overload access(const size_t i)
+  /// @brief See `access(const size_t i)`.
   T &operator () (const size_t i) noexcept
   {
     return access(i);
@@ -1595,7 +1595,7 @@ public:
     return i < current_dim ? &read(i) : nullptr;
   }
 
-  /// \overload find_ptr(Operation & operation)
+  /// @brief See `find_ptr(Operation & operation)`.
   template <class Operation>
     requires Aleph::InvocablePredicateWith<Operation &, T &>
   [[nodiscard]] T *find_ptr(Operation &&operation)
@@ -1603,7 +1603,7 @@ public:
     return find_ptr<Operation>(operation);
   }
 
-  /// \overload find_ptr(Operation & operation) const
+  /// @brief See `find_ptr(Operation & operation) const`.
   template <class Operation>
     requires Aleph::InvocablePredicateWith<Operation &, const T &>
   [[nodiscard]] const T *find_ptr(Operation &&operation) const
@@ -1674,25 +1674,25 @@ public:
     return ret;
   }
 
-  /// \overload append(const T & data)
+  /// @brief See `append(const T & data)`.
   void push(const T &data)
   {
     this->append(data);
   }
 
-  /// \overload append(T && data)
+  /// @brief See `append(T && data)`.
   T &push(T &&data)
   {
     return this->append(std::forward<T>(data));
   }
 
-  /// \overload append(const T & data)
+  /// @brief See `append(const T & data)`.
   void put(const T &data)
   {
     this->append(data);
   }
 
-  /// \overload append(T && data)
+  /// @brief See `append(T && data)`.
   T &put(T &&data)
   {
     return this->append(std::forward<T>(data));
@@ -1710,7 +1710,7 @@ public:
     this->cut_ne(this->size() - 1);
   }
 
-  /// \overload remove(T & item)
+  /// @brief See `remove(T & item)`.
   void erase(T &item)
   {
     remove(item);
@@ -2142,7 +2142,7 @@ public:
     return mutable_traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation) const
+  /// @brief See `traverse(Operation & operation) const`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation) const
@@ -2151,7 +2151,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation)
@@ -2174,7 +2174,7 @@ public:
     this->for_each(operation);
   }
 
-  /// \overload each(Operation & operation) const
+  /// @brief See `each(Operation & operation) const`.
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, const T &>
   void each(Operation &&operation) const
@@ -2197,7 +2197,7 @@ public:
     FunctionalMethods<DynArray<T>, T>::each(pos, slice, operation);
   }
 
-  /// \overload each(size_t pos, size_t slice, Operation & operation) const
+  /// @brief See `each(size_t pos, size_t slice, Operation & operation) const`.
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, const T &>
   void each(const size_t pos, const size_t slice, Operation &&operation) const
@@ -2233,7 +2233,7 @@ public:
       }
   }
 
-  /// \overload each(size_t pos, size_t slice, Operation & operation)
+  /// @brief See `each(size_t pos, size_t slice, Operation & operation)`.
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, T &>
   void each(const size_t pos, const size_t slice, Operation &&operation)

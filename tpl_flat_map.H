@@ -751,7 +751,7 @@ public:
     return match_at(pos, k) ? begin() + pos : end();
   }
 
-  /// \overload find(const Key & k)
+  /// @brief See `find(const Key & k)`.
   const_iterator find(const Key &k) const
   {
     const size_t pos = lower_idx(k);
@@ -788,7 +788,7 @@ public:
     return begin() + lower_idx(k);
   }
 
-  /// \overload lower_bound(const Key & k)
+  /// @brief See `lower_bound(const Key & k)`.
   const_iterator lower_bound(const Key &k) const
   {
     return begin() + lower_idx(k);
@@ -804,7 +804,7 @@ public:
     return begin() + upper_idx(k);
   }
 
-  /// \overload upper_bound(const Key & k)
+  /// @brief See `upper_bound(const Key & k)`.
   const_iterator upper_bound(const Key &k) const
   {
     return begin() + upper_idx(k);
@@ -820,7 +820,7 @@ public:
     return {lower_bound(k), upper_bound(k)};
   }
 
-  /// \overload equal_range(const Key & k)
+  /// @brief See `equal_range(const Key & k)`.
   std::pair<const_iterator, const_iterator> equal_range(const Key &k) const
   {
     return {lower_bound(k), upper_bound(k)};
@@ -839,7 +839,7 @@ public:
     return vals_(pos);
   }
 
-  /// \overload at(const Key & k)
+  /// @brief See `at(const Key & k)`.
   const T &at(const Key &k) const
   {
     const size_t pos = lower_idx(k);
@@ -903,7 +903,7 @@ public:
     return vals_[i];
   }
 
-  /// \overload nth_value(size_t i)
+  /// @brief See `nth_value(size_t i)`.
   const T &nth_value(size_t i) const
   {
     return vals_[i];
@@ -932,7 +932,7 @@ public:
     return {begin() + pos, true};
   }
 
-  /// \overload insert(const Key & k, const T & v) moving key and value.
+  /// @brief See `insert(const Key & k, const T & v)`; moving key and value.
   std::pair<iterator, bool> insert(Key &&k, T &&v)
   {
     const size_t pos = lower_idx(k);
@@ -952,7 +952,7 @@ public:
     return insert(p.first, p.second);
   }
 
-  /// \overload insert(const std::pair<Key, T> & p) moving the pair.
+  /// @brief See `insert(const std::pair<Key, T> & p)`; moving the pair.
   std::pair<iterator, bool> insert(std::pair<Key, T> &&p)
   {
     return insert(std::move(p.first), std::move(p.second));
@@ -978,7 +978,7 @@ public:
     return {begin() + pos, true};
   }
 
-  /// \overload insert_or_assign(const Key & k, const T & v) moving both.
+  /// @brief See `insert_or_assign(const Key & k, const T & v)`; moving both.
   std::pair<iterator, bool> insert_or_assign(Key &&k, T &&v)
   {
     const size_t pos = lower_idx(k);
@@ -1089,7 +1089,7 @@ public:
     return vals_.get_ptr();
   }
 
-  /// \overload values_data()
+  /// @brief See `values_data()`.
   const T *values_data() const noexcept
   {
     return vals_.get_ptr();

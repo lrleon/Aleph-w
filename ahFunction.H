@@ -996,7 +996,7 @@ bool less_than(const T & op1, const T & op2, Compare & cmp)
  
   /**
      @ingroup Functions
-     \overload less_than()
+     @brief See `less_than()`.
   */
     template <class T, class Compare> inline
 bool less_than(const T & op1, const T & op2, Compare && cmp = Compare())
@@ -1031,7 +1031,7 @@ bool less_or_equal_than(const T& op1, const T& op2, Compare & cmp)
 
   /**
      @ingroup Functions
-     \overload less_or_equal_than()
+     @brief See `less_or_equal_than()`.
   */
     template <class T, class Compare> inline
 bool less_or_equal_than(const T& op1, const T& op2, Compare && cmp = Compare())
@@ -1055,7 +1055,7 @@ bool greater_than(const T& op1, const T& op2, Compare && cmp = Compare())
 					    std::forward<Compare>(cmp));
 }
 
-  /** \overload greater_than()
+  /** @brief See `greater_than()`.
 
       @ingroup Functions
   */
@@ -1080,7 +1080,7 @@ bool greater_or_equal_than(const T& op1, const T & op2,
   return not less_than<T, Compare> (op1, op2, std::forward<Compare>(cmp));
 }
 
-  /** \overload greater_or_equal_than()
+  /** @brief See `greater_or_equal_than()`.
 
       @ingroup Functions
   */
@@ -1104,7 +1104,7 @@ bool no_equals(const T & op1, const T & op2, Compare && cmp = Compare())
   return static_cast<bool>(cmp(op1, op2)) or static_cast<bool>(cmp(op2, op1));
 }
 
-  /** \overload no_equals()
+  /** @brief See `no_equals()`.
 
       @ingroup Functions
   */
@@ -1128,7 +1128,7 @@ bool are_equals(const T & op1, const T & op2, Compare && cmp = Compare())
   return not no_equals <T, Compare> (op1, op2, std::forward<Compare>(cmp));
 }
 
-  /** \overload are_equals()
+  /** @brief See `are_equals()`.
 
       @ingroup Functions
   */

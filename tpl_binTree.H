@@ -192,7 +192,7 @@ public:
   /// return the comparison criteria
   Compare & key_comp() noexcept { return cmp; }
 
-      /// \overload key_comp()
+      /// @brief See `key_comp()`.
   Compare & get_compare() noexcept { return key_comp(); }
 
   /** @brief Builds an empty tree with a comparison criteria built by
@@ -260,7 +260,7 @@ public:
     /// Return the root of tree
   Node * getRoot() const noexcept { return root; }
 
-  /// \overload verify()
+  /// @brief See `verify()`.
   bool verifyBin() const { return check_bst<Node, Compare>(root, cmp); } 
 
       /** @brief Insert a node in the tree

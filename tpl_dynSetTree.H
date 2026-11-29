@@ -1038,7 +1038,7 @@ namespace Aleph
       return find_min(tree.getRoot())->get_key();
     }
 
-    /// \overload min
+    /// @brief See `min`.
     const Key &get_first() const { return min(); }
 
     /// Returns the largest key contained in the set according to the criteria
@@ -1051,7 +1051,7 @@ namespace Aleph
       return find_max(tree.getRoot())->get_key();
     }
 
-    /// \overload max
+    /// @brief See `max`.
     const Key &get_last() const { return max(); }
 
     /// Synonym of max
@@ -1555,7 +1555,7 @@ namespace Aleph
                                });
     }
 
-    /// \overload traverse(Operation & op)
+    /// @brief See `traverse(Operation & op)`.
     template <class Operation>
       requires Aleph::PredicateWith<Operation &, Key &>
     bool traverse(Operation && op = Operation())
@@ -1580,7 +1580,7 @@ namespace Aleph
                                });
     }
 
-    /// \overload traverse(Operation & op) const
+    /// @brief See `traverse(Operation & op) const`.
     template <class Operation>
       requires Aleph::PredicateWith<Operation &, const Key &>
     bool traverse(Operation && op = Operation()) const

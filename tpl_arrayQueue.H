@@ -189,7 +189,7 @@ public:
     rear_index = 0;
   }
 
-  /// \overload empty()
+  /// @brief See `empty()`.
   void clear() noexcept
   {
     empty();
@@ -285,25 +285,25 @@ public:
     return put_item(std::move(item));
   }
 
-  /// \overload put(const T & item)
+  /// @brief See `put(const T & item)`.
   T &append(const T &item)
   {
     return put(item);
   }
 
-  /// \overload put(T && item)
+  /// @brief See `put(T && item)`.
   T &append(T &&item)
   {
     return put(std::forward<T>(item));
   }
 
-  /// \overload put(const T & item)
+  /// @brief See `put(const T & item)`.
   T &insert(const T &item)
   {
     return put(item);
   }
 
-  /// \overload put(T && item)
+  /// @brief See `put(T && item)`.
   T &insert(T &&item)
   {
     return put(std::forward<T>(item));
@@ -585,7 +585,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &operation) const
@@ -600,7 +600,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation) const
@@ -609,7 +609,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation)
@@ -834,7 +834,7 @@ public:
     return ret_val;
   }
 
-  /// \overload T & put(const T& item)
+  /// @brief See `put(const T& item)`.
   T &put(T &&item) noexcept
   {
     assert(num_items < dim);
@@ -845,25 +845,25 @@ public:
     return ret_val;
   }
 
-  /// \overload T & put(const T& item)
+  /// @brief See `put(const T& item)`.
   T &append(const T &item) noexcept
   {
     return put(item);
   }
 
-  /// \overload T & put(const T& item)
+  /// @brief See `put(const T& item)`.
   T &append(T &&item) noexcept
   {
     return put(std::forward<T>(item));
   }
 
-  /// \overload T & put(const T& item)
+  /// @brief See `put(const T& item)`.
   T &insert(const T &item) noexcept
   {
     return put(item);
   }
 
-  /// \overload T & put(const T& item)
+  /// @brief See `put(const T& item)`.
   T &insert(T &&item) noexcept
   {
     return put(std::forward<T>(item));
@@ -985,7 +985,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &operation) const
@@ -1000,7 +1000,7 @@ public:
     return true;
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation &&operation = Operation()) const
@@ -1009,7 +1009,7 @@ public:
     return traverse<Operation>(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation &&operation = Operation())

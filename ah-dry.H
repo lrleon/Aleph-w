@@ -713,7 +713,7 @@ public:
     return get_it();
   }
 
-  /// \overload get_itor()
+  /// @brief See `get_itor()`.
   [[nodiscard]] auto get_itor() const
   {
     return get_it();
@@ -1267,6 +1267,10 @@ class FunctionalMethods
   }
 
 public:
+  template <typename... Args>
+    requires std::constructible_from<T, Args...>
+             and requires(typename Aleph::concepts_detail::defer<Container, std::tuple<Args...>>::type & c, T && x)
+               { c.append(std::move(x)); }
   /** Appends a new element into the container by constructing it
       from the given args.
 
@@ -1285,21 +1289,17 @@ public:
       \throw bad_alloc if there is no enough memory, and anything that
       the constructor of `T` throws.
   */
-  template <typename... Args>
-    requires std::constructible_from<T, Args...>
-             and requires(typename Aleph::concepts_detail::defer<Container, std::tuple<Args...>>::type & c, T && x)
-               { c.append(std::move(x)); }
   void emplace(Args &&... args)
   {
     T item(std::forward<Args>(args)...);
     (void) me()->append(std::move(item));
   }
 
-  /** \overload emplace(Args && ... args) */
   template <typename... Args>
     requires std::constructible_from<T, Args...>
              and requires(typename Aleph::concepts_detail::defer<Container, std::tuple<Args...>>::type & c, T && x)
                { c.append(std::move(x)); }
+  /** @brief See `emplace(Args && ... args)`. */
   void emplace_end(Args &&... args)
   {
     T item(std::forward<Args>(args)...);
@@ -1560,7 +1560,7 @@ public:
       });
   }
 
-  /// \overload each(size_t pos, size_t slice, Operation & operation) const
+  /// @brief See `each(size_t pos, size_t slice, Operation & operation) const`.
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, const T &>
   void each(const size_t pos, const size_t slice, Operation && operation) const
@@ -1605,7 +1605,7 @@ public:
       });
   }
 
-  /// \overload each(size_t pos, size_t slice, Operation & operation)
+  /// @brief See `each(size_t pos, size_t slice, Operation & operation)`.
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, T &>
              and Aleph::dry_detail::MutablyTraversable<
@@ -1639,7 +1639,7 @@ public:
       });
   }
 
-  /** \overload mutable_for_each(Operation & operation) */
+  /** @brief See `mutable_for_each(Operation & operation)`. */
   template <class Operation>
     requires Aleph::InvocableWith<Operation &, T &>
              and Aleph::dry_detail::MutablyTraversable<
@@ -2909,7 +2909,7 @@ struct GenericItems
       });
   }
 
-  /** \overload items()
+  /** @brief See `items()`.
       @return a `DynList<T>` containing all the elements of the container
       @throw bad_alloc if there is no enough memory
   */

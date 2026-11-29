@@ -71,7 +71,7 @@ namespace Aleph
     ///  Return the comparison criteria
     Cmp &key_comp() noexcept { return cmp; }
 
-    /// \overload key_comp()
+    /// @brief See `key_comp()`.
     Cmp &get_compare() noexcept { return cmp; }
 
     using Key = typename Node::key_type; /// The type of key

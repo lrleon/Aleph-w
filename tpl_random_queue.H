@@ -349,7 +349,7 @@ public:
     return array.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation & operation) const
@@ -358,7 +358,7 @@ public:
     return array.traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, const T &>
   bool traverse(Operation && operation = Operation()) const
@@ -367,7 +367,7 @@ public:
     return traverse(operation);
   }
 
-  /// \overload traverse(Operation & operation)
+  /// @brief See `traverse(Operation & operation)`.
   template <class Operation>
     requires Aleph::PredicateWith<Operation &, T &>
   bool traverse(Operation && operation = Operation())

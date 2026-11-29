@@ -557,7 +557,7 @@ public:
     compute_min_paths_tree(g, s, tree);
   }
 
-  /// @overload find_min_path()
+  /// @brief See `find_min_path()`.
   typename Distance::Distance_Type operator()(const GT& g,
                                               typename GT::Node* s,
                                               typename GT::Node* e,

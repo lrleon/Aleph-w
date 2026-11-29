@@ -692,7 +692,7 @@ public:
   /// Underlying pointer to the first element (`nullptr` for a default-built view).
   [[nodiscard]] constexpr data_handle_type data_handle() const noexcept { return ptr_; }
 
-  /// \overload data_handle() — mirrors the common `Array`/`std::vector`-style name.
+  /// @brief See `data_handle()`; mirrors the common `Array`/`std::vector`-style name.
   [[nodiscard]] constexpr data_handle_type data() const noexcept { return ptr_; }
 
   /// Total element count: the product of every `extent(r)`.

@@ -246,7 +246,7 @@ long inorder_position(Node * r,
   return COUNT(LLINK(r));
 }
 
-/// \overload inorder_position()
+/// @brief See `inorder_position()`.
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
       inline long inorder_position(Node * r,
                                    const typename Node::key_type & key,
@@ -256,7 +256,7 @@ template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>
   return inorder_position(r, key, p, cmp);
 }
 
-/// \overload inorder_position()
+/// @brief See `inorder_position()`.
     template <BinNodeLike Node, class Compare> inline
 long inorder_position(Node * r, const typename Node::key_type & key,
                       Compare & cmp)
@@ -266,7 +266,7 @@ long inorder_position(Node * r, const typename Node::key_type & key,
   return inorder_position(r, key, p, cmp);
 }
 
-/// \overload inorder_position()
+/// @brief See `inorder_position()`.
     template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline long inorder_position(Node * r, const typename Node::key_type & key,
 			     Compare && cmp = Compare())
@@ -342,7 +342,7 @@ long find_position(Node * r, const typename Node::key_type & key,
   return offset - 1;
 }
 
-/// \overload find_position()
+/// @brief See `find_position()`.
 template <BinNodeLike Node,
 	  class Compare = Aleph::less<typename Node::key_type>> inline
 long find_position(Node * r, const typename Node::key_type & key,
@@ -436,7 +436,7 @@ Node * insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
   return q;
 }
 
-/// \overload insert_by_key_xt(Node *& r, Node * p, Compare & cmp)
+/// @brief See `insert_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
   template <BinNodeLike Node,
             class Compare = Aleph::less<typename Node::key_type>> inline
 Node * insert_by_key_xt(Node *& r, Node * p, Compare && cmp = Compare())
@@ -474,7 +474,7 @@ Node * insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
   return q;
 }
 
-/// \overload insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp)
+/// @brief See `insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
     template <BinNodeLike Node,
               class Compare = Aleph::less<typename Node::key_type>> inline
 Node * insert_dup_by_key_xt(Node *& r, Node * p, Compare && cmp = Compare())
@@ -523,7 +523,7 @@ Node * search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
   return q;
 }
 
-/// \overload search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp)
+/// @brief See `search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
 template <BinNodeLike Node,
 	  class Compare = Aleph::less<typename Node::key_type>> inline
 Node * search_or_insert_by_key_xt(Node *& r, Node * p,
@@ -756,7 +756,7 @@ Node * insert_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
   return p;
 }
 
-/// \overload insert_root_xt(Node *& root, Node * p, Compare & cmp)
+/// @brief See `insert_root_xt(Node *& root, Node * p, Compare & cmp)`.
     template <BinNodeLike Node,
               class Compare = Aleph::less<typename Node::key_type>> inline
 Node * insert_root_xt(Node *& root, Node * p, Compare && cmp = Compare()) 
@@ -795,7 +795,7 @@ Node * insert_dup_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
   return root = p;
 }
 
-/// \overload insert_dup_root_xt(Node *& root, Node * p, Compare & cmp)
+/// @brief See `insert_dup_root_xt(Node *& root, Node * p, Compare & cmp)`.
 template <BinNodeLike Node,
 	  class Compare = Aleph::less<typename Node::key_type>> inline
 Node * insert_dup_root_xt(Node *& root, Node * p, Compare && cmp = Compare())
@@ -972,7 +972,7 @@ Node * remove_by_key_xt(Node *& root, const typename Node::key_type & key,
   return ret_val;
 }
 
-/// \overload Node * remove_by_key_xt()
+/// @brief See `remove_by_key_xt()`.
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline Node * remove_by_key_xt(Node *& root,
                                const typename Node::key_type & key,
@@ -1131,7 +1131,7 @@ Node * search_or_insert_root_rec_xt(Node * root, Node * p, Compare & cmp)
   return root;
 }
 
-/// \overload search_or_insert_root_rec_xt()
+/// @brief See `search_or_insert_root_rec_xt()`.
 template <BinNodeLike Node, class Key,
               class Compare = Aleph::less<typename Node::key_type>> inline
 Node * search_or_insert_root_rec_xt(Node * root, Node * p,

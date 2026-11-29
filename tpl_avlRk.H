@@ -518,7 +518,7 @@ public:
     return cmp;
   }
 
-  /// \overload key_comp()
+  /// @brief See `key_comp()`.
   [[nodiscard]] constexpr Compare &get_compare() noexcept
   {
     return key_comp();

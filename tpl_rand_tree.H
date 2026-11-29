@@ -300,7 +300,7 @@ namespace Aleph
     /// \overload key_comp() const version
     const Compare &key_comp() const noexcept { return cmp; }
 
-    /// \overload key_comp()
+    /// @brief See `key_comp()`.
     Compare &get_compare() noexcept { return key_comp(); }
 
     /// \overload get_compare() const version

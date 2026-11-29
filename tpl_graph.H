@@ -881,13 +881,13 @@ namespace Aleph
         return dlink_to_arc_node(Dlink::Iterator::get_curr_ne());
       }
 
-      ///\overload get_current_arc()
+      ///@brief See `get_current_arc()`.
       Arc * get_curr() const
       {
         return static_cast<Arc *>(get_current_arc_node()->arc);
       }
 
-      ///\overload get_current_arc()
+      ///@brief See `get_current_arc()`.
       Arc * get_curr_ne() const noexcept
       {
         return static_cast<Arc *>(get_current_arc_node_ne()->arc);
@@ -2317,10 +2317,10 @@ namespace Aleph
         return get_curr_ne();
       }
 
-      /// \overload get_curr_ne()
+      /// @brief See `get_curr_ne()`.
       [[nodiscard]] Arc * get_current_arc_ne() const noexcept { return get_curr_ne(); }
 
-      /// \overload get_curr()
+      /// @brief See `get_curr()`.
       [[nodiscard]] Arc * get_current_arc() const { return get_curr(); }
 
       /// Return the source of the current arc, which must exist.
@@ -3631,14 +3631,14 @@ namespace Aleph
     return static_cast<typename GT::Arc *>(ARC_COOKIE(a));
   }
 
-  /// \overload mapped_node(typename GT::Node * p)
+  /// @brief See `mapped_node(typename GT::Node * p)`.
   template <AlephGraph GTSRC, AlephGraph GTTGT>
   typename GTTGT::Node * mapped_node(typename GTSRC::Node *p) noexcept
   {
     return static_cast<typename GTTGT::Node *>(NODE_COOKIE(p));
   }
 
-  /// \overload  mapped_arc(typename GT::Arc * a)
+  /// @brief See `mapped_arc(typename GT::Arc * a)`.
   template <AlephGraph GTSRC, AlephGraph GTTGT>
   typename GTTGT::Arc * mapped_arc(typename GTSRC::Arc *a) noexcept
   {
@@ -4449,7 +4449,7 @@ namespace Aleph
         return this->get_curr_path_desc_ne().arc;
       }
 
-      ///\overload get_current_node()
+      ///@brief See `get_current_node()`.
       Node * get_curr_ne() const noexcept
       {
         return get_current_node_ne();

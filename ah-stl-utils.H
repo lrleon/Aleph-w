@@ -92,9 +92,7 @@ inline void tuple_for_each(const std::tuple<Ts...> & tuple,
   (void)expander { 0, ((void)func(std::get<Is>(tuple)), 0)... };
 }
 
-/** @overload tuple_for_each
-
-    Convenience overload that automatically generates the index sequence.
+/** @brief Convenience overload that automatically generates the index sequence.
 
     @tparam F Callable type.
     @tparam Ts Types in the tuple.
