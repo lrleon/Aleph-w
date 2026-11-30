@@ -94,9 +94,10 @@ module HeaderDocCases
     'protected' => lambda { |d, id|
       ['namespace Aleph', '{', '/** @brief W. */', "class W_#{id}", '{', 'protected:', *d, '};', '}']
     },
+    # the nested class is not named W_, so that the tests see it if it is counted
     'private nested class' => lambda { |d, id|
       ['namespace Aleph', '{', '/** @brief W. */', "class W_#{id}", '{', 'private:', '/** @brief W. */',
-       "struct W_in_#{id}", '{', *d, '};', '};', '}']
+       "struct Hidden_#{id}", '{', *d, '};', '};', '}']
     }
   }.freeze
 
@@ -419,7 +420,7 @@ module HeaderDocCases
          [[:fn, 'v3_ID', true], [:fn, 'v4_ID', false]]),
       k.('several declarators, a trailing ///< for the last', 'void v5_ID(), v6_ID(); ///< Doc.',
          [[:fn, 'v5_ID', false], [:fn, 'v6_ID', true]]),
-      k.('a trailing ///< for a variable after a function', 'void v7_ID(), x7_ID; ///< Doc.',
+      k.('a trailing ///< for a variable after a function', 'void v7_ID(), *x7_ID; ///< Doc.',
          [[:fn, 'v7_ID', false]]),
       k.('declarators with commas in templates and parameters',
          'std::map<int, int> w1_ID(int a, int b), w2_ID(std::pair<int, int> p);',
@@ -428,7 +429,7 @@ module HeaderDocCases
          'int *p1_ID(int), &p2_ID(long), p3_ID, p4_ID = make_ID(1, 2);',
          [[:fn, 'p1_ID', false], [:fn, 'p2_ID', false]]),
       k.('qualified declarators and "= delete" in a class',
-         "struct Q_ID {\n  void q1_ID() const, q2_ID() noexcept(true), q3_ID() = delete;\n};",
+         "struct Q_ID {\n  void q1_ID() const, q2_ID() noexcept(true);\n  void q3_ID() = delete;\n};",
          [[:type, 'Q_ID', false], [:fn, 'q1_ID', false], [:fn, 'q2_ID', false]]),
       k.('commas in a trailing return type and a requires clause',
          "auto r1_ID() -> std::pair<int, int>;\ntemplate <class T>\n" \
@@ -437,7 +438,7 @@ module HeaderDocCases
       t.('a trailing ///< after two declarators', 'void v8_ID(), v9_ID(); ///< Doc.',
          [[:fn, 'v8_ID', false], [:fn, 'v9_ID', true]]),
       t.('a comment of the first declarator only',
-         "template <class T>\n/** Doc. */\nint s5_ID(T),\n    s6_ID(T);",
+         "int\n/** Doc. */\ns5_ID(int),\n    s6_ID(int);",
          [[:fn, 's5_ID', true], [:fn, 's6_ID', false]]),
       t.('a comment above a body and a declaration on its line', "/// Doc.\nvoid a5_ID() {} void b5_ID();",
          [[:fn, 'a5_ID', true], [:fn, 'b5_ID', false]]),
@@ -454,10 +455,12 @@ module HeaderDocCases
       # a "requires (...)" between the parameters and the body is a clause, not
       # the start of a requires expression, whose braces would be the signature
       k.('a trailing requires clause, then another member',
-         "struct S6_ID {\n  void a6_ID() const requires (sizeof(int) > 1)\n  {\n  }\n  void b6_ID();\n};",
+         "template <class U> struct S6_ID {\n" \
+         "  void a6_ID() const requires (sizeof(int) > 1)\n  {\n  }\n  void b6_ID();\n};",
          [[:type, 'S6_ID', false], [:fn, 'a6_ID', false], [:fn, 'b6_ID', false]]),
       k.('ref-qualified methods with trailing requires clauses',
-         "struct S7_ID {\n  void a7_ID() && requires (true) {}\n  void c7_ID() const && requires (true) {}\n" \
+         "template <class U> struct S7_ID {\n" \
+         "  void a7_ID() && requires (true) {}\n  void c7_ID() const && requires (true) {}\n" \
          "  void b7_ID();\n};",
          [[:type, 'S7_ID', false], [:fn, 'a7_ID', false], [:fn, 'c7_ID', false], [:fn, 'b7_ID', false]]),
       k.('requires expressions in trailing clauses',
@@ -475,7 +478,8 @@ module HeaderDocCases
          "template <class T>\nconstexpr bool has_ID = requires (T t) { t.size(); };\nvoid after9_ID();",
          [[:fn, 'after9_ID', false]]),
       k.('a constructor with a trailing requires clause and initializers',
-         "struct T9_ID {\n  int x;\n  T9_ID() noexcept requires (true) : x(0) {}\n  void i9_ID();\n};",
+         "template <class U> struct T9_ID {\n" \
+         "  int x;\n  T9_ID() noexcept requires (true) : x(0) {}\n  void i9_ID();\n};",
          [[:type, 'T9_ID', false], [:fn, 'T9_ID', false], [:fn, 'i9_ID', false]]),
       # a requires expression is part of the signature: a change of a line of
       # its braces touches the declaration (the "}" of the expression ends it)
@@ -491,12 +495,16 @@ module HeaderDocCases
                  4, [[:fn, 'b21_ID', false]])
       end,
       touched.('only the body after a trailing requires clause',
-               in_namespace("void a10_ID() requires (true)\n{\n  int x = 0;\n}"), 5, []),
+               in_namespace("template <class U> void a10_ID() requires (true)\n{\n  int x = 0;\n}"), 5, []),
       k.('names in parentheses, against macros of those names',
          "int (max11_ID)(int, int);\nstruct L11_ID {\n  static constexpr int (min11_ID)() noexcept { return 0; }\n};\n" \
          'int (m12_ID)(int), n12_ID();',
          [[:fn, 'max11_ID', false], [:type, 'L11_ID', false], [:fn, 'min11_ID', false], [:fn, 'm12_ID', false],
           [:fn, 'n12_ID', false]]),
+      # the column of a ";" or a "}" counts characters, not bytes
+      t.('non-ASCII text before the ";" and the "}" of trailing comments',
+         "/* ñññññññ */ void u1_ID(); ///< Doc.\n/* ñññññññ */ void u2_ID() {} ///< Doc.",
+         [[:fn, 'u1_ID', true], [:fn, 'u2_ID', true]]),
       n.('a macro call followed by arguments', 'DECLARE_OP_ID(plus13_ID)(int);'),
       # a call to a macro with no ";", on a line of its own, does not go on
       k.('a macro call with no ";" before declarations',
@@ -522,7 +530,98 @@ module HeaderDocCases
          [[:type, 'Api14_ID', false], [:fn, 'f14_ID', false], [:fn, 'g14_ID', false], [:type, 'U14_ID', false],
           [:fn, 'h14_ID', false], [:fn, 'after14_ID', false]]),
       touched.('only the second declarator of a statement', in_namespace("int t1_ID(int a),\n    t2_ID(int b);"),
-               4, [[:fn, 't2_ID', false]])
+               4, [[:fn, 't2_ID', false]]),
+      # a block comment counts as a space, and one in a directive may go on
+      k.('block comments before directives',
+         "/* a note */ #define F15_ID 1\n/* a comment\n   of two lines */ #define G15_ID 2\n" \
+         "struct Api15_ID\n{\n  void run15_ID();\n};",
+         [[:type, 'Api15_ID', false], [:fn, 'run15_ID', false]]),
+      touched.('only the class after a comment and a directive',
+               in_namespace("/* a note */ #define F16_ID 1\nstruct Api16_ID {};"), 4, [[:type, 'Api16_ID', false]]),
+      k.('block comments that go on past their directives',
+         "#define A17_ID 1 /* the rest\n  of it: int phantom17_ID(); */\n" \
+         "#define Sort17_ID(List) \\\n  /** @brief Sorts.\n   *  @tparam T type (default: int) */ \\\n" \
+         "  void sort17_ID(List &c); \\\n  /** @brief Again. */ \\\n  void sort18_ID(List &c);\n" \
+         "struct After17_ID {};",
+         [[:type, 'After17_ID', false]]),
+      k.('a "//" comment in a directive opens no block comment',
+         "#define B19_ID 1 // not /* one\nstruct S19_ID {};\n/* a comment */", [[:type, 'S19_ID', false]]),
+      k.('literals in directives open no comment',
+         "#define C19_ID \"/*\"\n#define D19_ID '/*'\nstruct T19_ID {};\n/* a comment */\n" \
+         "#define E19_ID \"x\"\nnamespace N19_ID\n{\nvoid m19_ID();\n}",
+         [[:type, 'T19_ID', false], [:fn, 'm19_ID', false]]),
+      k.('numbers, literals, slashes and continued lines in directives',
+         "#define F19_ID u8'a' + 1'000 /* a\n   comment */\n#define G19_ID '\\'' /* a quote\n */\n" \
+         "#define H19_ID (4 / 2) \\\r\n  + 3\nstruct U19_ID {};",
+         [[:type, 'U19_ID', false]]),
+      # a raw literal in a directive may hold quotes and "/*", and go on to other lines
+      k.('raw literals in directives open no comment',
+         "#define R62_ID R\"(\"/*)\"\nstruct A62_ID {};\n/* a comment */\n" \
+         "#define S62_ID R\"x()\"/*)x\"\nstruct B62_ID {};\n/* a comment */",
+         [[:type, 'A62_ID', false], [:type, 'B62_ID', false]]),
+      k.('raw literals with a prefix in directives',
+         %w[u8R uR UR LR].each_with_index.map do |prefix, n|
+           "#define P63#{n}_ID #{prefix}\"(\"/*)\"\nstruct A63#{n}_ID {};\n/* a comment */"
+         end.join("\n"),
+         (0..3).map { |n| [:type, "A63#{n}_ID", false] }),
+      k.('a raw literal of several lines in a directive',
+         "#define R64_ID R\"(one\ntwo /* three)\"\nstruct A64_ID {};\n/* a comment */",
+         [[:type, 'A64_ID', false]]),
+      # the handlers of a function-try-block belong to its body
+      k.('the handlers of function-try-blocks',
+         "inline void f20_ID() try {} catch (...) {}\nvoid g20_ID();\ninline int h20_ID()\ntry\n{\n  return 1;\n}\n" \
+         "catch (const int &)\n{\n  return 2;\n}\ncatch (...)\n{\n  return 3;\n}\n" \
+         "auto i20_ID() -> int try { return 1; } catch (...) { return 0; }\n" \
+         "template <class T>\nvoid j20_ID(T) requires (sizeof(T) > 1) try {} catch (...) {}\nstruct C20_ID {};",
+         %w[f20_ID g20_ID h20_ID i20_ID j20_ID].map { |name| [:fn, name, false] } + [[:type, 'C20_ID', false]]),
+      k.('constructors with function-try-blocks, of a class named as a macro',
+         "struct S21_ID\n{\n  S21_ID() try : x(0) {} catch (...) {}\n  S21_ID(int) try : x{0} {} catch (...) {}\n" \
+         "  void g21_ID();\n  int x;\n};",
+         [[:type, 'S21_ID', false], [:fn, 'S21_ID', false], [:fn, 'S21_ID', false], [:fn, 'g21_ID', false]]),
+      *{ 'the "try"' => 4, 'a handler' => 8, 'the body of a handler' => 10 }.map do |part, line|
+        special('does not touch the signature', "#{part} of a function-try-block",
+                in_namespace("int a22_ID()\ntry\n{\n  return 1;\n}\ncatch (...)\n{\n  return 2;\n}"), [],
+                added: [line])
+      end,
+      t.('a trailing ///< after the last handler', "void a23_ID() try {} catch (...) {} ///< Doc.\nvoid b23_ID();",
+         [[:fn, 'a23_ID', true], [:fn, 'b23_ID', false]]),
+      # a parameter starts with a word of a type, "::", an attribute or "..."
+      n.('variables initialized by literals and expressions',
+         "bool v24_ID(true);\nbool v25_ID(false);\nint *v26_ID(nullptr);\nunsigned v27_ID(sizeof(int));\n" \
+         "unsigned v28_ID(alignof(long));\ndouble v29_ID(.5);\nint v30_ID(+1);\nint v31_ID(-1);\n" \
+         "bool v32_ID(!true);\nunsigned v33_ID(~0U);\nint v34_ID((1 + 2) * 3);\nstd::pair<int, int> v35_ID({1, 2});\n" \
+         "int v36_ID([] { return 1; }());\nchar v37_ID(u8'a');\nconst wchar_t *v38_ID(L\"x\");\n" \
+         "const char16_t *v39_ID(u\"y\");\nconst char32_t *v40_ID(U\"z\");\nint *v41_ID(new int(1));\n" \
+         "bool v42_ID(noexcept(0));\nbool v43_ID(requires { 1 + 1; });\n" \
+         "const std::type_info &v44_ID(typeid(int));\nint v45_ID(static_cast<int>(1L));\n" \
+         "int *v46_ID(reinterpret_cast<int *>(0));\nint *v47_ID(const_cast<int *>(v26_ID));\n" \
+         "Base48_ID *v48_ID(dynamic_cast<Base48_ID *>(p48_ID));\nint *v49_ID(&v30_ID);\nint v50_ID(*v26_ID);"),
+      k.('parameter lists that no initializer starts',
+         "bool p51_ID(bool);\nvoid p52_ID(...);\nvoid p53_ID([[maybe_unused]] int x);\nvoid p54_ID(::size_t n);\n" \
+         "void p55_ID(decltype(nullptr) x);\ntemplate <class U>\nvoid p56_ID(U u);\nvoid p57_ID(Ünit_ID x);",
+         %w[p51_ID p52_ID p53_ID p54_ID p55_ID p56_ID p57_ID].map { |name| [:fn, name, false] }),
+      k.('parameter types spelled with universal character names',
+         "void p65_ID(\\u00DCnit_ID x);\nvoid q65_ID(\\U000000DCnit_ID x);\n/** @brief Doc. */\nvoid r65_ID();",
+         [[:fn, 'p65_ID', false], [:fn, 'q65_ID', false], [:fn, 'r65_ID', true]]),
+      # a backslash at the end of a line joins the next one, as for the compiler
+      k.('lines of code joined by a backslash',
+         "void s66_ID(\\\n  int x);\nvoid t66_ID(\\\r\n  int x);\nvoid u66_ID(\\ \n  int x);\n" \
+         "/** @brief Doc. */\nvoid w66_ID();",
+         [[:fn, 's66_ID', false], [:fn, 't66_ID', false], [:fn, 'u66_ID', false], [:fn, 'w66_ID', true]]),
+      k.('a line that a backslash joins to a directive',
+         "\\\n#define Z67_ID void phantom67_ID();\nstruct A67_ID {};", [[:type, 'A67_ID', false]]),
+      k.('an explicit object parameter',
+         "struct E58_ID\n{\n  template <class Self>\n  void e58_ID(this Self &&self);\n};",
+         [[:type, 'E58_ID', false], [:fn, 'e58_ID', false]]),
+      # "= default" and "= delete" are not counted, but Doxygen reports them: the
+      # others on their lines pair with their own entries
+      k.('a documented "= delete" before an overload on its line',
+         '/** @brief Doc. */ void d59_ID(int) = delete; void d59_ID(double);', [[:fn, 'd59_ID', false]]),
+      k.('a "= delete" before a documented overload on its line',
+         'void d60_ID(int) = delete; /** @brief Doc. */ void d60_ID(double);', [[:fn, 'd60_ID', true]]),
+      k.('a documented "= default" constructor before another on its line',
+         "struct S61_ID\n{\n  /** @brief Doc. */ S61_ID() = default; explicit S61_ID(int);\n};",
+         [[:type, 'S61_ID', false], [:fn, 'S61_ID', false]])
     ]
   end
 
