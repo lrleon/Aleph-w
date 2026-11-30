@@ -809,6 +809,162 @@ TEST(DynArrayMovedFrom, StaysEmptyAndReusable)
 }
 
 
+// An array that was built and has not written yet has no directory, as
+// one that was moved from: the first write makes it. Whatever built it, an
+// array of size `dim` without a directory reads the default value without
+// allocating a block, is copied, and then writes
+void expect_an_array_that_never_wrote(DynArray<int> & a, const size_t dim, const char * how)
+{
+  SCOPED_TRACE(how);
+  const DynArray<int> & c = a;
+  EXPECT_EQ(c.size(), dim);
+  EXPECT_EQ(c.is_empty(), dim == 0);
+  EXPECT_EQ(c.get_num_blocks(), 0u);
+  EXPECT_FALSE(c.exist(0));
+  EXPECT_EQ(c.test(0), nullptr);
+  EXPECT_THROW((void) c.read(dim), std::out_of_range);
+  if (dim > 0)
+    {
+      EXPECT_EQ(c.read(0), 0);
+      EXPECT_EQ(c.read(dim - 1), 0);
+      EXPECT_EQ(c.nth_ne(dim - 1), 0);
+    }
+  size_t visited = 0;
+  c.for_each([&visited] (const int & item)
+             {
+               EXPECT_EQ(item, 0);
+               ++visited;
+             });
+  EXPECT_EQ(visited, dim);
+  EXPECT_EQ(c.get_num_blocks(), 0u) << "a reader allocated a block";
+
+  const DynArray<int> copy(c);
+  EXPECT_EQ(copy.size(), dim);
+  EXPECT_EQ(copy.get_num_blocks(), 0u);
+
+  a.touch(dim) = 7; // the first write
+  EXPECT_EQ(a.size(), dim + 1);
+  EXPECT_EQ(c.read(dim), 7);
+  EXPECT_EQ(a.get_num_blocks(), 1u);
+  if (dim > 0)
+    EXPECT_EQ(c.read(0), 0);
+  EXPECT_EQ(copy.size(), dim) << "the copy shares nothing with the array";
+}
+
+TEST(DynArrayNeverWritten, EveryWayOfBuildingOneLeavesItUsable)
+{
+  DynArray<int> by_default;
+  expect_an_array_that_never_wrote(by_default, 0, "built by default");
+
+  DynArray<int> empty(size_t{0});
+  expect_an_array_that_never_wrote(empty, 0, "built with size 0");
+
+  DynArray<int> lazy(size_t{5});
+  expect_an_array_that_never_wrote(lazy, 5, "built with a size");
+
+  // a size past the default geometry: its directory, when it is made, is
+  // larger. Its entries are too many to visit them all here
+  const size_t big = by_default.max_size() + 3;
+  DynArray<int> large(big);
+  EXPECT_EQ(large.size(), big);
+  EXPECT_GE(large.max_size(), big);
+  EXPECT_EQ(std::as_const(large).read(big - 1), 0);
+  EXPECT_EQ(DynArray<int>(large).size(), big);
+  EXPECT_EQ(large.get_num_blocks(), 0u);
+  large.touch(big - 1) = 9;
+  EXPECT_EQ(std::as_const(large).read(big - 1), 9);
+  EXPECT_EQ(std::as_const(large).read(0), 0);
+  EXPECT_EQ(large.get_num_blocks(), 1u);
+
+  DynArray<int> with_geometry(4, 4, 4);
+  expect_an_array_that_never_wrote(with_geometry, 0, "built with a geometry");
+
+  const DynArray<int> source(size_t{5});
+  DynArray<int> copied(source);
+  expect_an_array_that_never_wrote(copied, 5, "copied from one that never wrote");
+
+  DynArray<int> assigned;
+  assigned.append(1);
+  assigned = source;
+  expect_an_array_that_never_wrote(assigned, 5, "assigned one that never wrote");
+
+  DynArray<int> moved_from(size_t{5});
+  DynArray<int> taken(std::move(moved_from));
+  expect_an_array_that_never_wrote(taken, 5, "moved from one that never wrote");
+  expect_an_array_that_never_wrote(moved_from, 0, "that was moved from without having written");
+
+  DynArray<int> cut_down(size_t{5});
+  cut_down.cut(2);
+  expect_an_array_that_never_wrote(cut_down, 2, "cut without having written");
+  DynArray<int> emptied(size_t{5});
+  emptied.empty();
+  expect_an_array_that_never_wrote(emptied, 0, "emptied without having written");
+}
+
+// The first write of an array, by each writer
+TEST(DynArrayNeverWritten, EachWriterMakesTheDirectory)
+{
+  DynArray<int> by_append;
+  by_append.append(1);
+  by_append.append(2);
+  EXPECT_EQ(by_append.size(), 2u);
+  EXPECT_EQ(by_append.read(1), 2);
+
+  DynArray<int> by_index;
+  by_index[3] = 4;
+  EXPECT_EQ(by_index.size(), 4u);
+  EXPECT_EQ(by_index.read(3), 4);
+  EXPECT_EQ(by_index.read(0), 0);
+
+  DynArray<int> by_reserve;
+  by_reserve.reserve(10);
+  EXPECT_EQ(by_reserve.size(), 10u);
+  EXPECT_TRUE(by_reserve.exist(9));
+  by_reserve.access(9) = 5;
+  EXPECT_EQ(by_reserve.read(9), 5);
+
+  DynArray<int> by_push;
+  by_push.push(6);
+  EXPECT_EQ(by_push.top(), 6);
+  EXPECT_EQ(by_push.pop(), 6);
+  EXPECT_TRUE(by_push.is_empty());
+
+  // far from the default geometry: the directory is made and grown at once
+  DynArray<int> far;
+  const size_t index = far.max_size() + 7;
+  far.touch(index) = 8;
+  EXPECT_EQ(far.size(), index + 1);
+  EXPECT_EQ(far.read(index), 8);
+  EXPECT_EQ(far.read(0), 0);
+
+  // the default value that is set before the first write
+  DynArray<int> with_default(size_t{3});
+  with_default.set_default_initial_value(42);
+  EXPECT_EQ(std::as_const(with_default).read(2), 42);
+  with_default.touch(1) = 1;
+  EXPECT_EQ(with_default.read(0), 42);
+  EXPECT_EQ(with_default.read(1), 1);
+}
+
+// Two arrays swap what they have: the one that never wrote takes the
+// entries of the other, which is left without a directory, and writes again
+TEST(DynArrayNeverWritten, SwapsWithOneThatWrote)
+{
+  DynArray<int> written;
+  for (int i = 0; i < 10; ++i)
+    written.append(i);
+  DynArray<int> never(size_t{3});
+  never.swap(written);
+  EXPECT_EQ(never.size(), 10u);
+  EXPECT_EQ(never.read(9), 9);
+  expect_an_array_that_never_wrote(written, 3, "after the swap");
+
+  DynArray<int> a, b(size_t{2});
+  a.swap(b);
+  expect_an_array_that_never_wrote(a, 2, "of two that never wrote, the first");
+  expect_an_array_that_never_wrote(b, 0, "of two that never wrote, the second");
+}
+
 /// @brief A string too long for the small-string buffer.
 std::string long_string(const char c)
 {

@@ -524,6 +524,47 @@ public:
     // empty
   }
 
+  /** @brief Not copyable: the tree does not own its nodes, and a copy
+      would hold the same ones.
+
+      The copy that the compiler wrote did worse: the copy used the header
+      node of the tree that it copied, so that the two were one tree, and
+      `std::move()` of a tree copied it too. Move the tree, which leaves
+      the other one empty, or copy its nodes (`copyRec()`).
+  */
+  Gen_Avl_Tree(const Gen_Avl_Tree &) = delete;
+
+  /// Not copyable, for the same reason as the copy constructor.
+  Gen_Avl_Tree & operator = (const Gen_Avl_Tree &) = delete;
+
+  /** @brief Takes the nodes and the comparison criteria of `tree`, which
+      is left empty and can take nodes again.
+
+      It builds no key, if it can: the key of the header node is built by
+      default when that cannot throw; else it is that of the header node
+      of `tree`, moved, when the move of a key cannot throw (see
+      bin_node_detail::header_from()).
+
+      @param[in,out] tree the tree to move from. It keeps its comparison
+      criteria, which are copied: from a const one, or from one that is not
+      const, if they have only that copy. Criteria that cannot be copied are
+      moved, and `tree` keeps criteria that were moved from.
+      @throws what the copy of the comparison criteria throws, or their move
+      if they cannot be copied; and what the default construction of the key
+      of the header node throws, with a key whose move may throw too. Then
+      `tree` keeps its nodes. Nothing when they are `noexcept`.
+  */
+  Gen_Avl_Tree(Gen_Avl_Tree && tree)
+    noexcept(bin_node_detail::nothrow_header_from_v<Node> and
+             bin_node_detail::nothrow_compare_taken_v<Compare>)
+    : head_node(bin_node_detail::header_from(tree.head_node)),
+      head_ptr(&head_node), root(RLINK(head_ptr)),
+      cmp(bin_node_detail::compare_to_take(tree.cmp))
+  {
+    root = tree.root;
+    tree.root = Node::NullPtr;
+  }
+
   /** Swap in constant time all the items of `this` with the items of
       `tree`.
 

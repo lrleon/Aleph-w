@@ -795,25 +795,38 @@ public:
     std::swap(root, tree.root);
   }
 
-  /** @brief Takes the nodes and the comparison criteria of `tree`, which is left empty.
+  /** @brief Takes the nodes and the comparison criteria of `tree`, which
+      is left empty and can take nodes again.
 
-      @param[in,out] tree the tree to move from.
-      @throws what the default construction of the key of a header node
-      or of the comparison criteria, or the swap of the comparison
-      criteria, throws; then `tree` keeps its nodes.
+      It builds no key, if it can: the key of each of the three header
+      nodes is built by default when that cannot throw; else it is that
+      of the same header node of `tree`, moved, when the move of a key
+      cannot throw (see bin_node_detail::header_from()).
+
+      @param[in,out] tree the tree to move from. It keeps its comparison
+      criteria, which are copied: from a const one, or from one that is not
+      const, if they have only that copy. Criteria that cannot be copied are
+      moved, and `tree` keeps criteria that were moved from.
+      @throws what the copy of the comparison criteria throws, or their move
+      if they cannot be copied; and what the default construction of the key
+      of a header node throws, with a key whose move may throw too. Then
+      `tree` keeps its nodes. Nothing when they are `noexcept`.
   */
   HtdRbTreeRk(HtdRbTreeRk && tree)
-    noexcept(std::is_nothrow_default_constructible_v<Node> and
-             std::is_nothrow_default_constructible_v<Compare> and
-             std::is_nothrow_swappable_v<Compare>)
-    : head(&headNode),
+    noexcept(bin_node_detail::nothrow_header_from_v<Node> and
+             bin_node_detail::nothrow_compare_taken_v<Compare>)
+    : headNode(bin_node_detail::header_from(tree.headNode)),
+      headParent(bin_node_detail::header_from(tree.headParent)),
+      headGrandParent(bin_node_detail::header_from(tree.headGrandParent)),
+      head(&headNode),
       fHead(&headParent),
       ffHead(&headGrandParent),
       root(headNode.getR()),
-      cmp()
+      cmp(bin_node_detail::compare_to_take(tree.cmp))
   {
     init();
-    swap(tree);
+    root = tree.root;
+    tree.root = Node::NullPtr;
   }
 
   /** @brief Swaps the nodes and the comparison criteria with `tree`.

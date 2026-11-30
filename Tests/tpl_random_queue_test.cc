@@ -395,6 +395,49 @@ TEST(RandomSetMoveSemantics, AppendWithMove)
   EXPECT_EQ(rset.size(), 1);
 }
 
+// The move takes the array of the other set, which is left empty and
+// takes items again. With an item that is built by default and swapped
+// without throwing it is noexcept: it built an array for the set that it
+// moved from, as Random_Set() does, and said that it may throw
+TEST(RandomSetMoveSemantics, TheMoveTakesTheArrayAndLeavesTheOtherSetUsable)
+{
+  static_assert(std::is_nothrow_move_constructible_v<Random_Set<int>>);
+  static_assert(std::is_nothrow_move_assignable_v<Random_Set<int>>);
+  static_assert(noexcept(std::declval<Random_Set<int> &>().swap(std::declval<Random_Set<int> &>())));
+
+  Random_Set<int> source;
+  for (int i = 0; i < 100; ++i)
+    source.put(i);
+  Random_Set<int> target(std::move(source));
+  EXPECT_EQ(target.size(), 100u);
+  EXPECT_EQ(source.size(), 0u);
+  EXPECT_THROW(source.get(), std::underflow_error);
+
+  for (int i = 0; i < 10; ++i)
+    source.put(1000 + i);
+  EXPECT_EQ(source.size(), 10u);
+  long sum = 0;
+  while (source.size() > 0)
+    sum += source.get();
+  EXPECT_EQ(sum, 10045);
+
+  sum = 0;
+  while (target.size() > 0)
+    sum += target.get();
+  EXPECT_EQ(sum, 4950);
+
+  // one that was moved from, and never wrote again, is moved too
+  Random_Set<int> never_written;
+  Random_Set<int> first(std::move(never_written));
+  Random_Set<int> second(std::move(never_written));
+  EXPECT_EQ(first.size(), 0u);
+  EXPECT_EQ(second.size(), 0u);
+  second.put(1);
+  never_written.put(2);
+  EXPECT_EQ(second.get(), 1);
+  EXPECT_EQ(never_written.get(), 2);
+}
+
 // =============================================================================
 // Stress Tests
 // =============================================================================

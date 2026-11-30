@@ -195,15 +195,15 @@ namespace Aleph
         @param[in,out] other The table to move from. It is left empty,
         with its capacity, its hash function, its comparator and its load
         thresholds, and it resizes itself.
-        @note The table that is built makes the directory of its array,
-        and a default value of the array, which holds a key built by
-        default. Without memory for them, or if that construction throws,
-        the program ends, since the move is noexcept.
+        @note On the linear table of the library (`LinearHashTable`), the
+        table that is built allocates nothing and builds no key: its
+        array makes its directory when it first writes, and the header of
+        a list holds no key. The hash function and the comparator are
+        copied, so that `other` keeps its own. A hash function that does
+        not fit in the buffer of a `std::function` is copied in the heap,
+        and the copy of a comparator may allocate or throw too, in this
+        constructor that is noexcept: what they throw ends the program.
     */
-    // TODO (7.9.0): a DynArray that makes its directory and its default
-    // value when it first needs them, so that building a linear table
-    // allocates nothing and this move cannot throw. Then the note above
-    // goes, and the cases that Tests/noexcept_allocation_test.cc leaves out
     DynHashTable(DynHashTable && other) noexcept
       requires (not std::is_nothrow_move_constructible_v<Base>)
       : Base(other.len, other.hash_fct, other.get_compare(),

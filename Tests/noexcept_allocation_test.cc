@@ -42,20 +42,24 @@
 // default; and the hash functions of the maps were a std::bind, which a
 // std::function keeps in the heap and copies there.
 //
-// These tests build, move, move assign and swap each container, with int
-// and with an item whose default construction allocates, and count the
-// allocations of what is noexcept: there must be none. And the container
-// that was moved from must take items again, unless it is one of a fixed
-// capacity, which a move leaves without array.
+// These tests build, move, move assign and swap each container, with
+// three kinds of item, and count the allocations of what is noexcept:
+// there must be none. The items are an int; one whose default
+// construction allocates and whose move does not; and one that, besides,
+// has no move, as a class of before C++11 with a copy written by hand, so
+// that moving it copies it, which allocates. And the container that was
+// moved from must take items again, unless it is one of a fixed capacity,
+// which a move leaves without array.
 //
 // The allocations are those of operator new, which allocation_failure.H
-// replaces. Those of malloc() are not seen: the directory of the DynArray
-// of a linear hash table, which a move of a DynSetLinHash makes for its
-// new table. The generator of random numbers of Treap, Treap_Rk and
+// replaces. Those of malloc() are not counted: the directory of a
+// DynArray, which it makes when it first writes, and no more when it is
+// built, so that the move of a DynSetLinHash, which builds a linear table,
+// takes none. The last test looks at the heap of malloc(), where it can
+// be seen. The generator of random numbers of Treap, Treap_Rk and
 // Rand_Tree is inside the tree, and takes memory of malloc() only when it
 // is asked for the Mersenne Twister: random_structures_test looks at the
 // heap of malloc() when each randomized structure is built and moved.
-// TODO (7.9.0): count that directory too, once that move does not allocate.
 
 #include <gtest/gtest.h>
 
@@ -108,12 +112,36 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
+
+// The heap of malloc() is looked at where glibc reports it and no
+// sanitizer replaces malloc()
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#  define TEST_UNDER_A_SANITIZER 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || \
+      __has_feature(memory_sanitizer)
+#    define TEST_UNDER_A_SANITIZER 1
+#  endif
+#endif
+#ifndef TEST_UNDER_A_SANITIZER
+#  define TEST_UNDER_A_SANITIZER 0
+#endif
+
+#define TEST_SEES_THE_HEAP 0
+#if defined(__GLIBC__) && !TEST_UNDER_A_SANITIZER
+#  if __GLIBC_PREREQ(2, 33)
+#    include <malloc.h>
+#    undef TEST_SEES_THE_HEAP
+#    define TEST_SEES_THE_HEAP 1
+#  endif
+#endif
 
 using namespace Aleph;
 
@@ -149,8 +177,40 @@ namespace
     bool operator == (const Allocating & o) const noexcept { return value() == o.value(); }
   };
 
+  // An item as Allocating, of a class of before C++11: with a copy written
+  // by hand and no move, so that moving it copies it, which allocates.
+  // What moves or swaps such items allocates, and must not be noexcept;
+  // what moves a container of them must move none
+  struct Without_Move
+  {
+    std::unique_ptr<int> number;
+
+    Without_Move() : number(new int(-1)) {}
+
+    Without_Move(const int i) : number(new int(i)) {}
+
+    Without_Move(const Without_Move & o) : number(new int(o.value())) {}
+
+    Without_Move & operator = (const Without_Move & o)
+    {
+      number.reset(new int(o.value()));
+      return *this;
+    }
+
+    int value() const noexcept { return *number; }
+
+    bool operator < (const Without_Move & o) const noexcept { return value() < o.value(); }
+
+    bool operator == (const Without_Move & o) const noexcept { return value() == o.value(); }
+  };
+
   // The hash of the tables of Aleph, which they find by the namespace
   size_t aleph_hash_value(const Allocating & a) noexcept
+  {
+    return static_cast<size_t>(a.value()) * 40503u;
+  }
+
+  size_t aleph_hash_value(const Without_Move & a) noexcept
   {
     return static_cast<size_t>(a.value()) * 40503u;
   }
@@ -164,13 +224,11 @@ namespace
   // What a check leaves out, where the code gives the reason
   struct Leaving_Out
   {
-    bool move = false;            // the move construction allocates
     bool use_after_move = false;  // a fixed capacity: no array after a move
   };
 
   constexpr Leaving_Out nothing{};
-  constexpr Leaving_Out its_move{true, false};
-  constexpr Leaving_Out its_use_after_a_move{false, true};
+  constexpr Leaving_Out its_use_after_a_move{true};
 
   template <class C>
   constexpr bool nothrow_swap =
@@ -196,7 +254,7 @@ namespace
 
     C source;
     fill(source, 0);
-    if (std::is_nothrow_move_constructible_v<C> and not out.move)
+    if (std::is_nothrow_move_constructible_v<C>)
       {
         std::optional<C> target;
         const size_t before = allocations;
@@ -339,11 +397,12 @@ namespace
   }
 
   // The sets and the maps of T on each tree, and the mapping, which keeps
-  // a map. The move of a set builds a tree for the set that it moves
-  // from, whose header nodes hold a key built by default: with a key whose
-  // default construction allocates it allocates, and so it is not
-  // noexcept, on every tree with such nodes. Without that condition in the
-  // noexcept of the move, these checks fail
+  // a map. The move of a set moves its tree, whose header nodes take the
+  // keys of those of the other tree when building one by default may
+  // throw: with a key whose default construction allocates and whose move
+  // does not, it is noexcept and allocates nothing. With a key that has no
+  // move, the header nodes are built by default, which allocates, and the
+  // move is not noexcept, on every tree with such nodes
   template <class T>
   void check_the_trees(const std::string & of)
   {
@@ -377,15 +436,14 @@ namespace
   }
 
   // The sets and the maps of T on each hash table. The move of a linear
-  // one builds a table for the one that it moves from, whose DynArray
-  // holds a default value: a list header, with a key built by default.
-  // TODO (7.9.0): a DynArray that takes its directory and its default
-  // value when it first needs them. Then `allocating_key` goes
+  // one builds a table for the one that it moves from: its DynArray makes
+  // no directory until it writes, and the header of a list holds no key,
+  // so that it builds no item and allocates nothing, with every item
   template <class T>
-  void check_the_hash_tables(const std::string & of, const bool allocating_key)
+  void check_the_hash_tables(const std::string & of)
   {
     const auto w = With<T>();
-    const Leaving_Out linear = allocating_key ? its_move : nothing;
+    const Leaving_Out linear = nothing;
 # define CHECK_SET(Set, out)                                                 \
     expect_that_what_is_noexcept_does_not_allocate<Set<T>>                   \
       ((std::string(#Set "<") + of + ">").c_str(), w.insert, out)
@@ -437,10 +495,30 @@ TEST_F(NoexceptAllocation, TheItemAllocatesWhenItIsBuiltByDefaultAndNotWhenItMov
   EXPECT_EQ(b.value(), -1);
 }
 
+// The third item is what it must be: built by default, copied and moved,
+// it allocates, and neither its move nor its swap is noexcept
+TEST_F(NoexceptAllocation, TheItemWithoutMoveAllocatesWhenItIsMoved)
+{
+  ASSERT_FALSE(std::is_nothrow_default_constructible_v<Without_Move>);
+  ASSERT_FALSE(std::is_nothrow_move_constructible_v<Without_Move>);
+  ASSERT_FALSE(std::is_nothrow_swappable_v<Without_Move>);
+
+  size_t before = allocations;
+  Without_Move a(7);
+  EXPECT_EQ(allocations - before, 1u);
+
+  before = allocations;
+  const Without_Move b(std::move(a));
+  EXPECT_EQ(allocations - before, 1u);
+  EXPECT_EQ(b.value(), 7);
+  EXPECT_EQ(a.value(), 7);
+}
+
 TEST_F(NoexceptAllocation, Sequences)
 {
   check_the_sequences<int>("int");
   check_the_sequences<Allocating>("Allocating");
+  check_the_sequences<Without_Move>("Without_Move");
   expect_that_what_is_noexcept_does_not_allocate<BitArray>
     ("BitArray", [] (BitArray & b, const int) { b.push(1); b.push(0); });
 }
@@ -449,6 +527,7 @@ TEST_F(NoexceptAllocation, SetsAndMapsOnTrees)
 {
   check_the_trees<int>("int");
   check_the_trees<Allocating>("Allocating");
+  check_the_trees<Without_Move>("Without_Move");
 
   // the keys of the map of a polynomial of several variables are arrays,
   // whose default construction allocates
@@ -460,26 +539,58 @@ TEST_F(NoexceptAllocation, SetsAndMapsOnTrees)
 }
 
 // The keys and the values that the checks above take are what they must
-// be: the move of a set of int is noexcept, and so it is checked, and the
-// one of a set of the item that allocates is not, on a tree with header
-// nodes, and it is noexcept on the one without them
+// be: the move of a set of int is noexcept, and so it is checked; so is
+// the one of a set of the item that allocates when it is built by default
+// and not when it moves, which said that it may throw until 7.9.0; and
+// the one of a set of the item without a move is not, on a tree with
+// header nodes, and it is noexcept on the one without them
 TEST_F(NoexceptAllocation, TheMovesOfTheSetsOnTreesThatAreChecked)
 {
   EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetTree<int>>);
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, int>>));
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, int>>));
-  EXPECT_FALSE(std::is_nothrow_move_constructible_v<DynSetTree<Allocating>>);
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Allocating>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<Allocating, int>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Allocating>>));
-  EXPECT_FALSE(std::is_nothrow_move_constructible_v<MultiPolynomial>);
-  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Allocating, Splay_Tree_Rk>>));
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetTree<Allocating>>);
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, Allocating>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<Allocating, int>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, Allocating>>));
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<MultiPolynomial>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<DynSetTree<Without_Move>>);
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Without_Move>>));
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<Without_Move, int>>));
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Without_Move>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Without_Move, Splay_Tree_Rk>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Without_Move, Rand_Tree>>));
 }
 
 TEST_F(NoexceptAllocation, SetsAndMapsOnHashTables)
 {
-  check_the_hash_tables<int>("int", false);
-  check_the_hash_tables<Allocating>("Allocating", true);
+  check_the_hash_tables<int>("int");
+  check_the_hash_tables<Allocating>("Allocating");
+  check_the_hash_tables<Without_Move>("Without_Move");
+}
+
+// The moves of the linear tables are noexcept with every item, and are
+// checked above: they allocated, and with the item without a move their
+// move assignment did too, for the swap of the default values of the two
+// arrays. The set of random draws keeps its items in a DynArray: its move
+// follows that of the array, and its move assignment, which swaps the
+// default values of two arrays, says that it may throw with an item whose
+// swap may; it was noexcept without a condition, and allocated
+TEST_F(NoexceptAllocation, TheMovesOfTheLinearTablesAndOfTheRandomSetThatAreChecked)
+{
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetLinHash<int>>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetLinHash<Allocating>>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetLinHash<Without_Move>>);
+  EXPECT_TRUE(std::is_nothrow_move_assignable_v<DynSetLinHash<Without_Move>>);
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapLinHash<int, Without_Move>>));
+  EXPECT_TRUE((std::is_nothrow_move_assignable_v<DynMapLinHash<Without_Move, int>>));
+
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Random_Set<int>>);
+  EXPECT_TRUE(std::is_nothrow_move_assignable_v<Random_Set<int>>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<Random_Set<Allocating>>);
+  EXPECT_TRUE(std::is_nothrow_move_assignable_v<Random_Set<Allocating>>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<Random_Set<Without_Move>>);
+  EXPECT_FALSE(std::is_nothrow_move_assignable_v<Random_Set<Without_Move>>);
 }
 
 // A map that took another hash function of the keys keeps it as the one
@@ -558,4 +669,134 @@ TEST_F(NoexceptAllocation, Graphs)
   const auto w = With<Allocating>();
   expect_that_what_is_noexcept_does_not_allocate<List_Graph<Node, Arc>>("List_Graph", w.insert_node);
   expect_that_what_is_noexcept_does_not_allocate<List_Digraph<Node, Arc>>("List_Digraph", w.insert_node);
+}
+
+#if TEST_SEES_THE_HEAP
+namespace
+{
+  // The bytes of malloc() in use, those of operator new included
+  size_t heap_in_use()
+  {
+    const struct mallinfo2 m = mallinfo2();
+    return m.uordblks + m.hblkhd;
+  }
+
+  // malloc() keeps the small blocks that a thread frees in a cache of the
+  // thread, of some seven blocks of each size up to about a kilobyte, and
+  // counts them as in use: a block that is taken from that cache does not
+  // change the bytes in use, so that the heap would not show the directory
+  // of a DynArray, of 512 bytes, once another one was freed. While one of
+  // these lives, it holds eight blocks of each of those sizes, taken from
+  // the cache first: the cache is empty, and a block that is allocated
+  // shows. Its pointers are volatile: an optimizer drops a malloc() whose
+  // block is only freed
+  class Empty_Thread_Cache
+  {
+    static constexpr size_t Largest = 1040, Step = 16, Of_Each = 8;
+
+    void * volatile held[(Largest / Step) * Of_Each];
+
+  public:
+    Empty_Thread_Cache() noexcept
+    {
+      size_t i = 0;
+      for (size_t size = Step; size <= Largest; size += Step)
+        for (size_t k = 0; k < Of_Each; ++k)
+          held[i++] = std::malloc(size - 8);
+    }
+
+    ~Empty_Thread_Cache()
+    {
+      for (void * block : held)
+        std::free(block);
+    }
+
+    Empty_Thread_Cache(const Empty_Thread_Cache &) = delete;
+    Empty_Thread_Cache & operator = (const Empty_Thread_Cache &) = delete;
+  };
+
+  // What building a container by default, and then moving it twice, take
+  // of the heap of malloc(), in bytes: {built, after the two moves}
+  template <class C>
+  std::pair<long, long> heap_taken_by()
+  {
+    const Empty_Thread_Cache no_cache;
+    const size_t before = heap_in_use();
+    const auto since = [before]
+      {
+        return static_cast<long>(heap_in_use()) - static_cast<long>(before);
+      };
+    std::optional<C> a, b, c;
+    a.emplace();
+    const long built = since();
+    if constexpr (std::is_move_constructible_v<C>)
+      {
+        b.emplace(std::move(*a));
+        c.emplace(std::move(*b));
+      }
+    return {built, since()};
+  }
+
+  template <class C>
+  void expect_no_memory_of_malloc(const char * name)
+  {
+    const auto [built, moved] = heap_taken_by<C>();
+    EXPECT_EQ(built, 0) << name << ", built by default";
+    EXPECT_EQ(moved, 0) << name << ", moved twice";
+  }
+}
+#endif
+
+// A DynArray makes its directory, a block of malloc(), when it first
+// writes: building one, and what keeps one, takes no memory, and neither
+// does moving it. A linear hash table keeps its lists in a DynArray, and
+// the move of a DynSetLinHash builds a table: it took a directory, inside
+// a move that is noexcept, which the counts of operator new did not see
+TEST_F(NoexceptAllocation, WhatKeepsADynArrayTakesNoMemoryUntilItWrites)
+{
+#if TEST_SEES_THE_HEAP
+  // The heap must show a block of the size of a directory once the cache
+  // of the thread is empty: else the checks below would see nothing. A
+  // cache that holds more blocks than Empty_Thread_Cache takes, as with
+  // GLIBC_TUNABLES=glibc.malloc.tcache_count=16, may hide it: the test is
+  // then skipped. The pointer to the block is volatile, as those of
+  // Empty_Thread_Cache: with optimizations, a malloc() whose block is only
+  // freed was dropped, and the heap showed nothing
+  {
+    const Empty_Thread_Cache no_cache;
+    const size_t before = heap_in_use();
+    void * volatile block = std::malloc(512);
+    const bool shows = heap_in_use() > before;
+    std::free(block);
+    if (not shows)
+      GTEST_SKIP() << "the heap does not show a block of 512 bytes";
+  }
+
+  expect_no_memory_of_malloc<DynArray<int>>("DynArray<int>");
+  expect_no_memory_of_malloc<DynArrayHeap<int>>("DynArrayHeap<int>");
+  expect_no_memory_of_malloc<Random_Set<int>>("Random_Set<int>");
+  expect_no_memory_of_malloc<BitArray>("BitArray");
+  expect_no_memory_of_malloc<LinearHashTable<int>>("LinearHashTable<int>");
+  expect_no_memory_of_malloc<DynSetLinHash<int>>("DynSetLinHash<int>");
+  expect_no_memory_of_malloc<DynSetLinHash<std::string>>("DynSetLinHash<std::string>");
+  expect_no_memory_of_malloc<DynMapLinHash<int, int>>("DynMapLinHash<int, int>");
+
+  // and the heap shows the directory that the first write of an array
+  // takes
+  {
+    DynArray<int> array;
+    const Empty_Thread_Cache no_cache;
+    const size_t before = heap_in_use();
+    (void) array.exist(0); // a reader makes no directory
+    EXPECT_EQ(heap_in_use(), before);
+    {
+      const DynArray<int> copy(array); // nor the copy of one that has none
+      EXPECT_EQ(heap_in_use(), before);
+    }
+    array.touch(0) = 1;
+    EXPECT_GT(heap_in_use(), before);
+  }
+#else
+  GTEST_SKIP() << "the heap of malloc() cannot be looked at here";
+#endif
 }

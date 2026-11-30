@@ -68,11 +68,13 @@ namespace Aleph {
 
 	@ingroup Sequences 
 
-	@note A growing `std::vector` copies these objects instead of moving them:
-	their move constructor is not `noexcept`, because it leaves the source empty
-	and usable, which allocates its array, and `std::vector` moves only what
-	cannot throw. The containers of Aleph do not copy them to grow: `Array` moves
-	its items, and `DynList` and `DynArray` never relocate them.
+	@note The move constructor is `noexcept` when the items are built by
+	default and swapped without throwing, as an `int`: it builds the default
+	value of the array that it leaves to the source, an item built by default,
+	and allocates no directory. With other items, a growing `std::vector`
+	copies these objects instead of moving them, since it moves only what
+	cannot throw. The containers of Aleph do not copy them to grow: `Array`
+	moves its items, and `DynList` and `DynArray` never relocate them.
      */
     template <class T> 
 class Random_Set
@@ -153,8 +155,16 @@ public:
     // empty
   }
 
-  /// Swap in constant time `this` with `s`
-  void swap(Random_Set & s)
+  /** @brief Swap in constant time `this` with `s`: their items and their
+      generators.
+
+      @param[in,out] s the set to swap with.
+      @throw what swapping two items throws, which the arrays do for
+             their default values; then nothing is exchanged, if that
+             swap left its arguments as they were. Nothing with an item
+             whose swap cannot throw.
+  */
+  void swap(Random_Set & s) noexcept(noexcept(array.swap(s.array)))
   {
     array.swap(s.array);
     r.swap(s.r);
@@ -171,12 +181,21 @@ public:
       own.
 
       @param[in,out] s the set to move from.
-      @throw bad_alloc if there is not enough memory for the array left to
-             `s`; then `s` is unchanged.
-      @note It allocates the array left to `s`, as Random_Set() does, and
-            no generator.
+      @throw what the move of its array throws: the default construction
+             of an item, for the default value of the array, or the swap
+             of two items; then `s` is unchanged, if that swap left its
+             arguments as they were. Nothing with an item that is built by
+             default and swapped without throwing.
+      @note It allocates no directory: the array left to `s` makes its
+            directory when it first writes. It builds its default value, an
+            item built by default, which may allocate, as an `Array`.
   */
-  Random_Set(Random_Set && s) : Random_Set() { swap(s); }
+  Random_Set(Random_Set && s)
+    noexcept(std::is_nothrow_move_constructible_v<DynArray<T>>)
+    : array(std::move(s.array)), r(std::move(s.r))
+  {
+    // empty
+  }
 
   Random_Set & operator = (const Random_Set & s)
   {
@@ -189,7 +208,17 @@ public:
     return *this;
   }
 
-  Random_Set & operator = (Random_Set && s) noexcept
+  /** @brief Exchange this set with another, which is left with the items
+      and the generator that this one had.
+
+      @param[in,out] s the set to move from.
+      @return `*this`.
+      @throw what swap() throws: the swap of two items, with an item
+             whose swap may throw, as one that has no move and is copied.
+             It was declared noexcept without a condition, and such a
+             swap that threw, or that had no memory, ended the program.
+  */
+  Random_Set & operator = (Random_Set && s) noexcept(noexcept(swap(s)))
   {
     swap(s);
     return *this;

@@ -149,6 +149,114 @@ namespace Aleph
     template <typename First, typename Second>
     inline constexpr bool nothrow_default_key_v<std::pair<First, Second>> =
       nothrow_default_key_v<First> and nothrow_default_key_v<Second>;
+
+    /** @brief The type of the key of a node, as its `get_key()` gives it.
+     *  @tparam Node The type of the nodes of a tree.
+     */
+    template <class Node>
+    using key_of_t = std::remove_cvref_t<decltype(std::declval<Node &>().get_key())>;
+
+    /** @brief Whether a node is built without throwing from the key of
+     *         another node, which is moved.
+     *
+     *  Its `get_key()` and its construction from a key that is moved
+     *  cannot throw. Those of the nodes of the library cannot, but a node
+     *  of the user may have a `get_key()` that throws.
+     *
+     *  @tparam Node The type of the nodes of a tree.
+     */
+    template <class Node>
+    inline constexpr bool nothrow_from_key_of_v =
+      noexcept(std::declval<Node &>().get_key()) and
+      std::is_nothrow_constructible_v<Node, key_of_t<Node> &&>;
+
+    /** @brief Whether header_from() builds a header node without throwing.
+     *
+     *  It does when the node is built by default without throwing, or
+     *  when it is built without throwing from the key of another node.
+     *
+     *  @tparam Node The type of the nodes of a tree.
+     */
+    template <class Node>
+    inline constexpr bool nothrow_header_from_v =
+      std::is_nothrow_default_constructible_v<Node> or nothrow_from_key_of_v<Node>;
+
+    /** @brief Builds a header node of a tree that takes the nodes of
+     *         another tree.
+     *
+     *  A header node is a node, and so it holds a key, which no tree
+     *  reads. A tree that is built empty builds that node by default, and
+     *  with it its key and its control data. A tree that takes the place
+     *  of another builds no key, if it can:
+     *
+     *  | Default construction of the node | Construction from the key of `other`, moved | The key of the header |
+     *  |---|---|---|
+     *  | cannot throw | any | built by default |
+     *  | may throw | cannot throw | that of `other`, moved |
+     *  | may throw | may throw | built by default |
+     *
+     *  The node built by default builds its key and its control data by
+     *  default; the one built from a key builds its control data by
+     *  default too. With the nodes of the library, whose control data are
+     *  built without throwing, the rows go by the key: no key is built,
+     *  and nothing is allocated, with a key whose default construction
+     *  allocates and whose move does not, as an `Array`; and a key that is
+     *  built by default without throwing is built as it always was. In
+     *  the second row, `other` keeps a key that was moved from, which
+     *  nobody reads either.
+     *
+     *  @tparam Node The type of the nodes of the tree.
+     *  @param[in,out] other The same header node of the tree to move from.
+     *  @return The header node, with its two links to `Node::NullPtr` and
+     *          the control data of a node built by default.
+     *  @throw What the default construction of the node throws, in the
+     *         third row: that of its key or of its control data. Nothing
+     *         in the other two.
+     */
+    template <class Node>
+    [[nodiscard]] Node header_from([[maybe_unused]] Node & other)
+      noexcept(nothrow_header_from_v<Node>)
+    {
+      if constexpr (std::is_nothrow_default_constructible_v<Node> or
+                    not nothrow_from_key_of_v<Node>)
+        return Node();
+      else
+        return Node(std::move(other.get_key()));
+    }
+
+    /** @brief What a tree that takes the nodes of another takes of its
+     *         comparison criteria.
+     *
+     *  The criteria to copy, from a const one if they have that copy, or
+     *  else from one that is not const: the tree to move from keeps its
+     *  own, and takes nodes again in the same order. Criteria that cannot
+     *  be copied are moved, and that tree keeps criteria that were moved
+     *  from.
+     *
+     *  @tparam Compare The type of the comparison criteria.
+     *  @param[in,out] cmp The comparison criteria of the tree to move from.
+     *  @return `cmp`: a reference to const, or to non-const, to copy it,
+     *          or an rvalue, to move it.
+     */
+    template <class Compare>
+    [[nodiscard]] constexpr decltype(auto) compare_to_take(Compare & cmp) noexcept
+    {
+      if constexpr (std::is_copy_constructible_v<Compare>)
+        return static_cast<const Compare &>(cmp);
+      else if constexpr (std::is_constructible_v<Compare, Compare &>)
+        return static_cast<Compare &>(cmp);
+      else
+        return std::move(cmp);
+    }
+
+    /** @brief Whether a tree takes without throwing the comparison
+     *         criteria that compare_to_take() gives it.
+     *  @tparam Compare The type of the comparison criteria of a tree.
+     */
+    template <class Compare>
+    inline constexpr bool nothrow_compare_taken_v =
+      std::is_nothrow_constructible_v<Compare,
+                                      decltype(compare_to_take(std::declval<Compare &>()))>;
   } // namespace bin_node_detail
 
   struct Empty_Node
@@ -313,6 +421,14 @@ public:                                                               \
        the empty tree whose state is initialized by the call to
        `Control_Data(sentinelCtor)`.
 
+       The two classes have a public constructor that takes
+       `sentinelCtor`, which builds a node with the control data of the
+       sentinel and a key built by default: a tree builds so the header
+       node that one of its operations needs, as the splay of
+       `Splay_Tree_Rk` does. It was private in `NameVtl`, so that
+       `Splay_Tree_Rk_Vtl` did not compile when a node was inserted,
+       searched or removed.
+
        Each node has an attribute called `key`, accessible through
        `KEY(p)` or `p->get_key()`, where `p` is a pointer to the node.
 
@@ -342,7 +458,6 @@ public:                                                               \
   Name<Key> * const Name<Key>::NullPtr = &Name<Key>::sentinel_node;    \
   INIT_CLASS_BINNODE(Name##Vtl, height, Control_Data)               \
   virtual ~Name##Vtl() { /* empty */ }                              \
-private:                                                            \
  Name##Vtl(SentinelCtor) :                                          \
  Control_Data(sentinelCtor), lLink(NullPtr), rLink(NullPtr) {}      \
  static Name##Vtl sentinel_node;                                    \
