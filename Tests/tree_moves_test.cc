@@ -212,23 +212,34 @@ namespace
   template <class Tree>
   size_t count_of(Tree & tree) { return ids_of(tree).size(); }
 
+  // Inserts a node of its own of the key `id` and returns it. The tree
+  // does not own it; a node that the tree does not take is freed here,
+  // the test fails and the result is null
+  template <class Tree>
+  typename Tree::Node * insert_own(Tree & tree, const int id)
+  {
+    using Node = typename Tree::Node;
+    using Key = typename Node::key_type;
+    Node * p = new Node(Key(id));
+    Node * q = tree.insert(p);
+    if (q == nullptr)
+      {
+        delete p;
+        ADD_FAILURE() << "the tree did not take " << id;
+        return nullptr;
+      }
+    EXPECT_EQ(q, p) << "the tree took " << id << " and gave back another node";
+    return p;
+  }
+
   // Inserts a node of its own for each id from `first` to `last`, by
   // `step`, and returns how many
   template <class Tree>
   size_t insert_ids(Tree & tree, const int first, const int last, const int step = 1)
   {
-    using Node = typename Tree::Node;
-    using Key = typename Node::key_type;
     size_t n = 0;
     for (int id = first; id <= last; id += step, ++n)
-      {
-        Node * p = new Node(Key(id));
-        if (tree.insert(p) == nullptr)
-          {
-            delete p;
-            ADD_FAILURE() << "the tree did not take " << id;
-          }
-      }
+      (void) insert_own(tree, id);
     return n;
   }
 
@@ -278,7 +289,6 @@ namespace
   struct Filled
   {
     using Node = typename Tree::Node;
-    using Key = typename Node::key_type;
 
     Tree tree;
     Node * nodes[N];
@@ -287,10 +297,7 @@ namespace
     explicit Filled(Args &&... args) : tree(std::forward<Args>(args)...)
     {
       for (size_t i = 0; i < N; ++i)
-        {
-          nodes[i] = new Node(Key(Ids[i]));
-          EXPECT_EQ(tree.insert(nodes[i]), nodes[i]);
-        }
+        nodes[i] = insert_own(tree, Ids[i]);
     }
 
     ~Filled() { free_nodes(tree); }
@@ -501,7 +508,7 @@ TYPED_TEST(Tree_Move, TheCountsOfTheNodesGoWithThem)
   if constexpr (requires (Tree & t) { t.select(size_t{0}); })
     {
       const Array<int> ids = ids_of(taken);
-      for (size_t i = 0; i < N; ++i)
+      for (size_t i = 0; i < ids.size(); ++i)
         EXPECT_EQ(KEY(taken.select(i)), ids(i)) << "position " << i;
     }
 }
@@ -597,7 +604,7 @@ namespace
     const Freeing_Nodes<Tree> freeing_tree(tree);
     tree.get_compare().descending = true;
     for (const int id : Ids)
-      ASSERT_NE(tree.insert(new Node(id)), nullptr);
+      ASSERT_NE(insert_own(tree, id), nullptr);
 
     Tree taken(std::move(tree));
     const Freeing_Nodes<Tree> freeing_taken(taken);
