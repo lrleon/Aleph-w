@@ -380,6 +380,22 @@ namespace
      */
     int64_t & at(const size_t i, const size_t j) { return values(i*Row::num_cols + j); }
 
+    /** @brief Compare every entry of a packed matrix but one with this one.
+     *  @param m The packed matrix.
+     *  @param i The row of the entry left out.
+     *  @param j The column of the entry left out.
+     *  @param where What was being done, for the message.
+     */
+    void expect_equal_but(const M & m, const size_t i, const size_t j, const char * where)
+    {
+      for (size_t r = 0; r < num_rows; ++r)
+        for (size_t c = 0; c < Row::num_cols; ++c)
+          if (r != i or c != j)
+            {
+              ASSERT_EQ(m(r, c), at(r, c)) << where << ": (" << r << ", " << c << ")";
+            }
+    }
+
     /** @brief Compare a packed matrix with this one, through every way of reading.
      *  @param m The packed matrix.
      *  @param where What was being done, for the message.
@@ -1155,7 +1171,9 @@ namespace
         for (size_t k = 0; k < bad.size(); ++k)
           {
             m.fast_write(1, j, bad(k));
+            model.expect_equal_but(m, 1, j, "after an invalid fast_write()");
             m(1, j) = bad(k);
+            model.expect_equal_but(m, 1, j, "after an invalid write through the proxy");
             m(1, j) = Book::Row::column_max(j); // a valid value puts it right again
             model.expect_equal(m, "after an invalid unchecked write");
 
