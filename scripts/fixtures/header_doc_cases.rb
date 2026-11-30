@@ -497,6 +497,10 @@ module HeaderDocCases
          'int (m12_ID)(int), n12_ID();',
          [[:fn, 'max11_ID', false], [:type, 'L11_ID', false], [:fn, 'min11_ID', false], [:fn, 'm12_ID', false],
           [:fn, 'n12_ID', false]]),
+      # the column of a ";" or a "}" counts characters, not bytes
+      t.('non-ASCII text before the ";" and the "}" of trailing comments',
+         "/* ñññññññ */ void u1_ID(); ///< Doc.\n/* ñññññññ */ void u2_ID() {} ///< Doc.",
+         [[:fn, 'u1_ID', true], [:fn, 'u2_ID', true]]),
       n.('a macro call followed by arguments', 'DECLARE_OP_ID(plus13_ID)(int);'),
       # a call to a macro with no ";", on a line of its own, does not go on
       k.('a macro call with no ";" before declarations',

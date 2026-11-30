@@ -93,6 +93,22 @@ class TestCiHeaderDocCoverage < Minitest::Test
     end
   end
 
+  # A header with a character that is not ASCII took time that grew with the
+  # square of its size, 26 s for the longest of the library. Both are measured
+  # in CPU time, so a busy machine slows them alike
+  def test_the_tokenizer_takes_as_long_with_non_ascii_text
+    cost = lambda do |comment|
+      source = "int f(int x); // #{comment}\n" * 6_000
+      GC.start
+      start = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      CppDeclarations.tokens(source)
+      Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - start
+    end
+    plain = cost.('n')
+
+    assert_operator cost.('ñ'), :<, (4 * plain) + 0.2
+  end
+
   def test_a_header_whose_diff_cannot_be_read_is_named
     arguments = ARGV.dup
     ARGV.replace(['--diff-range', 'base...head'])

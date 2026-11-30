@@ -32,6 +32,8 @@ module CppDeclarations
 
   TYPE_KINDS = %w[class struct union concept].freeze
   MULTI_CHARACTER = %w[<=> >>= <<= :: -> == != <= += -= *= /= %= &= |= ^= << && ||].freeze
+  # one byte, or a whole UTF-8 character
+  CHARACTER = /\G(?:[\xC0-\xFF][\x80-\xBF]*|.)/mn
   SPECIFIERS = %w[inline constexpr consteval constinit static virtual explicit friend extern
                   export mutable thread_local register volatile typename].freeze
   NOT_NAMES = %w[void int char bool float double long short unsigned signed auto const return
@@ -54,14 +56,18 @@ module CppDeclarations
 
   module_function
 
+  # The tokens of a header. The scan goes over its bytes: in a UTF-8 string with
+  # a character that is not ASCII, Ruby finds a position by reading from the
+  # start, which made the scan of such a header quadratic
   def tokens(source)
+    bytes = source.b
     list = []
     line = 1
     i = 0
-    length = source.length
+    length = bytes.length
     line_start = true
     while i < length
-      c = source[i]
+      c = bytes[i]
       if c == "\n"
         line += 1
         i += 1
@@ -73,43 +79,53 @@ module CppDeclarations
         next
       end
       # a preprocessor line or a "//" comment, with the lines joined to it
-      if (line_start && c == '#') || source[i, 2] == '//'
-        i, joined = end_of_logical_line(source, i)
+      if (line_start && c == '#') || bytes[i, 2] == '//'
+        i, joined = end_of_logical_line(bytes, i)
         line += joined
         next
       end
       line_start = false
-      if source[i, 2] == '/*'
-        close = (source.index('*/', i + 2) || length - 2) + 2
-        line += source[i...close].count("\n")
+      if bytes[i, 2] == '/*'
+        close = (bytes.index('*/', i + 2) || length - 2) + 2
+        line += bytes[i...close].count("\n")
         i = close
-      elsif (raw = /\G(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(/.match(source, i))
-        finish = (source.index(")#{raw[1]}\"", raw.end(0)) || length) + raw[1].length + 2
+      elsif (raw = /\G(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(/.match(bytes, i))
+        finish = (bytes.index(')'.b + raw[1] + '"', raw.end(0)) || length) + raw[1].length + 2
         list << Token.new('"', line)
-        line += source[i...finish].count("\n")
+        line += bytes[i...finish].count("\n")
         i = finish
       elsif c == '"' || c == "'"
         j = i + 1
-        while j < length && source[j] != c && source[j] != "\n"
+        while j < length && bytes[j] != c && bytes[j] != "\n"
           # an escape takes two characters, three before a CRLF line end
-          j += source[j] == '\\' ? (source[j + 1] == "\r" ? 3 : 2) : 1
+          j += bytes[j] == '\\' ? (bytes[j + 1] == "\r" ? 3 : 2) : 1
         end
         list << Token.new('"', line)
-        line += source[i...j].count("\n") # a literal that a backslash continues
-        i = source[j] == c ? j + 1 : j # the end of an unterminated one stays
-      elsif (word = /\G(?:[A-Za-z_]\w*|\d(?:[\w.]|'(?=\w))*)/.match(source, i))
-        list << Token.new(word[0], line)
+        line += bytes[i...j].count("\n") # a literal that a backslash continues
+        i = bytes[j] == c ? j + 1 : j # the end of an unterminated one stays
+      elsif (word = /\G(?:[A-Za-z_]\w*|\d(?:[\w.]|'(?=\w))*)/.match(bytes, i))
+        list << Token.new(as_text(word[0]), line)
         i = word.end(0)
       else
-        operator = MULTI_CHARACTER.find { |o| source[i, o.length] == o } || c
-        column = (i - (source.rindex("\n", i) || -1) - 1 if operator == ';' || operator == '}')
-        list << Token.new(operator, line, column)
-        i += operator.length
+        operator = MULTI_CHARACTER.find { |o| bytes[i, o.length] == o } || CHARACTER.match(bytes, i)[0]
+        column = (column_of(bytes, i) if operator == ';' || operator == '}')
+        list << Token.new(as_text(operator), line, column)
+        i += operator.bytesize
       end
     end
     list.each_with_index do |t, k|
       t.leads = k.zero? || list[k - 1].line != t.line || !%w[; { }].include?(list[k - 1].text)
     end
+  end
+
+  def as_text(bytes)
+    bytes.dup.force_encoding(Encoding::UTF_8)
+  end
+
+  # The column of byte i, in characters
+  def column_of(bytes, i)
+    start = (bytes.rindex("\n", i) || -1) + 1
+    as_text(bytes.byteslice(start, i - start)).length
   end
 
   # [the index of the newline that ends the line from i, the number of lines
