@@ -72,6 +72,13 @@ if(BUILD_TESTS)
                          -P ${_VERIFY_ADAPTIVE_HUFFMAN_GALLERY})
     endif()
 
+    # The example checks what it prints: its exit status says whether the
+    # matrix kept what was written and sorted its rows
+    if(TARGET packed_matrix_example)
+        add_test(NAME PackedMatrixExample.Run
+                 COMMAND $<TARGET_FILE:packed_matrix_example>)
+    endif()
+
     set(_VERIFY_REFERENCE_EXAMPLE
         ${CMAKE_CURRENT_SOURCE_DIR}/verify_reference_example.cmake)
 
