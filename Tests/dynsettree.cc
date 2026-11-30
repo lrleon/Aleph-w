@@ -2523,6 +2523,94 @@ TEST(DynSetTree, CopyAssignmentToASetWithArenaLeavesItWithoutArena)
   EXPECT_TRUE(target.verify());
 }
 
+namespace
+{
+  // A tree of the user that can be copied, and whose copy shares the nodes
+  // of the other tree, as a copy member by member of a tree that does not
+  // own its nodes does. It has no move of its own: std::move() of it
+  // copies it
+  template <typename Key, class Compare>
+  struct Shared_Copy_Tree : public BinTree<Key, Compare>
+  {
+    using Base = BinTree<Key, Compare>;
+    using Base::Base;
+
+    Shared_Copy_Tree() = default;
+
+    Shared_Copy_Tree(const Shared_Copy_Tree & other)
+      : Base(const_cast<Shared_Copy_Tree &>(other).key_comp())
+    {
+      this->getRoot() = const_cast<Shared_Copy_Tree &>(other).getRoot();
+    }
+  };
+} // namespace
+
+// The move of a set takes the tree of the other set with the move of the
+// tree, when the tree cannot be copied, as those of the library. On a tree
+// that can be copied, whose "move" may be such a copy, it builds an empty
+// tree and swaps the two sets, as it did before 7.9.0: the nodes go to one
+// set alone, which frees each of them once
+TEST(DynSetTree, AMoveOnATreeThatCanBeCopiedLeavesTheNodesInOneSet)
+{
+  using Set = DynSetTree<int, Shared_Copy_Tree>;
+  static_assert(std::is_copy_constructible_v<Shared_Copy_Tree<int, Aleph::less<int>>>);
+
+  Set source;
+  for (const int k : {5, 3, 8, 1, 4})
+    source.insert(k);
+  Set target(std::move(source));
+  EXPECT_EQ(target.size(), 5u);
+  for (const int k : {1, 3, 4, 5, 8})
+    EXPECT_TRUE(target.contains(k)) << k;
+  EXPECT_TRUE(source.is_empty());
+  EXPECT_EQ(source.search(5), nullptr) << "the two sets hold the same nodes";
+  EXPECT_TRUE(target.verify());
+
+  // each set takes keys of its own
+  source.insert(2);
+  target.insert(9);
+  EXPECT_EQ(source.size(), 1u);
+  EXPECT_TRUE(source.contains(2));
+  EXPECT_FALSE(source.contains(9));
+  EXPECT_EQ(target.size(), 6u);
+  EXPECT_TRUE(target.contains(9));
+  EXPECT_FALSE(target.contains(2));
+  EXPECT_TRUE(source.verify());
+  EXPECT_TRUE(target.verify());
+}
+
+// A move takes the arena of the other set with the nodes that it holds:
+// the set that took them goes on allocating in it, and the one that was
+// moved from has none, and allocates with new. A set that took the nodes
+// and not the arena would release them with delete
+TEST(DynSetTree, AMoveTakesTheArenaWithItsNodes)
+{
+  DynSetTree<int> source(static_cast<size_t>(1) << 16);
+  for (const int k : {1, 2, 3})
+    source.insert(k);
+  ASSERT_TRUE(source.uses_arena());
+
+  DynSetTree<int> target(std::move(source));
+  EXPECT_TRUE(target.uses_arena());
+  EXPECT_FALSE(source.uses_arena());
+  EXPECT_EQ(target.size(), 3u);
+  EXPECT_TRUE(source.is_empty());
+
+  target.remove(2); // released to the arena
+  target.insert(4); // and allocated in it
+  EXPECT_EQ(target.size(), 3u);
+  EXPECT_TRUE(target.contains(1));
+  EXPECT_TRUE(target.contains(3));
+  EXPECT_TRUE(target.contains(4));
+  EXPECT_TRUE(target.verify());
+
+  source.insert(7); // with new
+  source.insert(8);
+  EXPECT_EQ(source.size(), 2u);
+  EXPECT_TRUE(source.contains(7));
+  EXPECT_TRUE(source.verify());
+}
+
 // Keys inserted in order leave a splay tree as a chain as tall as its size.
 // Destroying, copying or measuring it by a recursion as deep as the tree
 // exhausted the call stack.

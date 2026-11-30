@@ -563,9 +563,11 @@ namespace
                              .get_curr_ne()));
 
   // =========================================================================
-  // The linear hash table (tpl_linHash.H): its lists are Dnode<Key>
-  // headers, and cutting the array resets those that leave it, which
-  // copies a Key, inside empty() and remove(), which are noexcept
+  // The linear hash table (tpl_linHash.H): its lists are headed by a
+  // Dlink, which holds no key. They were Dnode<Key> headers, and cutting
+  // the array reset those that left it, which copied a Key, inside
+  // empty() and remove(), which are noexcept: the table had to absorb
+  // what that copy threw. Now those operations copy no key at all
   // =========================================================================
 
   constexpr long Keys = 300;  // enough to make a table of 101 lists grow
@@ -607,34 +609,115 @@ namespace
     EXPECT_GT(t.table->capacity(), 101u);
   }
 
-  TEST(Linear_Hash_Table, EmptyAbsorbsTheFailure)
+  // Runs op on a table that grew, with every operation of a key failing:
+  // op must make none. Then valid(table) checks the table, and destroying
+  // it must leave as many keys alive as before building it
+  template <class Op, class Valid>
+  void expect_no_operation_of_a_key(const char * what, Op op, Valid valid)
   {
-    try_every_failure<Grown_Table>("empty()", false,
-                                   [] (Grown_Table & t) { t.table->empty(); },
-                                   [] (Grown_Table & t, bool) { t.empty_and_usable(); });
+    SCOPED_TRACE(what);
+    const long alive = Failures::alive;
+    {
+      Grown_Table t;
+      long done = -1;
+      bool threw = false;
+      {
+        Failing_From failing(0);
+        try
+          {
+            op(t);
+          }
+        catch (const Injected_Failure &)
+          {
+            threw = true;
+          }
+        done = Failures::done;
+      }
+      EXPECT_FALSE(threw) << "a failure reached the caller";
+      EXPECT_EQ(done, 0) << "it copied a key";
+      valid(t);
+    }
+    EXPECT_EQ(Failures::alive, alive) << "keys leaked or destroyed twice";
   }
 
-  TEST(Linear_Hash_Table, DestructorAbsorbsTheFailure)
+  // The table of the tests above builds a key only for each bucket: the
+  // headers of its lists hold none. With headers that held one, a table
+  // of 101 lists built hundreds of keys before the first insertion
+  TEST(Linear_Hash_Table, ItBuildsNoKeyForItsLists)
   {
-    try_every_failure<Grown_Table>("~DynSetLinHash()", false,
-                                   [] (Grown_Table & t)
-                                   {
-                                     delete t.table;
-                                     t.table = nullptr;
-                                   },
-                                   [] (Grown_Table & t, bool) { EXPECT_EQ(t.table, nullptr); });
+    const long alive = Failures::alive;
+    {
+      DynSetLinHash<Copy_Fails> table(101, hash_of);
+      EXPECT_EQ(Failures::alive, alive) << "an empty table holds keys";
+      for (long k = 0; k < Keys; ++k)
+        table.insert(Copy_Fails(k));
+      EXPECT_GT(table.capacity(), 101u);
+      EXPECT_EQ(Failures::alive, alive + Keys) << "the lists hold keys of their own";
+      table.empty();
+      EXPECT_EQ(Failures::alive, alive);
+    }
+    EXPECT_EQ(Failures::alive, alive);
   }
 
-  // Each remove may contract the table
-  TEST(Linear_Hash_Table, RemoveAbsorbsTheFailure)
+  TEST(Linear_Hash_Table, EmptyCopiesNoKey)
   {
-    try_every_failure<Grown_Table>("remove()", false,
-                                   [] (Grown_Table & t)
-                                   {
-                                     for (long k = Keys - 1; k >= 0; --k)
-                                       t.table->remove(t.table->search(Copy_Fails(k)));
-                                   },
-                                   [] (Grown_Table & t, bool) { t.empty_and_usable(); });
+    expect_no_operation_of_a_key("empty()",
+                                 [] (Grown_Table & t) { t.table->empty(); },
+                                 [] (Grown_Table & t) { t.empty_and_usable(); });
+  }
+
+  TEST(Linear_Hash_Table, TheDestructorCopiesNoKey)
+  {
+    expect_no_operation_of_a_key("~DynSetLinHash()",
+                                 [] (Grown_Table & t)
+                                 {
+                                   delete t.table;
+                                   t.table = nullptr;
+                                 },
+                                 [] (Grown_Table & t) { EXPECT_EQ(t.table, nullptr); });
+  }
+
+  // Each remove may contract the table, down to its first capacity
+  TEST(Linear_Hash_Table, RemoveCopiesNoKey)
+  {
+    expect_no_operation_of_a_key("remove()",
+                                 [] (Grown_Table & t)
+                                 {
+                                   for (long k = Keys - 1; k >= 0; --k)
+                                     t.table->remove(t.table->search(Copy_Fails(k)));
+                                 },
+                                 [] (Grown_Table & t)
+                                 {
+                                   EXPECT_EQ(t.table->capacity(), 101u);
+                                   t.empty_and_usable();
+                                 });
+  }
+
+  // Neither do the moves of the table, which build an empty one and swap
+  // them: the array of the empty one builds no default value with a key,
+  // and the swap of the two arrays swaps no key. They are noexcept
+  TEST(Linear_Hash_Table, ItsMovesCopyNoKey)
+  {
+    static_assert(std::is_nothrow_move_constructible_v<DynSetLinHash<Copy_Fails>>);
+    static_assert(std::is_nothrow_move_assignable_v<DynSetLinHash<Copy_Fails>>);
+    expect_no_operation_of_a_key("the move constructor",
+                                 [] (Grown_Table & t)
+                                 {
+                                   DynSetLinHash<Copy_Fails> taken(std::move(*t.table));
+                                   EXPECT_EQ(taken.size(), static_cast<size_t>(Keys));
+                                   EXPECT_TRUE(t.table->is_empty());
+                                   // the keys are freed with every operation failing
+                                 },
+                                 [] (Grown_Table & t) { t.empty_and_usable(); });
+    expect_no_operation_of_a_key("the move assignment",
+                                 [] (Grown_Table & t)
+                                 {
+                                   DynSetLinHash<Copy_Fails> taken(101, hash_of);
+                                   taken = std::move(*t.table);
+                                   EXPECT_EQ(taken.size(), static_cast<size_t>(Keys));
+                                   EXPECT_TRUE(t.table->is_empty());
+                                 },
+                                 [] (Grown_Table & t) { t.empty_and_usable(); });
   }
 
   // DynMapLinHash searches by the key alone: it copies no key and builds no

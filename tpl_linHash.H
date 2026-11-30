@@ -177,7 +177,10 @@ public:
 
 private:
 
-  using BucketList = Dnode<Key>;
+  // The header of a list holds no key: only the buckets do. So the array
+  // of the table builds, copies and swaps no key, and the table allocates
+  // nothing for a list until a bucket goes into it
+  using BucketList = Dlink;
 
   using BucketItor = typename Dnode<Key>::Iterator;
 
@@ -283,12 +286,9 @@ private:
 
   // Contracts the table while its load is at or under lower_alpha. Merging
   // the last list into its buddy may allocate the buddy, which may throw
-  // std::bad_alloc, or the copy of a Key while the new lists take the
-  // default value; that is done before the step changes anything, so the
+  // std::bad_alloc; that is done before the step changes anything, so the
   // table is then as the last complete step left it. Cutting the array at
-  // the end of a step resets the list that leaves it, which copies a Key
-  // too: if that throws, the step is complete and the array just keeps
-  // that empty list.
+  // the end of a step copies no key: the header of a list holds none.
   void contract()
   { // contract the table until load is below lower_alpha
     for (float alpha = (1.0*N)/MP; alpha <= lower_alpha and MP > len;
@@ -431,8 +431,7 @@ public:
   */
   void swap(GenLinearHashTable & other) noexcept
   {
-    // Not std::swap(), which goes through a third array, built with a
-    // default value of its own: a list header, which holds a Key
+    // Not std::swap(), which goes through a third array
     table.swap(other.table);
     entries_list.swap(other.entries_list);
     std::swap(hash_fct, other.hash_fct);
@@ -456,12 +455,9 @@ public:
       initial size.
 
       @throws none
-      @note The lists of the table are `Dnode<Key>` headers, and cutting
-      the array resets those that leave it to the default value, which
-      copies a `Key`. If that copy throws, the array keeps those lists,
-      all of them empty, until the table grows over them again or is
-      destroyed: the table is empty and valid either way. This is why the
-      destructor, which calls empty(), never ends the program.
+      @note It copies no key: the header of a list holds none, so that
+      cutting the array of the table, which resets the lists that leave
+      it, cannot throw.
   */
   void empty() noexcept
   {
@@ -483,7 +479,8 @@ public:
       }
     catch (...)
       {
-        // the lists past len are empty: the array keeps them, as it was
+        // cut_ne() is not declared noexcept; with lists without a key it
+        // has nothing that throws
       }
   }
 
@@ -672,7 +669,7 @@ private:
         {
           contract();
         }
-      catch (...) // std::bad_alloc, or the copy of a Key (see contract())
+      catch (...) // std::bad_alloc (see contract())
         {
           // the table keeps the capacity of the last complete step
         }
@@ -688,11 +685,9 @@ public:
       @return `bucket`.
       @throws none
       @pre `bucket` is in the table; it is not checked.
-      @note The table may contract afterwards, which may need memory or
-      copy a `Key` (the lists are `Dnode<Key>` headers that take the default
-      value). If that fails, the table keeps the capacity of the last
-      complete step of the contraction, so the removal never ends the
-      program.
+      @note The table may contract afterwards, which may need memory. If
+      there is none, the table keeps the capacity of the last complete
+      step of the contraction, so the removal never ends the program.
   */
   Bucket * remove(Bucket * bucket) noexcept
   {

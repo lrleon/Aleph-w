@@ -47,11 +47,15 @@
     tpl_splay_tree.H); their constructors follow the pattern.
 
     The Coverity Scan of 7.8.0 found the pattern one level up: the move of
-    a DynSetTree, `noexcept`, builds an empty tree for the set that it moves
-    from, so that it stays usable. Its `noexcept` follows that construction
-    now, and so do those of a DynMapTree and of an AHMapping, which move
-    their set; the tests of the sets and the maps below check it on every
-    tree.
+    a DynSetTree, `noexcept`, built an empty tree for the set that it moved
+    from, so that it stayed usable, and with it a key and a comparison by
+    default. Since 7.9.0 the move of a tree builds nothing that it can take
+    from the other tree: the key of a header node is that of the same
+    header node of the other tree, moved, when building one by default may
+    throw, and the comparison is a copy of that of the other tree. A set
+    moves its tree, and a DynMapTree and an AHMapping move their set. The
+    tests of the trees, the sets and the maps below check, on every tree,
+    what a move still builds, and that its `noexcept` follows that.
 */
 
 # include <cstddef>
@@ -180,6 +184,118 @@ namespace
     }
   };
 
+  // What the keys below count of themselves
+  struct Key_Counts
+  {
+    long defaults = 0; // default constructions
+    long copies = 0;
+    long moves = 0;
+  };
+
+  Key_Counts key_counts;
+
+  // What f() adds to those counts
+  template <class F>
+  Key_Counts counted_in(F && f)
+  {
+    const Key_Counts before = key_counts;
+    f();
+    return {key_counts.defaults - before.defaults, key_counts.copies - before.copies,
+            key_counts.moves - before.moves};
+  }
+
+  // What the move of an empty tree of the type builds
+  template <class Tree>
+  Key_Counts built_by_the_move_of_an_empty()
+  {
+    Tree tree;
+    return counted_in([&tree] { Tree taken(std::move(tree)); (void) taken; });
+  }
+
+  // What the move of a set of five keys builds, which takes them all
+  template <class Set, class Key>
+  Key_Counts built_by_the_move_of_a_set_of_five()
+  {
+    Set set;
+    for (int i = 0; i < 5; ++i)
+      (void) set.insert(Key(i));
+    return counted_in([&set]
+                      {
+                        Set taken(std::move(set));
+                        EXPECT_EQ(taken.size(), 5u);
+                        EXPECT_TRUE(set.is_empty());
+                      });
+  }
+
+  // A key that counts how it is built, and whose default construction and
+  // whose move may throw or not: the kinds of key that the header node of
+  // a tree that takes the nodes of another tells apart. Its copy may
+  // always throw
+  template <bool Nothrow_Default, bool Nothrow_Move>
+  struct Counted_Key
+  {
+    int value = 0;
+
+    Counted_Key() noexcept(Nothrow_Default)
+    {
+      ++key_counts.defaults;
+      if constexpr (not Nothrow_Default)
+        maybe_fail();
+    }
+
+    Counted_Key(const int v) noexcept : value(v) {}
+
+    Counted_Key(const Counted_Key & k) : value(k.value)
+    {
+      ++key_counts.copies;
+      maybe_fail();
+    }
+
+    Counted_Key(Counted_Key && k) noexcept(Nothrow_Move) : value(k.value)
+    {
+      ++key_counts.moves;
+      if constexpr (not Nothrow_Move)
+        maybe_fail();
+    }
+
+    Counted_Key & operator = (const Counted_Key & k)
+    {
+      maybe_fail();
+      value = k.value;
+      return *this;
+    }
+
+    Counted_Key & operator = (Counted_Key && k) noexcept(Nothrow_Move)
+    {
+      if constexpr (not Nothrow_Move)
+        maybe_fail();
+      value = k.value;
+      return *this;
+    }
+
+    friend bool operator < (const Counted_Key & a, const Counted_Key & b) noexcept
+    {
+      return a.value < b.value;
+    }
+
+    friend bool operator == (const Counted_Key & a, const Counted_Key & b) noexcept
+    {
+      return a.value == b.value;
+    }
+  };
+
+  // Built by default without throwing: a header node builds it so, as it
+  // always did, though its move may throw
+  using Key_Built_By_Default = Counted_Key<true, false>;
+
+  // Its default construction may throw, and its move cannot: a header node
+  // takes that of the same header node of the other tree
+  using Key_Taken = Counted_Key<false, true>;
+
+  // Both may throw, as in a class with a copy written by hand and no move:
+  // a header node builds it by default, and the move of the tree may throw
+  using Key_That_May_Always_Throw = Counted_Key<false, false>;
+
   // A comparison whose construction, copy, move and assignments may throw,
   // and so its swap; its call cannot
   struct Less_Copy_Throws
@@ -258,11 +374,11 @@ namespace
     }
   };
 
-  // A tree template, whether it has a move constructor, and whether it
-  // keeps header nodes, whose keys it builds; and the sets and the maps
-  // on it. None allocates when it is built: a randomized one keeps its
-  // generator of random numbers inside it
-  template <template <typename, class> class T, bool Movable, bool Header = true>
+  // A tree template and how many header nodes it keeps, whose keys it
+  // builds; and the sets and the maps on it. None allocates when it is
+  // built: a randomized one keeps its generator of random numbers inside
+  // it. Every tree has a move constructor
+  template <template <typename, class> class T, long Headers>
   struct Of
   {
     template <typename Key, class Compare>
@@ -274,19 +390,19 @@ namespace
     template <typename Key, typename Data, class Compare = Aleph::less<Key>>
     using Map = DynMapTree<Key, Data, T, Compare>;
 
-    static constexpr bool movable = Movable;
-    static constexpr bool header = Header;
+    static constexpr long headers = Headers;
+    static constexpr bool header = Headers > 0;
   };
 
   template <class Kind>
   class Noexcept_Construction : public ::testing::Test {};
 
   using Tree_Kinds = ::testing::Types<
-    Of<BinTree, false>, Of<Avl_Tree, false>, Of<Avl_Tree_Rk, false>,
-    Of<Rb_Tree, true>, Of<Rb_Tree_Rk, true>, Of<HtdRbTree, true>,
-    Of<HtdRbTreeRk, true>, Of<TdRbTree, true>, Of<TdRbTreeRk, true>,
-    Of<Splay_Tree, false>, Of<Splay_Tree_Rk, false, false>,
-    Of<Treap, true>, Of<Treap_Rk, true>, Of<Rand_Tree, true, false>>;
+    Of<BinTree, 1>, Of<Avl_Tree, 1>, Of<Avl_Tree_Rk, 1>,
+    Of<Rb_Tree, 1>, Of<Rb_Tree_Rk, 1>, Of<HtdRbTree, 3>,
+    Of<HtdRbTreeRk, 3>, Of<TdRbTree, 2>, Of<TdRbTreeRk, 2>,
+    Of<Splay_Tree, 1>, Of<Splay_Tree_Rk, 0>,
+    Of<Treap, 1>, Of<Treap_Rk, 1>, Of<Rand_Tree, 0>>;
   TYPED_TEST_SUITE(Noexcept_Construction, Tree_Kinds);
 
   template <class Tree>
@@ -300,32 +416,118 @@ TYPED_TEST(Noexcept_Construction, IsNoexceptWithTypesThatDoNotThrow)
   using Tree = typename TypeParam::template Tree<int, Aleph::less<int>>;
   EXPECT_TRUE(std::is_nothrow_default_constructible_v<Tree>);
   EXPECT_TRUE(nothrow_swap<Tree>);
-  if constexpr (TypeParam::movable)
-    EXPECT_TRUE(std::is_nothrow_move_constructible_v<Tree>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Tree>);
+}
+
+// No tree is copied: a tree does not own its nodes, and a copy would hold
+// the same ones. Four trees declared neither a copy nor a move (Avl_Tree,
+// Avl_Tree_Rk, Splay_Tree and Splay_Tree_Rk): the compiler wrote a copy
+// for them, which std::move() of a tree took, and which left two trees
+// with the same nodes
+TYPED_TEST(Noexcept_Construction, ATreeIsMovedAndNotCopied)
+{
+  using Tree = typename TypeParam::template Tree<int, Aleph::less<int>>;
+  EXPECT_TRUE(std::is_move_constructible_v<Tree>);
+  EXPECT_FALSE(std::is_copy_constructible_v<Tree>);
+  EXPECT_FALSE(std::is_copy_assignable_v<Tree>);
 }
 
 // A key whose default construction may throw makes the constructions that
-// build the header nodes of a tree potentially throwing, the move among
-// them, but not its swap. A tree without header nodes builds no key
+// build the header nodes of a tree potentially throwing, but not its
+// swap, nor its move, which takes the keys of the header nodes of the
+// other tree, if moving a key cannot throw. With a key whose move may
+// throw too, the move builds them by default, and may throw. A tree
+// without header nodes builds no key
 TYPED_TEST(Noexcept_Construction, FollowsTheDefaultConstructionOfTheKey)
 {
   using Key = Key_Default_Throws;
   using Tree = typename TypeParam::template Tree<Key, Aleph::less<Key>>;
   EXPECT_EQ(std::is_nothrow_default_constructible_v<Tree>, not TypeParam::header);
   EXPECT_TRUE(nothrow_swap<Tree>);
-  if constexpr (TypeParam::movable)
-    EXPECT_EQ(std::is_nothrow_move_constructible_v<Tree>, not TypeParam::header);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Tree>);
+
+  using Worse = Key_That_May_Always_Throw;
+  using Tree_Of_Worse = typename TypeParam::template Tree<Worse, Aleph::less<Worse>>;
+  EXPECT_EQ(std::is_nothrow_default_constructible_v<Tree_Of_Worse>, not TypeParam::header);
+  EXPECT_TRUE(nothrow_swap<Tree_Of_Worse>);
+  EXPECT_EQ(std::is_nothrow_move_constructible_v<Tree_Of_Worse>, not TypeParam::header);
+
+  // and a key built by default without throwing is built so, whatever
+  // its move does
+  using Plain = Key_Built_By_Default;
+  using Tree_Of_Plain = typename TypeParam::template Tree<Plain, Aleph::less<Plain>>;
+  EXPECT_TRUE(std::is_nothrow_default_constructible_v<Tree_Of_Plain>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Tree_Of_Plain>);
+}
+
+// The move of a tree builds no key that it can take from the other tree.
+// It builds one for each header node: by default, as an empty tree does,
+// when that cannot throw; else by moving that of the same header node of
+// the other tree, when that cannot throw; else by default. It copies none
+TYPED_TEST(Noexcept_Construction, TheMoveOfATreeBuildsNoKeyThatItCanTake)
+{
+  const long headers = TypeParam::headers;
+  {
+    using Key = Key_Built_By_Default;
+    using Tree = typename TypeParam::template Tree<Key, Aleph::less<Key>>;
+    const Key_Counts built = built_by_the_move_of_an_empty<Tree>();
+    EXPECT_EQ(built.defaults, headers);
+    EXPECT_EQ(built.moves, 0);
+    EXPECT_EQ(built.copies, 0);
+  }
+  {
+    using Key = Key_Taken;
+    using Tree = typename TypeParam::template Tree<Key, Aleph::less<Key>>;
+    const Key_Counts built = built_by_the_move_of_an_empty<Tree>();
+    EXPECT_EQ(built.defaults, 0);
+    EXPECT_EQ(built.moves, headers);
+    EXPECT_EQ(built.copies, 0);
+  }
+  {
+    using Key = Key_That_May_Always_Throw;
+    using Tree = typename TypeParam::template Tree<Key, Aleph::less<Key>>;
+    const Key_Counts built = built_by_the_move_of_an_empty<Tree>();
+    EXPECT_EQ(built.defaults, headers);
+    EXPECT_EQ(built.moves, 0);
+    EXPECT_EQ(built.copies, 0);
+  }
 }
 
 // A comparison whose copy, move or swap may throw makes the constructions,
-// the moves and the swap of a tree potentially throwing
+// the move and the swap of a tree potentially throwing
 TYPED_TEST(Noexcept_Construction, FollowsTheCopyMoveAndSwapOfTheComparison)
 {
   using Tree = typename TypeParam::template Tree<int, Less_Copy_Throws>;
   EXPECT_FALSE(std::is_nothrow_default_constructible_v<Tree>);
   EXPECT_FALSE(nothrow_swap<Tree>);
-  if constexpr (TypeParam::movable)
-    EXPECT_FALSE(std::is_nothrow_move_constructible_v<Tree>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<Tree>);
+}
+
+// The move of a tree copies the comparison, so that the tree that it
+// moves from keeps its own: it follows that copy, and neither the default
+// construction of the comparison, which it does not build, nor its move
+// or its swap, which it does not use
+TYPED_TEST(Noexcept_Construction, TheMoveOfATreeFollowsTheCopyOfTheComparisonAlone)
+{
+  using By_Default = typename TypeParam::template Tree<int, Less_Default_Throws<int>>;
+  EXPECT_FALSE(std::is_nothrow_default_constructible_v<By_Default>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<By_Default>);
+
+  using By_Copy = typename TypeParam::template Tree<int, Less_Copy_Alone_Throws<int>>;
+  ASSERT_TRUE(std::is_nothrow_move_constructible_v<Less_Copy_Alone_Throws<int>>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<By_Copy>);
+
+  // the copy from a comparison that is const, and not the one from one
+  // that is not, which the constructors that take a comparison use
+  using By_Mutable_Copy = typename TypeParam::template Tree<int, Less_Mutable_Copy_Throws<int>>;
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<By_Mutable_Copy>);
+
+  // a tree with a comparison built by default that throws, built with
+  // another one: its move builds none, and throws nothing
+  Less_Default_Throws<int> less;
+  By_Default tree(less);
+  const Failing_At failing(0);
+  EXPECT_NO_THROW(By_Default taken(std::move(tree)));
 }
 
 // What the default construction of the key throws reaches the caller,
@@ -372,33 +574,76 @@ TYPED_TEST(Noexcept_Construction, ASetAndAMapAreNoexceptWithTypesThatDoNotThrow)
   EXPECT_TRUE(std::is_nothrow_move_assignable_v<Map>);
 }
 
-// The move of a set builds an empty tree for the set that it moves from:
+// The move of a set moves its tree, which builds no key that it can take:
 // with a key, or with a value of a map, whose default construction may
-// throw, it is not noexcept, unless the tree has no header node. The move
-// assignment builds nothing.
-// TODO (7.9.0): once the move of a tree builds nothing, the moves of the
-// sets and the maps are noexcept with every key: these expectations turn
-TYPED_TEST(Noexcept_Construction, TheMoveOfASetFollowsTheDefaultConstructionOfTheKey)
+// throw, it is noexcept on every tree, if the move of the key cannot
+// throw. With a key whose move may throw too, it is noexcept only on a
+// tree without header nodes. The move assignment builds nothing
+TYPED_TEST(Noexcept_Construction, TheMoveOfASetBuildsNoKeyThatItCanTake)
 {
-  using Key = Key_Default_Throws;
-  using Set = typename TypeParam::template Set<Key>;
-  using Map_To_It = typename TypeParam::template Map<int, Key>;
-  using Map_From_It = typename TypeParam::template Map<Key, int>;
-  const bool nothrow = not TypeParam::header;
-  EXPECT_EQ(std::is_nothrow_move_constructible_v<Set>, nothrow);
-  EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_To_It>, nothrow);
-  EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_From_It>, nothrow);
-  EXPECT_TRUE(std::is_nothrow_move_assignable_v<Set>);
-  EXPECT_TRUE(std::is_nothrow_move_assignable_v<Map_To_It>);
+  {
+    using Key = Key_Default_Throws;
+    using Set = typename TypeParam::template Set<Key>;
+    using Map_To_It = typename TypeParam::template Map<int, Key>;
+    using Map_From_It = typename TypeParam::template Map<Key, int>;
+    EXPECT_TRUE(std::is_nothrow_move_constructible_v<Set>);
+    EXPECT_TRUE(std::is_nothrow_move_constructible_v<Map_To_It>);
+    EXPECT_TRUE(std::is_nothrow_move_constructible_v<Map_From_It>);
+    EXPECT_TRUE(std::is_nothrow_move_assignable_v<Set>);
+    EXPECT_TRUE(std::is_nothrow_move_assignable_v<Map_To_It>);
+  }
+  {
+    using Key = Key_That_May_Always_Throw;
+    using Set = typename TypeParam::template Set<Key>;
+    using Map_To_It = typename TypeParam::template Map<int, Key>;
+    using Map_From_It = typename TypeParam::template Map<Key, int>;
+    const bool nothrow = not TypeParam::header;
+    EXPECT_EQ(std::is_nothrow_move_constructible_v<Set>, nothrow);
+    EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_To_It>, nothrow);
+    EXPECT_EQ(std::is_nothrow_move_constructible_v<Map_From_It>, nothrow);
+    EXPECT_TRUE(std::is_nothrow_move_assignable_v<Set>);
+    EXPECT_TRUE(std::is_nothrow_move_assignable_v<Map_To_It>);
+  }
+
+  // what the move of a set with elements builds: a key for each header
+  // node of its tree, and no other
+  const long headers = TypeParam::headers;
+  Key_Counts built = built_by_the_move_of_a_set_of_five<
+    typename TypeParam::template Set<Key_Built_By_Default>, Key_Built_By_Default>();
+  EXPECT_EQ(built.defaults, headers);
+  EXPECT_EQ(built.moves, 0);
+  EXPECT_EQ(built.copies, 0);
+  built = built_by_the_move_of_a_set_of_five<
+    typename TypeParam::template Set<Key_Taken>, Key_Taken>();
+  EXPECT_EQ(built.defaults, 0);
+  EXPECT_EQ(built.moves, headers);
+  EXPECT_EQ(built.copies, 0);
+  built = built_by_the_move_of_a_set_of_five<
+    typename TypeParam::template Set<Key_That_May_Always_Throw>, Key_That_May_Always_Throw>();
+  EXPECT_EQ(built.defaults, headers);
+  EXPECT_EQ(built.moves, 0);
+  EXPECT_EQ(built.copies, 0);
+
+  // and that of a map, whose nodes hold a pair of a key and a value
+  using Map = typename TypeParam::template Map<int, Key_Taken>;
+  Map map;
+  for (int i = 0; i < 5; ++i)
+    (void) map.insert(i, Key_Taken(10 * i));
+  built = counted_in([&map] { Map taken(std::move(map)); EXPECT_EQ(taken.size(), 5u); });
+  EXPECT_EQ(built.defaults, 0);
+  EXPECT_EQ(built.moves, headers);
+  EXPECT_EQ(built.copies, 0);
 }
 
-// The empty tree takes a comparison built by default, a default argument
-// of its constructor: the move of a set follows that construction too
-TYPED_TEST(Noexcept_Construction, TheMoveOfASetFollowsTheDefaultConstructionOfTheComparison)
+// The move of a set builds no comparison by default: the tree that takes
+// the nodes copies that of the other tree. It built one, for the empty
+// tree of the set that it moved from, and what that construction threw
+// reached the caller, or ended the program
+TYPED_TEST(Noexcept_Construction, TheMoveOfASetBuildsNoComparisonByDefault)
 {
   using Set = typename TypeParam::template Set<int, Less_Default_Throws<int>>;
   EXPECT_FALSE(std::is_nothrow_default_constructible_v<Set>);
-  EXPECT_FALSE(std::is_nothrow_move_constructible_v<Set>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Set>);
   EXPECT_TRUE(std::is_nothrow_move_assignable_v<Set>);
 
   Set set;
@@ -406,17 +651,22 @@ TYPED_TEST(Noexcept_Construction, TheMoveOfASetFollowsTheDefaultConstructionOfTh
     (void) set.insert(i);
   {
     const Failing_At failing(0);
-    EXPECT_THROW(Set taken(std::move(set)), Asked_Failure);
+    Set taken(std::move(set));
+    EXPECT_EQ(taken.size(), 5u);
+    for (int i = 0; i < 5; ++i)
+      EXPECT_NE(taken.search(i), nullptr) << i;
   }
-  EXPECT_EQ(set.size(), 5u);
+  // the set that was moved from takes elements again
+  EXPECT_TRUE(set.is_empty());
   for (int i = 0; i < 5; ++i)
-    EXPECT_NE(set.search(i), nullptr) << i;
+    (void) set.insert(i);
+  EXPECT_EQ(set.size(), 5u);
 }
 
-// The empty tree copies the comparison that it is given: the move of a
-// set follows that copy too, on every tree, with a comparison whose swap
-// cannot throw. What the copy throws reaches the caller, and the set is
-// left as it was
+// The tree that takes the nodes copies the comparison of the other tree,
+// so that the set that is moved from keeps its own: the move of a set
+// follows that copy, on every tree. What the copy throws reaches the
+// caller, and the set is left as it was
 TYPED_TEST(Noexcept_Construction, TheMoveOfASetFollowsTheCopyOfTheComparison)
 {
   using Less = Less_Copy_Alone_Throws<int>;
@@ -502,12 +752,15 @@ TEST(Noexcept_Construction_Trees, TheTreesOfVirtualNodesLetTheFailureOfTheCompar
   expect_that_the_copy_of_the_comparison_lets_it_throw<HtdRbTreeRkVtl<int, M>, M>();
 }
 
-// What the default construction of the key throws in the move of a set
-// reaches the caller, instead of ending the program, and the set is left
-// as it was: the empty tree is built before anything is taken
+// With a key whose default construction and whose move may throw, the
+// move of a set builds by default the key of each header node of its
+// tree. What that construction throws reaches the caller, instead of
+// ending the program, and the set is left as it was: the header nodes are
+// built before anything is taken. There is a failure to try for each
+// header node, and no other
 TYPED_TEST(Noexcept_Construction, AMoveOfASetThatThrowsLeavesItAsItWas)
 {
-  using Key = Key_Default_Throws;
+  using Key = Key_That_May_Always_Throw;
   using Set = typename TypeParam::template Set<Key>;
   Set set;
   for (int i = 0; i < 5; ++i)
@@ -538,19 +791,17 @@ TYPED_TEST(Noexcept_Construction, AMoveOfASetThatThrowsLeavesItAsItWas)
         }
     }
 
-  if constexpr (TypeParam::header)
-    EXPECT_GT(failures, 0);
-  else
-    EXPECT_EQ(failures, 0);
+  EXPECT_EQ(failures, TypeParam::headers);
 }
 
 // And so does a map, whose nodes hold a pair of a key and a value
 TYPED_TEST(Noexcept_Construction, AMoveOfAMapThatThrowsLeavesItAsItWas)
 {
-  using Map = typename TypeParam::template Map<int, Key_Default_Throws>;
+  using Value = Key_That_May_Always_Throw;
+  using Map = typename TypeParam::template Map<int, Value>;
   Map map;
   for (int i = 0; i < 5; ++i)
-    (void) map.insert(i, Key_Default_Throws(10 * i));
+    (void) map.insert(i, Value(10 * i));
 
   // the search of a map on a splay tree builds a value by default: the
   // map is looked at once the failures are over
@@ -583,10 +834,32 @@ TYPED_TEST(Noexcept_Construction, AMoveOfAMapThatThrowsLeavesItAsItWas)
         }
     }
 
-  if constexpr (TypeParam::header)
-    EXPECT_GT(failures, 0);
-  else
-    EXPECT_EQ(failures, 0);
+  EXPECT_EQ(failures, TypeParam::headers);
+}
+
+// With a key whose move cannot throw, nothing that the move of a set or of
+// a map does may throw: with every operation of the key failing, it takes
+// the elements
+TYPED_TEST(Noexcept_Construction, AMoveOfASetThatTakesItsKeysCannotFail)
+{
+  using Key = Key_Default_Throws;
+  using Set = typename TypeParam::template Set<Key>;
+  using Map = typename TypeParam::template Map<int, Key>;
+  Set set;
+  Map map;
+  for (int i = 0; i < 5; ++i)
+    {
+      (void) set.insert(Key(i));
+      (void) map.insert(i, Key(10 * i));
+    }
+
+  const Failing_At failing(0);
+  Set taken_set(std::move(set));
+  Map taken_map(std::move(map));
+  EXPECT_EQ(taken_set.size(), 5u);
+  EXPECT_EQ(taken_map.size(), 5u);
+  EXPECT_TRUE(set.is_empty());
+  EXPECT_TRUE(map.is_empty());
 }
 
 // The node of a tree says whether the default construction of its key may
@@ -679,16 +952,20 @@ TEST(Noexcept_Construction_Maps, TheComparisonOfThePairsFollowsThatOfTheKeys)
                   Dft_Pair_Cmp<int, std::string, Less_Copy_Throws>>));
   EXPECT_FALSE((std::is_nothrow_default_constructible_v<
                   DynMapTree<int, int, Avl_Tree, Less_Default_Throws<int>>>));
+  // the move of a map builds no comparison by default: it copies it
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<
+                 DynMapTree<int, int, Avl_Tree, Less_Default_Throws<int>>>));
   EXPECT_FALSE((std::is_nothrow_move_constructible_v<
-                  DynMapTree<int, int, Avl_Tree, Less_Default_Throws<int>>>));
+                  DynMapTree<int, int, Avl_Tree, Less_Copy_Alone_Throws<int>>>));
 }
 
-// A map moves without throwing when the default construction of its
-// values cannot throw: so do the containers that allocate nothing when
-// they are built, a list and a set or a map on a tree, a randomized one
-// too, whose generator of random numbers is inside it. With values that
-// allocate, as an Array, the move may throw
-TEST(Noexcept_Construction_Maps, AMapOfContainersMovesAsTheyAreBuilt)
+// A map moves without throwing when its values are built by default, or
+// moved, without throwing: so do the containers that allocate nothing
+// when they are built, a list and a set or a map on a tree, a randomized
+// one too, whose generator of random numbers is inside it; and those
+// that allocate when they are built and not when they are moved, as an
+// Array, whose map said that its move may throw
+TEST(Noexcept_Construction_Maps, AMapOfContainersMovesAsTheyAreBuiltOrMoved)
 {
   EXPECT_TRUE(std::is_nothrow_default_constructible_v<DynList<int>>);
   EXPECT_TRUE(std::is_nothrow_default_constructible_v<DynSetTree<int>>);
@@ -704,27 +981,40 @@ TEST(Noexcept_Construction_Maps, AMapOfContainersMovesAsTheyAreBuilt)
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynSetTree<int, Rand_Tree>>>));
 
   EXPECT_FALSE(std::is_nothrow_default_constructible_v<Array<int>>);
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Array<int>>>));
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<Array<int>>);
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, Array<int>>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, DynMapTree<int, Array<int>>>>));
 }
 
 // A mapping moves its map: its move is noexcept exactly when that one is
 TEST(Noexcept_Construction_Maps, AMappingMovesAsItsMap)
 {
   using Key = Key_Default_Throws;
+  using Worse = Key_That_May_Always_Throw;
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, std::string>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Key>>));
-  EXPECT_TRUE((std::is_nothrow_move_assignable_v<AHMapping<int, Key>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, Key>>));
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Worse>>));
+  EXPECT_TRUE((std::is_nothrow_move_assignable_v<AHMapping<int, Worse>>));
 
-  AHMapping<int, Key> mapping;
+  AHMapping<int, Worse> mapping;
   for (int i = 0; i < 5; ++i)
-    mapping.insert(i, Key(10 * i));
+    mapping.insert(i, Worse(10 * i));
   {
     const Failing_At failing(0);
-    EXPECT_THROW((AHMapping<int, Key>(std::move(mapping))), Asked_Failure);
+    EXPECT_THROW((AHMapping<int, Worse>(std::move(mapping))), Asked_Failure);
   }
   EXPECT_EQ(mapping.size(), 5u);
   for (int i = 0; i < 5; ++i)
     EXPECT_EQ(std::as_const(mapping)[i].value, 10 * i);
+
+  // with a value whose move cannot throw, nothing fails
+  AHMapping<int, Key> other;
+  for (int i = 0; i < 5; ++i)
+    other.insert(i, Key(10 * i));
+  const Failing_At failing(0);
+  const AHMapping<int, Key> taken(std::move(other));
+  EXPECT_EQ(taken.size(), 5u);
+  EXPECT_EQ(other.size(), 0u);
 }
 
 // The buckets of the open hash tables build their key
