@@ -249,6 +249,22 @@ namespace
     EXPECT_EQ(tree.getRoot(), Tree::Node::NullPtr);
   }
 
+  // Frees, when it goes out of scope, the nodes that a tree holds then:
+  // a fatal assertion that ends a test before the end frees them too
+  template <class Tree>
+  class Freeing_Nodes
+  {
+    Tree & tree;
+
+  public:
+    explicit Freeing_Nodes(Tree & t) noexcept : tree(t) {}
+
+    ~Freeing_Nodes() { free_nodes(tree); }
+
+    Freeing_Nodes(const Freeing_Nodes &) = delete;
+    Freeing_Nodes & operator = (const Freeing_Nodes &) = delete;
+  };
+
   template <class Tree>
   void expect_valid(Tree & tree, const char * which)
   {
@@ -351,12 +367,12 @@ namespace
   {
     Filled<Tree> filled;
     Tree taken(std::move(filled.tree));
+    const Freeing_Nodes<Tree> freeing_taken(taken);
     expect_the_nodes_of(filled, taken, "the tree that took the nodes");
     expect_empty(filled.tree, "the tree that was moved from");
     expect_usable(filled.tree, "the tree that was moved from");
     expect_usable(taken, "the tree that took the nodes");
     expect_the_nodes_of(filled, taken, "the tree that took the nodes, after its use");
-    free_nodes(taken);
   }
 
   // The move of an empty tree, and of one that was moved from, whose
@@ -365,7 +381,9 @@ namespace
   void check_the_move_of_a_tree_without_nodes()
   {
     Tree empty;
+    const Freeing_Nodes<Tree> freeing_empty(empty);
     Tree from_empty(std::move(empty));
+    const Freeing_Nodes<Tree> freeing_from_empty(from_empty);
     expect_empty(empty, "the empty tree that was moved from");
     expect_empty(from_empty, "the tree built from an empty one");
     expect_usable(empty, "the empty tree that was moved from");
@@ -373,17 +391,19 @@ namespace
 
     Filled<Tree> filled;
     Tree taken(std::move(filled.tree));
+    const Freeing_Nodes<Tree> freeing_taken(taken);
     Tree from_moved(std::move(filled.tree)); // moved from already
+    const Freeing_Nodes<Tree> freeing_from_moved(from_moved);
     expect_empty(filled.tree, "the tree that was moved from twice");
     expect_empty(from_moved, "the tree built from one that was moved from");
     expect_usable(filled.tree, "the tree that was moved from twice");
     expect_usable(from_moved, "the tree built from one that was moved from");
 
     Tree last(std::move(taken)); // and the nodes go on, to a third tree
+    const Freeing_Nodes<Tree> freeing_last(last);
     expect_empty(taken, "the second tree");
     expect_the_nodes_of(filled, last, "the third tree");
     expect_usable(taken, "the second tree");
-    free_nodes(last);
   }
 } // namespace
 
@@ -410,6 +430,7 @@ TYPED_TEST(Tree_Move, BothTreesKeepTheComparison)
   using Tree = typename TypeParam::template Tree<int, Less>;
   Filled<Tree> filled(Less{true});
   Tree taken(std::move(filled.tree));
+  const Freeing_Nodes<Tree> freeing_taken(taken);
   EXPECT_TRUE(taken.get_compare().descending);
   EXPECT_TRUE(filled.tree.get_compare().descending);
   expect_the_nodes_of(filled, taken, "the tree that took the nodes");
@@ -427,7 +448,6 @@ TYPED_TEST(Tree_Move, BothTreesKeepTheComparison)
   ASSERT_EQ(ids.size(), N);
   for (size_t i = 1; i < N; ++i)
     EXPECT_GT(ids(i - 1), ids(i));
-  free_nodes(taken);
 }
 
 // The comparison of the tree that is moved from is copied, and not moved:
@@ -439,10 +459,10 @@ TYPED_TEST(Tree_Move, TheComparisonOfTheOtherTreeIsNotMovedFrom)
   Filled<Tree> filled;
   ASSERT_FALSE(filled.tree.get_compare().moved_from);
   Tree taken(std::move(filled.tree));
+  const Freeing_Nodes<Tree> freeing_taken(taken);
   EXPECT_FALSE(filled.tree.get_compare().moved_from);
   EXPECT_FALSE(taken.get_compare().moved_from);
   expect_the_nodes_of(filled, taken, "the tree that took the nodes");
-  free_nodes(taken);
 }
 
 // A copy of the comparison that throws leaves the tree that was to be
@@ -459,9 +479,9 @@ TYPED_TEST(Tree_Move, ACopyOfTheComparisonThatThrowsLeavesTheOtherTreeAsItWas)
   expect_usable(filled.tree, "the tree whose move threw");
 
   Tree taken(std::move(filled.tree)); // and it moves once the copy does not throw
+  const Freeing_Nodes<Tree> freeing_taken(taken);
   expect_the_nodes_of(filled, taken, "the tree that took the nodes");
   expect_empty(filled.tree, "the tree that was moved from");
-  free_nodes(taken);
 }
 
 // The trees that count their nodes, or that select them by their
@@ -472,6 +492,7 @@ TYPED_TEST(Tree_Move, TheCountsOfTheNodesGoWithThem)
   using Tree = typename TypeParam::template Tree<int>;
   Filled<Tree> filled;
   Tree taken(std::move(filled.tree));
+  const Freeing_Nodes<Tree> freeing_taken(taken);
   if constexpr (requires (Tree & t) { t.size(); })
     {
       EXPECT_EQ(taken.size(), N);
@@ -483,7 +504,6 @@ TYPED_TEST(Tree_Move, TheCountsOfTheNodesGoWithThem)
       for (size_t i = 0; i < N; ++i)
         EXPECT_EQ(KEY(taken.select(i)), ids(i)) << "position " << i;
     }
-  free_nodes(taken);
 }
 
 // The tree without header nodes had the assignments that the compiler
@@ -497,6 +517,7 @@ TEST(Tree_Move_Assignment, OfTheRankedSplayTreeExchangesTheTrees)
   static_assert(not std::is_copy_assignable_v<Tree>);
   Filled<Tree> filled;
   Tree other;
+  const Freeing_Nodes<Tree> freeing_other(other);
   (void) insert_ids(other, 1, 3);
   other = std::move(filled.tree);
   expect_the_nodes_of(filled, other, "the tree that was assigned");
@@ -505,7 +526,6 @@ TEST(Tree_Move_Assignment, OfTheRankedSplayTreeExchangesTheTrees)
   EXPECT_EQ(ids(0), 1);
   EXPECT_EQ(ids(2), 3);
   expect_usable(filled.tree, "the tree that was moved from");
-  free_nodes(other);
 }
 
 namespace
@@ -574,11 +594,13 @@ namespace
   {
     using Node = typename Tree::Node;
     Tree tree;
+    const Freeing_Nodes<Tree> freeing_tree(tree);
     tree.get_compare().descending = true;
     for (const int id : Ids)
       ASSERT_NE(tree.insert(new Node(id)), nullptr);
 
     Tree taken(std::move(tree));
+    const Freeing_Nodes<Tree> freeing_taken(taken);
     EXPECT_TRUE(taken.get_compare().descending);
     EXPECT_EQ(tree.get_compare().descending, the_other_orders_down);
     EXPECT_EQ(tree.getRoot(), Node::NullPtr);
@@ -594,8 +616,6 @@ namespace
     ASSERT_EQ(ids.size(), 2u);
     EXPECT_EQ(ids(0), the_other_orders_down ? 2 : 1);
     EXPECT_TRUE(tree.verify());
-    free_nodes(tree);
-    free_nodes(taken);
   }
 } // namespace
 
