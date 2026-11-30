@@ -544,25 +544,31 @@ namespace Aleph
 
     Special_Ctors(DynSetTree, Key);
 
-    /** @brief Take the elements of another set, which is left empty.
+    /** @brief Take the elements of another set, which is left empty: on a
+     *         tree that cannot be copied, as those of the library.
      *
      *  The tree of this set takes the nodes of that of `srcTree`, with
-     *  the move constructor of the tree, which must leave the tree that
-     *  it moves from without nodes, as those of the library do. No tree
-     *  is built for `srcTree`, and no comparison by default.
+     *  the move constructor of the tree, which leaves the tree that it
+     *  moves from without nodes. No tree is built for `srcTree`, and no
+     *  comparison by default. A tree that can be copied may have no move
+     *  of its own, and the copy would leave its nodes in the two sets:
+     *  the set moves it as the other constructor says.
      *
      *  @param[in,out] srcTree the set to move from. It can take elements
      *         again, in the order of its comparison criteria, which it
-     *         keeps: the tree copies them. A set with an arena allocator
-     *         gives it away, and allocates its nodes with `new` from then
-     *         on.
+     *         keeps: the tree copies them, if they can be copied. A set
+     *         with an arena allocator gives it away, and allocates its
+     *         nodes with `new` from then on.
      *  @throw what the move of the tree throws: the copy of the
-     *         comparison criteria; and, on a tree with header nodes, the
-     *         default construction of a key, with a key whose move may
-     *         throw too. Then `srcTree` keeps its elements. The move is
-     *         noexcept exactly when that of the tree is: with a comparison
-     *         whose copy cannot throw and a key that can be built by
-     *         default or moved without throwing.
+     *         comparison criteria, or their move if they cannot be
+     *         copied; and, on a tree with header nodes, the default
+     *         construction of a key, with a key whose move may throw too.
+     *         Then `srcTree` keeps its elements. The move is noexcept
+     *         exactly when that of the tree is: with comparison criteria
+     *         whose copy cannot throw and, on a tree with header nodes, a
+     *         key that can be built by default without throwing or moved
+     *         without throwing. The key of a map is the pair of a key and
+     *         a value: both built so, or both moved so.
      *  @note It does not allocate with such a key: the header nodes of
      *        the tree build theirs by default when that cannot throw,
      *        and else take those of the header nodes of the other tree.
@@ -571,12 +577,40 @@ namespace Aleph
      */
     DynSetTree(DynSetTree && srcTree)
       noexcept(std::is_nothrow_move_constructible_v<Tree<Key, Compare>>)
+      requires (not std::is_copy_constructible_v<Tree<Key, Compare>>)
       : tree(std::move(srcTree.tree)), num_nodes(srcTree.num_nodes),
         arena_allocator(std::move(srcTree.arena_allocator))
     {
-      // a tree whose move were a copy would leave its nodes in two sets
+      // the move of a tree leaves the other one without nodes
       assert(srcTree.tree.getRoot() == Node::NullPtr);
       srcTree.num_nodes = 0;
+    }
+
+    /** @brief Take the elements of another set, which is left empty: on a
+     *         tree that can be copied, which may have no move of its own.
+     *
+     *  It builds an empty tree, with comparison criteria built by
+     *  default, and swaps the two sets: the nodes go to this set alone,
+     *  whatever the tree does when it is moved.
+     *
+     *  @param[in,out] srcTree the set to move from. It keeps the empty
+     *         tree, with the comparison criteria of this one, and can take
+     *         elements again.
+     *  @throw what building the empty tree throws: the default
+     *         construction of the comparison criteria and their copy, or
+     *         the default construction of the key of a header node; or
+     *         what swapping the trees throws. Then `srcTree` keeps its
+     *         elements. The move is noexcept when none of them may throw.
+     */
+    DynSetTree(DynSetTree && srcTree)
+      noexcept(nothrow_empty_tree and noexcept(swap(srcTree)))
+      requires std::is_copy_constructible_v<Tree<Key, Compare>>
+      : tree(Compare()), num_nodes(0)
+    {
+      // The comparison of the empty tree is built above, as the default
+      // constructor does, and not as the default argument of the
+      // constructor of the tree
+      swap(srcTree);
     }
 
     /// remove all elements from the set

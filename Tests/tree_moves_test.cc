@@ -507,3 +507,165 @@ TEST(Tree_Move_Assignment, OfTheRankedSplayTreeExchangesTheTrees)
   expect_usable(filled.tree, "the tree that was moved from");
   free_nodes(other);
 }
+
+namespace
+{
+  // A comparison whose only copy is from one that is not const: that from a
+  // const one is deleted, as some functors of the user do, and it has a move
+  // of its own, which leaves the one moved from ordering up. A tree is built
+  // with it, by default or from it, and a tree that takes the nodes of
+  // another copies it from the one that is not const: the other tree keeps
+  // its order. Copied from a const one, the move did not compile; moved, the
+  // other tree would order up
+  struct Less_Copied_From_Non_Const
+  {
+    bool descending = false;
+
+    Less_Copied_From_Non_Const() noexcept = default;
+
+    Less_Copied_From_Non_Const(Less_Copied_From_Non_Const & o) noexcept
+      : descending(o.descending) {}
+
+    Less_Copied_From_Non_Const(const Less_Copied_From_Non_Const &) = delete;
+
+    Less_Copied_From_Non_Const(Less_Copied_From_Non_Const && o) noexcept
+      : descending(std::exchange(o.descending, false)) {}
+
+    Less_Copied_From_Non_Const & operator = (Less_Copied_From_Non_Const && o) noexcept
+    {
+      descending = std::exchange(o.descending, false);
+      return *this;
+    }
+
+    bool operator () (const int a, const int b) const noexcept
+    {
+      return descending ? b < a : a < b;
+    }
+  };
+
+  // A comparison that is only moved: a tree that is built by default
+  // builds it, and a tree that takes the nodes of another moves it, so
+  // that the other tree keeps one that was moved from, which orders up
+  struct Less_Only_Moved
+  {
+    bool descending = false;
+
+    Less_Only_Moved() noexcept = default;
+
+    Less_Only_Moved(Less_Only_Moved && o) noexcept : descending(std::exchange(o.descending, false)) {}
+
+    Less_Only_Moved & operator = (Less_Only_Moved && o) noexcept
+    {
+      descending = std::exchange(o.descending, false);
+      return *this;
+    }
+
+    bool operator () (const int a, const int b) const noexcept
+    {
+      return descending ? b < a : a < b;
+    }
+  };
+
+  // Moves a tree that orders down, with the comparison Less, and checks
+  // the order of the two trees after the move: the one that took the nodes
+  // orders down, and the other one orders as `the_other_orders_down` says
+  template <class Tree>
+  void check_the_move_with_a_comparison_that_is_not_copied_from_const(const bool the_other_orders_down)
+  {
+    using Node = typename Tree::Node;
+    Tree tree;
+    tree.get_compare().descending = true;
+    for (const int id : Ids)
+      ASSERT_NE(tree.insert(new Node(id)), nullptr);
+
+    Tree taken(std::move(tree));
+    EXPECT_TRUE(taken.get_compare().descending);
+    EXPECT_EQ(tree.get_compare().descending, the_other_orders_down);
+    EXPECT_EQ(tree.getRoot(), Node::NullPtr);
+    Array<int> ids = ids_of(taken);
+    ASSERT_EQ(ids.size(), N);
+    for (size_t i = 1; i < N; ++i)
+      EXPECT_GT(ids(i - 1), ids(i));
+    EXPECT_TRUE(taken.verify());
+
+    // the other tree takes nodes again, in its order
+    (void) insert_ids(tree, 1, 2);
+    ids = ids_of(tree);
+    ASSERT_EQ(ids.size(), 2u);
+    EXPECT_EQ(ids(0), the_other_orders_down ? 2 : 1);
+    EXPECT_TRUE(tree.verify());
+    free_nodes(tree);
+    free_nodes(taken);
+  }
+} // namespace
+
+// The trees that can be built with a comparison copied only from one that
+// is not const: Splay_Tree, Splay_Tree_Rk, Treap and Rand_Tree cannot, nor
+// can TdRbTree and TdRbTreeRk from a comparison
+TEST(Tree_Move_Comparison, CopiedFromOneThatIsNotConst)
+{
+  using Less = Less_Copied_From_Non_Const;
+  static_assert(not std::is_copy_constructible_v<Less>);
+  static_assert(std::is_constructible_v<Less, Less &>);
+  static_assert(std::is_nothrow_move_constructible_v<Avl_Tree<int, Less>>);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<BinTree<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<Avl_Tree<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<Avl_Tree_Rk<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<Rb_Tree<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<Rb_Tree_Rk<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<HtdRbTree<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<HtdRbTreeRk<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<TdRbTree<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<TdRbTreeRk<int, Less>>(true);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<Treap_Rk<int, Less>>(true);
+}
+
+// The trees that can be built with a comparison that is only moved: those
+// whose default constructor builds it in place
+TEST(Tree_Move_Comparison, OnlyMoved)
+{
+  using Less = Less_Only_Moved;
+  static_assert(not std::is_constructible_v<Less, Less &>);
+  static_assert(std::is_nothrow_move_constructible_v<TdRbTree<int, Less>>);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<TdRbTree<int, Less>>(false);
+  check_the_move_with_a_comparison_that_is_not_copied_from_const<TdRbTreeRk<int, Less>>(false);
+}
+
+namespace
+{
+  // What a node of the user may be: a get_key() that may throw, a default
+  // construction that may throw, and a construction from a key that cannot
+  struct Node_Whose_Key_May_Throw
+  {
+    int key = 0;
+
+    Node_Whose_Key_May_Throw() {}
+
+    explicit Node_Whose_Key_May_Throw(int && k) noexcept : key(k) {}
+
+    int & get_key() { return key; }
+  };
+} // namespace
+
+// header_from() takes the key of the other header node only when reading it
+// and building a node from it cannot throw: with a get_key() that may
+// throw, it builds the node by default, and its noexcept says that it may
+// throw, instead of ending the program inside it
+TEST(Tree_Move_Header, TheKeyOfTheOtherHeaderIsTakenOnlyWhenNothingThrows)
+{
+  using Node = Node_Whose_Key_May_Throw;
+  static_assert(not bin_node_detail::nothrow_from_key_of_v<Node>);
+  static_assert(not bin_node_detail::nothrow_header_from_v<Node>);
+  static_assert(not noexcept(bin_node_detail::header_from(std::declval<Node &>())));
+
+  Node other;
+  other.key = 7;
+  const Node header = bin_node_detail::header_from(other);
+  EXPECT_EQ(header.key, 0) << "the key of the other header node was taken";
+  EXPECT_EQ(other.key, 7);
+
+  // and with the nodes of the library, which read their key without
+  // throwing, it takes it when building one by default may throw
+  static_assert(bin_node_detail::nothrow_from_key_of_v<AvlNode<std::string>>);
+  static_assert(bin_node_detail::nothrow_header_from_v<AvlNode<std::string>>);
+}

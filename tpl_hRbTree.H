@@ -862,15 +862,17 @@ namespace Aleph
         cannot throw (see bin_node_detail::header_from()).
 
         @param[in,out] tree the tree to move from. It keeps its comparison
-        criteria, which are copied.
-        @throws what the copy of the comparison criteria throws; and what
-        the default construction of the key of a header node throws, with a
-        key whose move may throw too. Then `tree` keeps its nodes. Nothing
-        when they are `noexcept`.
+        criteria, which are copied: from a const one, or from one that is
+        not const, if they have only that copy. Criteria that cannot be
+        copied are moved, and `tree` keeps criteria that were moved from.
+        @throws what the copy of the comparison criteria throws, or their
+        move if they cannot be copied; and what the default construction of
+        the key of a header node throws, with a key whose move may throw
+        too. Then `tree` keeps its nodes. Nothing when they are `noexcept`.
     */
     HtdRbTree(HtdRbTree && tree)
       noexcept(bin_node_detail::nothrow_header_from_v<Node> and
-               std::is_nothrow_copy_constructible_v<Compare>)
+               bin_node_detail::nothrow_compare_taken_v<Compare>)
       : headNode(bin_node_detail::header_from(tree.headNode)),
         headParent(bin_node_detail::header_from(tree.headParent)),
         headGrandParent(bin_node_detail::header_from(tree.headGrandParent)),
@@ -879,7 +881,7 @@ namespace Aleph
         ffHead(&headGrandParent),
         root(headNode.getR()),
         node_count(tree.node_count),
-        cmp(std::as_const(tree.cmp))
+        cmp(bin_node_detail::compare_to_take(tree.cmp))
     {
       RLINK(fHead) = head;
       RLINK(ffHead) = fHead;

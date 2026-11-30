@@ -294,13 +294,17 @@ public:
    *  This tree has no header node: it builds no key.
    *
    *  @param[in,out] tree The tree to move from. It keeps its comparison
-   *                 criteria, which are copied.
-   *  @throws What the copy of the comparison criteria throws; then `tree`
-   *          keeps its nodes. Nothing when it is `noexcept`.
+   *                 criteria, which are copied: from a const one, or from
+   *                 one that is not const, if they have only that copy.
+   *                 Criteria that cannot be copied are moved, and `tree`
+   *                 keeps criteria that were moved from.
+   *  @throws What the copy of the comparison criteria throws, or their move
+   *          if they cannot be copied; then `tree` keeps its nodes. Nothing
+   *          when it is `noexcept`.
    */
   GenTdSplayTreeRk(GenTdSplayTreeRk && tree)
-    noexcept(std::is_nothrow_copy_constructible_v<Compare>)
-    : root(Node::NullPtr), cmp(std::as_const(tree.cmp))
+    noexcept(bin_node_detail::nothrow_compare_taken_v<Compare>)
+    : root(Node::NullPtr), cmp(bin_node_detail::compare_to_take(tree.cmp))
   {
     root = tree.root;
     tree.root = Node::NullPtr;

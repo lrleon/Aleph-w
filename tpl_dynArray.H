@@ -1144,9 +1144,12 @@ public:
    */
   T &touch(const size_t i)
   {
-    ensure_dir();
+    // resize_dir() checks the limit before it makes the directory: an index
+    // that the array does not allow takes no memory
     if (i >= max_dim)
       resize_dir(i);
+    else
+      ensure_dir();
 
     const size_t pos_in_dir = index_in_dir(i);
     bool new_segment = false;
@@ -1200,9 +1203,11 @@ public:
   {
     ah_domain_error_if(l > r) << "invalid range";
 
-    ensure_dir();
+    // as touch() does: the limit before the directory
     if (r >= max_dim)
       resize_dir(r);
+    else
+      ensure_dir();
 
     const size_t first_seg = index_in_dir(l);
     const size_t last_seg = index_in_dir(r);
@@ -1484,9 +1489,11 @@ public:
   */
   Proxy operator [] (const size_t i)
   {
-    ensure_dir();
+    // as touch() does: the limit before the directory
     if (i >= max_dim)
       resize_dir(i);
+    else
+      ensure_dir();
 
     return Proxy(*this, i);
   }

@@ -320,19 +320,23 @@ public:
       bin_node_detail::header_from()).
 
       @param[in,out] tree The treap to move. It keeps its comparison
-             criteria, which are copied.
-      @throw what the copy of the comparison criteria throws; and what the
-             default construction of the key of the header node throws, with
-             a key whose move may throw too. Then `tree` keeps its nodes,
-             but not its generator: it draws from a SplitMix64 with a seed
-             of its own. Nothing when they are `noexcept`.
+             criteria, which are copied: from a const one, or from one that
+             is not const, if they have only that copy. Criteria that cannot
+             be copied are moved, and `tree` keeps criteria that were moved
+             from.
+      @throw what the copy of the comparison criteria throws, or their move
+             if they cannot be copied; and what the default construction of
+             the key of the header node throws, with a key whose move may
+             throw too. Then `tree` keeps its nodes, but not its generator:
+             it draws from a SplitMix64 with a seed of its own. Nothing when
+             they are `noexcept`.
   */
   Gen_Treap_Rk(Gen_Treap_Rk && tree)
     noexcept(bin_node_detail::nothrow_header_from_v<Node> and
-             std::is_nothrow_copy_constructible_v<Compare>)
+             bin_node_detail::nothrow_compare_taken_v<Compare>)
     : head(bin_node_detail::header_from(tree.head)),
       head_ptr(&head), tree_root(RLINK(head_ptr)), r(std::move(tree.r)),
-      cmp(std::as_const(tree.cmp))
+      cmp(bin_node_detail::compare_to_take(tree.cmp))
   {
     PRIO(head_ptr) = Min_Priority;
     tree_root = tree.tree_root;
