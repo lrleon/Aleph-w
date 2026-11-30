@@ -902,3 +902,146 @@ TEST(BitArrayIterator, end_and_get_pos)
 }
 
 } // namespace
+
+// ---------------------------------------------------------------------------
+// reserve() and set_size() allocate every byte of the array, so that
+// fast_read(), fast_write(), read() and write() may follow them
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Sizes in bits around the limits of a byte and of the blocks of DynArray
+constexpr size_t Reserve_Sizes[] = {0, 1, 7, 8, 9, 63, 64, 65, 2047, 2048,
+                                    2049, 8191, 8192, 8193, 32768, 32769,
+                                    100000};
+
+constexpr unsigned pattern(const size_t i) noexcept { return i % 3 == 0; }
+
+// Every bit below size() is reached without checks: the first `kept` ones
+// hold pattern(), or 0, and the others are 0
+template <class Value>
+void check_fast_access(BitArray & b, const size_t kept, Value && value)
+{
+  for (size_t i = 0; i < b.size(); ++i)
+    {
+      const int expected = i < kept ? static_cast<int>(value(i)) : 0;
+      ASSERT_EQ(b.fast_read(i), expected) << "bit " << i;
+      ASSERT_EQ(b.read(i), expected) << "bit " << i;
+    }
+
+  for (size_t i = 0; i < b.size(); ++i)
+    b.fast_write(i, 1);
+  for (size_t i = 0; i < b.size(); ++i)
+    {
+      ASSERT_EQ(b.read_bit(i), 1) << "bit " << i;
+      b.write(i, 0);
+    }
+  for (size_t i = 0; i < b.size(); ++i)
+    ASSERT_EQ(b.fast_read(i), 0) << "bit " << i;
+}
+
+TEST(BitArrayReserve, FastAccessAfterReserveOnAFreshArray)
+{
+  for (const size_t n : Reserve_Sizes)
+    for (const size_t r : Reserve_Sizes)
+      {
+        SCOPED_TRACE(::testing::Message() << "n = " << n << ", r = " << r);
+        BitArray b(n);
+        b.reserve(r);
+        ASSERT_EQ(b.size(), r);
+        check_fast_access(b, 0, pattern);
+        if (::testing::Test::HasFatalFailure())
+          return;
+      }
+}
+
+TEST(BitArrayReserve, ReserveKeepsTheBitsOfAWrittenArray)
+{
+  for (const size_t n : Reserve_Sizes)
+    for (const size_t r : Reserve_Sizes)
+      {
+        SCOPED_TRACE(::testing::Message() << "n = " << n << ", r = " << r);
+        BitArray b;
+        for (size_t i = 0; i < n; ++i)
+          b.push(pattern(i));
+        b.reserve(r);
+        ASSERT_EQ(b.size(), r);
+        check_fast_access(b, std::min(n, r), pattern);
+        if (::testing::Test::HasFatalFailure())
+          return;
+      }
+}
+
+// The bits that leave the array do not come back when it grows again
+TEST(BitArrayReserve, BitsLeftOutByASmallerSizeDoNotComeBack)
+{
+  for (const size_t n : Reserve_Sizes)
+    for (const size_t r : Reserve_Sizes)
+      {
+        if (r >= n)
+          continue;
+        SCOPED_TRACE(::testing::Message() << "n = " << n << ", r = " << r);
+        BitArray b(n, 1);
+        b.reserve(r);
+        b.reserve(n);
+        ASSERT_EQ(b.size(), n);
+        check_fast_access(b, r, [] (size_t) { return 1u; });
+        if (::testing::Test::HasFatalFailure())
+          return;
+      }
+}
+
+// Only the last bit is written, so the blocks before it do not exist
+TEST(BitArrayReserve, FillsTheHolesOfASparseArray)
+{
+  for (const size_t n : Reserve_Sizes)
+    {
+      if (n == 0)
+        continue;
+      SCOPED_TRACE(::testing::Message() << "n = " << n);
+      BitArray b(n);
+      b.write_bit(n - 1, 1);
+      b.reserve(n);
+      check_fast_access(b, n, [n] (size_t i) { return i == n - 1; });
+      if (::testing::Test::HasFatalFailure())
+        return;
+    }
+}
+
+TEST(BitArrayReserve, FastAccessAfterReserveWhateverTheHistory)
+{
+  constexpr size_t n = 100000;
+  const auto zero = [] (size_t) { return 0u; };
+  const auto check = [&] (BitArray & b, const char * history)
+  {
+    SCOPED_TRACE(history);
+    b.set_size(n);
+    ASSERT_EQ(b.size(), n);
+    check_fast_access(b, 0, zero);
+  };
+
+  BitArray fresh(n);
+  BitArray copied(fresh);
+  check(copied, "copy of a fresh array");
+
+  BitArray assigned;
+  assigned = fresh;
+  check(assigned, "assigned from a fresh array");
+
+  BitArray source(n);
+  BitArray moved(std::move(source));
+  check(moved, "moved to");
+  check(source, "moved from");
+
+  BitArray emptied(n, 1);
+  emptied.empty();
+  check(emptied, "emptied");
+
+  std::stringstream stream;
+  BitArray().save(stream);
+  BitArray loaded(n);
+  loaded.load(stream);
+  check(loaded, "loaded from an empty array");
+}
+
+} // namespace
