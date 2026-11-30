@@ -233,6 +233,34 @@ public:
     // empty
   }
 
+  /** @brief Takes the nodes and the comparison criteria of `tree`, which
+      is left empty and can take nodes again.
+
+      It builds no key, if it can: the key of the header node is built by
+      default when that cannot throw; else it is that of the header node
+      of `tree`, moved, when the move of a key cannot throw (see
+      bin_node_detail::header_from()).
+
+      @param[in,out] tree the tree to move from. It keeps its comparison
+      criteria, which are copied: from a const one, or from one that is not
+      const, if they have only that copy. Criteria that cannot be copied are
+      moved, and `tree` keeps criteria that were moved from.
+      @throws what the copy of the comparison criteria throws, or their move
+      if they cannot be copied; and what the default construction of the key
+      of the header node throws, with a key whose move may throw too. Then
+      `tree` keeps its nodes. Nothing when they are `noexcept`.
+  */
+  GenBinTree(GenBinTree && tree)
+    noexcept(bin_node_detail::nothrow_header_from_v<Node> and
+             bin_node_detail::nothrow_compare_taken_v<Compare>)
+    : headNode(bin_node_detail::header_from(tree.headNode)),
+      head(&headNode), root(headNode.getR()),
+      cmp(bin_node_detail::compare_to_take(tree.cmp))
+  {
+    root = tree.root;
+    tree.root = Node::NullPtr;
+  }
+
     /** @brief Search a key.
 
         @param[in] key to be searched

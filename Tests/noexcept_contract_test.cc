@@ -1947,24 +1947,36 @@ TEST(Noexcept_Contract_Floyd, InfinityWhoseCopyThrows)
 namespace
 {
   // The moves of a set over a tree whose swap runs that of its comparison
-  // (Rand_Tree and Splay_Tree_Rk): with a comparison whose own swap throws
-  // they throw, instead of ending the program, and leave the source as it
-  // was; with Aleph::less they stay noexcept
+  // (Rand_Tree and Splay_Tree_Rk), with a comparison whose own swap
+  // throws. The move assignment swaps the trees: it throws, instead of
+  // ending the program, and leaves the source as it was. The move
+  // constructor swaps nothing: the tree that takes the nodes copies the
+  // comparison, which cannot throw here, so that it is noexcept and takes
+  // the elements though every swap would throw. With Aleph::less both
+  // stay noexcept
   template <template <typename, class> class Tree>
   void check_set_moves(const char * tree)
   {
     using Set = DynSetTree<int, Tree, Swap_Throws<Aleph::less<int>>>;
     EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<int, Tree>>)) << tree;
     EXPECT_TRUE((std::is_nothrow_move_assignable_v<DynSetTree<int, Tree>>)) << tree;
-    // armed, a noexcept move would end the program
-    ASSERT_FALSE(std::is_nothrow_move_constructible_v<Set>) << tree;
+    EXPECT_TRUE(std::is_nothrow_move_constructible_v<Set>) << tree;
+    // armed, a noexcept move assignment would end the program
     ASSERT_FALSE(std::is_nothrow_move_assignable_v<Set>) << tree;
 
     Set a;
     for (int i = 0; i < 20; ++i)
       (void) a.insert(i);
     arm_swaps(1);
-    EXPECT_THROW({ Set b(std::move(a)); }, std::runtime_error) << tree;
+    {
+      Set b(std::move(a));
+      EXPECT_EQ(swaps_armed.load(), 0L) << tree << ": the move constructor swapped a comparison";
+      EXPECT_EQ(b.size(), 20u) << tree;
+      EXPECT_TRUE(b.verify()) << tree;
+      EXPECT_EQ(a.size(), 0u) << tree;
+      armed = false;
+      a.swap(b); // the elements go back, for the assignment below
+    }
     armed = false;
     EXPECT_EQ(a.size(), 20u) << tree;
     EXPECT_TRUE(a.verify()) << tree;
