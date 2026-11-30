@@ -874,10 +874,18 @@ public:
    *  @param[in] i The row; must be less than rows() (asserted in Debug
    *             builds).
    *  @return The row.
-   *  @note It is also the access to a row of a temporary matrix: the row
-   *        cannot be written, and its accesses return values.
    */
   [[nodiscard]] const Row &operator () (const size_t i) const & noexcept
+  {
+    return rows_(i);
+  }
+
+  /** @brief Copy a row of a temporary matrix, without checking.
+   *  @param[in] i The row; must be less than rows() (asserted in Debug
+   *             builds).
+   *  @return A copy of the row, which outlives the matrix.
+   */
+  [[nodiscard]] Row operator () (const size_t i) && noexcept
   {
     return rows_(i);
   }
@@ -951,10 +959,20 @@ public:
    *  @param[in] i The row.
    *  @return The row; its `operator[]` checks the column.
    *  @throws std::out_of_range if `i >= rows()`.
-   *  @note It is also the access to a row of a temporary matrix: the row
-   *        cannot be written, and its accesses return values.
    */
   [[nodiscard, gnu::always_inline]] const Row &operator [] (const size_t i) const &
+  {
+    check_row(i);
+    return rows_(i);
+  }
+
+  /** @brief Copy a row of a temporary matrix.
+   *  @param[in] i The row.
+   *  @return A copy of the row, which outlives the matrix; its
+   *          `operator[]` checks the column.
+   *  @throws std::out_of_range if `i >= rows()`.
+   */
+  [[nodiscard, gnu::always_inline]] Row operator [] (const size_t i) &&
   {
     check_row(i);
     return rows_(i);

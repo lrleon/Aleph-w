@@ -230,8 +230,10 @@ namespace
   static_assert(std::is_same_v<decltype(std::declval<Book &>()(0)), Book::Row &>);
   static_assert(std::is_same_v<decltype(std::declval<Book &>()[0]), Book::Row &>);
   static_assert(std::is_same_v<decltype(std::declval<Book>()(0, 0)), int64_t>);
-  static_assert(std::is_same_v<decltype(std::declval<Book>()(0)), const Book::Row &>);
-  static_assert(std::is_same_v<decltype(std::declval<Book>()[0]), const Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()(0)), Book::Row>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()[0]), Book::Row>);
+  static_assert(std::is_same_v<decltype(std::declval<const Book &>()(0)), const Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<const Book &>()[0]), const Book::Row &>);
   static_assert(std::is_same_v<decltype(std::declval<Book>()(0)(0)), int64_t>);
   static_assert(std::is_same_v<decltype(std::declval<Book>()[0][0]), int64_t>);
 
@@ -1125,6 +1127,18 @@ namespace
     EXPECT_EQ(b, 2);
     EXPECT_EQ(c, -500);
     EXPECT_EQ(d, 99999);
+
+    // A row of a temporary matrix is a copy, which a reference keeps alive
+    // after the matrix is gone (AddressSanitizer saw a reference to the
+    // freed rows when it was not)
+    const auto & row = Book(3, Book::Row::make(-1, 4, 999, 0, 0, 7))[2];
+    const auto & unchecked = Book(3, Book::Row::make(2, 5, 1, -1, 1, 8))(1);
+    EXPECT_EQ(row[0], -1);
+    EXPECT_EQ(row(2), 999);
+    EXPECT_EQ(row(5), 7);
+    EXPECT_EQ(unchecked(0), 2);
+    EXPECT_EQ(unchecked[3], -1);
+    EXPECT_THROW((void) Book(3)[3], std::out_of_range);
 
     // the proxies of a row or a matrix that is not temporary still write
     Three r = Three::lowest();
