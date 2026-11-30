@@ -235,6 +235,7 @@ set(TEST_PROGRAMS
     array_utils
     array-it
     bitarray
+    packed_matrix_test
     bloom-filter
     cuckoo-filter
     compact-cuckoo-filter

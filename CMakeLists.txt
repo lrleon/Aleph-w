@@ -368,6 +368,7 @@ set(HLIST
     tpl_2dtree.H
     tpl_agraph.H
     tpl_array.H
+    tpl_packed_matrix.H
     tpl_avl.H
     tpl_avlRk.H
     tpl_binNodeGenerators.H
