@@ -554,6 +554,19 @@ module HeaderDocCases
          "#define F19_ID u8'a' + 1'000 /* a\n   comment */\n#define G19_ID '\\'' /* a quote\n */\n" \
          "#define H19_ID (4 / 2) \\\r\n  + 3\nstruct U19_ID {};",
          [[:type, 'U19_ID', false]]),
+      # a raw literal in a directive may hold quotes and "/*", and go on to other lines
+      k.('raw literals in directives open no comment',
+         "#define R62_ID R\"(\"/*)\"\nstruct A62_ID {};\n/* a comment */\n" \
+         "#define S62_ID R\"x()\"/*)x\"\nstruct B62_ID {};\n/* a comment */",
+         [[:type, 'A62_ID', false], [:type, 'B62_ID', false]]),
+      k.('raw literals with a prefix in directives',
+         %w[u8R uR UR LR].each_with_index.map do |prefix, n|
+           "#define P63#{n}_ID #{prefix}\"(\"/*)\"\nstruct A63#{n}_ID {};\n/* a comment */"
+         end.join("\n"),
+         (0..3).map { |n| [:type, "A63#{n}_ID", false] }),
+      k.('a raw literal of several lines in a directive',
+         "#define R64_ID R\"(one\ntwo /* three)\"\nstruct A64_ID {};\n/* a comment */",
+         [[:type, 'A64_ID', false]]),
       # the handlers of a function-try-block belong to its body
       k.('the handlers of function-try-blocks',
          "inline void f20_ID() try {} catch (...) {}\nvoid g20_ID();\ninline int h20_ID()\ntry\n{\n  return 1;\n}\n" \
@@ -587,6 +600,16 @@ module HeaderDocCases
          "bool p51_ID(bool);\nvoid p52_ID(...);\nvoid p53_ID([[maybe_unused]] int x);\nvoid p54_ID(::size_t n);\n" \
          "void p55_ID(decltype(nullptr) x);\ntemplate <class U>\nvoid p56_ID(U u);\nvoid p57_ID(Ünit_ID x);",
          %w[p51_ID p52_ID p53_ID p54_ID p55_ID p56_ID p57_ID].map { |name| [:fn, name, false] }),
+      k.('parameter types spelled with universal character names',
+         "void p65_ID(\\u00DCnit_ID x);\nvoid q65_ID(\\U000000DCnit_ID x);\n/** @brief Doc. */\nvoid r65_ID();",
+         [[:fn, 'p65_ID', false], [:fn, 'q65_ID', false], [:fn, 'r65_ID', true]]),
+      # a backslash at the end of a line joins the next one, as for the compiler
+      k.('lines of code joined by a backslash',
+         "void s66_ID(\\\n  int x);\nvoid t66_ID(\\\r\n  int x);\nvoid u66_ID(\\ \n  int x);\n" \
+         "/** @brief Doc. */\nvoid w66_ID();",
+         [[:fn, 's66_ID', false], [:fn, 't66_ID', false], [:fn, 'u66_ID', false], [:fn, 'w66_ID', true]]),
+      k.('a line that a backslash joins to a directive',
+         "\\\n#define Z67_ID void phantom67_ID();\nstruct A67_ID {};", [[:type, 'A67_ID', false]]),
       k.('an explicit object parameter',
          "struct E58_ID\n{\n  template <class Self>\n  void e58_ID(this Self &&self);\n};",
          [[:type, 'E58_ID', false], [:fn, 'e58_ID', false]]),

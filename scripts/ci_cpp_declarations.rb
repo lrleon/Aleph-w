@@ -56,11 +56,12 @@ module CppDeclarations
   ELSEWHERE = /[@\\](?:fn|file|page|mainpage|dir|example|def|var|typedef|enum|namespace)\b|[@\\]overload[ \t]+\S/
   NAMED_TYPE = /[@\\](?:class|struct|union|concept)[ \t]+([\w:]+)/
   # A preprocessor line, to the newline that ends it. A backslash joins the next
-  # line to it, and a block comment may span lines; "//" comments and literals
-  # open neither
+  # line to it, and a block comment or a raw literal may span lines; "//"
+  # comments and the other literals open neither
   DIRECTIVE = %r{\G(?:
       /\*.*?\*/
     | //(?:\\[\ \t\r]*\n|[^\n])*+
+    | (?:u8|u|U|L)?R"([^\s()\\]{0,16})\(.*?\)\1"
     | [A-Za-z_]\w*+                  # so that the quote of u8'a' opens a literal
     | \d(?:[\w.]|'(?=\w))*+          # a number, with its digit separators
     | "(?:\\[\ \t\r]*\n|\\.|[^"\\\n])*+"?
@@ -69,6 +70,8 @@ module CppDeclarations
     | [^\w\n/"'\\]++
     | [/\\]
   )*+}mnx
+  # A backslash that joins the next line to its own, which the compiler removes
+  SPLICE = /\G\\[ \t\r]*\n/n
   # A word that starts an expression, never the declaration of a parameter
   EXPRESSION_WORDS = %w[true false nullptr sizeof alignof new typeid noexcept requires
                         static_cast dynamic_cast reinterpret_cast const_cast].freeze
@@ -96,6 +99,11 @@ module CppDeclarations
       end
       if c.match?(/\s/)
         i += 1
+        next
+      end
+      if c == '\\' && (splice = SPLICE.match(bytes, i))
+        line += 1
+        i = splice.end(0)
         next
       end
       # a preprocessor line or a "//" comment, with the lines joined to it
@@ -367,8 +375,9 @@ module CppDeclarations
     !before.empty? # a macro call has no return type
   end
 
-  # Whether a parameter may start with the token at i: a word of a type, "::",
-  # an attribute or "..."; anything else starts the initializer of a variable
+  # Whether a parameter may start with the token at i: a word of a type, also one
+  # spelled with a universal character name, "::", an attribute or "...";
+  # anything else starts the initializer of a variable
   def starts_parameter?(core, i)
     text = core[i].text
     following = core[i + 1]&.text
@@ -376,6 +385,7 @@ module CppDeclarations
     when '[' then following == '['
     when '.' then following == '.'
     when '::' then true
+    when '\\' then following.to_s.match?(/\A(?:u\h{4}|U\h{8})/)
     else
       return true unless text.ascii_only? # a name that is not in ASCII
 
