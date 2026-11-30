@@ -36,6 +36,8 @@
  */
 
 #include <algorithm>
+#include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <set>
@@ -732,21 +734,27 @@ TEST(SplayTreeRkVtl, InsertsSearchesSelectsAndRemoves)
 {
   using Vtl_Tree = Splay_Tree_Rk_Vtl<int>;
   using Vtl_Node = Vtl_Tree::Node;
+  constexpr int inserted[] = {5, 3, 7, 1, 4, 6, 8};
   constexpr int in_order[] = {1, 3, 4, 5, 6, 7, 8};
   constexpr size_t n = std::size(in_order);
 
+  // The tree does not own its nodes: these do, so that a fatal assertion
+  // that ends the test frees them. Each node is freed through a pointer to
+  // the node of the tree when the tree gives it back
+  std::unique_ptr<Vtl_Node> owner[n];
   Vtl_Tree tree;
-  for (const int k : {5, 3, 7, 1, 4, 6, 8})
+  for (size_t i = 0; i < n; ++i)
     {
-      Vtl_Node * p = new Counted_Node(k);
-      ASSERT_EQ(tree.insert(p), p);
+      owner[i].reset(new Counted_Node(inserted[i]));
+      ASSERT_EQ(tree.insert(owner[i].get()), owner[i].get());
     }
   EXPECT_EQ(tree.size(), n);
   EXPECT_TRUE(tree.verify());
 
-  Vtl_Node * repeated = new Counted_Node(4);
-  EXPECT_EQ(tree.insert(repeated), nullptr);
-  delete repeated;
+  {
+    const std::unique_ptr<Vtl_Node> repeated(new Counted_Node(4));
+    EXPECT_EQ(tree.insert(repeated.get()), nullptr);
+  }
 
   for (const int k : in_order)
     {
@@ -761,20 +769,24 @@ TEST(SplayTreeRkVtl, InsertsSearchesSelectsAndRemoves)
   for (size_t i = 0; i < n; ++i)
     EXPECT_EQ(KEY(tree.select(i)), in_order[i]) << "position " << i;
 
-  // each node is freed through a pointer to the node of the tree: the
-  // destructor of the derived node runs
   Counted_Node::destroyed = 0;
   EXPECT_EQ(tree.remove(2), nullptr);
   for (size_t i = 0; i < n; ++i)
     {
-      Vtl_Node * p = tree.remove(in_order[i]);
-      ASSERT_NE(p, nullptr) << in_order[i];
-      EXPECT_EQ(KEY(p), in_order[i]);
-      delete p;
+      const int k = in_order[i];
+      Vtl_Node * p = tree.remove(k);
+      ASSERT_NE(p, nullptr) << k;
+      EXPECT_EQ(KEY(p), k);
+      size_t j = 0;
+      while (j < n and inserted[j] != k)
+        ++j;
+      ASSERT_LT(j, n);
+      ASSERT_EQ(owner[j].get(), p) << "the tree gave back another node for " << k;
+      owner[j].reset(); // the destructor of the derived node runs
+      EXPECT_EQ(Counted_Node::destroyed, static_cast<int>(i + 1));
       EXPECT_EQ(tree.size(), n - i - 1);
       EXPECT_TRUE(tree.verify());
     }
-  EXPECT_EQ(Counted_Node::destroyed, static_cast<int>(n));
   EXPECT_EQ(tree.getRoot(), Vtl_Node::NullPtr);
 }
 

@@ -688,12 +688,13 @@ namespace
   // of a DynArray, of 512 bytes, once another one was freed. While one of
   // these lives, it holds eight blocks of each of those sizes, taken from
   // the cache first: the cache is empty, and a block that is allocated
-  // shows
+  // shows. Its pointers are volatile: an optimizer drops a malloc() whose
+  // block is only freed
   class Empty_Thread_Cache
   {
     static constexpr size_t Largest = 1040, Step = 16, Of_Each = 8;
 
-    void * held[(Largest / Step) * Of_Each];
+    void * volatile held[(Largest / Step) * Of_Each];
 
   public:
     Empty_Thread_Cache() noexcept
@@ -754,6 +755,23 @@ namespace
 TEST_F(NoexceptAllocation, WhatKeepsADynArrayTakesNoMemoryUntilItWrites)
 {
 #if TEST_SEES_THE_HEAP
+  // The heap must show a block of the size of a directory once the cache
+  // of the thread is empty: else the checks below would see nothing. A
+  // cache that holds more blocks than Empty_Thread_Cache takes, as with
+  // GLIBC_TUNABLES=glibc.malloc.tcache_count=16, may hide it: the test is
+  // then skipped. The pointer to the block is volatile, as those of
+  // Empty_Thread_Cache: with optimizations, a malloc() whose block is only
+  // freed was dropped, and the heap showed nothing
+  {
+    const Empty_Thread_Cache no_cache;
+    const size_t before = heap_in_use();
+    void * volatile block = std::malloc(512);
+    const bool shows = heap_in_use() > before;
+    std::free(block);
+    if (not shows)
+      GTEST_SKIP() << "the heap does not show a block of 512 bytes";
+  }
+
   expect_no_memory_of_malloc<DynArray<int>>("DynArray<int>");
   expect_no_memory_of_malloc<DynArrayHeap<int>>("DynArrayHeap<int>");
   expect_no_memory_of_malloc<Random_Set<int>>("Random_Set<int>");
@@ -763,16 +781,8 @@ TEST_F(NoexceptAllocation, WhatKeepsADynArrayTakesNoMemoryUntilItWrites)
   expect_no_memory_of_malloc<DynSetLinHash<std::string>>("DynSetLinHash<std::string>");
   expect_no_memory_of_malloc<DynMapLinHash<int, int>>("DynMapLinHash<int, int>");
 
-  // the heap shows a block of the size of a directory, and the directory
-  // that the first write of an array takes: else the checks above saw
-  // nothing
-  {
-    const Empty_Thread_Cache no_cache;
-    const size_t before = heap_in_use();
-    void * const block = std::malloc(512);
-    EXPECT_GT(heap_in_use(), before) << "the heap does not show a block of 512 bytes";
-    std::free(block);
-  }
+  // and the heap shows the directory that the first write of an array
+  // takes
   {
     DynArray<int> array;
     const Empty_Thread_Cache no_cache;
