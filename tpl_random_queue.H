@@ -153,8 +153,16 @@ public:
     // empty
   }
 
-  /// Swap in constant time `this` with `s`
-  void swap(Random_Set & s)
+  /** @brief Swap in constant time `this` with `s`: their items and their
+      generators.
+
+      @param[in,out] s the set to swap with.
+      @throw what swapping two items throws, which the arrays do for
+             their default values; then nothing is exchanged, if that
+             swap left its arguments as they were. Nothing with an item
+             whose swap cannot throw.
+  */
+  void swap(Random_Set & s) noexcept(noexcept(array.swap(s.array)))
   {
     array.swap(s.array);
     r.swap(s.r);
@@ -171,12 +179,20 @@ public:
       own.
 
       @param[in,out] s the set to move from.
-      @throw bad_alloc if there is not enough memory for the array left to
-             `s`; then `s` is unchanged.
-      @note It allocates the array left to `s`, as Random_Set() does, and
-            no generator.
+      @throw what the move of its array throws: the default construction
+             of an item, for the default value of the array, or the swap
+             of two items; then `s` is unchanged, if that swap left its
+             arguments as they were. Nothing with an item that is built by
+             default and swapped without throwing.
+      @note It allocates nothing: the array left to `s` makes its
+            directory when it first writes.
   */
-  Random_Set(Random_Set && s) : Random_Set() { swap(s); }
+  Random_Set(Random_Set && s)
+    noexcept(std::is_nothrow_move_constructible_v<DynArray<T>>)
+    : array(std::move(s.array)), r(std::move(s.r))
+  {
+    // empty
+  }
 
   Random_Set & operator = (const Random_Set & s)
   {
@@ -189,7 +205,17 @@ public:
     return *this;
   }
 
-  Random_Set & operator = (Random_Set && s) noexcept
+  /** @brief Exchange this set with another, which is left with the items
+      and the generator that this one had.
+
+      @param[in,out] s the set to move from.
+      @return `*this`.
+      @throw what swap() throws: the swap of two items, with an item
+             whose swap may throw, as one that has no move and is copied.
+             It was declared noexcept without a condition, and such a
+             swap that threw, or that had no memory, ended the program.
+  */
+  Random_Set & operator = (Random_Set && s) noexcept(noexcept(swap(s)))
   {
     swap(s);
     return *this;

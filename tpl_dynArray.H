@@ -118,7 +118,9 @@ namespace Aleph {
 
        a[i] = value;
 
-   Then the block, and eventually the segment will be allocated.
+   Then the block, and eventually the segment will be allocated. So is
+   the directory, by the first write of the array: an array that was
+   built and never written holds no memory, as one that was moved from.
 
    Eventually the array could be fragmented and to consume memory some
    proportional to the writes done. Suppose for example that you only
@@ -386,10 +388,11 @@ private:
 
   /** @brief Allocate the directory if the array has none.
 
-      An array that was moved from keeps no directory, so that moving needs
-      no allocation and stays noexcept. Every writer calls this before
-      indexing the directory; readers treat a missing directory as an array
-      without segments.
+      An array that was built and has not written yet has no directory, so
+      that building it allocates nothing; nor has one that was moved from,
+      so that moving needs no allocation and stays noexcept. Every writer
+      calls this before indexing the directory; readers treat a missing
+      directory as an array without segments.
 
       @throw bad_alloc if the directory cannot be allocated.
   */
@@ -500,7 +503,7 @@ private:
 
   void release_all_segments_and_blocks() noexcept
   {
-    if (dir != nullptr)  // a moved-from array has no directory
+    if (dir != nullptr)  // an array that never wrote, or was moved from, has none
       for (size_t i = 0; i < dir_size; ++i)
         if (dir[i] != nullptr)
           release_blocks_and_segment(dir[i]);
@@ -778,17 +781,21 @@ public:
   /** Construct a dynamic array given directory, segment and block
       sizes.
 
+      It allocates no directory: the first write does. It builds the
+      default value, an item built by default.
+
       @param[in] _pow_dir two power for directory size
       @param[in] _pow_seg two power for segment size
       @param[in] _pow_block two power for block size
-
-      @throw bad_alloc if there is no enough memory
 
       @throw length_error if the given sizes exceed the maximum
       possible dimension
 
       @throw overflow_error if it happens an arithmetic overflow with
       the bits operations
+
+      @throws Any exception from the default constructor of T, which
+      builds the default value.
   */
   DynArray(const size_t _pow_dir, const size_t _pow_seg, const size_t _pow_block)
     : pow_dir(_pow_dir), pow_seg(_pow_seg), pow_block(_pow_block),
@@ -805,12 +812,15 @@ public:
     assert(Max_Dim_Allowed > 0);
 
     ah_length_error_if(max_dim > Max_Dim_Allowed) << "Dimension too large";
-
-    allocate_dir();
   }
 
   /** @brief Construct an empty array with the default geometry.
-      @throw bad_alloc if the directory cannot be allocated.
+
+      It allocates no directory: the first write does. It builds the
+      default value, an item built by default.
+
+      @throws Any exception from the default constructor of T, which
+              builds the default value.
       @note Not explicit, so `DynArray<T> a = {};` and omitted aggregate
             members still work.
   */
@@ -821,20 +831,23 @@ public:
   /** @brief Construct an array of logical size dim without allocating entries.
 
       Segments and blocks are allocated lazily, on the first write that falls
-      in them. The directory covers the whole logical size from the start,
-      so size() <= max_size(). Like `std::vector<T>(dim)`, append() then
-      writes at index dim. Entries that were never written have no storage;
-      check them with exist() or test() before reading them with access().
+      in them, and the directory, on the first write of the array: this
+      constructor allocates none of them. The size of the directory covers the
+      whole logical size from the start, so size() <= max_size(). Like
+      `std::vector<T>(dim)`, append() then writes at index dim. Entries
+      that were never written have no storage; check them with exist() or
+      test() before reading them with access().
 
       The constructor is explicit: an integer never becomes a DynArray
       implicitly, so `DynArray<T> a = n;` and passing an integer where a
       DynArray is expected do not compile.
 
       @param[in] dim initial logical size; zero builds an empty array.
-      @throw bad_alloc if the directory cannot be allocated.
       @throw length_error if dim is greater than Max_Dim_Allowed.
       @throw overflow_error if it happens an arithmetic overflow with
       the bits operations
+      @throws Any exception from the default constructor of T, which
+              builds the default value.
   */
   explicit DynArray(const size_t dim) : current_dim(dim)
   {
@@ -849,8 +862,8 @@ public:
       << "DynArray: dimension " << dim << " is greater than the maximum allowed "
       << Max_Dim_Allowed;
 
-    // Grow the directory geometry before allocating it, so that it covers
-    // [0, dim) and nothing is allocated yet if a check fails.
+    // Grow the directory geometry, so that it covers [0, dim). The
+    // directory itself is allocated by the first write.
     while (max_dim < dim)
       {
         ++pow_dir;
@@ -859,8 +872,6 @@ public:
       }
 
     ah_length_error_if(max_dim > Max_Dim_Allowed) << "Dimension too large";
-
-    allocate_dir();
   }
 
   /** @brief Construct an array of n copies of value; every entry is allocated.
@@ -914,10 +925,15 @@ public:
     : DynArray(array.pow_dir, array.pow_seg, array.pow_block)
   {
     default_initial_value = array.default_initial_value;
-    if (array.dir != nullptr)  // an array that was moved from has no directory
-      for (size_t i = 0; i < dir_size; ++i)
-        if (array.dir[i] != nullptr)
-          allocate_segment(dir[i], array.dir[i]);
+    // An array that never wrote, or that was moved from, has no directory:
+    // its copy takes none either
+    if (array.dir != nullptr)
+      {
+        allocate_dir();
+        for (size_t i = 0; i < dir_size; ++i)
+          if (array.dir[i] != nullptr)
+            allocate_segment(dir[i], array.dir[i]);
+      }
     current_dim = array.current_dim;
   }
 
@@ -1305,7 +1321,7 @@ public:
         return;
       }
 
-    if (dir == nullptr)  // moved from: there is nothing to release
+    if (dir == nullptr)  // never written, or moved from: nothing to release
       {
         current_dim = std::min(current_dim, new_dim);
         return;
