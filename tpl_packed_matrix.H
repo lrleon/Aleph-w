@@ -751,8 +751,11 @@ public:
  *
  *  The number of rows is given at construction; the columns and the
  *  integers that each one holds are part of the type. A row takes
- *  `sizeof(Row)` bytes: the bits of its columns rounded up to 1, 2, 4 or 8
- *  bytes, or to a multiple of 8 bytes beyond 64 bits.
+ *  `sizeof(Row)` bytes: one word of 1, 2, 4 or 8 bytes when its columns
+ *  fit in 64 bits, and words of 8 bytes otherwise. A column that does not
+ *  fit in what is left of a word starts the next one, and leaves the rest
+ *  of that word unused: `Packed_Row<bits(3), bits(62), bits(3)>` takes 24
+ *  bytes, not 16.
  *
  *  As in Aleph::Array, `operator()` does not check and `operator[]` does:
  *
