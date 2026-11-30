@@ -219,6 +219,22 @@ namespace
   static_assert(not noexcept(std::declval<Three &>().write(0, 1)));
   static_assert(not noexcept(std::declval<const Three &>()[0]));
 
+  // A proxy only for a row or a matrix that outlives it: on a temporary
+  // one, the accesses give the value, and a row cannot be written
+  static_assert(std::is_same_v<decltype(std::declval<Three &>()(0)), Three::Fast_Cell>);
+  static_assert(std::is_same_v<decltype(std::declval<Three &>()[0]), Three::Cell>);
+  static_assert(std::is_same_v<decltype(std::declval<const Three &>()(0)), int64_t>);
+  static_assert(std::is_same_v<decltype(Three::lowest()(0)), int64_t>);
+  static_assert(std::is_same_v<decltype(Three::lowest()[0]), int64_t>);
+  static_assert(std::is_same_v<decltype(std::declval<Book &>()(0, 0)), Book::Row::Fast_Cell>);
+  static_assert(std::is_same_v<decltype(std::declval<Book &>()(0)), Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<Book &>()[0]), Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()(0, 0)), int64_t>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()(0)), const Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()[0]), const Book::Row &>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()(0)(0)), int64_t>);
+  static_assert(std::is_same_v<decltype(std::declval<Book>()[0][0]), int64_t>);
+
   /** @brief Everything about a row that can be evaluated by the compiler.
    *  @return True if a row behaves as a value at compile time.
    */
@@ -1078,6 +1094,36 @@ namespace
     EXPECT_THROW((void) Small::make(uint64_t{101}, true), std::domain_error);
     EXPECT_THROW((void) Small::make(std::numeric_limits<uint64_t>::max(), true), std::domain_error);
     EXPECT_THROW((void) Small::make(-1, true), std::domain_error);
+  }
+
+  TEST(PackedRowTemporaries, TheAccessesOfATemporaryGiveValues)
+  {
+    // the value outlives the temporary row or matrix that it comes from
+    auto a = Three::make(3, 2, 1)(0);
+    auto b = Three::make(3, 2, 1)[1];
+    auto c = Book(4, Book::Row::make(3, 15, 7, -500, 1, 99999))(2, 3);
+    auto d = Book(4, Book::Row::make(3, 15, 7, -500, 1, 99999))[3][5];
+    static_assert(std::is_same_v<decltype(a), int64_t> and std::is_same_v<decltype(b), int64_t>);
+    static_assert(std::is_same_v<decltype(c), int64_t> and std::is_same_v<decltype(d), int64_t>);
+    EXPECT_EQ(a, 3);
+    EXPECT_EQ(b, 2);
+    EXPECT_EQ(c, -500);
+    EXPECT_EQ(d, 99999);
+
+    // the proxies of a row or a matrix that is not temporary still write
+    Three r = Three::lowest();
+    r(0) = 3;
+    r[1] = 2;
+    EXPECT_TRUE(r == Three::make(3, 2, -2));
+    Book m(2);
+    m(1, 3) = 7;
+    m[0][2] = 8;
+    m(1)(4) = 1;
+    m[0][5] += 9;
+    EXPECT_EQ(m(1, 3), 7);
+    EXPECT_EQ(m(0, 2), 8);
+    EXPECT_EQ(m(1, 4), 1);
+    EXPECT_EQ(m(0, 5), 9);
   }
 
   TEST(PackedColumns, AConstantExpressionOfARow)

@@ -321,6 +321,7 @@ template <Column_Integer V>
  *  @note On a row that is not const, `r(j)` and `r[j]` return a proxy:
  *        `auto x = r(j);` deduces the proxy, not an integer. Use
  *        fast_read() and read(), or name the type: `std::int64_t x = r(j);`.
+ *        On a temporary row they return the value, which outlives it.
  *  @note Columns of 64 bits are supported; values above the highest
  *        `std::int64_t` are not.
  *
@@ -674,8 +675,10 @@ public:
    *  @param[in] j The column; must be less than num_cols (asserted in
    *             Debug builds).
    *  @return The value of column `j`.
+   *  @note It is also the access to a column of a temporary row, so that
+   *        no proxy outlives the row.
    */
-  [[nodiscard]] constexpr std::int64_t operator () (const size_t j) const noexcept
+  [[nodiscard]] constexpr std::int64_t operator () (const size_t j) const & noexcept
   {
     return fast_read(j);
   }
@@ -685,7 +688,7 @@ public:
    *             Debug builds).
    *  @return A proxy that reads the column and writes it as fast_write().
    */
-  [[nodiscard]] constexpr Fast_Cell operator () (const size_t j) noexcept
+  [[nodiscard]] constexpr Fast_Cell operator () (const size_t j) & noexcept
   {
     assert(j < num_cols);
     return Fast_Cell(*this, j);
@@ -695,8 +698,10 @@ public:
    *  @param[in] j The column.
    *  @return The value of column `j`.
    *  @throws std::out_of_range if `j >= num_cols`.
+   *  @note It is also the access to a column of a temporary row, so that
+   *        no proxy outlives the row.
    */
-  [[nodiscard, gnu::always_inline]] constexpr std::int64_t operator [] (const size_t j) const
+  [[nodiscard, gnu::always_inline]] constexpr std::int64_t operator [] (const size_t j) const &
   {
     return read(j);
   }
@@ -706,7 +711,7 @@ public:
    *  @return A proxy that reads the column and writes it as write().
    *  @throws std::out_of_range if `j >= num_cols`.
    */
-  [[nodiscard, gnu::always_inline]] constexpr Cell operator [] (const size_t j)
+  [[nodiscard, gnu::always_inline]] constexpr Cell operator [] (const size_t j) &
   {
     check_column(j);
     return Cell(*this, j);
@@ -857,7 +862,7 @@ public:
    *             builds).
    *  @return The row.
    */
-  [[nodiscard]] Row &operator () (const size_t i) noexcept
+  [[nodiscard]] Row &operator () (const size_t i) & noexcept
   {
     return rows_(i);
   }
@@ -866,8 +871,10 @@ public:
    *  @param[in] i The row; must be less than rows() (asserted in Debug
    *             builds).
    *  @return The row.
+   *  @note It is also the access to a row of a temporary matrix: the row
+   *        cannot be written, and its accesses return values.
    */
-  [[nodiscard]] const Row &operator () (const size_t i) const noexcept
+  [[nodiscard]] const Row &operator () (const size_t i) const & noexcept
   {
     return rows_(i);
   }
@@ -879,7 +886,7 @@ public:
    *             builds).
    *  @return A proxy that reads the entry and writes it as fast_write().
    */
-  [[nodiscard]] typename Row::Fast_Cell operator () (const size_t i, const size_t j) noexcept
+  [[nodiscard]] typename Row::Fast_Cell operator () (const size_t i, const size_t j) & noexcept
   {
     return rows_(i)(j);
   }
@@ -890,8 +897,10 @@ public:
    *  @param[in] j The column; must be less than cols() (asserted in Debug
    *             builds).
    *  @return The value of the entry.
+   *  @note It is also the access to an entry of a temporary matrix, so that
+   *        no proxy outlives the matrix.
    */
-  [[nodiscard]] std::int64_t operator () (const size_t i, const size_t j) const noexcept
+  [[nodiscard]] std::int64_t operator () (const size_t i, const size_t j) const & noexcept
   {
     return rows_(i).fast_read(j);
   }
@@ -929,7 +938,7 @@ public:
    *          writing.
    *  @throws std::out_of_range if `i >= rows()`.
    */
-  [[nodiscard, gnu::always_inline]] Row &operator [] (const size_t i)
+  [[nodiscard, gnu::always_inline]] Row &operator [] (const size_t i) &
   {
     check_row(i);
     return rows_(i);
@@ -939,8 +948,10 @@ public:
    *  @param[in] i The row.
    *  @return The row; its `operator[]` checks the column.
    *  @throws std::out_of_range if `i >= rows()`.
+   *  @note It is also the access to a row of a temporary matrix: the row
+   *        cannot be written, and its accesses return values.
    */
-  [[nodiscard, gnu::always_inline]] const Row &operator [] (const size_t i) const
+  [[nodiscard, gnu::always_inline]] const Row &operator [] (const size_t i) const &
   {
     check_row(i);
     return rows_(i);
