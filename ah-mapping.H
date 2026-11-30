@@ -90,11 +90,9 @@ namespace Aleph
     /**
      * @brief Move constructor.
      * @param other The mapping to move from, which is left empty
-     * @throws What the move of its map throws, which builds an empty tree
-     *         for `other`: the default construction of a key or of a
-     *         value. It is noexcept exactly when that move is: it was
-     *         declared noexcept without a condition, and what the map
-     *         threw ended the program.
+     * @throws What the move of its map throws: with a key or a value that
+     *         can be built by default or moved without throwing, nothing.
+     *         It is noexcept exactly when that move is.
      */
     AHMapping(AHMapping && other) = default;
 

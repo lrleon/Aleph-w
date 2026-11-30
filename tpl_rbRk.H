@@ -524,18 +524,27 @@ public:
     std::swap(root, tree.root);
   }
 
-  /** @brief Takes the nodes and the comparison criteria of `tree`, which is left empty.
+  /** @brief Takes the nodes and the comparison criteria of `tree`, which
+      is left empty and can take nodes again.
 
-      @param[in,out] tree the tree to move from.
-      @throws what the default construction of the key of a header node
-      or the move of the comparison criteria throws; then `tree` keeps
-      its nodes.
+      It builds no key, if it can: the key of the header node is built by
+      default when that cannot throw; else it is that of the header node
+      of `tree`, moved, when the move of a key cannot throw (see
+      bin_node_detail::header_from()).
+
+      @param[in,out] tree the tree to move from. It keeps its comparison
+      criteria, which are copied.
+      @throws what the copy of the comparison criteria throws; and what the
+      default construction of the key of the header node throws, with a key
+      whose move may throw too. Then `tree` keeps its nodes. Nothing when
+      they are `noexcept`.
   */
   Gen_Rb_Tree_Rk(Gen_Rb_Tree_Rk && tree)
-    noexcept(std::is_nothrow_default_constructible_v<Node> and
-             std::is_nothrow_move_constructible_v<Compare>)
-    : head(&head_node), root(head_node.getR()),
-      cmp(std::move(tree.cmp))
+    noexcept(bin_node_detail::nothrow_header_from_v<Node> and
+             std::is_nothrow_copy_constructible_v<Compare>)
+    : head_node(bin_node_detail::header_from(tree.head_node)),
+      head(&head_node), root(head_node.getR()),
+      cmp(std::as_const(tree.cmp))
   {
     root = tree.root;
     tree.root = Node::NullPtr;

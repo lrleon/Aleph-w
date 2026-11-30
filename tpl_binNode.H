@@ -149,6 +149,61 @@ namespace Aleph
     template <typename First, typename Second>
     inline constexpr bool nothrow_default_key_v<std::pair<First, Second>> =
       nothrow_default_key_v<First> and nothrow_default_key_v<Second>;
+
+    /** @brief The type of the key of a node, as its `get_key()` gives it.
+     *  @tparam Node The type of the nodes of a tree.
+     */
+    template <class Node>
+    using key_of_t = std::remove_cvref_t<decltype(std::declval<Node &>().get_key())>;
+
+    /** @brief Whether header_from() builds a header node without throwing.
+     *
+     *  It does when the node is built by default without throwing, or
+     *  when it is built without throwing from a key that is moved.
+     *
+     *  @tparam Node The type of the nodes of a tree.
+     */
+    template <class Node>
+    inline constexpr bool nothrow_header_from_v =
+      std::is_nothrow_default_constructible_v<Node> or
+      std::is_nothrow_constructible_v<Node, key_of_t<Node> &&>;
+
+    /** @brief Builds a header node of a tree that takes the nodes of
+     *         another tree.
+     *
+     *  A header node is a node, and so it holds a key, which no tree
+     *  reads. A tree that is built empty builds that key by default. A
+     *  tree that takes the place of another builds nothing, if it can:
+     *
+     *  | Default construction of the key | Move of a key | The key of the header |
+     *  |---|---|---|
+     *  | cannot throw | any | built by default |
+     *  | may throw | cannot throw | that of `other`, moved |
+     *  | may throw | may throw | built by default |
+     *
+     *  So that no key is built, and nothing is allocated, with a key
+     *  whose default construction allocates and whose move does not, as
+     *  an `Array`; and a key that is built by default without throwing
+     *  is built as it always was. In the second row, `other` keeps a key
+     *  that was moved from, which nobody reads either.
+     *
+     *  @tparam Node The type of the nodes of the tree.
+     *  @param[in,out] other The same header node of the tree to move from.
+     *  @return The header node, with its two links to `Node::NullPtr` and
+     *          the control data of a node built by default.
+     *  @throw What the default construction of the key throws, in the
+     *         third row; nothing in the other two.
+     */
+    template <class Node>
+    [[nodiscard]] Node header_from([[maybe_unused]] Node & other)
+      noexcept(nothrow_header_from_v<Node>)
+    {
+      if constexpr (std::is_nothrow_default_constructible_v<Node> or
+                    not std::is_nothrow_constructible_v<Node, key_of_t<Node> &&>)
+        return Node();
+      else
+        return Node(std::move(other.get_key()));
+    }
   } // namespace bin_node_detail
 
   struct Empty_Node

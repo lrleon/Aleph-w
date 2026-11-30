@@ -545,29 +545,38 @@ namespace Aleph
     Special_Ctors(DynSetTree, Key);
 
     /** @brief Take the elements of another set, which is left empty.
-     *  @param[in,out] srcTree the set to move from.
-     *  @throw what building an empty tree throws, which the move does for
-     *         `srcTree`, so that it stays usable: the default construction
-     *         of the key of its header nodes, or the default construction
-     *         and the copy of the comparison. Then `srcTree` keeps its
-     *         elements. Or what swapping the trees throws: the comparison
-     *         of a tree may have a swap of its own that throws. The move is
-     *         noexcept when none of them may throw.
-     *  @note It does not allocate, on a randomized tree (Treap, Treap_Rk,
-     *        Rand_Tree) either: the tree that it builds takes its
-     *        generator of random numbers inside it.
+     *
+     *  The tree of this set takes the nodes of that of `srcTree`, with
+     *  the move constructor of the tree, which must leave the tree that
+     *  it moves from without nodes, as those of the library do. No tree
+     *  is built for `srcTree`, and no comparison by default.
+     *
+     *  @param[in,out] srcTree the set to move from. It can take elements
+     *         again, in the order of its comparison criteria, which it
+     *         keeps: the tree copies them. A set with an arena allocator
+     *         gives it away, and allocates its nodes with `new` from then
+     *         on.
+     *  @throw what the move of the tree throws: the copy of the
+     *         comparison criteria; and, on a tree with header nodes, the
+     *         default construction of a key, with a key whose move may
+     *         throw too. Then `srcTree` keeps its elements. The move is
+     *         noexcept exactly when that of the tree is: with a comparison
+     *         whose copy cannot throw and a key that can be built by
+     *         default or moved without throwing.
+     *  @note It does not allocate with such a key: the header nodes of
+     *        the tree build theirs by default when that cannot throw,
+     *        and else take those of the header nodes of the other tree.
+     *        Nor on a randomized tree (Treap, Treap_Rk, Rand_Tree), which
+     *        takes the generator of random numbers of the other one.
      */
-    // TODO (7.9.0): a move of a tree that builds nothing, so that this one
-    // does not throw: the header node may take the key of that of the
-    // other tree. Then the move is noexcept for every key again
     DynSetTree(DynSetTree && srcTree)
-      noexcept(nothrow_empty_tree and noexcept(swap(srcTree)))
-      : tree(Compare()), num_nodes(0)
+      noexcept(std::is_nothrow_move_constructible_v<Tree<Key, Compare>>)
+      : tree(std::move(srcTree.tree)), num_nodes(srcTree.num_nodes),
+        arena_allocator(std::move(srcTree.arena_allocator))
     {
-      // The comparison of the empty tree is built above, as the default
-      // constructor does, and not as the default argument of the
-      // constructor of the tree
-      swap(srcTree);
+      // a tree whose move were a copy would leave its nodes in two sets
+      assert(srcTree.tree.getRoot() == Node::NullPtr);
+      srcTree.num_nodes = 0;
     }
 
     /// remove all elements from the set

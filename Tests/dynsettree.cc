@@ -2523,6 +2523,38 @@ TEST(DynSetTree, CopyAssignmentToASetWithArenaLeavesItWithoutArena)
   EXPECT_TRUE(target.verify());
 }
 
+// A move takes the arena of the other set with the nodes that it holds:
+// the set that took them goes on allocating in it, and the one that was
+// moved from has none, and allocates with new. A set that took the nodes
+// and not the arena would release them with delete
+TEST(DynSetTree, AMoveTakesTheArenaWithItsNodes)
+{
+  DynSetTree<int> source(static_cast<size_t>(1) << 16);
+  for (const int k : {1, 2, 3})
+    source.insert(k);
+  ASSERT_TRUE(source.uses_arena());
+
+  DynSetTree<int> target(std::move(source));
+  EXPECT_TRUE(target.uses_arena());
+  EXPECT_FALSE(source.uses_arena());
+  EXPECT_EQ(target.size(), 3u);
+  EXPECT_TRUE(source.is_empty());
+
+  target.remove(2); // released to the arena
+  target.insert(4); // and allocated in it
+  EXPECT_EQ(target.size(), 3u);
+  EXPECT_TRUE(target.contains(1));
+  EXPECT_TRUE(target.contains(3));
+  EXPECT_TRUE(target.contains(4));
+  EXPECT_TRUE(target.verify());
+
+  source.insert(7); // with new
+  source.insert(8);
+  EXPECT_EQ(source.size(), 2u);
+  EXPECT_TRUE(source.contains(7));
+  EXPECT_TRUE(source.verify());
+}
+
 // Keys inserted in order leave a splay tree as a chain as tall as its size.
 // Destroying, copying or measuring it by a recursion as deep as the tree
 // exhausted the call stack.

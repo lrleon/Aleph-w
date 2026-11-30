@@ -275,6 +275,37 @@ public:
     // Empty
   }
 
+  /** @brief Not copyable: the tree does not own its nodes, and a copy
+   *         would hold the same ones.
+   *
+   *  The copy that the compiler wrote left two trees with the same root,
+   *  each of which splayed the nodes of the other, and `std::move()` of a
+   *  tree copied it too. Move the tree, which leaves the other one empty,
+   *  or copy its nodes (`copyRec()`).
+   */
+  GenTdSplayTreeRk(const GenTdSplayTreeRk &) = delete;
+
+  /// Not copyable, for the same reason as the copy constructor.
+  GenTdSplayTreeRk & operator = (const GenTdSplayTreeRk &) = delete;
+
+  /** @brief Takes the nodes and the comparison criteria of `tree`, which
+   *         is left empty and can take nodes again.
+   *
+   *  This tree has no header node: it builds no key.
+   *
+   *  @param[in,out] tree The tree to move from. It keeps its comparison
+   *                 criteria, which are copied.
+   *  @throws What the copy of the comparison criteria throws; then `tree`
+   *          keeps its nodes. Nothing when it is `noexcept`.
+   */
+  GenTdSplayTreeRk(GenTdSplayTreeRk && tree)
+    noexcept(std::is_nothrow_copy_constructible_v<Compare>)
+    : root(Node::NullPtr), cmp(std::as_const(tree.cmp))
+  {
+    root = tree.root;
+    tree.root = Node::NullPtr;
+  }
+
   /** @brief Exchange in O(1) the nodes and the comparison criteria of this
    *         tree and another.
    *  @param[in,out] tree the tree to exchange with.
@@ -288,6 +319,24 @@ public:
     using std::swap;
     swap(cmp, tree.cmp);
     std::swap(root, tree.root);
+  }
+
+  /** @brief Exchanges this tree with another, which is left with the
+   *         nodes and the comparison criteria that this one had.
+   *
+   *  The tree does not own its nodes: those of this tree are not freed,
+   *  and go to `tree`, as in swap(). The assignment that the compiler
+   *  wrote copied the root, and left the two trees with the same nodes.
+   *
+   *  @param[in,out] tree The tree to move from.
+   *  @return `*this`.
+   *  @throw What swapping the comparison criteria throws; then nothing
+   *         is exchanged.
+   */
+  GenTdSplayTreeRk & operator = (GenTdSplayTreeRk && tree) noexcept(noexcept(swap(tree)))
+  {
+    swap(tree);
+    return *this;
   }
 
   /// Destructor

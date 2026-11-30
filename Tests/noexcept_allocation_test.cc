@@ -149,8 +149,40 @@ namespace
     bool operator == (const Allocating & o) const noexcept { return value() == o.value(); }
   };
 
+  // An item as Allocating, of a class of before C++11: with a copy written
+  // by hand and no move, so that moving it copies it, which allocates.
+  // What moves or swaps such items allocates, and must not be noexcept;
+  // what moves a container of them must move none
+  struct Without_Move
+  {
+    std::unique_ptr<int> number;
+
+    Without_Move() : number(new int(-1)) {}
+
+    Without_Move(const int i) : number(new int(i)) {}
+
+    Without_Move(const Without_Move & o) : number(new int(o.value())) {}
+
+    Without_Move & operator = (const Without_Move & o)
+    {
+      number.reset(new int(o.value()));
+      return *this;
+    }
+
+    int value() const noexcept { return *number; }
+
+    bool operator < (const Without_Move & o) const noexcept { return value() < o.value(); }
+
+    bool operator == (const Without_Move & o) const noexcept { return value() == o.value(); }
+  };
+
   // The hash of the tables of Aleph, which they find by the namespace
   size_t aleph_hash_value(const Allocating & a) noexcept
+  {
+    return static_cast<size_t>(a.value()) * 40503u;
+  }
+
+  size_t aleph_hash_value(const Without_Move & a) noexcept
   {
     return static_cast<size_t>(a.value()) * 40503u;
   }
@@ -339,11 +371,12 @@ namespace
   }
 
   // The sets and the maps of T on each tree, and the mapping, which keeps
-  // a map. The move of a set builds a tree for the set that it moves
-  // from, whose header nodes hold a key built by default: with a key whose
-  // default construction allocates it allocates, and so it is not
-  // noexcept, on every tree with such nodes. Without that condition in the
-  // noexcept of the move, these checks fail
+  // a map. The move of a set moves its tree, whose header nodes take the
+  // keys of those of the other tree when building one by default may
+  // throw: with a key whose default construction allocates and whose move
+  // does not, it is noexcept and allocates nothing. With a key that has no
+  // move, the header nodes are built by default, which allocates, and the
+  // move is not noexcept, on every tree with such nodes
   template <class T>
   void check_the_trees(const std::string & of)
   {
@@ -437,6 +470,25 @@ TEST_F(NoexceptAllocation, TheItemAllocatesWhenItIsBuiltByDefaultAndNotWhenItMov
   EXPECT_EQ(b.value(), -1);
 }
 
+// The third item is what it must be: built by default, copied and moved,
+// it allocates, and neither its move nor its swap is noexcept
+TEST_F(NoexceptAllocation, TheItemWithoutMoveAllocatesWhenItIsMoved)
+{
+  ASSERT_FALSE(std::is_nothrow_default_constructible_v<Without_Move>);
+  ASSERT_FALSE(std::is_nothrow_move_constructible_v<Without_Move>);
+  ASSERT_FALSE(std::is_nothrow_swappable_v<Without_Move>);
+
+  size_t before = allocations;
+  Without_Move a(7);
+  EXPECT_EQ(allocations - before, 1u);
+
+  before = allocations;
+  const Without_Move b(std::move(a));
+  EXPECT_EQ(allocations - before, 1u);
+  EXPECT_EQ(b.value(), 7);
+  EXPECT_EQ(a.value(), 7);
+}
+
 TEST_F(NoexceptAllocation, Sequences)
 {
   check_the_sequences<int>("int");
@@ -449,6 +501,7 @@ TEST_F(NoexceptAllocation, SetsAndMapsOnTrees)
 {
   check_the_trees<int>("int");
   check_the_trees<Allocating>("Allocating");
+  check_the_trees<Without_Move>("Without_Move");
 
   // the keys of the map of a polynomial of several variables are arrays,
   // whose default construction allocates
@@ -460,20 +513,27 @@ TEST_F(NoexceptAllocation, SetsAndMapsOnTrees)
 }
 
 // The keys and the values that the checks above take are what they must
-// be: the move of a set of int is noexcept, and so it is checked, and the
-// one of a set of the item that allocates is not, on a tree with header
-// nodes, and it is noexcept on the one without them
+// be: the move of a set of int is noexcept, and so it is checked; so is
+// the one of a set of the item that allocates when it is built by default
+// and not when it moves, which said that it may throw until 7.9.0; and
+// the one of a set of the item without a move is not, on a tree with
+// header nodes, and it is noexcept on the one without them
 TEST_F(NoexceptAllocation, TheMovesOfTheSetsOnTreesThatAreChecked)
 {
   EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetTree<int>>);
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, int>>));
   EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, int>>));
-  EXPECT_FALSE(std::is_nothrow_move_constructible_v<DynSetTree<Allocating>>);
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Allocating>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<Allocating, int>>));
-  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Allocating>>));
-  EXPECT_FALSE(std::is_nothrow_move_constructible_v<MultiPolynomial>);
-  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Allocating, Splay_Tree_Rk>>));
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<DynSetTree<Allocating>>);
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<int, Allocating>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynMapTree<Allocating, int>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<AHMapping<int, Allocating>>));
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<MultiPolynomial>);
+  EXPECT_FALSE(std::is_nothrow_move_constructible_v<DynSetTree<Without_Move>>);
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<int, Without_Move>>));
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<DynMapTree<Without_Move, int>>));
+  EXPECT_FALSE((std::is_nothrow_move_constructible_v<AHMapping<int, Without_Move>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Without_Move, Splay_Tree_Rk>>));
+  EXPECT_TRUE((std::is_nothrow_move_constructible_v<DynSetTree<Without_Move, Rand_Tree>>));
 }
 
 TEST_F(NoexceptAllocation, SetsAndMapsOnHashTables)
