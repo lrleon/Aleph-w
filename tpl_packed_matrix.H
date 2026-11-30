@@ -211,6 +211,27 @@ using Word_Of =
                      std::conditional_t<Bits == 16, std::uint16_t,
                                         std::conditional_t<Bits == 32, std::uint32_t, std::uint64_t>>>;
 
+/** @brief An integer type that make() and fast_make() take: at most 64 bits.
+ *  @tparam V The type.
+ */
+template <class V>
+concept Column_Integer = std::integral<V> and sizeof(V) <= sizeof(std::int64_t);
+
+/** @brief Test whether an integer is a value of std::int64_t.
+ *  @tparam V Its type.
+ *  @param[in] v The integer.
+ *  @return False only for an unsigned integer above the highest
+ *          `std::int64_t`.
+ */
+template <Column_Integer V>
+[[nodiscard]] constexpr bool fits_in_int64([[maybe_unused]] const V v) noexcept
+{
+  if constexpr (std::is_unsigned_v<V> and sizeof(V) == sizeof(std::int64_t))
+    return v <= static_cast<V>(std::numeric_limits<std::int64_t>::max());
+  else
+    return true;
+}
+
 // The errors of the checked accesses, out of line: with its message built
 // where the check is, an accessor is too big for Clang to inline it
 
@@ -246,6 +267,22 @@ using Word_Of =
  */
 [[noreturn, gnu::noinline, gnu::cold]] inline void throw_bad_value(const size_t j,
                                                                    const std::int64_t v,
+                                                                   const std::int64_t lo,
+                                                                   const std::int64_t hi)
+{
+  ah_domain_error() << "Packed_Row: " << v << " is not in the range [" << lo << ", " << hi
+                    << "] of column " << j;
+}
+
+/** @brief Report an unsigned value above the highest std::int64_t.
+ *  @param[in] j The column.
+ *  @param[in] v The value.
+ *  @param[in] lo Lowest value of the column.
+ *  @param[in] hi Highest value of the column.
+ *  @throws std::domain_error always.
+ */
+[[noreturn, gnu::noinline, gnu::cold]] inline void throw_bad_value(const size_t j,
+                                                                   const std::uint64_t v,
                                                                    const std::int64_t lo,
                                                                    const std::int64_t hi)
 {
@@ -422,6 +459,23 @@ class Packed_Row
       packed_matrix_detail::throw_bad_value(j, v, layout.lo[j], layout.hi[j]);
   }
 
+  /** @brief Validate an argument of make() for a column.
+   *  @tparam V Its type.
+   *  @param[in] j The column, less than num_cols.
+   *  @param[in] v The argument.
+   *  @throws std::domain_error if `v` is outside the range of column `j`,
+   *          also if it is an unsigned integer above the highest
+   *          `std::int64_t`, which it would wrap to.
+   */
+  template <packed_matrix_detail::Column_Integer V>
+  [[gnu::always_inline]] static constexpr void check_argument(const size_t j, const V v)
+  {
+    if (not packed_matrix_detail::fits_in_int64(v)) [[unlikely]]
+      packed_matrix_detail::throw_bad_value(j, static_cast<std::uint64_t>(v), layout.lo[j],
+                                            layout.hi[j]);
+    check_value(j, static_cast<std::int64_t>(v));
+  }
+
   /** @brief Validate a column index.
    *  @param[in] j The index.
    *  @throws std::out_of_range if `j >= num_cols`.
@@ -516,20 +570,21 @@ public:
    *  The fastest way of writing a whole row: the columns are packed in
    *  registers and the row is stored once.
    *
-   *  @tparam Vs Types of the values, one per column.
+   *  @tparam Vs Types of the values, one per column: integer types of at
+   *          most 64 bits.
    *  @param[in] vs Values of the columns, in order. Each must be in the
    *             range of its column (asserted in Debug builds).
    *  @return The row.
    *  @note A value outside its range leaves an unspecified value in its
    *        column and does not touch the others.
    */
-  template <std::convertible_to<std::int64_t>... Vs>
+  template <packed_matrix_detail::Column_Integer... Vs>
     requires(sizeof...(Vs) == sizeof...(Cols))
   [[nodiscard]] static constexpr Packed_Row fast_make(const Vs... vs) noexcept
   {
     Packed_Row r{};
     size_t j = 0;
-    ((assert(valid(j, static_cast<std::int64_t>(vs))),
+    ((assert(packed_matrix_detail::fits_in_int64(vs) and valid(j, static_cast<std::int64_t>(vs))),
       r.words[layout.word[j]] =
         static_cast<Word>(r.words[layout.word[j]] | field(j, static_cast<std::int64_t>(vs))),
       ++j),
@@ -539,18 +594,20 @@ public:
 
   /** @brief Build a row from the values of its columns.
    *
-   *  @tparam Vs Types of the values, one per column.
+   *  @tparam Vs Types of the values, one per column: integer types of at
+   *          most 64 bits.
    *  @param[in] vs Values of the columns, in order.
    *  @return The row.
    *  @throws std::domain_error if a value is outside the range of its
-   *          column.
+   *          column, also an unsigned one above the highest
+   *          `std::int64_t`.
    */
-  template <std::convertible_to<std::int64_t>... Vs>
+  template <packed_matrix_detail::Column_Integer... Vs>
     requires(sizeof...(Vs) == sizeof...(Cols))
   [[nodiscard]] static constexpr Packed_Row make(const Vs... vs)
   {
     size_t j = 0;
-    (check_value(j++, static_cast<std::int64_t>(vs)), ...);
+    (check_argument(j++, vs), ...);
     return fast_make(vs...);
   }
 

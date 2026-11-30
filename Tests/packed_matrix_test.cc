@@ -186,6 +186,31 @@ namespace
   static_assert(Fast_Makes<Three, int, int, int>);
   static_assert(not Fast_Makes<Three, int, int> and not Fast_Makes<Three, int, int, int, int>);
 
+  /// A class whose value converts only from an rvalue.
+  struct Rvalue_Only
+  {
+    /// @return One, from an rvalue only.
+    operator int64_t() && { return 1; }
+  };
+
+  /// A class whose conversion may throw.
+  struct Throws
+  {
+    /// @return Nothing: it throws.
+    operator int64_t() const { throw std::runtime_error("conversion"); }
+  };
+
+  // Only integers of at most 64 bits: not a floating point number, which
+  // could be out of the range of std::int64_t, nor a class, whose
+  // conversion may need an rvalue, throw or give another value for a copy
+  static_assert(Makes<Three, bool, char, uint64_t>);
+  static_assert(Fast_Makes<Three, signed char, unsigned, long long>);
+  static_assert(not Makes<Three, double, int, int> and not Fast_Makes<Three, int, float, int>);
+  static_assert(not Makes<Three, Rvalue_Only, int, int>);
+  static_assert(not Fast_Makes<Three, Rvalue_Only, int, int>);
+  static_assert(not Makes<Three, Throws, int, int> and not Fast_Makes<Three, Throws, int, int>);
+  static_assert(noexcept(Three::fast_make(uint64_t{0}, 0, 0)));
+
   // The unchecked accesses do not throw; the checked ones may
   static_assert(noexcept(std::declval<Three &>()(0) = 1));
   static_assert(noexcept(std::declval<Three &>().fast_write(0, 1)));
@@ -1037,6 +1062,24 @@ namespace
       }
   }
 
+  TEST(PackedRowMake, UnsignedValuesAboveTheHighestInt64AreRefused)
+  {
+    using Wide = Packed_Row<signed_bits(64)>;
+    constexpr uint64_t above = uint64_t{1} << 63; // the lowest that does not fit
+    // they would wrap to a value of the column
+    EXPECT_THROW((void) Wide::make(std::numeric_limits<uint64_t>::max()), std::domain_error);
+    EXPECT_THROW((void) Wide::make(above), std::domain_error);
+    EXPECT_EQ(Wide::make(above - 1)(0), Max);
+    EXPECT_EQ(Wide::make(uint64_t{0})(0), 0);
+
+    using Small = Packed_Row<between(0, 100), bits(1)>;
+    EXPECT_EQ(Small::make(uint64_t{42}, true)(0), 42);
+    EXPECT_EQ(Small::make(42u, false)(1), 0);
+    EXPECT_THROW((void) Small::make(uint64_t{101}, true), std::domain_error);
+    EXPECT_THROW((void) Small::make(std::numeric_limits<uint64_t>::max(), true), std::domain_error);
+    EXPECT_THROW((void) Small::make(-1, true), std::domain_error);
+  }
+
   TEST(PackedColumns, AConstantExpressionOfARow)
   {
     static_assert(row_at_compile_time());
@@ -1092,6 +1135,8 @@ namespace
     EXPECT_DEATH(m(0, 1) = 16, "valid");                                      // a value
     EXPECT_DEATH((void) Book::Row::fast_make(0, 0, 1001, 0, 0, 0), "valid"); // a value of a row
     EXPECT_DEATH((void) cm(0).fast_read(6), "num_cols");                     // a column
+    EXPECT_DEATH((void) Packed_Row<signed_bits(64)>::fast_make(std::numeric_limits<uint64_t>::max()),
+                 "fits_in_int64");                                           // not an int64_t
   }
 # endif
 }
