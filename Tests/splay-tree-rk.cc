@@ -711,9 +711,72 @@ TEST(SplayTreeRk, VerifyDetectsValidTree)
 // Virtual Destructor Variant Tests
 // ============================================================================
 
-// Note: Splay_Tree_Rk_Vtl test is disabled because BinNodeXtVtl has a private
-// sentinel constructor that prevents the splay() method from working correctly.
-// This is a design issue in the template that should be addressed separately.
+// The tree whose nodes have a virtual destructor did not compile when a
+// node was inserted, searched or removed: a splay builds its header node
+// with the constructor of the sentinel of the node, which was private in
+// the node with a virtual destructor, BinNodeXtVtl
+namespace
+{
+  // A node derived from that of the tree, which tells when it is destroyed
+  struct Counted_Node : Splay_Tree_Rk_Vtl<int>::Node
+  {
+    static inline int destroyed = 0;
+
+    using Splay_Tree_Rk_Vtl<int>::Node::Node;
+
+    ~Counted_Node() override { ++destroyed; }
+  };
+}
+
+TEST(SplayTreeRkVtl, InsertsSearchesSelectsAndRemoves)
+{
+  using Vtl_Tree = Splay_Tree_Rk_Vtl<int>;
+  using Vtl_Node = Vtl_Tree::Node;
+  constexpr int in_order[] = {1, 3, 4, 5, 6, 7, 8};
+  constexpr size_t n = std::size(in_order);
+
+  Vtl_Tree tree;
+  for (const int k : {5, 3, 7, 1, 4, 6, 8})
+    {
+      Vtl_Node * p = new Counted_Node(k);
+      ASSERT_EQ(tree.insert(p), p);
+    }
+  EXPECT_EQ(tree.size(), n);
+  EXPECT_TRUE(tree.verify());
+
+  Vtl_Node * repeated = new Counted_Node(4);
+  EXPECT_EQ(tree.insert(repeated), nullptr);
+  delete repeated;
+
+  for (const int k : in_order)
+    {
+      Vtl_Node * p = tree.search(k);
+      ASSERT_NE(p, nullptr) << k;
+      EXPECT_EQ(KEY(p), k);
+      EXPECT_EQ(tree.getRoot(), p) << "the search splays what it finds";
+    }
+  EXPECT_EQ(tree.search(2), nullptr);
+  EXPECT_TRUE(tree.verify());
+
+  for (size_t i = 0; i < n; ++i)
+    EXPECT_EQ(KEY(tree.select(i)), in_order[i]) << "position " << i;
+
+  // each node is freed through a pointer to the node of the tree: the
+  // destructor of the derived node runs
+  Counted_Node::destroyed = 0;
+  EXPECT_EQ(tree.remove(2), nullptr);
+  for (size_t i = 0; i < n; ++i)
+    {
+      Vtl_Node * p = tree.remove(in_order[i]);
+      ASSERT_NE(p, nullptr) << in_order[i];
+      EXPECT_EQ(KEY(p), in_order[i]);
+      delete p;
+      EXPECT_EQ(tree.size(), n - i - 1);
+      EXPECT_TRUE(tree.verify());
+    }
+  EXPECT_EQ(Counted_Node::destroyed, static_cast<int>(n));
+  EXPECT_EQ(tree.getRoot(), Vtl_Node::NullPtr);
+}
 
 // ============================================================================
 // Swap Test

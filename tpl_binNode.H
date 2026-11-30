@@ -313,6 +313,14 @@ public:                                                               \
        the empty tree whose state is initialized by the call to
        `Control_Data(sentinelCtor)`.
 
+       The two classes have a public constructor that takes
+       `sentinelCtor`, which builds a node with the control data of the
+       sentinel and a key built by default: a tree builds so the header
+       node that one of its operations needs, as the splay of
+       `Splay_Tree_Rk` does. It was private in `NameVtl`, so that
+       `Splay_Tree_Rk_Vtl` did not compile when a node was inserted,
+       searched or removed.
+
        Each node has an attribute called `key`, accessible through
        `KEY(p)` or `p->get_key()`, where `p` is a pointer to the node.
 
@@ -342,7 +350,6 @@ public:                                                               \
   Name<Key> * const Name<Key>::NullPtr = &Name<Key>::sentinel_node;    \
   INIT_CLASS_BINNODE(Name##Vtl, height, Control_Data)               \
   virtual ~Name##Vtl() { /* empty */ }                              \
-private:                                                            \
  Name##Vtl(SentinelCtor) :                                          \
  Control_Data(sentinelCtor), lLink(NullPtr), rLink(NullPtr) {}      \
  static Name##Vtl sentinel_node;                                    \
