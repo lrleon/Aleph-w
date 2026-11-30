@@ -132,7 +132,8 @@ def parse_changed_public_declarations(file, added_lines, doxygen = nil)
   lines = source.lines(chomp: true)
   declarations = CppDeclarations.parse(source)
   touched = declarations.select do |decl|
-    decl.public && (decl.start_line..decl.end_line).any? { |n| added_lines.include?(n) }
+    decl.public && decl.counted &&
+      (decl.start_line..decl.end_line).any? { |n| added_lines.include?(n) }
   end
 
   judged = touched.filter_map do |decl|

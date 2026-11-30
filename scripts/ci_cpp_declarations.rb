@@ -22,9 +22,11 @@ module CppDeclarations
   # which a "///<" or "/**<" is its own; close_column is nil when none can be.
   # leads tells whether a comment above may be its own, since nothing is
   # declared before it on its line; comment_from is the line from which a
-  # comment inside the statement may be
+  # comment inside the statement may be; counted is false for "= default" and
+  # "= delete", which Doxygen reports but the gate does not count
   Declaration = Struct.new(:kind, :name, :start_line, :end_line, :close_line, :close_column,
-                           :leads, :comment_from, :name_line, :public, keyword_init: true) do
+                           :leads, :comment_from, :name_line, :public, :counted,
+                           keyword_init: true) do
     def type?
       TYPE_KINDS.include?(kind)
     end
@@ -45,7 +47,7 @@ module CppDeclarations
   MACRO_NAME = /\A_*[A-Z][A-Z0-9_]{2,}\z/
   # What may follow a call that goes on, as "NAME(x)" does in the signature
   # of a function named in capitals
-  GOES_ON = %w[; ( { : noexcept override final -> = , ) && || and or ? + - . requires].freeze
+  GOES_ON = %w[; ( { : noexcept override final -> = , ) && || and or ? + - . requires try].freeze
   # Doxygen commands that group or hide code and document nothing
   STRUCTURAL = /[@\\](?:cond|endcond|name|addtogroup|defgroup|ingroup|weakgroup)\b[^\n]*|[@\\][{}]/
   # Commands that send a comment elsewhere, so that Doxygen documents nothing
@@ -53,6 +55,24 @@ module CppDeclarations
   # A command of a type may name the declaration itself
   ELSEWHERE = /[@\\](?:fn|file|page|mainpage|dir|example|def|var|typedef|enum|namespace)\b|[@\\]overload[ \t]+\S/
   NAMED_TYPE = /[@\\](?:class|struct|union|concept)[ \t]+([\w:]+)/
+  # A preprocessor line, to the newline that ends it. A backslash joins the next
+  # line to it, and a block comment may span lines; "//" comments and literals
+  # open neither
+  DIRECTIVE = %r{\G(?:
+      /\*.*?\*/
+    | //(?:\\[\ \t\r]*\n|[^\n])*+
+    | [A-Za-z_]\w*+                  # so that the quote of u8'a' opens a literal
+    | \d(?:[\w.]|'(?=\w))*+          # a number, with its digit separators
+    | "(?:\\[\ \t\r]*\n|\\.|[^"\\\n])*+"?
+    | '(?:\\[\ \t\r]*\n|\\.|[^'\\\n])*+'?
+    | \\[\ \t\r]*\n
+    | [^\w\n/"'\\]++
+    | [/\\]
+  )*+}mnx
+  # A word that starts an expression, never the declaration of a parameter
+  EXPRESSION_WORDS = %w[true false nullptr sizeof alignof new typeid noexcept requires
+                        static_cast dynamic_cast reinterpret_cast const_cast].freeze
+  LITERAL_PREFIXES = %w[u8 u U L].freeze
 
   module_function
 
@@ -79,17 +99,26 @@ module CppDeclarations
         next
       end
       # a preprocessor line or a "//" comment, with the lines joined to it
-      if (line_start && c == '#') || bytes[i, 2] == '//'
+      if line_start && c == '#'
+        directive = DIRECTIVE.match(bytes, i)
+        line += directive[0].count("\n")
+        i = directive.end(0)
+        next
+      end
+      if bytes[i, 2] == '//'
         i, joined = end_of_logical_line(bytes, i)
         line += joined
         next
       end
-      line_start = false
+      # a block comment counts as a space: a "#" after it still starts its line
       if bytes[i, 2] == '/*'
         close = (bytes.index('*/', i + 2) || length - 2) + 2
         line += bytes[i...close].count("\n")
         i = close
-      elsif (raw = /\G(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(/.match(bytes, i))
+        next
+      end
+      line_start = false
+      if (raw = /\G(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(/.match(bytes, i))
         finish = (bytes.index(')'.b + raw[1] + '"', raw.end(0)) || length) + raw[1].length + 2
         list << Token.new('"', line)
         line += bytes[i...finish].count("\n")
@@ -326,22 +355,40 @@ module CppDeclarations
     [open, closing(core, open), name, k]
   end
 
-  # Whether the parameter list is that of a declaration to count
+  # Whether the parameter list is that of a declaration of a function
   def function_declaration?(core, list, scope)
     open, close, name, at = list
     return false if at.positive? && core[at - 1].text == '::' # defined outside its class
-
-    first = core[open + 1]&.text
-    return false if open + 1 < close && first.match?(/\A(?:\d|"|-\z)/) # a variable
-
-    rest = core[(close + 1)..] || []
-    equals = rest.index { |t| t.text == '=' }
-    return false if equals && %w[default delete].include?(rest[equals + 1]&.text)
+    return false if open + 1 < close && !starts_parameter?(core, open + 1) # a variable
     return true if name.start_with?('operator', '~') || name == scope[:name]
 
     before = core[0...at].map(&:text) - SPECIFIERS
     before.shift if before.first == '"' # the literal of extern "C"
     !before.empty? # a macro call has no return type
+  end
+
+  # Whether a parameter may start with the token at i: a word of a type, "::",
+  # an attribute or "..."; anything else starts the initializer of a variable
+  def starts_parameter?(core, i)
+    text = core[i].text
+    following = core[i + 1]&.text
+    case text
+    when '[' then following == '['
+    when '.' then following == '.'
+    when '::' then true
+    else
+      return true unless text.ascii_only? # a name that is not in ASCII
+
+      identifier?(text) && !EXPRESSION_WORDS.include?(text) &&
+        !(LITERAL_PREFIXES.include?(text) && following == '"')
+    end
+  end
+
+  # Whether the declaration is "= default" or "= delete"
+  def defaulted_or_deleted?(core, close)
+    rest = core[(close + 1)..] || []
+    equals = rest.index { |t| t.text == '=' }
+    !equals.nil? && %w[default delete].include?(rest[equals + 1]&.text)
   end
 
   # The index in core of the ":" that starts a constructor's initializers
@@ -433,10 +480,23 @@ module CppDeclarations
     scope[:visible] && (scope[:kind] != :class || scope[:access] == 'public')
   end
 
-  def declaration(kind, name, statement, last, close, name_line, scope)
+  def declaration(kind, name, statement, last, close, name_line, scope, counted: true)
     Declaration.new(kind: kind, name: name, start_line: statement.first.line, end_line: last.line,
                     close_line: close.line, close_column: close.column, leads: statement.first.leads,
-                    comment_from: statement.first.line, name_line: name_line, public: visible?(scope))
+                    comment_from: statement.first.line, name_line: name_line, public: visible?(scope),
+                    counted: counted)
+  end
+
+  # The index of the "}" that ends the definition whose body closes at i: after
+  # it, those of the handlers of a function-try-block
+  def past_handlers(list, i)
+    while list[i + 1]&.text == 'catch' && list[i + 2]&.text == '('
+      body = closing(list, i + 2) + 1
+      break unless list[body]&.text == '{'
+
+      i = closing(list, body)
+    end
+    i
   end
 
   # The token that ends a declaration whose body closes at i: a ";" right after
@@ -451,10 +511,15 @@ module CppDeclarations
     list = parameter_list(core)
     return nil unless list && function_declaration?(core, list, scope)
 
-    initializers = semicolon ? nil : initializers_at(core, list[1])
-    last = semicolon || (initializers ? core[initializers - 1] : statement.last)
+    unless semicolon
+      initializers = initializers_at(core, list[1])
+      signature = initializers ? core[0...initializers] : core
+      # the "try" of a function-try-block starts its body
+      last = signature.last.text == 'try' ? signature[-2] : signature.last
+    end
     kind = scope[:kind] == :class ? 'method' : 'function'
-    declaration(kind, list[2], statement, last, close, core[list[3]].line, scope)
+    declaration(kind, list[2], statement, semicolon || last, close, core[list[3]].line, scope,
+                counted: !defaulted_or_deleted?(core, list[1]))
   end
 
   # The commas after i that no bracket nor angle encloses
@@ -565,7 +630,7 @@ module CppDeclarations
                       access: core[at].text == 'class' ? 'private' : 'public' }
           statement = []
         when :function
-          body_end = closing(list, i)
+          body_end = past_handlers(list, closing(list, i))
           found << function_in(statement, scopes.last, nil, ending(list, body_end))
           i = body_end
           statement = []

@@ -64,6 +64,17 @@ class TestCiHeaderDocCoverage < Minitest::Test
     end
   end
 
+  def test_a_report_that_misses_one_of_the_headers_fails
+    Dir.mktmpdir do |dir|
+      reported, missed = %w[a.H b.H].map do |name|
+        File.join(dir, name).tap { |path| File.write(path, "int #{name[0]}();\n") }
+      end
+      error = assert_raises(RuntimeError) { DoxygenDeclarations.read([reported, missed], 'EXCLUDE' => missed) }
+
+      assert_equal "doxygen did not report 1 headers, as #{File.realpath(missed)}", error.message
+    end
+  end
+
   def test_a_missing_doxygen_is_not_silently_ignored
     path = ENV.fetch('PATH')
     Dir.mktmpdir do |dir|
@@ -107,6 +118,23 @@ class TestCiHeaderDocCoverage < Minitest::Test
     plain = cost.('n')
 
     assert_operator cost.('ñ'), :<, (4 * plain) + 0.2
+  end
+
+  # Doxygen reports a "= delete" overload, which is not counted: the one after
+  # it on its line pairs with the second entry
+  def test_a_deleted_overload_keeps_its_entry
+    entry = lambda do |column, documented|
+      DoxygenDeclarations::Entry.new(type: false, name: 'f', line: 1, column: column, documented: documented)
+    end
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'x.H')
+      File.write(path, "void f(int) = delete; void f(double);\n")
+      documented, undocumented = parse_changed_public_declarations(path, Set[1],
+                                                                   [entry.(6, true), entry.(28, false)])
+
+      assert_empty documented
+      assert_equal ['f'], undocumented.map(&:name)
+    end
   end
 
   def test_a_header_whose_diff_cannot_be_read_is_named
