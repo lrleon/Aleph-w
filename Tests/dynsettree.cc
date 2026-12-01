@@ -36,6 +36,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -2699,7 +2700,7 @@ TYPED_TEST(DynSetTreeArena, InsertionsAndRemovalsInMixedOrders)
   unsigned present = 0;
   for (int step = 1; step < 4096; ++step)
     {
-      const int key = __builtin_ctz(step) % 8;
+      const int key = std::countr_zero(static_cast<unsigned>(step)) % 8;
       if (present & (1u << key))
         set.remove(key);
       else
