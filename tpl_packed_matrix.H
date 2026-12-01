@@ -48,8 +48,23 @@
  *
  *  As in Aleph::Array, `operator()` does not check and `operator[]` does.
  *
+ *  With many columns, Packed_Row_Of and Packed_Matrix_Of take them from a
+ *  `std::array` of Bit_Column, which code can build:
+ *
+ *  @code
+ *  constexpr auto columns = [] {
+ *    std::array<Bit_Column, 300> c{};
+ *    for (size_t j = 0; j < c.size(); ++j)
+ *      c[j] = j % 3 == 0 ? bits(1) : j % 3 == 1 ? bits(8) : signed_bits(11);
+ *    return c;
+ *  }();
+ *  using Wide = Packed_Matrix_Of<columns>;  // 300 columns
+ *  @endcode
+ *
  *  @see Packed_Row
  *  @see Packed_Matrix
+ *  @see Packed_Row_Of
+ *  @see Packed_Matrix_Of
  *  @ingroup Sequences
  */
 
@@ -65,6 +80,7 @@
 #include <cstdint>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 #include <ah-errors.H>
 #include <tpl_array.H>
@@ -137,6 +153,9 @@ struct Bit_Column
 
 /// @internal Implementation details; not a stable public interface.
 namespace packed_matrix_detail {
+
+/// Most columns of a row: Layout keeps the index of the word of a column in 16 bits.
+inline constexpr size_t max_columns = 65535;
 
 /** @brief Where every column of a row lives.
  *  @tparam N Number of columns.
@@ -216,6 +235,36 @@ using Word_Of =
  */
 template <class V>
 concept Column_Integer = std::integral<V> and sizeof(V) <= sizeof(std::int64_t);
+
+/** @brief Test whether every flag of an array is set.
+ *
+ *  It walks the columns of a row without a fold expression: Clang refuses
+ *  a fold of more than 256 operands, and with it a row of more columns.
+ *
+ *  @tparam N Number of flags.
+ *  @param[in] flags The flags.
+ *  @return True if no flag is false; true for an empty array.
+ */
+template <size_t N>
+[[nodiscard]] constexpr bool all_true(const std::array<bool, N> &flags) noexcept
+{
+  for (const bool f : flags)
+    if (not f)
+      return false;
+  return true;
+}
+
+/** @brief Test whether make() and fast_make() take every type of a pack.
+ *
+ *  The same as a fold of Column_Integer over the pack, which Clang refuses
+ *  beyond 256 types; a pack of constrained parameters, as in
+ *  `Column_Integer... Vs`, is checked by such a fold.
+ *
+ *  @tparam Vs The types.
+ */
+template <class... Vs>
+inline constexpr bool all_column_integers =
+  all_true(std::array<bool, sizeof...(Vs)>{Column_Integer<Vs>...});
 
 /** @brief Test whether an integer is a value of std::int64_t.
  *  @tparam V Its type.
@@ -324,16 +373,27 @@ template <Column_Integer V>
  *        On a temporary row they return the value, which outlives it.
  *  @note Columns of 64 bits are supported; values above the highest
  *        `std::int64_t` are not.
+ *  @note A row has from 1 to 65535 columns; with many of them,
+ *        Packed_Row_Of takes them from an array that code can build. The
+ *        compiler places them in a number of steps that grows with them:
+ *        beyond some 13000 columns, Clang needs a larger budget of constant
+ *        evaluation (`-fconstexpr-steps=`). make() and fast_make() take one
+ *        argument per column, and with thousands of them a call compiles
+ *        slowly (15 to 20 s with 2048 columns at `-O2`): write such a row
+ *        column by column.
  *
  *  @see Packed_Matrix
+ *  @see Packed_Row_Of
  *  @ingroup Sequences
  */
 template <Bit_Column... Cols>
 class Packed_Row
 {
   static_assert(sizeof...(Cols) > 0, "Packed_Row needs at least one column");
-  static_assert(sizeof...(Cols) <= 65535, "Packed_Row: too many columns");
-  static_assert(((Cols.lo <= Cols.hi) and ...), "Packed_Row: a column has an empty range (lo > hi)");
+  static_assert(sizeof...(Cols) <= packed_matrix_detail::max_columns, "Packed_Row: too many columns");
+  static_assert(packed_matrix_detail::all_true(
+                  std::array<bool, sizeof...(Cols)>{(Cols.lo <= Cols.hi)...}),
+                "Packed_Row: a column has an empty range (lo > hi)");
 
   /// Where every column lives: widths, shifts and masks.
   static constexpr auto layout =
@@ -579,17 +639,19 @@ public:
    *  @note A value outside its range leaves an unspecified value in its
    *        column and does not touch the others.
    */
-  template <packed_matrix_detail::Column_Integer... Vs>
-    requires(sizeof...(Vs) == sizeof...(Cols))
+  template <class... Vs>
+    requires(sizeof...(Vs) == sizeof...(Cols) and packed_matrix_detail::all_column_integers<Vs...>)
   [[nodiscard]] static constexpr Packed_Row fast_make(const Vs... vs) noexcept
   {
     Packed_Row r{};
     size_t j = 0;
-    ((assert(packed_matrix_detail::fits_in_int64(vs) and valid(j, static_cast<std::int64_t>(vs))),
-      r.words[layout.word[j]] =
-        static_cast<Word>(r.words[layout.word[j]] | field(j, static_cast<std::int64_t>(vs))),
-      ++j),
-     ...);
+    // A braced list, evaluated in order as a fold of commas would be; Clang
+    // refuses a fold of more than 256 operands
+    [[maybe_unused]] const bool in_order[] = {
+      (assert(packed_matrix_detail::fits_in_int64(vs) and valid(j, static_cast<std::int64_t>(vs))),
+       r.words[layout.word[j]] =
+         static_cast<Word>(r.words[layout.word[j]] | field(j, static_cast<std::int64_t>(vs))),
+       ++j, true)...};
     return r;
   }
 
@@ -603,12 +665,12 @@ public:
    *          column, also an unsigned one above the highest
    *          `std::int64_t`.
    */
-  template <packed_matrix_detail::Column_Integer... Vs>
-    requires(sizeof...(Vs) == sizeof...(Cols))
+  template <class... Vs>
+    requires(sizeof...(Vs) == sizeof...(Cols) and packed_matrix_detail::all_column_integers<Vs...>)
   [[nodiscard]] static constexpr Packed_Row make(const Vs... vs)
   {
     size_t j = 0;
-    (check_argument(j++, vs), ...);
+    [[maybe_unused]] const bool in_order[] = {(check_argument(j++, vs), true)...};
     return fast_make(vs...);
   }
 
@@ -795,6 +857,7 @@ public:
  *        has its own words.
  *
  *  @see Packed_Row
+ *  @see Packed_Matrix_Of
  *  @ingroup Sequences
  */
 template <Bit_Column... Cols>
@@ -1125,6 +1188,113 @@ public:
     return true;
   }
 };
+
+/// @internal Implementation details; not a stable public interface.
+namespace packed_matrix_detail {
+
+/** @brief Test whether a type is an array of columns that a row can take.
+ *  @tparam T The type.
+ */
+template <class T>
+inline constexpr bool is_column_array = false;
+
+/** @brief A `std::array` of Bit_Column is one if it has from 1 to max_columns entries.
+ *  @tparam N Number of entries.
+ */
+template <size_t N>
+inline constexpr bool is_column_array<std::array<Bit_Column, N>> = N >= 1 and N <= max_columns;
+
+/** @brief An array of columns that Packed_Row_Of and Packed_Matrix_Of take.
+ *  @tparam T The type.
+ */
+template <class T>
+concept Column_Array = is_column_array<std::remove_cv_t<T>>;
+
+/** @brief The row and the matrix of the columns of an array, by their indexes.
+ *
+ *  Empty unless `Columns` is an array of columns: MSVC works out
+ *  Packed_Row_Of and Packed_Matrix_Of before it checks their constraint,
+ *  and would build a row of the values of any array.
+ *
+ *  @tparam Columns The array.
+ *  @tparam Indexes A `std::index_sequence` of its indexes.
+ *  @tparam Valid Whether `Columns` is an array of columns.
+ */
+template <auto Columns, class Indexes, bool Valid = Column_Array<decltype(Columns)>>
+struct Columns_At {};
+
+/** @brief The row and the matrix of the columns `Columns[J]...`.
+ *  @tparam Columns The array of columns.
+ *  @tparam J Its indexes.
+ */
+template <auto Columns, size_t... J>
+struct Columns_At<Columns, std::index_sequence<J...>, true>
+{
+  using Row = Packed_Row<Columns[J]...>;        ///< The row.
+  using Matrix = Packed_Matrix<Columns[J]...>;  ///< The matrix.
+};
+
+}  // namespace packed_matrix_detail
+
+/** @brief Packed_Row whose columns are the entries of an array.
+ *
+ *  The same type as `Packed_Row<Columns[0], Columns[1], ...>`. A row of
+ *  many columns is easier to describe with code than with one template
+ *  argument per column:
+ *
+ *  @code
+ *  constexpr auto columns = [] {
+ *    std::array<Bit_Column, 300> c{};
+ *    for (size_t j = 0; j < c.size(); ++j)
+ *      c[j] = j % 3 == 0 ? bits(1) : j % 3 == 1 ? bits(8) : signed_bits(11);
+ *    return c;
+ *  }();
+ *  using Row = Packed_Row_Of<columns>;  // 300 columns
+ *  @endcode
+ *
+ *  Two arrays with the same columns give the same type, whatever their
+ *  names. A few columns can be written in place:
+ *  `Packed_Row_Of<std::array{bits(1), bits(8), signed_bits(11)}>`.
+ *
+ *  @tparam Columns A `std::array<Bit_Column, N>`, with N from 1 to 65535,
+ *          given by any constant expression. A C array decays to a pointer,
+ *          which is refused: pass `std::to_array(columns)`.
+ *
+ *  @see Packed_Row
+ *  @see Packed_Matrix_Of
+ *  @ingroup Sequences
+ */
+template <packed_matrix_detail::Column_Array auto Columns>
+using Packed_Row_Of =
+  typename packed_matrix_detail::Columns_At<Columns,
+                                            std::make_index_sequence<Columns.size()>>::Row;
+
+/** @brief Packed_Matrix whose columns are the entries of an array.
+ *
+ *  The same type as `Packed_Matrix<Columns[0], Columns[1], ...>`; see
+ *  Packed_Row_Of for the array. A whole row of many columns is best
+ *  written on a copy, column by column:
+ *
+ *  @code
+ *  using Wide = Packed_Matrix_Of<columns>;
+ *  Wide m(1000);
+ *  Wide::Row r{};  // every column at its lowest value
+ *  for (size_t j = 0; j < Wide::cols(); ++j)
+ *    r(j) = value_of(j);
+ *  m(7) = r;
+ *  @endcode
+ *
+ *  @tparam Columns A `std::array<Bit_Column, N>`, with N from 1 to 65535,
+ *          given by any constant expression.
+ *
+ *  @see Packed_Matrix
+ *  @see Packed_Row_Of
+ *  @ingroup Sequences
+ */
+template <packed_matrix_detail::Column_Array auto Columns>
+using Packed_Matrix_Of =
+  typename packed_matrix_detail::Columns_At<Columns,
+                                            std::make_index_sequence<Columns.size()>>::Matrix;
 
 }  // namespace Aleph
 
