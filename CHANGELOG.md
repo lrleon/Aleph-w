@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Make the directory of a DynArray when it first writes ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
 
+### Deprecated
+
+* `rng()` of `Treap`, `Treap_Rk`, `Rand_Tree`, `SkipList`, `DynSkipList`, `Random_Set` and `Interval_Tree`: on a structure that was given no seed it makes a Mersenne Twister of some 2,500 bytes, from which the structure draws from then on; use `random_source()`. Removal in 8.0.0; see `docs/release-notes/7.9.0.md`.
+
 ## [7.8.6](https://github.com/lrleon/Aleph-w/compare/v7.8.5...v7.8.6) (2026-11-27)
 
 
