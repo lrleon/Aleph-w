@@ -46,12 +46,18 @@
  *    that Clang takes; the header walked the columns with folds, and such a
  *    row did not compile with Clang. Its columns take every width with every
  *    kind of range, so that a value in the column of another shows.
+ *  - Columns given as an array (Packed_Row_Of, Packed_Matrix_Of): a
+ *    variable, a call, an array written in place, a C array through
+ *    std::to_array, one column, 257 columns; and what is refused: a C
+ *    array, an array of no columns or of something else, one column alone
+ *    and more than 65535 columns.
  */
 
 #include <tpl_packed_matrix.H>
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -1545,6 +1551,130 @@ namespace
     EXPECT_TRUE(copy == m);
     copy(n - 1, Wide_Cols - 1) = m(n - 1, Wide_Cols - 1) == 0 ? 1 : 0;
     EXPECT_FALSE(copy == m);
+  }
+
+  // ------------------------------------------------------------------
+  // Columns given as an array
+  // ------------------------------------------------------------------
+
+  /** @brief The columns of the wide row, as an array.
+   *  @return `wide_column(j)` for each column `j`.
+   */
+  constexpr std::array<Bit_Column, Wide_Cols> wide_columns_array()
+  {
+    std::array<Bit_Column, Wide_Cols> columns{};
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      columns[j] = wide_column(j);
+    return columns;
+  }
+
+  /// The columns of the wide row.
+  constexpr auto wide_columns = wide_columns_array();
+
+  // The same types as with one template argument per column, from a
+  // variable or from a call, and more columns than a fold takes
+  static_assert(std::is_same_v<Packed_Row_Of<wide_columns>, Wide>);
+  static_assert(std::is_same_v<Packed_Matrix_Of<wide_columns>, Wide_Matrix>);
+  static_assert(std::is_same_v<Packed_Row_Of<wide_columns_array()>, Wide>);
+
+  /// Columns of every kind, from 0 to 64 bits.
+  using Mixed = Packed_Matrix<bits(1), bits(8), bits(11), signed_bits(16), between(-1, 3),
+                              between(7, 7), signed_bits(64), bits(0)>;
+
+  /// The columns of Mixed, as an array whose size is deduced.
+  constexpr std::array mixed_columns{bits(1),        bits(8),       bits(11),
+                                     signed_bits(16), between(-1, 3), between(7, 7),
+                                     signed_bits(64), bits(0)};
+
+  /// The columns of Mixed, as a C array.
+  constexpr Bit_Column mixed_c_array[] = {bits(1),        bits(8),       bits(11),
+                                          signed_bits(16), between(-1, 3), between(7, 7),
+                                          signed_bits(64), bits(0)};
+
+  static_assert(std::is_same_v<Packed_Matrix_Of<mixed_columns>, Mixed>);
+  static_assert(std::is_same_v<Packed_Row_Of<mixed_columns>, Mixed::Row>);
+  static_assert(std::is_same_v<Packed_Matrix_Of<std::to_array(mixed_c_array)>, Mixed>);
+  static_assert(std::is_same_v<Packed_Matrix_Of<std::array{bits(1), bits(8), bits(11),
+                                                           signed_bits(16), between(-1, 3),
+                                                           between(7, 7), signed_bits(64),
+                                                           bits(0)}>,
+                               Mixed>); // written in place
+  static_assert(std::is_same_v<Packed_Matrix_Of<std::array{signed_bits(64)}>,
+                               Packed_Matrix<signed_bits(64)>>); // one column
+
+  // Two arrays with the same columns give the same type; in another order,
+  // another type
+  constexpr auto mixed_copy = mixed_columns;
+  static_assert(std::is_same_v<Packed_Matrix_Of<mixed_copy>, Packed_Matrix_Of<mixed_columns>>);
+  static_assert(not std::is_same_v<Packed_Matrix_Of<std::array{bits(8), bits(1)}>,
+                                   Packed_Matrix_Of<std::array{bits(1), bits(8)}>>);
+
+  /// Whether Packed_Row_Of takes a value as its columns.
+  template <auto Columns>
+  concept Row_Of_Takes = requires { typename Packed_Row_Of<Columns>; };
+
+  /// Whether Packed_Matrix_Of takes a value as its columns.
+  template <auto Columns>
+  concept Matrix_Of_Takes = requires { typename Packed_Matrix_Of<Columns>; };
+
+  // Only a std::array of Bit_Column, of 1 to 65535 of them
+  static_assert(Row_Of_Takes<mixed_columns> and Matrix_Of_Takes<mixed_columns>);
+  static_assert(not Row_Of_Takes<mixed_c_array> and not Matrix_Of_Takes<mixed_c_array>); // a pointer
+  static_assert(not Row_Of_Takes<std::array<Bit_Column, 0>{}>);
+  static_assert(not Matrix_Of_Takes<std::array<Bit_Column, 0>{}>);
+  static_assert(not Matrix_Of_Takes<std::array{1, 2, 3}>);
+  static_assert(not Matrix_Of_Takes<bits(3)> and not Matrix_Of_Takes<42>);
+  static_assert(packed_matrix_detail::Column_Array<std::array<Bit_Column, 1>>);
+  static_assert(packed_matrix_detail::Column_Array<std::array<Bit_Column, 65535>>);
+  static_assert(not packed_matrix_detail::Column_Array<std::array<Bit_Column, 65536>>);
+  static_assert(packed_matrix_detail::Column_Array<const std::array<Bit_Column, 3>>);
+
+  /** @brief Columns of 1 to 16 bits, mixed, every fourth one with sign.
+   *  @tparam N Number of columns.
+   *  @return The columns.
+   */
+  template <size_t N>
+  constexpr std::array<Bit_Column, N> small_columns()
+  {
+    std::array<Bit_Column, N> columns{};
+    for (size_t j = 0; j < N; ++j)
+      {
+        const unsigned width = 1 + static_cast<unsigned>((j*7 + j/3) % 16);
+        columns[j] = j % 4 == 3 ? signed_bits(width) : bits(width);
+      }
+    return columns;
+  }
+
+  TEST(PackedMatrixOf, ManySmallColumnsBuiltByCode)
+  {
+    constexpr auto columns = small_columns<300>();
+    using M = Packed_Matrix_Of<columns>;
+    using Row = M::Row;
+    static_assert(M::cols() == 300 and Row::num_cols == 300);
+    for (size_t j = 0; j < M::cols(); ++j)
+      {
+        ASSERT_EQ(Row::column_min(j), columns[j].lo) << "column " << j;
+        ASSERT_EQ(Row::column_max(j), columns[j].hi) << "column " << j;
+      }
+
+    M m(3);
+    Model<M> model(3);
+    for (size_t j = 0; j < M::cols(); ++j) // one entry at a time
+      {
+        m[1][j] = columns[j].hi;
+        model.at(1, j) = columns[j].hi;
+      }
+    model.expect_equal(m, "the middle row at its highest values");
+
+    Row r{}; // a whole row, written on a copy
+    for (size_t j = 0; j < M::cols(); ++j)
+      {
+        const int64_t v = j % 2 == 1 ? columns[j].hi : columns[j].lo + 1;
+        r(j) = v;
+        model.at(2, j) = v;
+      }
+    m(2) = r;
+    model.expect_equal(m, "a row written on a copy");
   }
 
   // ------------------------------------------------------------------
