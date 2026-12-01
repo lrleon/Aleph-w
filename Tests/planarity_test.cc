@@ -54,6 +54,7 @@
 # include <vector>
 
 # include <Planarity_Test.H>
+# include <ah-errors.H>
 # include <tpl_agraph.H>
 # include <tpl_graph.H>
 
@@ -510,16 +511,82 @@ namespace
   }
 
 
+  /// @brief The directory of this run for the files of the tests.
+  ///
+  /// The runs of these tests at once, as those of two runners of a CI on
+  /// one machine, which share its temporary directory, would write and
+  /// read the same files under names that every run gives: each run makes
+  /// a directory of its own, once, with a random name that no other run
+  /// has taken, and removes it with what it holds when the program ends.
+  class Scratch_Dir
+  {
+    std::filesystem::path path_;
+
+  public:
+    /// @brief Makes the directory, under the temporary one of the system.
+    /// @throw std::runtime_error if no name of the attempts is free.
+    Scratch_Dir()
+    {
+      namespace fs = std::filesystem;
+      std::random_device rd;
+      for (int attempt = 0; attempt < 100; ++attempt)
+        {
+          std::ostringstream name;
+          name << "aleph_planarity_" << std::hex << rd() << '_' << rd();
+          const fs::path candidate = fs::temp_directory_path() / name.str();
+          if (fs::create_directory(candidate)) // false if it exists
+            {
+              path_ = candidate;
+              return;
+            }
+        }
+      ah_runtime_error() << "no directory of its own for the planarity tests";
+    }
+
+    /// @brief Not copyable: a run has one directory.
+    Scratch_Dir(const Scratch_Dir &) = delete;
+    /// @brief Not assignable: a run has one directory.
+    Scratch_Dir & operator=(const Scratch_Dir &) = delete;
+
+    /// @brief Removes the directory and what it holds.
+    ~Scratch_Dir()
+    {
+      std::error_code ec;
+      std::filesystem::remove_all(path_, ec);
+    }
+
+    /// @brief The directory.
+    [[nodiscard]] const std::filesystem::path & path() const noexcept { return path_; }
+  };
+
+
+  /// @brief The directory of this run, made at its first use.
+  const std::filesystem::path &
+  scratch_dir()
+  {
+    static const Scratch_Dir dir;
+    return dir.path();
+  }
+
+
+  /// @brief A path in the directory of this run that no other call gives.
   std::string
   make_tmp_path(const std::string & stem,
                 const std::string & ext)
   {
     static size_t seq = 0;
-    namespace fs = std::filesystem;
-    std::ostringstream out;
-    out << (fs::temp_directory_path() / "aleph_planarity").string()
-        << "_" << stem << "_" << ++seq << ext;
-    return out.str();
+    std::ostringstream name;
+    name << stem << "_" << ++seq << ext;
+    return (scratch_dir() / name.str()).string();
+  }
+
+
+  /// @brief Where run_script_cmd() writes the standard output of the
+  /// command of `label`, in the directory of this run.
+  std::string
+  validator_stdout_path(const std::string & label = "validator")
+  {
+    return (scratch_dir() / (label + ".stdout")).string();
   }
 
 
@@ -549,9 +616,7 @@ namespace
   int
   run_script_cmd(const std::string & cmd_str, const std::string & label)
   {
-    namespace fs = std::filesystem;
-    const std::string stdout_path =
-        (fs::temp_directory_path() / ("aleph_planarity_" + label + ".stdout")).string();
+    const std::string stdout_path = validator_stdout_path(label);
     const std::string full =
         "GITHUB_OUTPUT='' " + cmd_str + " > " + shell_quote(stdout_path);
     return std::system(full.c_str());
@@ -716,13 +781,6 @@ namespace
       cmd << " " << extra_args;
 
     return run_script_cmd(cmd.str(), "gephi_notify");
-  }
-  // Returns the path where run_external_certificate_validator writes stdout.
-  std::string
-  validator_stdout_path(const std::string & label = "validator")
-  {
-    namespace fs = std::filesystem;
-    return (fs::temp_directory_path() / ("aleph_planarity_" + label + ".stdout")).string();
   }
 
 
@@ -1956,7 +2014,7 @@ TEST(PlanarityTest, ExternalCertificateValidatorGephiTemplateSupportsInputPathWi
   ASSERT_FALSE(r.is_planar);
   ASSERT_TRUE(r.has_nonplanar_certificate);
 
-  const fs::path dir = fs::temp_directory_path() / "aleph planarity gephi spaces";
+  const fs::path dir = scratch_dir() / "aleph planarity gephi spaces";
   fs::create_directories(dir);
   const std::string graphml_path = (dir / "k33 certificate.graphml").string();
   write_text_file(graphml_path, nonplanar_certificate_to_graphml(r));
@@ -2177,7 +2235,7 @@ TEST(PlanarityTest, ExternalCertificateValidatorRenderSupportsInputPathWithSpace
   ASSERT_FALSE(r.is_planar);
   ASSERT_TRUE(r.has_nonplanar_certificate);
 
-  const fs::path dir = fs::temp_directory_path() / "aleph planarity render spaces";
+  const fs::path dir = scratch_dir() / "aleph planarity render spaces";
   fs::create_directories(dir);
   const std::string graphml_path = (dir / "k33 certificate.graphml").string();
   const std::string output_dir = (dir / "render output").string();
@@ -2649,6 +2707,44 @@ TEST(PlanarityTest, ExternalCertificateFixtureGraphmlIsValid)
 
   const int rc = run_external_certificate_validator({fixture.string()});
   EXPECT_EQ(rc, 0);
+}
+
+
+// The files of a run go to a directory of its own under the temporary one
+// of the system, made once; another run gets another one, which goes with
+// what it holds when it ends. Two runs at once, as those of two runners of
+// a CI on one machine, write no file of the other
+TEST(PlanarityTest, TheFilesOfARunAreInADirectoryOfItsOwn)
+{
+  namespace fs = std::filesystem;
+  const std::string prefix = "aleph_planarity_";
+
+  const fs::path & dir = scratch_dir();
+  ASSERT_TRUE(fs::is_directory(dir));
+  EXPECT_TRUE(fs::equivalent(dir.parent_path(), fs::temp_directory_path()));
+  EXPECT_EQ(dir.filename().string().rfind(prefix, 0), 0u);
+  EXPECT_GT(dir.filename().string().size(), prefix.size());
+  EXPECT_EQ(&scratch_dir(), &dir);
+
+  const fs::path a = make_tmp_path("own_directory", ".txt");
+  const fs::path b = make_tmp_path("own_directory", ".txt");
+  EXPECT_NE(a, b);
+  EXPECT_TRUE(fs::equivalent(a.parent_path(), dir));
+  EXPECT_TRUE(fs::equivalent(b.parent_path(), dir));
+  EXPECT_TRUE(fs::equivalent(fs::path(validator_stdout_path("own_directory")).parent_path(), dir));
+
+  fs::path other_dir;
+  {
+    const Scratch_Dir other; // as the directory of another run
+    other_dir = other.path();
+    ASSERT_TRUE(fs::is_directory(other_dir));
+    EXPECT_FALSE(fs::equivalent(other_dir, dir));
+    EXPECT_EQ(other_dir.filename().string().rfind(prefix, 0), 0u);
+    write_text_file((other_dir / "file").string(), "content");
+    EXPECT_EQ(read_text_file((other_dir / "file").string()), "content");
+  }
+  EXPECT_FALSE(fs::exists(other_dir)); // removed with what it held
+  EXPECT_TRUE(fs::is_directory(dir));
 }
 
 
