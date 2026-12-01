@@ -41,6 +41,11 @@
  *  - State of the matrix: built, copied, moved, assigned, swapped, filled,
  *    and without rows.
  *  - Order of the rows: every pair of rows of three small schemas.
+ *  - Number of columns: up to eight in the schemas, and 257 in PackedRowWide
+ *    and PackedMatrixWide, one more than the operands of a fold expression
+ *    that Clang takes; the header walked the columns with folds, and such a
+ *    row did not compile with Clang. Its columns take every width with every
+ *    kind of range, so that a value in the column of another shows.
  */
 
 #include <tpl_packed_matrix.H>
@@ -53,6 +58,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -1160,6 +1166,385 @@ namespace
   {
     static_assert(row_at_compile_time());
     EXPECT_TRUE(row_at_compile_time()); // and the same at run time
+  }
+
+  // ------------------------------------------------------------------
+  // Rows of more columns than the operands of a fold that Clang takes
+  // ------------------------------------------------------------------
+
+  /** @brief Column `j` of the wide rows.
+   *
+   *  It takes `j % 65` bits, from 0 to 64, and its kind of range is
+   *  `j % 3`: with sign, from zero, or away from zero and not a power of
+   *  two. As 65 and 3 have no common factor, the first 195 columns hold
+   *  every width with every kind. A column without bits holds `j` alone.
+   *
+   *  @param j The column.
+   *  @return Its range.
+   */
+  constexpr Bit_Column wide_column(const size_t j)
+  {
+    const unsigned w = static_cast<unsigned>(j % 65);
+    const int64_t k = static_cast<int64_t>(j);
+    if (w == 0)
+      return between(k, k);
+    switch (j % 3)
+      {
+      case 0: return signed_bits(w);
+      case 1: return w == 64 ? between(Min, Max) : bits(w);
+      default: return w == 64 ? between(-1, Max) : between(-k, -k + (int64_t{1} << (w - 1)));
+      }
+  }
+
+  /** @brief The wide row and matrix whose columns are given by their indexes.
+   *  @tparam S A std::index_sequence of the indexes.
+   */
+  template <class S>
+  struct Wide_Of;
+
+  /** @brief The wide row and matrix of the columns `wide_column(J)...`.
+   *  @tparam J The indexes of the columns.
+   */
+  template <size_t... J>
+  struct Wide_Of<std::index_sequence<J...>>
+  {
+    using Row = Packed_Row<wide_column(J)...>;        ///< The row.
+    using Matrix = Packed_Matrix<wide_column(J)...>;  ///< The matrix.
+  };
+
+  /// One column more than the operands of a fold that Clang takes.
+  constexpr size_t Wide_Cols = 257;
+
+  /// Indexes of the columns of the wide row.
+  constexpr auto wide_indexes = std::make_index_sequence<Wide_Cols>();
+
+  using Wide = Wide_Of<std::make_index_sequence<Wide_Cols>>::Row;
+  using Wide_Matrix = Wide_Of<std::make_index_sequence<Wide_Cols>>::Matrix;
+
+  static_assert(Wide::num_cols == Wide_Cols and Wide_Matrix::cols() == Wide_Cols);
+  static_assert(std::is_same_v<Wide_Matrix::Row, Wide>);
+  static_assert(std::is_trivially_default_constructible_v<Wide>);
+  static_assert(std::is_trivially_copyable_v<Wide>);
+
+  /** @brief Words of 64 bits of the wide row, worked out apart from the header.
+   *
+   *  A column that does not fit in what is left of a word opens the next one.
+   *
+   *  @return The number of words.
+   */
+  constexpr size_t wide_words()
+  {
+    size_t words = 1, free = 64;
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      {
+        const size_t width = j % 65;
+        if (width > free)
+          {
+            ++words;
+            free = 64;
+          }
+        free -= width;
+      }
+    return words;
+  }
+  static_assert(sizeof(Wide) == 8*wide_words());
+
+  /// The type `int` whatever the index: a pack of them as long as a pack of indexes.
+  template <size_t>
+  using Int = int;
+
+  /** @brief Whether make() and fast_make() of the wide row both take as many `int` as indexes.
+   *  @tparam I The indexes.
+   *  @return True if both take them.
+   */
+  template <size_t... I>
+  constexpr bool wide_takes(std::index_sequence<I...>)
+  {
+    return Makes<Wide, Int<I>...> and Fast_Makes<Wide, Int<I>...>;
+  }
+
+  /** @brief Whether make() or fast_make() of the wide row take as many `int` as indexes.
+   *  @tparam I The indexes.
+   *  @return True if one of them takes them.
+   */
+  template <size_t... I>
+  constexpr bool wide_takes_any(std::index_sequence<I...>)
+  {
+    return Makes<Wide, Int<I>...> or Fast_Makes<Wide, Int<I>...>;
+  }
+
+  // One value per column, neither one less nor one more
+  static_assert(wide_takes(std::make_index_sequence<Wide_Cols>()));
+  static_assert(not wide_takes_any(std::make_index_sequence<Wide_Cols - 1>()));
+  static_assert(not wide_takes_any(std::make_index_sequence<Wide_Cols + 1>()));
+
+  /** @brief Whether make() of the wide row takes `T` in column `K` and `int` elsewhere.
+   *  @tparam K The column.
+   *  @tparam T The type.
+   *  @tparam I The indexes of the columns.
+   *  @return True if it takes them.
+   */
+  template <size_t K, class T, size_t... I>
+  constexpr bool wide_makes(std::index_sequence<I...>)
+  {
+    return Makes<Wide, std::conditional_t<I == K, T, int>...>;
+  }
+
+  /** @brief Whether fast_make() of the wide row takes `T` in column `K` and `int` elsewhere.
+   *  @tparam K The column.
+   *  @tparam T The type.
+   *  @tparam I The indexes of the columns.
+   *  @return True if it takes them.
+   */
+  template <size_t K, class T, size_t... I>
+  constexpr bool wide_fast_makes(std::index_sequence<I...>)
+  {
+    return Fast_Makes<Wide, std::conditional_t<I == K, T, int>...>;
+  }
+
+  /** @brief Whether make() and fast_make() refuse a `double` in every column.
+   *  @tparam K The columns.
+   *  @return True if both refuse it in each of them.
+   */
+  template <size_t... K>
+  constexpr bool wide_refuses_a_double_anywhere(std::index_sequence<K...>)
+  {
+    const bool refused[] = {(not wide_makes<K, double>(wide_indexes) and
+                             not wide_fast_makes<K, double>(wide_indexes))...};
+    for (const bool r : refused)
+      if (not r)
+        return false;
+    return true;
+  }
+
+  // Any integer of at most 64 bits in any column, the last ones included...
+  static_assert(wide_makes<0, bool>(wide_indexes) and wide_fast_makes<0, uint64_t>(wide_indexes));
+  static_assert(wide_makes<256, uint64_t>(wide_indexes));
+  static_assert(wide_fast_makes<256, signed char>(wide_indexes));
+  // ... and nothing else in any of them
+  static_assert(wide_refuses_a_double_anywhere(wide_indexes));
+  static_assert(not wide_makes<1, float>(wide_indexes) and not wide_fast_makes<1, float>(wide_indexes));
+  static_assert(not wide_makes<255, Rvalue_Only>(wide_indexes));
+  static_assert(not wide_fast_makes<255, Rvalue_Only>(wide_indexes));
+  static_assert(not wide_makes<256, Throws>(wide_indexes));
+  static_assert(not wide_fast_makes<256, Throws>(wide_indexes));
+  static_assert(not wide_makes<256, std::nullptr_t>(wide_indexes));
+
+  /// Patterns of values that wide_values() gives.
+  constexpr size_t Wide_Patterns = 7;
+
+  /** @brief Values of every column of the wide row.
+   *  @param pattern From 0 to 4, corner `pattern + j` of column `j`, so
+   *         that neighbours differ; 5, every column at its lowest value; 6,
+   *         at its highest.
+   *  @param[out] v The values, one per column.
+   */
+  void wide_values(const size_t pattern, int64_t (&v)[Wide_Cols])
+  {
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      if (pattern == 5)
+        v[j] = Wide::column_min(j);
+      else if (pattern == 6)
+        v[j] = Wide::column_max(j);
+      else
+        {
+          const Array<int64_t> c = corner_values<Wide>(j);
+          v[j] = c((pattern + j) % c.size());
+        }
+  }
+
+  TEST(PackedRowWide, EveryColumnHasItsRangeAndItsBits)
+  {
+    size_t bits_of_the_row = 0;
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      {
+        EXPECT_EQ(Wide::column_bits(j), j % 65) << "column " << j;
+        EXPECT_EQ(Wide::column_min(j), wide_column(j).lo) << "column " << j;
+        EXPECT_EQ(Wide::column_max(j), wide_column(j).hi) << "column " << j;
+        EXPECT_EQ(Wide::lowest()(j), wide_column(j).lo) << "column " << j;
+        bits_of_the_row += j % 65;
+      }
+    EXPECT_EQ(Wide::num_bits, bits_of_the_row);
+    EXPECT_EQ(sizeof(Wide), 8*wide_words());
+    EXPECT_TRUE(Wide{} == Wide::lowest());
+  }
+
+  TEST(PackedRowWide, MakeAndFastMakePlaceEveryValueInItsColumn)
+  {
+    int64_t v[Wide_Cols];
+    for (size_t pattern = 0; pattern < Wide_Patterns; ++pattern)
+      {
+        wide_values(pattern, v);
+        const Wide checked = row_of<Wide>(v, true, wide_indexes);
+        const Wide fast = row_of<Wide>(v, false, wide_indexes);
+        Wide one_by_one = Wide::lowest(); // the columns written one at a time
+        for (size_t j = 0; j < Wide_Cols; ++j)
+          one_by_one(j) = v[j];
+        ASSERT_TRUE(checked == fast) << "pattern " << pattern;
+        ASSERT_TRUE(checked == one_by_one) << "pattern " << pattern;
+        for (size_t j = 0; j < Wide_Cols; ++j)
+          {
+            ASSERT_EQ(checked(j), v[j]) << "pattern " << pattern << ", column " << j;
+            ASSERT_EQ(checked[j], v[j]) << "pattern " << pattern << ", column " << j;
+          }
+      }
+  }
+
+  TEST(PackedRowWide, MakeChecksEveryValueAgainstItsOwnColumn)
+  {
+    int64_t v[Wide_Cols];
+    wide_values(6, v); // every column at its highest value
+    size_t refused = 0;
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      {
+        const Array<int64_t> bad = invalid_values<Wide>(j);
+        for (size_t k = 0; k < bad.size(); ++k)
+          {
+            const int64_t kept = v[j];
+            v[j] = bad(k);
+            try
+              {
+                (void) row_of<Wide>(v, true, wide_indexes);
+                ADD_FAILURE() << "column " << j << " took " << bad(k);
+              }
+            catch (const std::domain_error & e)
+              {
+                // The column whose range the value is out of, not another
+                const std::string what = e.what();
+                EXPECT_TRUE(what.ends_with(" of column " + std::to_string(j))) << what;
+                ++refused;
+              }
+            v[j] = kept;
+          }
+      }
+    EXPECT_GT(refused, 3*Wide_Cols); // nearly every column has four values to refuse
+
+    // With two values out of range, make() reports the first one
+    const std::pair<size_t, size_t> pairs[] = {{0, 256}, {255, 256}, {3, 200}};
+    for (const auto & [first, second] : pairs)
+      {
+        const int64_t kept_first = v[first], kept_second = v[second];
+        v[first] = invalid_values<Wide>(first)(0);
+        v[second] = invalid_values<Wide>(second)(0);
+        try
+          {
+            (void) row_of<Wide>(v, true, wide_indexes);
+            ADD_FAILURE() << "columns " << first << " and " << second;
+          }
+        catch (const std::domain_error & e)
+          {
+            const std::string what = e.what();
+            EXPECT_TRUE(what.ends_with(" of column " + std::to_string(first))) << what;
+          }
+        v[first] = kept_first;
+        v[second] = kept_second;
+      }
+  }
+
+  /** @brief A value of column `j` of the wide row: its highest on odd
+   *         columns, its lowest on even ones.
+   *  @param j The column.
+   *  @return The value.
+   */
+  constexpr int64_t wide_end(const size_t j)
+  {
+    return j % 2 == 1 ? wide_column(j).hi : wide_column(j).lo;
+  }
+
+  /** @brief Build the wide row with make() and fast_make() and read it back.
+   *  @tparam J The indexes of the columns.
+   *  @return True if both rows are equal and hold their values.
+   */
+  template <size_t... J>
+  constexpr bool wide_row_at_compile_time(std::index_sequence<J...>)
+  {
+    const Wide checked = Wide::make(wide_end(J)...);
+    if (not (checked == Wide::fast_make(wide_end(J)...)))
+      return false;
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      if (checked(j) != wide_end(j))
+        return false;
+    return true;
+  }
+
+  TEST(PackedRowWide, AConstantExpressionOfAWideRow)
+  {
+    static_assert(wide_row_at_compile_time(wide_indexes));
+    EXPECT_TRUE(wide_row_at_compile_time(wide_indexes)); // and the same at run time
+  }
+
+  TEST(PackedRowWide, RowsCompareAsTheirTuplesWhereverTheyDiffer)
+  {
+    // Two rows that agree up to column j and differ there: the one with the
+    // lower value there is the lower row, whatever the columns after it
+    int64_t middle[Wide_Cols];
+    wide_values(2, middle);
+    size_t compared = 0;
+    for (size_t j = 0; j < Wide_Cols; ++j)
+      {
+        if (Wide::column_min(j) == Wide::column_max(j))
+          continue;
+        Wide low = row_of<Wide>(middle, false, wide_indexes), high = low;
+        low(j) = Wide::column_min(j);
+        high(j) = Wide::column_max(j);
+        for (size_t c = j + 1; c < Wide_Cols; ++c)
+          {
+            low(c) = Wide::column_max(c);
+            high(c) = Wide::column_min(c);
+          }
+        ASSERT_TRUE(low < high) << "column " << j;
+        ASSERT_TRUE((low <=> high) == std::strong_ordering::less) << "column " << j;
+        ASSERT_TRUE((high <=> low) == std::strong_ordering::greater) << "column " << j;
+        ASSERT_FALSE(low == high) << "column " << j;
+        ASSERT_TRUE((low <=> low) == std::strong_ordering::equal) << "column " << j;
+        ++compared;
+      }
+    EXPECT_EQ(compared, Wide_Cols - 4); // all but the four columns without bits
+  }
+
+  TEST(PackedMatrixWide, EveryWayOfWritingAgainstAPlainMatrix)
+  {
+    std::mt19937_64 rng(Wide_Cols);
+    const size_t n = 5;
+    Wide_Matrix m(n);
+    Model<Wide_Matrix> model(n);
+    model.expect_equal(m, "built");
+    for (int step = 0; step < 3000; ++step)
+      {
+        const size_t i = rng() % n, j = rng() % Wide_Cols;
+        const int64_t lo = Wide::column_min(j), hi = Wide::column_max(j);
+        const uint64_t span = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);
+        const uint64_t whole = std::numeric_limits<uint64_t>::max();
+        const uint64_t offset = span == whole ? rng() : rng() % (span + 1);
+        const int64_t v = static_cast<int64_t>(static_cast<uint64_t>(lo) + offset);
+        const Path path = static_cast<Path>(rng() % static_cast<unsigned>(Path::last));
+        write_through(m, path, i, j, v);
+        model.at(i, j) = v;
+        for (size_t c = 0; c < Wide_Cols; ++c) // the row that was written
+          ASSERT_EQ(m.read(i, c), model.at(i, c)) << "step " << step << ", column " << c;
+      }
+    model.expect_equal(m, "after the random writes");
+
+    // Whole rows, built with make() and fast_make()
+    int64_t v[Wide_Cols];
+    for (size_t pattern = 0; pattern < Wide_Patterns; ++pattern)
+      {
+        wide_values(pattern, v);
+        const size_t i = pattern % n;
+        m(i) = row_of<Wide>(v, pattern % 2 == 0, wide_indexes);
+        for (size_t j = 0; j < Wide_Cols; ++j)
+          model.at(i, j) = v[j];
+        model.expect_equal(m, "after a whole row");
+      }
+
+    for (size_t i = 0; i < n; ++i) // a row of many cache lines: the hint changes nothing
+      m.prefetch(i);
+    model.expect_equal(m, "prefetched");
+
+    Wide_Matrix copy(m);
+    EXPECT_TRUE(copy == m);
+    copy(n - 1, Wide_Cols - 1) = m(n - 1, Wide_Cols - 1) == 0 ? 1 : 0;
+    EXPECT_FALSE(copy == m);
   }
 
   // ------------------------------------------------------------------

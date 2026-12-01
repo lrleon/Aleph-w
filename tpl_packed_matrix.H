@@ -217,6 +217,36 @@ using Word_Of =
 template <class V>
 concept Column_Integer = std::integral<V> and sizeof(V) <= sizeof(std::int64_t);
 
+/** @brief Test whether every flag of an array is set.
+ *
+ *  It walks the columns of a row without a fold expression: Clang refuses
+ *  a fold of more than 256 operands, and with it a row of more columns.
+ *
+ *  @tparam N Number of flags.
+ *  @param[in] flags The flags.
+ *  @return True if no flag is false; true for an empty array.
+ */
+template <size_t N>
+[[nodiscard]] constexpr bool all_true(const std::array<bool, N> &flags) noexcept
+{
+  for (const bool f : flags)
+    if (not f)
+      return false;
+  return true;
+}
+
+/** @brief Test whether make() and fast_make() take every type of a pack.
+ *
+ *  The same as a fold of Column_Integer over the pack, which Clang refuses
+ *  beyond 256 types; a pack of constrained parameters, as in
+ *  `Column_Integer... Vs`, is checked by such a fold.
+ *
+ *  @tparam Vs The types.
+ */
+template <class... Vs>
+inline constexpr bool all_column_integers =
+  all_true(std::array<bool, sizeof...(Vs)>{Column_Integer<Vs>...});
+
 /** @brief Test whether an integer is a value of std::int64_t.
  *  @tparam V Its type.
  *  @param[in] v The integer.
@@ -324,6 +354,13 @@ template <Column_Integer V>
  *        On a temporary row they return the value, which outlives it.
  *  @note Columns of 64 bits are supported; values above the highest
  *        `std::int64_t` are not.
+ *  @note A row has from 1 to 65535 columns. The compiler places them in a
+ *        number of steps that grows with them: beyond some 13000 columns,
+ *        Clang needs a larger budget of constant evaluation
+ *        (`-fconstexpr-steps=`). make() and fast_make() take one argument
+ *        per column, and with thousands of them a call compiles slowly
+ *        (15 to 20 s with 2048 columns at `-O2`): write such a row column
+ *        by column.
  *
  *  @see Packed_Matrix
  *  @ingroup Sequences
@@ -333,7 +370,9 @@ class Packed_Row
 {
   static_assert(sizeof...(Cols) > 0, "Packed_Row needs at least one column");
   static_assert(sizeof...(Cols) <= 65535, "Packed_Row: too many columns");
-  static_assert(((Cols.lo <= Cols.hi) and ...), "Packed_Row: a column has an empty range (lo > hi)");
+  static_assert(packed_matrix_detail::all_true(
+                  std::array<bool, sizeof...(Cols)>{(Cols.lo <= Cols.hi)...}),
+                "Packed_Row: a column has an empty range (lo > hi)");
 
   /// Where every column lives: widths, shifts and masks.
   static constexpr auto layout =
@@ -579,17 +618,19 @@ public:
    *  @note A value outside its range leaves an unspecified value in its
    *        column and does not touch the others.
    */
-  template <packed_matrix_detail::Column_Integer... Vs>
-    requires(sizeof...(Vs) == sizeof...(Cols))
+  template <class... Vs>
+    requires(sizeof...(Vs) == sizeof...(Cols) and packed_matrix_detail::all_column_integers<Vs...>)
   [[nodiscard]] static constexpr Packed_Row fast_make(const Vs... vs) noexcept
   {
     Packed_Row r{};
     size_t j = 0;
-    ((assert(packed_matrix_detail::fits_in_int64(vs) and valid(j, static_cast<std::int64_t>(vs))),
-      r.words[layout.word[j]] =
-        static_cast<Word>(r.words[layout.word[j]] | field(j, static_cast<std::int64_t>(vs))),
-      ++j),
-     ...);
+    // A braced list, evaluated in order as a fold of commas would be; Clang
+    // refuses a fold of more than 256 operands
+    [[maybe_unused]] const bool in_order[] = {
+      (assert(packed_matrix_detail::fits_in_int64(vs) and valid(j, static_cast<std::int64_t>(vs))),
+       r.words[layout.word[j]] =
+         static_cast<Word>(r.words[layout.word[j]] | field(j, static_cast<std::int64_t>(vs))),
+       ++j, true)...};
     return r;
   }
 
@@ -603,12 +644,12 @@ public:
    *          column, also an unsigned one above the highest
    *          `std::int64_t`.
    */
-  template <packed_matrix_detail::Column_Integer... Vs>
-    requires(sizeof...(Vs) == sizeof...(Cols))
+  template <class... Vs>
+    requires(sizeof...(Vs) == sizeof...(Cols) and packed_matrix_detail::all_column_integers<Vs...>)
   [[nodiscard]] static constexpr Packed_Row make(const Vs... vs)
   {
     size_t j = 0;
-    (check_argument(j++, vs), ...);
+    [[maybe_unused]] const bool in_order[] = {(check_argument(j++, vs), true)...};
     return fast_make(vs...);
   }
 
