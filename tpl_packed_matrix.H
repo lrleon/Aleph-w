@@ -1211,18 +1211,24 @@ template <class T>
 concept Column_Array = is_column_array<std::remove_cv_t<T>>;
 
 /** @brief The row and the matrix of the columns of an array, by their indexes.
+ *
+ *  Empty unless `Columns` is an array of columns: MSVC works out
+ *  Packed_Row_Of and Packed_Matrix_Of before it checks their constraint,
+ *  and would build a row of the values of any array.
+ *
  *  @tparam Columns The array.
  *  @tparam Indexes A `std::index_sequence` of its indexes.
+ *  @tparam Valid Whether `Columns` is an array of columns.
  */
-template <auto Columns, class Indexes>
-struct Columns_At;
+template <auto Columns, class Indexes, bool Valid = Column_Array<decltype(Columns)>>
+struct Columns_At {};
 
 /** @brief The row and the matrix of the columns `Columns[J]...`.
- *  @tparam Columns The array.
+ *  @tparam Columns The array of columns.
  *  @tparam J Its indexes.
  */
 template <auto Columns, size_t... J>
-struct Columns_At<Columns, std::index_sequence<J...>>
+struct Columns_At<Columns, std::index_sequence<J...>, true>
 {
   using Row = Packed_Row<Columns[J]...>;        ///< The row.
   using Matrix = Packed_Matrix<Columns[J]...>;  ///< The matrix.

@@ -1629,6 +1629,26 @@ namespace
   static_assert(not packed_matrix_detail::Column_Array<std::array<Bit_Column, 65536>>);
   static_assert(packed_matrix_detail::Column_Array<const std::array<Bit_Column, 3>>);
 
+  /** @brief Whether Columns_At gives a row for a value, with no constraint in front of it.
+   *
+   *  MSVC works out Packed_Row_Of and Packed_Matrix_Of before it checks
+   *  their constraint, so it reaches Columns_At with an array of anything:
+   *  Columns_At must give no row for it, and not fail to compile.
+   *
+   *  @tparam Columns The value.
+   *  @tparam N The number of its entries.
+   */
+  template <auto Columns, size_t N>
+  concept Columns_At_Gives_A_Row = requires {
+    typename packed_matrix_detail::Columns_At<Columns, std::make_index_sequence<N>>::Row;
+  };
+
+  static_assert(Columns_At_Gives_A_Row<mixed_columns, 8>);
+  static_assert(not Columns_At_Gives_A_Row<std::array{1, 2, 3}, 3>);
+  static_assert(not Columns_At_Gives_A_Row<std::array<Bit_Column, 0>{}, 0>);
+  static_assert(not Columns_At_Gives_A_Row<mixed_c_array, 8>); // a pointer, which [] would take
+  static_assert(not Columns_At_Gives_A_Row<bits(3), 1>);
+
   /** @brief Columns of 1 to 16 bits, mixed, every fourth one with sign.
    *  @tparam N Number of columns.
    *  @return The columns.
