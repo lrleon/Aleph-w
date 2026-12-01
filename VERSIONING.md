@@ -46,7 +46,7 @@ Releases proceed `Genius` (2022) → `3.0.0` → `3.1.0` → `3.1.1` →
 `7.3.1` → `7.3.2` → `7.3.3` → `7.3.4` → `7.3.5` → `7.3.6` → `7.4.0` →
 `7.5.0` → `7.6.0` → `7.6.1` → `7.6.2` → `7.7.0` → `7.7.1` → `7.7.2` → `7.7.3` →
 `7.7.4` → `7.7.5` → `7.8.0` → `7.8.1` → `7.8.2` → `7.8.3` → `7.8.4` → `7.8.5` →
-`7.8.6` → `7.9.0`.
+`7.8.6` → `7.9.0` → `7.10.0`.
 There are no published `1.x` or `2.x` releases: those numbers appear in
 older internal documents (e.g. the cellular-automata roadmap milestone
 "v2.0") and in the historical `version 2.0.0b` banner of header
@@ -161,6 +161,7 @@ in the consumer's translation units, plus a small static library
 | 7.8.5 | Yes (fixes, with behavior changes: `merge()` of the quotient filters takes every item or throws, where it dropped items or threw with some of them in; the quotient, cuckoo and Bloom filters, the hash tables, `Simplex` and `Static_Event_Table` refuse a count, a rate or a size that they cannot have, where they gave another filter or left it to `new[]`; `maps<R>()` of the mixins, without an operation, converts each item once; and the functions that take what a comparison or a filter returns as a condition are `noexcept` only when its conversion to `bool` is; see `docs/release-notes/7.8.5.md`) | No (recompile) |
 | 7.8.6 | Yes (fixes, with behavior changes: `Net_Cap_Graph::update()` throws `std::domain_error` for a network that changed after `compute_aux_net()`, where it wrote through freed nodes and arcs; `Net_Sup_Dem_Graph` forgets the super nodes that leave the network, where it used freed nodes, and `non_feasible_nodes()` lists every supply and every demand when a super node is missing; and `Net_Graph::disconnect_arc()` is virtual, with the new protected `swapped()` and `swap_contents()`; see `docs/release-notes/7.8.6.md`) | No (recompile) |
 | 7.9.0 | Yes (additive: `Random_Source` and `SplitMix64_Rng` (`ah-random.H`), the source of random numbers that the randomized structures keep inside them, and `Packed_Matrix` (`tpl_packed_matrix.H`), a matrix whose columns are bit fields; fixes, with behavior changes: the randomized structures without a seed draw from a SplitMix64 inside them, and their `set_seed()` and `rng()` are no longer `noexcept`; the sets and the maps on trees, `DynArray` and the linear hash tables are built and moved without allocating, a set or a tree that was moved from keeps its comparison, and `Avl_Tree`, `Avl_Tree_Rk`, `Splay_Tree` and `Splay_Tree_Rk` are no longer copied; the arena of `DynSetTree` reuses the room of its nodes; `BitArray::set_size()` allocates every byte, and its fast access asserts `i < size()` in debug builds; and the deprecation of `rng()`; see `docs/release-notes/7.9.0.md`) | No (recompile) |
+| 7.10.0 | Yes (additive: `Packed_Row_Of` and `Packed_Matrix_Of` (`tpl_packed_matrix.H`), which take the columns of a `Packed_Row` or a `Packed_Matrix` from a `std::array`; fixes: a `Packed_Row` of more than 256 columns compiles with Clang; see `docs/release-notes/7.10.0.md`) | No (recompile) |
 
 ## Release automation
 
