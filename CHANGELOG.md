@@ -5,6 +5,33 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.9.0](https://github.com/lrleon/Aleph-w/compare/v7.8.6...v7.9.0) (2026-12-01)
+
+
+### Features
+
+* **matrix:** Add Packed_Matrix, a matrix whose columns are bit fields ([#245](https://github.com/lrleon/Aleph-w/issues/245)) ([9622a48](https://github.com/lrleon/Aleph-w/commit/9622a485e25846b073ad3067415a911b1c47d0c8))
+* **random:** Add Random_Source, on SplitMix64 or the Mersenne Twister ([fec3761](https://github.com/lrleon/Aleph-w/commit/fec376106ed7ea283d72f6ea5d7720f9f4da227f))
+
+
+### Bug Fixes
+
+* **bitarray:** Allocate every byte in BitArray::reserve() ([#248](https://github.com/lrleon/Aleph-w/issues/248)) ([30598a4](https://github.com/lrleon/Aleph-w/commit/30598a46a3ce7093f86a4c76a94316b2d6bfee89))
+* **bitarray:** Assert that the fast access of a BitArray stays below its size ([#248](https://github.com/lrleon/Aleph-w/issues/248)) ([30598a4](https://github.com/lrleon/Aleph-w/commit/30598a46a3ce7093f86a4c76a94316b2d6bfee89))
+* Build and move a linear hash table without allocating ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+* Build, copy and move the randomized structures without allocating ([fec3761](https://github.com/lrleon/Aleph-w/commit/fec376106ed7ea283d72f6ea5d7720f9f4da227f))
+* **dynsettree:** Reuse the room of the nodes in the arena of a set ([#248](https://github.com/lrleon/Aleph-w/issues/248)) ([30598a4](https://github.com/lrleon/Aleph-w/commit/30598a46a3ce7093f86a4c76a94316b2d6bfee89))
+* **htlist:** Let Snodenc::get_first() compile ([#248](https://github.com/lrleon/Aleph-w/issues/248)) ([30598a4](https://github.com/lrleon/Aleph-w/commit/30598a46a3ce7093f86a4c76a94316b2d6bfee89))
+* Let a Splay_Tree_Rk_Vtl insert, search and remove nodes ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+* Let the move assignment of a Random_Set throw what the swap of its items does ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+* Move a set on a tree without building a key or a comparison ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+* Stop copying an Avl_Tree, an Avl_Tree_Rk or a splay tree that is moved ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+
+
+### Performance Improvements
+
+* Make the directory of a DynArray when it first writes ([cfeccfd](https://github.com/lrleon/Aleph-w/commit/cfeccfd8da9ede50d399f87070014298e606e1a4))
+
 ## [7.8.6](https://github.com/lrleon/Aleph-w/compare/v7.8.5...v7.8.6) (2026-11-27)
 
 
