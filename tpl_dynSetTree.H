@@ -1519,17 +1519,24 @@ namespace Aleph
         @param[out] dup binary search tree with duplicate keys from t.
         @note After the calls, tree t becomes empty and this becomes
         the union of both trees.
+        @note With arenas, the arena of t is pinned, since its nodes go
+        to this. The node of a key that both sets hold, which goes to
+        dup, may be the one of this: the arena of this is pinned too
+        when dup takes a node, so that emptying this keeps it.
         @return this
         @ingroup Trees
     */
     DynSetTree &join(DynSetTree & t, DynSetTree & dup)
     {
-      t.pin_arena(); // its nodes go to this and to dup
+      t.pin_arena(); // its nodes go to this, and maybe to dup
+      const size_t dup_before = dup.num_nodes;
       tree.join(t.tree, dup.tree);
       t.tree.getRoot() = Node::NullPtr;
       t.num_nodes = 0;
       num_nodes = compute_cardinality_rec(tree.getRoot());
       dup.num_nodes = compute_cardinality_rec(dup.tree.getRoot());
+      if (dup.num_nodes != dup_before)
+        pin_arena(); // the node that went to dup may be one of this
       return *this;
     }
 

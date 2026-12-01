@@ -2911,6 +2911,60 @@ TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveAJoin)
     { first.join(lender, second); });
 }
 
+// In a join(t, dup) of two sets with keys in common, the node of such a
+// key that goes to dup may be the one of this, as Treap, Treap_Rk and
+// Rand_Tree do: emptying this and filling it again must leave it in dup.
+// The three sets are destroyed in the reverse order of their declaration,
+// dup first
+TYPED_TEST(DynSetTreeArenaJoins, TheDuplicatesSurviveWhenTheJoinedSetIsEmptied)
+{
+  constexpr size_t bytes = 1 << 16;
+  TypeParam joined(bytes), other(bytes), dup(bytes);
+  for (int i = 0; i < 10; ++i)
+    joined.insert(i);
+  for (int i = 5; i < 15; ++i)
+    other.insert(i);
+  joined.join(other, dup);
+  ASSERT_EQ(joined.size(), 15u);
+  ASSERT_EQ(dup.size(), 5u);
+
+  for (int turn = 0; turn < 3; ++turn)
+    {
+      joined.empty();
+      for (int i = 100; i < 140; ++i)
+        joined.insert(i);
+    }
+
+  size_t count = 0;
+  dup.for_each([&count] (const int & key)
+               {
+                 ++count;
+                 EXPECT_TRUE(key >= 5 and key < 10) << "key " << key;
+               });
+  EXPECT_EQ(count, 5u);
+  for (int i = 5; i < 10; ++i)
+    EXPECT_TRUE(dup.contains(i)) << "key " << i;
+  EXPECT_TRUE(dup.verify());
+}
+
+// A join without keys in common pins only the arena of t: emptying this
+// gives its whole arena back
+TYPED_TEST(DynSetTreeArenaJoins, AJoinWithoutDuplicatesLeavesTheArenaOfThisFree)
+{
+  constexpr size_t bytes = 1 << 16;
+  TypeParam joined(bytes), other(bytes), dup(bytes);
+  for (int i = 0; i < 10; ++i)
+    joined.insert(i);
+  for (int i = 10; i < 20; ++i)
+    other.insert(i);
+  joined.join(other, dup);
+  ASSERT_EQ(joined.size(), 20u);
+  ASSERT_EQ(dup.size(), 0u);
+
+  joined.empty();
+  EXPECT_EQ(joined.arena_allocated_size(), 0u);
+}
+
 TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveAJoinWithRepetitions)
 {
   check_given_nodes_survive<TypeParam>(
