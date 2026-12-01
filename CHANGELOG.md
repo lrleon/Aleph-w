@@ -5,6 +5,18 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.10.0](https://github.com/lrleon/Aleph-w/compare/v7.9.0...v7.10.0) (2026-12-01)
+
+
+### Features
+
+* **matrix:** Take the columns of a Packed_Matrix from an array ([#250](https://github.com/lrleon/Aleph-w/issues/250)) ([de6ad7b](https://github.com/lrleon/Aleph-w/commit/de6ad7b47c8f4fea442ac62bb76af4815effdc2c))
+
+
+### Bug Fixes
+
+* **matrix:** Let a Packed_Row have more than 256 columns with Clang ([#250](https://github.com/lrleon/Aleph-w/issues/250)) ([de6ad7b](https://github.com/lrleon/Aleph-w/commit/de6ad7b47c8f4fea442ac62bb76af4815effdc2c))
+
 ## [7.9.0](https://github.com/lrleon/Aleph-w/compare/v7.8.6...v7.9.0) (2026-12-01)
 
 
