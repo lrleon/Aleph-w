@@ -823,6 +823,22 @@ TEST(BitArrayFunctions, fast_read_write)
   EXPECT_EQ(a.fast_read(15), 1);
 }
 
+// The fast access asserts an index below size() in debug builds: a bit
+// written past size(), in a byte that exists, would come back when the size
+// grows
+#ifndef NDEBUG
+TEST(BitArrayFunctions, FastAccessAssertsAnIndexBelowTheSizeInDebugBuilds)
+{
+  BitArray a;
+  a.reserve(16);
+  a.set_size(8);
+  EXPECT_DEATH(a.fast_write(8, 1), "i < current_size");
+  EXPECT_DEATH((void) a.fast_read(8), "i < current_size");
+  a.set_size(16);
+  EXPECT_EQ(a.read(8), 0);
+}
+#endif
+
 TEST(BitArrayFunctions, save_in_array_of_chars)
 {
   BitArray a;

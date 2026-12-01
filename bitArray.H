@@ -475,11 +475,13 @@ namespace Aleph
 
         @param[in] i index of the bit.
         @return the value of bit i
-        @pre The memory of bit i exists: reserve() or set_size() covered it,
-        or it was written before.
+        @pre i < size(), which debug builds assert, and the memory of bit i
+        exists: reserve() or set_size() covered it, or it was written
+        before.
     */
     int fast_read(const size_t i) const noexcept
     {
+      assert(i < current_size);
       return array_of_bytes.access(i / 8).read_bit(i % 8);
     }
 
@@ -488,12 +490,15 @@ namespace Aleph
         @param[in] i index of the bit.
         @param[in] value 0 or 1.
         @throw out_of_range if value is neither 0 nor 1.
-        @pre The memory of bit i exists: reserve() or set_size() covered it,
-        or it was written before.
+        @pre i < size(), which debug builds assert, and the memory of bit i
+        exists: reserve() or set_size() covered it, or it was written
+        before. A bit past size() would come back when the size grows,
+        where reserve() and set_size() give new bits of 0.
     */
     void fast_write(const size_t i, const unsigned int value)
     {
       ah_out_of_range_error_if(value > 1) << "BitArray::fast_write: value must be 0 or 1";
+      assert(i < current_size);
       array_of_bytes.access(i / 8).write_bit(i % 8, value);
     }
 
