@@ -117,54 +117,141 @@ namespace Aleph
     ~DftTreeNodeAllocator() override = default;
   };
 
+  /** @brief Allocator of the nodes of a tree in an arena.
+
+      The arena only takes back the last block that it gave. As every node
+      has the same size, the allocator keeps the other released nodes in a
+      list and gives them again before it takes more of the arena.
+
+      A set may give its nodes to another one, with join() or a split. From
+      then on its arena is pinned: those nodes live in it, so it is never
+      reset. And a node of another arena is destroyed, but its room is
+      never reused.
+
+      @tparam Node the type of the nodes.
+      @note The arena lasts as long as its set: a set that receives nodes
+      from a set with an arena must be destroyed before it.
+  */
   template <typename Node>
   struct ArenaTreeAllocator : public AbstractTreeNodeAllocator<Node>
   {
-    AhArenaAllocator arena;
+    AhArenaAllocator arena; ///< The memory of the nodes
 
+    /// Build an arena of `sz` bytes
     ArenaTreeAllocator(const size_t & sz = 1024 * 1024)
       : arena(sz)
     {
       // empty
     }
 
+    /// Build an arena on the `sz` bytes at `base_addr`, owned by the caller
     ArenaTreeAllocator(const char *base_addr, const size_t & sz)
       : arena(base_addr, sz)
     {
       // empty
     }
 
+    /// Build a node with a copy of `key`; throw bad_alloc if it does not fit
     Node * alloc_lval(const typename Node::key_type & key) override
     {
-      Node *ptr = allocate<Node>(arena, key);
-      ah_bad_alloc_if(ptr == nullptr);
-      return ptr;
+      return build(key);
     }
 
+    /// Build a node with `key` moved into it; throw bad_alloc if it does not fit
     Node * alloc_rval(typename Node::key_type && key) override
     {
-      Node *ptr =
-          allocate<Node>(arena, std::forward<typename Node::key_type>(key));
-      ah_bad_alloc_if(ptr == nullptr);
-      return ptr;
+      return build(std::forward<typename Node::key_type>(key));
     }
 
+    /// Destroy the node `p` and keep its room, if it is of this arena
     void unalloc(Node *p) override
     {
-      dealloc<Node>(arena, p);
+      const bool own = arena.contains(p);
+      p->~Node();
+      if (own)
+        give_back(p);
     }
 
+    /// Note that some node of this arena is now in another set
+    void pin() noexcept { pinned = true; }
+
+    /// Return `true` if some node of this arena was given to another set
+    [[nodiscard]] bool is_pinned() const noexcept { return pinned; }
+
+    /** @brief Make the whole arena available again.
+        @note Only for an arena that is not pinned and whose nodes are all
+        destroyed, or have their keys destroyed.
+    */
+    void reset() noexcept
+    {
+      assert(not pinned);
+      free_slots = nullptr;
+      arena.reset();
+    }
+
+    /// Return the bytes taken from the arena, released nodes included
     [[nodiscard]] size_t allocated_size() const noexcept
     {
       return arena.allocated_size();
     }
 
+    /// Return the bytes of the arena that were never taken
     [[nodiscard]] size_t available_size() const noexcept
     {
       return arena.available_size();
     }
 
     ~ArenaTreeAllocator() = default;
+
+  private:
+    /// The room of a released node, in the list of those to give again
+    struct Free_Slot
+    {
+      Free_Slot * next; ///< The following free room
+    };
+
+    Free_Slot * free_slots = nullptr; ///< The released rooms
+    bool pinned = false; ///< Whether some node was given to another set
+
+    /// Return the room of a node, or nullptr if the arena has none left
+    void * take() noexcept
+    {
+      if (free_slots == nullptr)
+        return arena.alloc_aligned(sizeof(Node), alignof(Node));
+
+      Free_Slot * slot = free_slots;
+      free_slots = slot->next;
+      return slot;
+    }
+
+    /// Release a room: the arena takes back its last block, the list any other
+    void give_back(void * p) noexcept
+    {
+      static_assert(sizeof(Node) >= sizeof(Free_Slot) and
+                    alignof(Node) >= alignof(Free_Slot));
+
+      const size_t before = arena.allocated_size();
+      arena.dealloc(p, sizeof(Node));
+      if (arena.allocated_size() == before)
+        free_slots = ::new (p) Free_Slot{free_slots};
+    }
+
+    /// Build a node of `key` in a free room; throw bad_alloc if there is none
+    template <class K>
+    Node * build(K && key)
+    {
+      void * room = take();
+      ah_bad_alloc_if(room == nullptr);
+      try
+        {
+          return ::new (room) Node(std::forward<K>(key));
+        }
+      catch (...)
+        {
+          give_back(room);
+          throw;
+        }
+    }
   };
 
   template <typename Container, typename T>
@@ -416,6 +503,13 @@ namespace Aleph
         delete p;
     }
 
+    /// Pin the arena, if any: nodes of this set are going to another one
+    void pin_arena() noexcept
+    {
+      if (arena_allocator)
+        arena_allocator->pin();
+    }
+
     // A copy of the key of p, a node that left the tree, which it frees.
     // The node leaves the set even if the copy throws: freed, so that it
     // does not leak, and not counted, so that size() stays that of the tree
@@ -613,16 +707,28 @@ namespace Aleph
       swap(srcTree);
     }
 
-    /// remove all elements from the set
+    /** @brief Remove all the elements of the set.
+
+        @note A set with an arena makes the whole arena available again,
+        unless it has given nodes to another set with join() or a split.
+        Then it only reuses the room of the nodes that it still has.
+    */
     void empty()
     {
       if (arena_allocator)
         {
-          // For arena allocation, just call destructors on keys
-          // (arena handles memory deallocation)
-          callKeyDestructorsRec(tree.getRoot());
+          if (arena_allocator->is_pinned())
+            {
+              const auto release = [this] (Node *p) noexcept { free_node(p); };
+              dispose_tree_nodes(tree.getRoot(), release);
+            }
+          else
+            {
+              // The keys are destroyed, and the arena takes back the nodes
+              callKeyDestructorsRec(tree.getRoot());
+              arena_allocator->reset();
+            }
 
-          // Reset tree
           tree.getRoot() = Node::NullPtr;
           num_nodes = 0;
           return;
@@ -1413,16 +1519,24 @@ namespace Aleph
         @param[out] dup binary search tree with duplicate keys from t.
         @note After the calls, tree t becomes empty and this becomes
         the union of both trees.
+        @note With arenas, the arena of t is pinned, since its nodes go
+        to this. The node of a key that both sets hold, which goes to
+        dup, may be the one of this: the arena of this is pinned too
+        when dup takes a node, so that emptying this keeps it.
         @return this
         @ingroup Trees
     */
     DynSetTree &join(DynSetTree & t, DynSetTree & dup)
     {
+      t.pin_arena(); // its nodes go to this, and maybe to dup
+      const size_t dup_before = dup.num_nodes;
       tree.join(t.tree, dup.tree);
       t.tree.getRoot() = Node::NullPtr;
       t.num_nodes = 0;
       num_nodes = compute_cardinality_rec(tree.getRoot());
       dup.num_nodes = compute_cardinality_rec(dup.tree.getRoot());
+      if (dup.num_nodes != dup_before)
+        pin_arena(); // the node that went to dup may be one of this
       return *this;
     }
 
@@ -1454,6 +1568,7 @@ namespace Aleph
     */
     DynSetTree &join_dup(DynSetTree & t)
     {
+      t.pin_arena(); // its nodes come to this
       tree.join_dup(t.tree);
       t.num_nodes = 0;
       t.tree.getRoot() = Node::NullPtr;
@@ -1481,6 +1596,7 @@ namespace Aleph
       if (not tree.split_key(key, l.tree, r.tree))
         return false;
 
+      pin_arena();
       tree.getRoot() = Node::NullPtr;
       num_nodes = 0;
       l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
@@ -1511,6 +1627,8 @@ namespace Aleph
 
       // Underlying split_pos splits at [0, pos) and [pos, N)
       // But we want [0, pos] and (pos, N), so we split at pos+1
+      if constexpr (Has_Range_Methods<Tree_Type>::has_split_pos)
+        pin_arena();
       call_split_pos(tree, pos + 1, l.tree, r.tree, 0);
       tree.getRoot() = Node::NullPtr;
       num_nodes = 0;
@@ -1532,6 +1650,7 @@ namespace Aleph
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {
+      pin_arena();
       tree.split_key_dup(key, l.tree, r.tree);
       tree.getRoot() = Node::NullPtr;
       num_nodes = 0;

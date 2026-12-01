@@ -2638,6 +2638,368 @@ TEST(DynSetTree, DegenerateSplayTreeIsCopiedMeasuredAndDestroyed)
   EXPECT_TRUE(assigned.is_empty());
 } // the three sets are destroyed here
 
+// ---------------------------------------------------------------------------
+// A set with an arena reuses the memory of the nodes that it releases
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+template <class Set>
+class DynSetTreeArena : public ::testing::Test {};
+
+using ArenaTreeTypes = ::testing::Types<
+  DynSetTree<int, Avl_Tree>, DynSetTree<int, Rb_Tree>,
+  DynSetTree<int, Splay_Tree>, DynSetTree<int, Treap>,
+  DynSetTree<int, Treap_Rk>, DynSetTree<int, Rand_Tree>>;
+
+TYPED_TEST_SUITE(DynSetTreeArena, ArenaTreeTypes);
+
+constexpr size_t Arena_Bytes = 4096;
+constexpr int Arena_Rounds = 2000;
+
+TYPED_TEST(DynSetTreeArena, EmptyReleasesTheWholeArena)
+{
+  TypeParam set(Arena_Bytes);
+  for (int round = 0; round < Arena_Rounds; ++round)
+    {
+      for (int i = 0; i < 10; ++i)
+        ASSERT_NO_THROW(set.insert(i)) << "round " << round;
+      if (round % 2 == 0)
+        set.empty();
+      else
+        set.clear();
+      ASSERT_EQ(set.size(), 0u);
+      ASSERT_EQ(set.arena_allocated_size(), 0u);
+    }
+}
+
+// The node that leaves is the oldest one, never the last one allocated
+TYPED_TEST(DynSetTreeArena, RemovalsInTheOrderOfInsertionDoNotExhaustTheArena)
+{
+  TypeParam set(Arena_Bytes);
+  for (int i = 0; i < 8; ++i)
+    set.insert(i);
+  for (int i = 8; i < Arena_Rounds; ++i)
+    {
+      ASSERT_NO_THROW(set.insert(i)) << "insertion " << i;
+      set.remove(i - 8);
+      ASSERT_EQ(set.size(), 8u);
+      ASSERT_EQ(set.min(), i - 7);
+      ASSERT_EQ(set.max(), i);
+    }
+  EXPECT_TRUE(set.verify());
+}
+
+// Every presence or absence of 8 keys is walked in the order of a Gray
+// code, which inserts and removes in mixed orders
+TYPED_TEST(DynSetTreeArena, InsertionsAndRemovalsInMixedOrders)
+{
+  TypeParam set(Arena_Bytes);
+  unsigned present = 0;
+  for (int step = 1; step < 4096; ++step)
+    {
+      const int key = __builtin_ctz(step) % 8;
+      if (present & (1u << key))
+        set.remove(key);
+      else
+        ASSERT_NE(set.insert(key), nullptr) << "step " << step;
+      present ^= 1u << key;
+      for (int k = 0; k < 8; ++k)
+        ASSERT_EQ(set.contains(k), (present >> k & 1u) != 0) << "step " << step;
+    }
+}
+
+TYPED_TEST(DynSetTreeArena, AFullArenaTakesAsManyKeysAfterRemovingThem)
+{
+  TypeParam set(Arena_Bytes);
+  const auto fill = [&set]
+  {
+    int count = 0;
+    try
+      {
+        while (true)
+          {
+            set.insert(count);
+            ++count;
+          }
+      }
+    catch (const std::bad_alloc &) {}
+    return count;
+  };
+
+  const int capacity = fill();
+  ASSERT_GT(capacity, 1);
+  for (int turn = 0; turn < 3; ++turn)
+    {
+      for (int i = 0; i < capacity; ++i)
+        set.remove(i);
+      ASSERT_EQ(set.size(), 0u);
+      ASSERT_EQ(fill(), capacity) << "turn " << turn;
+    }
+  set.empty();
+  EXPECT_EQ(fill(), capacity);
+}
+
+TYPED_TEST(DynSetTreeArena, ARepeatedKeyTakesNoRoom)
+{
+  TypeParam set(Arena_Bytes);
+  set.insert(1);
+  set.insert(2);
+  for (int i = 0; i < Arena_Rounds; ++i)
+    ASSERT_NO_THROW(set.insert(1)) << "attempt " << i;
+  EXPECT_EQ(set.size(), 2u);
+}
+
+// A key that owns memory, and whose copy throws when told to
+struct Arena_Key
+{
+  static inline bool fail = false;
+  std::string text;
+
+  Arena_Key() = default;
+  Arena_Key(const int i) : text(std::string(40, 'k') + std::to_string(1000 + i)) {}
+  Arena_Key(const Arena_Key & other) : text(other.text)
+  {
+    if (fail)
+      throw std::runtime_error("copy");
+  }
+  Arena_Key(Arena_Key &&) = default;
+  Arena_Key & operator = (const Arena_Key &) = default;
+  Arena_Key & operator = (Arena_Key &&) = default;
+  bool operator < (const Arena_Key & other) const { return text < other.text; }
+};
+
+TEST(DynSetTreeArenaKeys, AKeyWhoseCopyThrowsTakesNoRoom)
+{
+  DynSetTree<Arena_Key> set(Arena_Bytes);
+  const Arena_Key first(1), second(2);
+  set.insert(first);
+
+  Arena_Key::fail = true;
+  for (int i = 0; i < Arena_Rounds; ++i)
+    ASSERT_THROW(set.insert(second), std::runtime_error) << "attempt " << i;
+  Arena_Key::fail = false;
+
+  ASSERT_NO_THROW(set.insert(second));
+  EXPECT_EQ(set.size(), 2u);
+}
+
+TEST(DynSetTreeArenaKeys, KeysThatOwnMemoryAreReleasedAndTheirRoomReused)
+{
+  DynSetTree<Arena_Key> set(Arena_Bytes);
+  for (int i = 0; i < 500; ++i)
+    {
+      ASSERT_NO_THROW(set.insert(Arena_Key(i)));
+      if (i >= 4)
+        set.remove(Arena_Key(i - 4));
+      if (i % 50 == 49)
+        {
+          set.empty();
+          ASSERT_EQ(set.arena_allocated_size(), 0u);
+        }
+    }
+}
+
+TEST(DynSetTreeArenaKeys, AnExternalBufferIsReused)
+{
+  alignas(std::max_align_t) static char buffer[Arena_Bytes];
+  DynSetTree<int> set(buffer + 1, Arena_Bytes - 1); // not aligned
+  for (int i = 0; i < Arena_Rounds; ++i)
+    {
+      ASSERT_NO_THROW(set.insert(i));
+      if (i >= 8)
+        set.remove(i - 8);
+    }
+  set.empty();
+  EXPECT_EQ(set.arena_allocated_size(), 0u);
+}
+
+// After a set has given its nodes to another one, emptying it and inserting
+// again must not write over them. The sets that receive them have an arena
+// too, and are destroyed before the set whose arena holds the nodes
+template <class Set, class Transfer>
+void check_given_nodes_survive(Transfer && transfer)
+{
+  constexpr size_t bytes = 1 << 16;
+  Set lender(bytes), first(bytes), second(bytes);
+  for (int i = 0; i < 10; ++i)
+    lender.insert(i);
+
+  transfer(lender, first, second);
+  ASSERT_EQ(lender.size(), 0u);
+  ASSERT_EQ(first.size() + second.size(), 10u);
+
+  const auto reuse = [&lender]
+  {
+    for (int turn = 0; turn < 3; ++turn)
+      {
+        lender.empty();
+        for (int i = 100; i < 120; ++i)
+          lender.insert(i);
+        for (int i = 100; i < 120; ++i)
+          lender.remove(i);
+        for (int i = 200; i < 220; ++i)
+          lender.insert(i);
+      }
+  };
+  const auto check = [&first, &second]
+  {
+    for (int i = 0; i < 10; ++i)
+      ASSERT_TRUE(first.contains(i) or second.contains(i)) << "key " << i;
+    ASSERT_TRUE(first.verify());
+    ASSERT_TRUE(second.verify());
+  };
+
+  reuse();
+  check();
+
+  // A receiver that removes a node that is not its own must not reuse it
+  for (Set * receiver : {&first, &second})
+    if (not receiver->is_empty())
+      {
+        const int key = receiver->min();
+        receiver->remove(key);
+        receiver->insert(1000);
+        lender.insert(300);
+        EXPECT_TRUE(receiver->contains(1000));
+        receiver->remove(1000);
+        receiver->insert(key);
+        lender.remove(300);
+      }
+  reuse();
+  check();
+}
+
+// A receiver that has removed every node that it received no longer needs
+// the set that gave them: its new nodes must be in its own arena
+TEST(DynSetTreeArenaSplitPos, AReceiverDoesNotBuildInTheArenaOfAnother)
+{
+  using Set = DynSetTree<int, Treap_Rk>;
+  constexpr size_t bytes = 1 << 16;
+  Set first(bytes), second(bytes);
+  {
+    Set lender(bytes);
+    for (int i = 0; i < 10; ++i)
+      lender.insert(i);
+    lender.split_pos(4, first, second);
+    for (int i = 0; i < 10; ++i)
+      (i < 5 ? first : second).remove(i);
+    for (int i = 0; i < 20; ++i)
+      first.insert(100 + i);
+  } // the lender and its arena are destroyed here
+
+  for (int i = 0; i < 20; ++i)
+    EXPECT_TRUE(first.contains(100 + i));
+  EXPECT_TRUE(first.verify());
+}
+
+// join() and split_key() exist only on the randomized trees
+template <class Set>
+class DynSetTreeArenaJoins : public ::testing::Test {};
+
+using JoinableArenaTreeTypes = ::testing::Types<
+  DynSetTree<int, Treap>, DynSetTree<int, Treap_Rk>,
+  DynSetTree<int, Rand_Tree>>;
+
+TYPED_TEST_SUITE(DynSetTreeArenaJoins, JoinableArenaTreeTypes);
+
+TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveAJoin)
+{
+  check_given_nodes_survive<TypeParam>(
+    [] (auto & lender, auto & first, auto & second)
+    { first.join(lender, second); });
+}
+
+// In a join(t, dup) of two sets with keys in common, the node of such a
+// key that goes to dup may be the one of this, as Treap, Treap_Rk and
+// Rand_Tree do: emptying this and filling it again must leave it in dup.
+// The three sets are destroyed in the reverse order of their declaration,
+// dup first
+TYPED_TEST(DynSetTreeArenaJoins, TheDuplicatesSurviveWhenTheJoinedSetIsEmptied)
+{
+  constexpr size_t bytes = 1 << 16;
+  TypeParam joined(bytes), other(bytes), dup(bytes);
+  for (int i = 0; i < 10; ++i)
+    joined.insert(i);
+  for (int i = 5; i < 15; ++i)
+    other.insert(i);
+  joined.join(other, dup);
+  ASSERT_EQ(joined.size(), 15u);
+  ASSERT_EQ(dup.size(), 5u);
+
+  for (int turn = 0; turn < 3; ++turn)
+    {
+      joined.empty();
+      for (int i = 100; i < 140; ++i)
+        joined.insert(i);
+    }
+
+  size_t count = 0;
+  dup.for_each([&count] (const int & key)
+               {
+                 ++count;
+                 EXPECT_TRUE(key >= 5 and key < 10) << "key " << key;
+               });
+  EXPECT_EQ(count, 5u);
+  for (int i = 5; i < 10; ++i)
+    EXPECT_TRUE(dup.contains(i)) << "key " << i;
+  EXPECT_TRUE(dup.verify());
+}
+
+// A join without keys in common pins only the arena of t: emptying this
+// gives its whole arena back
+TYPED_TEST(DynSetTreeArenaJoins, AJoinWithoutDuplicatesLeavesTheArenaOfThisFree)
+{
+  constexpr size_t bytes = 1 << 16;
+  TypeParam joined(bytes), other(bytes), dup(bytes);
+  for (int i = 0; i < 10; ++i)
+    joined.insert(i);
+  for (int i = 10; i < 20; ++i)
+    other.insert(i);
+  joined.join(other, dup);
+  ASSERT_EQ(joined.size(), 20u);
+  ASSERT_EQ(dup.size(), 0u);
+
+  joined.empty();
+  EXPECT_EQ(joined.arena_allocated_size(), 0u);
+}
+
+TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveAJoinWithRepetitions)
+{
+  check_given_nodes_survive<TypeParam>(
+    [] (auto & lender, auto & first, auto &) { first.join_dup(lender); });
+}
+
+TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveASplitByKey)
+{
+  check_given_nodes_survive<TypeParam>(
+    [] (auto & lender, auto & l, auto & r)
+    {
+      lender.remove(5);
+      ASSERT_TRUE(lender.split_key(5, l, r));
+      r.insert(5);
+    });
+}
+
+TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveASplitByKeyWithRepetitions)
+{
+  check_given_nodes_survive<TypeParam>(
+    [] (auto & lender, auto & l, auto & r)
+    { lender.split_key_dup(5, l, r); });
+}
+
+// split_pos() needs the ranks of the nodes
+TEST(DynSetTreeArenaSplitPos, GivenNodesSurviveASplitByPosition)
+{
+  const auto split = [] (auto & lender, auto & l, auto & r)
+  { lender.split_pos(4, l, r); };
+  check_given_nodes_survive<DynSetTree<int, Treap_Rk>>(split);
+  check_given_nodes_survive<DynSetTree<int, Rand_Tree>>(split);
+}
+
+} // namespace
+
 int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

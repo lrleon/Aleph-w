@@ -35,12 +35,28 @@
  * @file snodenc.cc
  * @brief Tests for Snodenc
  */
+# include <string>
+# include <utility>
+
 # include <gtest/gtest.h>
 
 # include <htlist.H>
 
 using namespace testing;
 using namespace Aleph;
+
+// An explicit instantiation compiles every non-template member, including
+// those that no test calls; otherwise an ill-formed one goes unnoticed.
+template class Aleph::Snodenc<int>;
+template class Aleph::Snodenc<std::string>;
+
+template <class Node>
+concept Has_Get_First = requires (Node & node) { node.get_first(); };
+
+static_assert(Has_Get_First<Snodenc<int>>);
+// The result allows changing the link, so a constant node must not give it
+static_assert(not Has_Get_First<const Snodenc<int>>);
+static_assert(noexcept(std::declval<Snodenc<int> &>().get_first()));
 
 struct List_of_5_nodes : public Test
 {
@@ -96,4 +112,44 @@ TEST_F(List_of_5_nodes, Basic_operations)
   EXPECT_TRUE(ptr->is_empty());
   list.insert(ptr);
   EXPECT_EQ(list.get_next()->get_data(), 1);
+}
+
+TEST(Snodenc, get_first_of_a_lone_node_is_null)
+{
+  Snodenc<int> list;
+  EXPECT_EQ(list.get_first(), nullptr);
+}
+
+TEST(Snodenc, get_first_returns_the_following_node)
+{
+  Snodenc<std::string> list, a("a"), b("b");
+
+  list.insert(&a);
+  EXPECT_EQ(list.get_first(), &a);
+  EXPECT_EQ(a.get_first(), nullptr);
+
+  list.insert(&b);
+  EXPECT_EQ(list.get_first(), &b);
+  EXPECT_EQ(list.get_first()->get_data(), "b");
+  EXPECT_EQ(b.get_first(), &a);
+
+  EXPECT_EQ(list.remove_first(), &b);
+  EXPECT_EQ(list.get_first(), &a);
+  EXPECT_EQ(b.get_first(), nullptr);
+
+  EXPECT_EQ(list.remove_first(), &a);
+  EXPECT_EQ(list.get_first(), nullptr);
+}
+
+TEST(Snodenc, get_first_is_a_reference_to_the_link)
+{
+  Snodenc<int> list, a(1);
+  ASSERT_EQ(&list.get_first(), &list.get_next());
+
+  list.get_first() = &a;
+  EXPECT_EQ(list.get_next(), &a);
+  EXPECT_FALSE(list.is_empty());
+
+  list.get_first() = nullptr;
+  EXPECT_TRUE(list.is_empty());
 }

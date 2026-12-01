@@ -330,10 +330,11 @@ namespace Aleph
     /** Reserve memory in advance for the bit array
         dim dimension
 
-        reserve() sets aside enough memory in advance to save
-        dim bits. In this way, write or read accesses can
-        be done directly and more quickly using the read() and
-        write().
+        reserve() sets aside the memory of dim bits and sets size() to
+        dim, as set_size() does: a smaller dim drops the last bits, and
+        the new bits are 0. After it, the bits below dim can be accessed
+        with read(), write(), fast_read() and fast_write(), which are
+        faster because they do not allocate memory.
 
         @throw bad_alloc if not enough memory
         @throw length_error if dim bits need more bytes than a DynArray
@@ -350,6 +351,8 @@ namespace Aleph
 
     /** Resets the dimension of the array.
 
+        It allocates the memory of all the sz bits, as reserve() says.
+
         @param[in] sz the new number of bits
         @throw bad_alloc if not enough memory
         @throw length_error if sz bits need more bytes than a DynArray
@@ -362,7 +365,13 @@ namespace Aleph
       // Without the sum sz + 7, which wraps for the last seven sizes of size_t
       const size_t array_size = sz / 8 + (sz % 8 != 0 ? 1 : 0);
 
-      array_of_bytes.adjust(array_size); // allocate for fast read()/write()
+      // Allocate every byte, for the accesses without checks. adjust() does
+      // not do it: it allocates only when the dimension grows, and the bytes
+      // below the current one may not exist. reserve() goes first: it is
+      // the step that may fail, and then it leaves the bytes as they were
+      if (array_size > 0)
+        array_of_bytes.reserve(array_size);
+      array_of_bytes.cut(array_size);
       current_size = sz;
 
       if (sz > old_size && old_size != 0)
@@ -430,6 +439,8 @@ namespace Aleph
         @param[in] i index of the bit to be read.
         @return the value of bit i
         @note No checking out of range.
+        @pre The memory of bit i exists: reserve() or set_size() covered it,
+        or it was written before.
     */
     int read(const size_t i) const
     {
@@ -445,6 +456,8 @@ namespace Aleph
         @param[in] value value to be written at position i.
         @note It doesn't check out of range, and it doesn't check that value
         have a binary value.
+        @pre The memory of bit i exists: reserve() or set_size() covered it,
+        or it was written before.
     */
     void write(const size_t i, const unsigned int value)
     {
@@ -458,14 +471,34 @@ namespace Aleph
         }
     }
 
+    /** Read bit i without any check.
+
+        @param[in] i index of the bit.
+        @return the value of bit i
+        @pre i < size(), which debug builds assert, and the memory of bit i
+        exists: reserve() or set_size() covered it, or it was written
+        before.
+    */
     int fast_read(const size_t i) const noexcept
     {
+      assert(i < current_size);
       return array_of_bytes.access(i / 8).read_bit(i % 8);
     }
 
+    /** Write bit i without checking i. It does not change size().
+
+        @param[in] i index of the bit.
+        @param[in] value 0 or 1.
+        @throw out_of_range if value is neither 0 nor 1.
+        @pre i < size(), which debug builds assert, and the memory of bit i
+        exists: reserve() or set_size() covered it, or it was written
+        before. A bit past size() would come back when the size grows,
+        where reserve() and set_size() give new bits of 0.
+    */
     void fast_write(const size_t i, const unsigned int value)
     {
       ah_out_of_range_error_if(value > 1) << "BitArray::fast_write: value must be 0 or 1";
+      assert(i < current_size);
       array_of_bytes.access(i / 8).write_bit(i % 8, value);
     }
 

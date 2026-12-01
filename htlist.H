@@ -353,15 +353,14 @@ public:
   }
 
   /**
-          Return the node following to `this`.
+      @brief Return the first node of the list whose header is `this`.
 
-     In the case where `this` is a pointer to the first node, returns
-     the first node.
+      It is the node following to `this`, as in `get_next()`.
 
-     \return a pointer to the first node.
-
-     */
-  Snodenc *&get_first() const noexcept
+      @return a reference to the link of `this`, so that assigning to it
+      changes the list. The link is null if the list is empty.
+  */
+  Snodenc *&get_first() noexcept
   {
     return Snodenc::get_next();
   }
