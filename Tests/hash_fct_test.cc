@@ -532,9 +532,10 @@ TEST_F(HashVoidPtrTest, StructHash)
 
   // Zero-initialize to avoid uninitialized padding bytes
   TestStruct s1, s2, s3;
-  memset(&s1, 0, sizeof(s1));
-  memset(&s2, 0, sizeof(s2));
-  memset(&s3, 0, sizeof(s3));
+  // The bytes are hashed, padding included; 0.0f is all zero bits
+  memset(&s1, 0, sizeof(s1));  // cppcheck-suppress memsetClassFloat
+  memset(&s2, 0, sizeof(s2));  // cppcheck-suppress memsetClassFloat
+  memset(&s3, 0, sizeof(s3));  // cppcheck-suppress memsetClassFloat
   s1.a = 1; s1.b = 2.5; s1.c = 'x';
   s2.a = 1; s2.b = 2.5; s2.c = 'x';
   s3.a = 1; s3.b = 2.5; s3.c = 'y';

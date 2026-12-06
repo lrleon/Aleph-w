@@ -159,6 +159,8 @@ TEST(InitGuard, MoveConstructor)
     Init_Guard guard2(std::move(guard1));
     
     // guard1 should be released after move
+    // Reads the moved-from object on purpose: the state that the move leaves
+    // cppcheck-suppress accessMoved
     EXPECT_TRUE(guard1.is_released());
     EXPECT_FALSE(guard2.is_released());
     EXPECT_FALSE(cleanup_called);
@@ -179,6 +181,8 @@ TEST(InitGuard, MoveConstructorFromReleased)
     Init_Guard guard2(std::move(guard1));
     
     // Both should be released
+    // Reads the moved-from object on purpose: the state that the move leaves
+    // cppcheck-suppress accessMoved
     EXPECT_TRUE(guard1.is_released());
     EXPECT_TRUE(guard2.is_released());
   }
@@ -203,6 +207,8 @@ TEST(InitGuard, MoveAssignment)
     
     EXPECT_EQ(cleanup_count, 1);  // guard2's original cleanup was called
     
+    // Reads the moved-from object on purpose: the state that the move leaves
+    // cppcheck-suppress accessMoved
     EXPECT_TRUE(guard1.is_released());
     EXPECT_FALSE(guard2.is_released());
   }
@@ -230,6 +236,8 @@ TEST(InitGuard, MoveAssignmentToReleased)
     
     EXPECT_EQ(cleanup_count, 0);  // No cleanup yet
     
+    // Reads the moved-from object on purpose: the state that the move leaves
+    // cppcheck-suppress accessMoved
     EXPECT_TRUE(guard1.is_released());
     EXPECT_FALSE(guard2.is_released());
   }

@@ -197,8 +197,9 @@ TEST(DynSlist, MoveConstructorLeavesSourceEmpty)
   EXPECT_EQ(b[2], 12);
   EXPECT_EQ(b[3], 13);
 
-  EXPECT_EQ(a.size(), 0u);
-  EXPECT_THROW((void)a[0], std::out_of_range);
+  // Reads the moved-from object on purpose: the state that the move leaves
+  EXPECT_EQ(a.size(), 0u);  // cppcheck-suppress accessMoved
+  EXPECT_THROW((void)a[0], std::out_of_range);  // cppcheck-suppress accessMoved
 
   a.insert(0, 7);
   EXPECT_EQ(a.size(), 1u);
@@ -220,6 +221,8 @@ TEST(DynSlist, MoveAssignmentWorks)
   EXPECT_EQ(b[0], 0);
   EXPECT_EQ(b[1], 1);
   EXPECT_EQ(b[2], 2);
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_EQ(a.size(), 0u);
 }
 
@@ -231,6 +234,8 @@ TEST(DynSlist, NegativePositionsThrowAndDoNotMove)
 
   EXPECT_THROW(list.insert(-1, std::move(m)), std::out_of_range);
   EXPECT_EQ(Movable::move_count, 0);
+  // Reads it on purpose: the insert that threw must not have moved it
+  // cppcheck-suppress accessMoved
   EXPECT_EQ(m.value, 10);
 
   EXPECT_THROW(list.remove(-1), std::out_of_range);

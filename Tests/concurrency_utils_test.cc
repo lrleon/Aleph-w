@@ -476,6 +476,8 @@ TEST(ConcurrencyUtils, DefaultValueIsValueInitialized)
   {
     alignas(Synchronized<long>) unsigned char buf[sizeof(Synchronized<long>)];
     std::memset(buf, 0x5a, sizeof(buf));
+    // p is the object that the placement new above builds
+    // cppcheck-suppress legacyUninitvar
     auto * p = ::new (static_cast<void *>(buf)) Synchronized<long>;
     EXPECT_EQ(p->with_lock([] (const long & v) { return v; }), 0);
     p->~Synchronized<long>();
@@ -483,6 +485,8 @@ TEST(ConcurrencyUtils, DefaultValueIsValueInitialized)
   {
     alignas(RwSynchronized<long>) unsigned char buf[sizeof(RwSynchronized<long>)];
     std::memset(buf, 0x5a, sizeof(buf));
+    // p is the object that the placement new above builds
+    // cppcheck-suppress legacyUninitvar
     auto * p = ::new (static_cast<void *>(buf)) RwSynchronized<long>;
     EXPECT_EQ(p->with_read_lock([] (const long & v) { return v; }), 0);
     p->~RwSynchronized<long>();

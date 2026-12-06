@@ -494,6 +494,8 @@ void demo_move_semantics()
   MapArena arena2(std::move(arena1));
   
   cout << "  After move construction:" << endl;
+  // Shows on purpose the state that the move leaves
+  // cppcheck-suppress accessMoved
   cout << "    arena1 is_initialized: " << arena1.is_initialized() << endl;
   cout << "    arena2 is_initialized: " << arena2.is_initialized() << endl;
   cout << "    arena2 size: " << arena2.size() << endl;
@@ -507,6 +509,8 @@ void demo_move_semantics()
   arena3 = std::move(arena2);
   
   cout << "  After move assignment:" << endl;
+  // Shows on purpose the state that the move leaves
+  // cppcheck-suppress accessMoved
   cout << "    arena2 is_initialized: " << arena2.is_initialized() << endl;
   cout << "    arena3 is_initialized: " << arena3.is_initialized() << endl;
   cout << "    arena3 data: \"" << arena3.begin() << "\"" << endl;

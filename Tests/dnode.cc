@@ -53,6 +53,8 @@ TEST(Dnode, default_item_is_value_initialized)
 {
   alignas(Dnode<long>) unsigned char buf[sizeof(Dnode<long>)];
   std::memset(buf, 0x5a, sizeof(buf));
+  // p is the object that the placement new above builds
+  // cppcheck-suppress legacyUninitvar
   auto * p = ::new (static_cast<void *>(buf)) Dnode<long>;
   EXPECT_EQ(p->get_data(), 0);
   EXPECT_TRUE(p->is_empty());
