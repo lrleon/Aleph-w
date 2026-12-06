@@ -84,7 +84,7 @@ void Aleph::message(const char* file, int line, const char* format, ...)
   /*   } */
   /* else */
   /*   { */
-      printf("%s:%u\n", file, line);
+      printf("%s:%d\n", file, line);
       vfprintf(stdout, format, ap);
       printf("\n");
     /* } */
@@ -112,7 +112,7 @@ void Aleph::error(const char* file, int line, const char* format, ...)
   /*   } */
   /* else */
   /*   { */
-      printf("Fatal error detected in %s %u\n", file, line); 
+      printf("Fatal error detected in %s %d\n", file, line); 
       vfprintf(stdout, format, ap);
       printf("\n");
     /* } */
@@ -138,7 +138,7 @@ void Aleph::exit(const char* file, int line, const char* format, ...)
   /* else */
   /*   { */
       vfprintf(stdout, format, ap);
-      printf("%s:%u\n", file, line);
+      printf("%s:%d\n", file, line);
       printf("\n");
     /* } */
   
@@ -163,7 +163,7 @@ void Aleph::warning(const char* file, int line, const char* format, ...)
   /*   } */
   /* else */
   /*   { */
-      printf("Warning detected in %s %u\n", file, line); 
+      printf("Warning detected in %s %d\n", file, line); 
       vfprintf(stdout, format, ap);
       printf("\n");
     /* } */
