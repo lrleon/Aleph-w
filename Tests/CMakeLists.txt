@@ -251,6 +251,7 @@ set(TEST_PROGRAMS
     snodenc
     htlist
     dynlist
+    strict_aliasing_test
     dlink
     dnode
     dyndlist
@@ -653,6 +654,16 @@ if(NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"
    AND (ALEPH_USE_LIBCXX OR _ALEPH_ACTIVE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+"))
     set(_ALEPH_GMPXX_LIBCXX_MISMATCH ON)
     list(REMOVE_ITEM TEST_PROGRAMS gmpfrxx_test)
+endif()
+
+# A program built without the CMake of Aleph-w follows the rules of strict
+# aliasing, which Aleph turns off for those who link it. The options of a
+# source file go after those of its target and of Aleph, so this test is
+# built under those rules, and at the optimization that broke them, in every
+# build type.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+    set_source_files_properties(strict_aliasing_test.cc PROPERTIES
+        COMPILE_OPTIONS "-O2;-fstrict-aliasing")
 endif()
 
 # Create executable for each test program
