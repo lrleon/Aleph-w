@@ -122,9 +122,11 @@ class TestCppcheckReport < Minitest::Test
     assert_equal ['a.cc', 'd ir/a b.H', 'c#d.H', 'e$f.H'], rule_files(rule, '/r/build', '/r')
   end
 
-  # As in Full Analysis: cppcheck writes the paths relative to the checkout,
-  # where the report runs, and the compile commands are those of a build in it
-  def test_the_report_counts_the_compile_commands_that_cppcheck_gave_up
+  # The count of the report of main with options, where <root> is the
+  # checkout, run in its directory dir. As in Full Analysis: cppcheck writes
+  # the paths relative to the checkout, and the compile commands are those
+  # of a build in it
+  def count(options, dir = '.')
     Dir.mktmpdir do |root|
       build = File.join(root, 'build')
       Dir.mkdir(build)
@@ -136,15 +138,43 @@ class TestCppcheckReport < Minitest::Test
       end
       File.write(File.join(root, 'compile_commands.json'), JSON.generate(entries))
       File.write(File.join(root, 'cppcheck.xml'), REPORT.gsub("#{ROOT}/", ''))
-      Dir.chdir(root) do
-        capture_io do
-          main(%w[--compile-commands compile_commands.json --ignore third_party --out report.md cppcheck.xml])
-        end
-        assert_includes File.read('report.md'),
-                        'cppcheck analyzed 1 of 3 compile commands. It gave up 1: their sources include ' \
-                        'a place that it could not parse. The compiler could not list the includes of 1.'
+      Dir.chdir(File.join(root, dir)) do
+        files = %w[compile_commands.json report.md cppcheck.xml].map { |f| File.join(root, f) }
+        options = options.map { |o| o.sub('<root>', root) }
+        capture_io { main([*options, '--compile-commands', files[0], '--out', files[1], files[2]]) }
+        File.read(files[1])[/^cppcheck analyzed.*/]
       end
     end
+  end
+
+  GAVE_UP_ONE = 'cppcheck analyzed 1 of 3 compile commands. It gave up 1: their sources include ' \
+                'a place that it could not parse. The compiler could not list the includes of 1.'
+
+  def test_the_report_counts_the_compile_commands_that_cppcheck_gave_up
+    assert_equal GAVE_UP_ONE, count(%w[--ignore third_party])
+  end
+
+  # The root as the current directory, absolute, with a slash at its end, or
+  # relative from the build
+  def test_the_count_is_the_same_with_any_spelling_of_the_root
+    assert_equal GAVE_UP_ONE, count(%w[--root . --ignore third_party])
+    assert_equal GAVE_UP_ONE, count(%w[--root <root> --ignore third_party])
+    assert_equal GAVE_UP_ONE, count(%w[--root <root>/ --ignore third_party])
+    assert_equal GAVE_UP_ONE, count(%w[--root .. --ignore third_party], 'build')
+  end
+
+  # A directory to leave out of the count, relative to the root (also when
+  # the report runs elsewhere) or absolute, with a slash at its end or not;
+  # and one whose name begins that of another, which leaves out nothing
+  def test_the_count_leaves_out_the_same_sources_with_any_spelling_of_the_directory
+    all = 'cppcheck analyzed 1 of 4 compile commands. It gave up 2: their sources include ' \
+          'a place that it could not parse. The compiler could not list the includes of 1.'
+    assert_equal all, count([])
+    assert_equal all, count(%w[--ignore Test --ignore third])
+    assert_equal GAVE_UP_ONE, count(%w[--ignore third_party/])
+    assert_equal GAVE_UP_ONE, count(%w[--ignore <root>/third_party])
+    assert_equal GAVE_UP_ONE, count(%w[--ignore <root>/third_party/])
+    assert_equal GAVE_UP_ONE, count(%w[--root .. --ignore third_party], 'build')
   end
 
   # A compile command that writes its dependencies to a file (-MD -MF), and

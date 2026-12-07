@@ -17,13 +17,14 @@
 #                                   [--no-fail] [--compile-commands FILE]
 #                                   [--ignore DIR]... cppcheck.xml
 #
-# --root removes that prefix from the paths (the checkout); --out writes the
-# Markdown there instead of the standard output, and --append adds it to the
-# end of that file, as $GITHUB_STEP_SUMMARY wants. --compile-commands takes
-# the compile_commands.json that cppcheck analyzed, and --ignore leaves out
-# of the count the sources under DIR, as the option -i of cppcheck. With
-# --compile-commands and without --root, the paths are made relative to the
-# current directory.
+# --root removes that prefix from the paths (the checkout, absolute or
+# relative to the current directory); --out writes the Markdown there
+# instead of the standard output, and --append adds it to the end of that
+# file, as $GITHUB_STEP_SUMMARY wants. --compile-commands takes the
+# compile_commands.json that cppcheck analyzed, and --ignore leaves out of
+# the count the sources under DIR (relative to the root, or absolute), as the
+# option -i of cppcheck. With --compile-commands and without --root, the
+# paths are made relative to the current directory.
 
 require 'etc'
 require 'json'
@@ -124,11 +125,13 @@ rescue SystemCallError
 end
 
 # list_includes() of each compile command whose source is not under a
-# directory of ignore, in as many threads as processors
+# directory of ignore, relative to root or absolute, in as many threads as
+# processors
 def includes(entries, root, ignore: [])
+  dirs = ignore.map { |dir| "#{relative(File.expand_path(dir, root), root)}/" }
   entries = entries.reject do |e|
     source = relative(File.expand_path(e['file'], e['directory']), root)
-    ignore.any? { |dir| source.start_with?("#{dir.chomp('/')}/") }
+    dirs.any? { |dir| source.start_with?(dir) }
   end
   queue = Queue.new
   entries.each_index { |i| queue << i }
@@ -232,6 +235,8 @@ def main(argv)
   parser.parse!(argv)
   abort parser.banner unless argv.size == 1
 
+  # Absolute, as the files of the rules of make, also when it is . or ..
+  options[:root] = File.expand_path(options[:root]) if options[:root]
   options[:root] ||= Dir.pwd if options[:compile_commands]
   version, findings = read_report(File.read(argv[0]), root: options[:root])
   cov = nil
