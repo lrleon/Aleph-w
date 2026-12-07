@@ -836,7 +836,7 @@ if(APPLE)
 endif()
 
 # On Windows the gmp / mpfr / gsl headers and import libraries come from the
-# MSYS2 mingw64 tree, passed to CMake via CMAKE_PREFIX_PATH. As with the
+# MSYS2 ucrt64 tree, passed to CMake via CMAKE_PREFIX_PATH. As with the
 # Homebrew case above, those C libraries are consumed through raw -l names
 # (see ALEPH_SYSTEM_LIBS), so CMAKE_PREFIX_PATH alone does not place their
 # include / lib directories on the compiler command line. Add them explicitly.
@@ -901,7 +901,7 @@ else()
 endif()
 
 if(WIN32)
-    # MSYS2 mingw64 ships GNU import libraries (libXXX.dll.a), not the
+    # MSYS2 ships GNU import libraries (libXXX.dll.a), not the
     # MSVC-style name (XXX.lib) that CMake's XXX → XXX.lib translation
     # produces.  Both link.exe and lld-link can consume .dll.a when referenced
     # by full path, so resolve each library to its actual file now.

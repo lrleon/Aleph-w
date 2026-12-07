@@ -349,8 +349,10 @@ jobs:
       fail-fast: false
       matrix:
         # The roadmap calls for the windows-2022 x {msvc, clang-cl} matrix.
-        # Both toolchains consume the MSYS2 mingw64 toolchain's gmp/mpfr
-        # build (vcpkg is also wired in case MSYS2 vendoring drifts). MSVC
+        # Both toolchains consume the gmp/mpfr of MSYS2, from its UCRT64
+        # environment, whose C runtime is that of MSVC (vcpkg is also wired
+        # in case MSYS2 vendoring drifts). MINGW64, which the job used
+        # before, dropped its GSL in December 2026. MSVC
         # takes its GSL too (ALEPH_WITH_GSL=ON, the default of 7.x), whose
         # import libraries are the hardest to link; clang-cl builds without
         # GSL (OFF, the default from 8.0.0), which MSYS2 then does not
@@ -378,13 +380,13 @@ jobs:
       - name: Set up MSYS2 (for gmp / mpfr headers + libs, and gsl with ALEPH_WITH_GSL)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gmp
-            mingw-w64-x86_64-mpfr
-            ${{ matrix.toolchain == 'msvc' && 'mingw-w64-x86_64-gsl' || '' }}
-            mingw-w64-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-gmp
+            mingw-w64-ucrt-x86_64-mpfr
+            ${{ matrix.toolchain == 'msvc' && 'mingw-w64-ucrt-x86_64-gsl' || '' }}
+            mingw-w64-ucrt-x86_64-pkg-config
 
       - name: Install ninja
         run: |
@@ -417,7 +419,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
-            -DCMAKE_PREFIX_PATH=%RUNNER_TEMP%\msys64\mingw64 ^
+            -DCMAKE_PREFIX_PATH=%RUNNER_TEMP%\msys64\ucrt64 ^
             -DBUILD_EXAMPLES=OFF ^
             -DBUILD_TESTS=ON ^
             -DALEPH_WITH_GSL=ON ^
@@ -433,7 +435,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang-cl ^
             -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
-            -DCMAKE_PREFIX_PATH=%RUNNER_TEMP%\msys64\mingw64 ^
+            -DCMAKE_PREFIX_PATH=%RUNNER_TEMP%\msys64\ucrt64 ^
             -DBUILD_EXAMPLES=OFF ^
             -DBUILD_TESTS=ON ^
             -DALEPH_WITH_GSL=OFF ^
@@ -461,11 +463,11 @@ jobs:
         env:
           TARGETS: ${{ inputs.targets }}
         run: |
-          # Add MSYS2 mingw64 bin to PATH so that test executables can find
+          # Add MSYS2 ucrt64 bin to PATH so that test executables can find
           # the GMP/MPFR/GSL DLLs (libgmp-10.dll, libmpfr-6.dll, etc.) at
           # runtime.  Without this the executables crash on load and
           # LastTest.log remains empty.
-          $env:PATH = "$env:RUNNER_TEMP\msys64\mingw64\bin;$env:PATH"
+          $env:PATH = "$env:RUNNER_TEMP\msys64\ucrt64\bin;$env:PATH"
           # With the test programs that a dispatch names, only the tests that
           # they run: those of the programs that were not built would fail
           $only = @()
