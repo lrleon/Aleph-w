@@ -1584,7 +1584,9 @@ public:
     while (p != last)
       {
         Snodenc<T> *q = p;
-        p = p->get_next();
+        // The link is read as the Slinknc * that it is: read as a
+        // Snodenc<T> *, by get_next(), it breaks under strict aliasing
+        p = static_cast<Snodenc<T> *>(p->Slinknc::get_next());
         delete q;
       }
     delete p;
