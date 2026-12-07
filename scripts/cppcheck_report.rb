@@ -79,19 +79,37 @@ def limit?(finding)
   ANALYZER_LIMITS.include?(finding.id)
 end
 
+# The options of a compile command that write its dependencies as it
+# compiles: with them, -MM would write its rule to a file and not to the
+# standard output. These take no argument
+DEPENDENCY_FLAGS = %w[-MD -MMD -MP].freeze
+
+# Those that take one, apart (-MF deps.d) or joined (-MFdeps.d)
+DEPENDENCY_OPTIONS = %w[-MF -MT -MQ].freeze
+
 # The compile command of an entry of compile_commands.json, changed to list
-# the files that its source includes (-MM) instead of compiling it
+# the files that its source includes (-MM) instead of compiling it, on the
+# standard output
 def dependency_command(entry)
   args = (entry['arguments'] || entry['command'].shellsplit).dup
-  output = args.index('-o')
-  args.slice!(output, 2) if output
-  args.map { |a| a == '-c' ? '-MM' : a }
+  command = []
+  until args.empty?
+    arg = args.shift
+    if arg == '-o' || DEPENDENCY_OPTIONS.include?(arg)
+      args.shift
+    elsif !DEPENDENCY_FLAGS.include?(arg) && !arg.start_with?(*DEPENDENCY_OPTIONS)
+      command << (arg == '-c' ? '-MM' : arg)
+    end
+  end
+  command
 end
 
 # The files of a rule of make as -MM writes it, the source and then what it
-# includes, relative to root
+# includes, relative to root. In a path, -MM writes a space, a tab or a #
+# after a backslash, and a $ as $$
 def rule_files(rule, directory, root)
-  rule.gsub("\\\n", ' ').split(':', 2).last.to_s.split.map do |path|
+  rule.gsub("\\\n", ' ').split(':', 2).last.to_s.scan(/(?:\\[ \t#]|[^\s])+/).map do |path|
+    path = path.gsub(/\\([ \t#])/, '\1').gsub('$$', '$')
     relative(File.expand_path(path, directory), root)
   end
 end

@@ -40,13 +40,18 @@ class TestCppcheckReport < Minitest::Test
 
   # A compiler that only lists includes, as -MM: the source of a.cc, and of
   # the one under third_party, includes ah-concepts.H after a continuation
-  # line; that of c.cc fails
+  # line; that of e.cc includes "a b.H", whose space it escapes as GCC does;
+  # that of c.cc fails. As GCC, it writes the rule to the file of -MF, when
+  # there is one, and not to the standard output
   FAKE_COMPILER = <<~'RUBY'
     abort 'not -MM' unless ARGV.include?('-MM') && !ARGV.include?('-c') && !ARGV.include?('-o')
     source = ARGV.last
     exit 1 if source.end_with?('c.cc')
     more = source.end_with?('a.cc') || source.include?('third_party') ? " \\\n ../ah-concepts.H" : ''
-    puts "x.o: #{source}#{more}"
+    more = ' ../a\\ b.H' if source.end_with?('e.cc')
+    rule = "x.o: #{source}#{more}\n"
+    file = ARGV.index('-MF')
+    file ? File.write(ARGV[file + 1], rule) : print(rule)
   RUBY
 
   def findings(xml = REPORT)
@@ -98,9 +103,23 @@ class TestCppcheckReport < Minitest::Test
     assert_equal ['c++', '-MM', '/r/a b.cc'], dependency_command(entry)
   end
 
+  # As the compile commands of a build that writes the dependencies as it
+  # compiles: with them, -MM would write its rule to the file of -MF
+  def test_a_compile_command_leaves_out_the_options_that_write_the_dependencies
+    entry = { 'directory' => '/b',
+              'command' => 'c++ -DX -MD -MT a.o -MF a.o.d -o a.o -c /r/a.cc -MMD -MP -MQa.o -MFb.d -MTc.o' }
+    assert_equal %w[c++ -DX -MM /r/a.cc], dependency_command(entry)
+  end
+
   def test_the_includes_are_the_files_of_the_rule_of_make
     rule = "a.o: /r/Tests/a.cc ../x.H \\\n /r/y.H\n"
     assert_equal %w[Tests/a.cc x.H y.H], rule_files(rule, '/r/build', '/r')
+  end
+
+  # As GCC writes them: a space or a # after a backslash, and a $ as $$
+  def test_the_paths_of_the_rule_of_make_are_read_without_their_escapes
+    rule = "a.o: /r/a.cc ../d\\ ir/a\\ b.H /r/c\\#d.H \\\n /r/e$$f.H\n"
+    assert_equal ['a.cc', 'd ir/a b.H', 'c#d.H', 'e$f.H'], rule_files(rule, '/r/build', '/r')
   end
 
   # As in Full Analysis: cppcheck writes the paths relative to the checkout,
@@ -124,6 +143,39 @@ class TestCppcheckReport < Minitest::Test
         assert_includes File.read('report.md'),
                         'cppcheck analyzed 1 of 3 compile commands. It gave up 1: their sources include ' \
                         'a place that it could not parse. The compiler could not list the includes of 1.'
+      end
+    end
+  end
+
+  # A compile command that writes its dependencies to a file (-MD -MF), and
+  # a source that includes a header with a space in its path: cppcheck could
+  # not parse a place of each, and the count must see both
+  def test_the_count_reads_the_rule_of_any_compile_command
+    Dir.mktmpdir do |root|
+      build = File.join(root, 'build')
+      Dir.mkdir(build)
+      compiler = File.join(root, 'cc.rb')
+      File.write(compiler, FAKE_COMPILER)
+      a = File.join(root, 'Tests/a.cc')
+      e = File.join(root, 'Tests/e.cc')
+      entries = [
+        { 'directory' => build, 'file' => a,
+          'command' => "ruby #{compiler} -MD -MT x.o -MF #{File.join(build, 'a.d')} -o x.o -c #{a}" },
+        { 'directory' => build, 'file' => e, 'command' => "ruby #{compiler} -o x.o -c #{e}" }
+      ]
+      File.write(File.join(root, 'compile_commands.json'), JSON.generate(entries))
+      space = <<~ERROR
+        <error id="syntaxError" severity="error" msg="syntax error" verbose="syntax error" file0="Tests/e.cc">
+            <location file="a b.H" line="3" column="1"/>
+        </error>
+      ERROR
+      xml = LIMITS_ONLY.gsub("#{ROOT}/", '').sub('</errors>', "#{space}</errors>")
+      File.write(File.join(root, 'cppcheck.xml'), xml)
+      Dir.chdir(root) do
+        capture_io { main(%w[--compile-commands compile_commands.json --out report.md cppcheck.xml]) }
+        assert_includes File.read('report.md'),
+                        'cppcheck analyzed 0 of 2 compile commands. It gave up 2: their sources include ' \
+                        'a place that it could not parse.'
       end
     end
   end
