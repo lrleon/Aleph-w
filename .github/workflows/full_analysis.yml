@@ -18,8 +18,8 @@ jobs:
   full-analysis:
     name: full-analysis (ubuntu-24.04, gcc, Release)
     runs-on: ubuntu-24.04
-    # Nothing is built: cppcheck took 7 minutes with 2 threads for the whole
-    # project, and Doxygen runs once
+    # Nothing is built: on GitHub the whole job took 8 minutes, cppcheck 2
+    # and Doxygen 5. cppcheck has its own limit, below
     timeout-minutes: 45
 
     steps:
@@ -42,7 +42,9 @@ jobs:
       # With them cppcheck parses each source file with the include paths and
       # macros of its target, as the compiler does, instead of every file of
       # the repository under up to 12 combinations of its #ifdef: an hour,
-      # with errors in combinations that no build makes.
+      # with errors in combinations that no build makes. Every target: the
+      # variable CI, which GitHub sets, leaves out the exhaustive tests of the
+      # graphs unless ALEPH_GRAPH_HARNESS_TESTS asks for them.
       - name: Configure
         run: |
           rm -rf build-full
@@ -50,6 +52,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_EXAMPLES=ON \
             -DBUILD_TESTS=ON \
+            -DALEPH_GRAPH_HARNESS_TESTS=ON \
             -DBUILD_REPRODUCTIONS=ON \
             -DBUILD_BENCHMARKS=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -63,7 +66,10 @@ jobs:
       # reason (// cppcheck-suppress), but for duplInheritedMember: Dnode,
       # Snode, Slist and the iterator of DynSlist redefine on purpose members
       # of the classes that they derive from, to return their own types.
+      # A step that runs out of its time fails, and the steps after it run:
+      # with its own limit, a cppcheck that hangs leaves the reports.
       - name: cppcheck
+        timeout-minutes: 20
         run: |
           rm -f cppcheck.xml cppcheck.md
           cppcheck \
@@ -96,7 +102,7 @@ jobs:
         run: |
           ruby scripts/header_audit.rb --repo . --out docs/header_audit.md
 
-      # Also when a step failed or the job ran out of time
+      # Also when a step failed, or cppcheck ran out of time
       - name: Upload full analysis reports
         if: always()
         uses: actions/upload-artifact@v7
