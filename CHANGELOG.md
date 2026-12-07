@@ -5,6 +5,13 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.10.1](https://github.com/lrleon/Aleph-w/compare/v7.10.0...v7.10.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **htlist:** Free the nodes of DynList without breaking strict aliasing ([#253](https://github.com/lrleon/Aleph-w/issues/253)) ([416a7eb](https://github.com/lrleon/Aleph-w/commit/416a7eb75002509aad41adf4ab00255c850ae5f9))
+
 ## [7.10.0](https://github.com/lrleon/Aleph-w/compare/v7.9.0...v7.10.0) (2026-12-01)
 
 
