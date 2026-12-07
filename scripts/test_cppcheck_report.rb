@@ -41,17 +41,20 @@ class TestCppcheckReport < Minitest::Test
   # A compiler that only lists includes, as -MM: the source of a.cc, and of
   # the one under third_party, includes ah-concepts.H after a continuation
   # line; that of e.cc includes "a b.H", whose space it escapes as GCC does;
-  # that of c.cc fails. As GCC, it writes the rule to the file of -MF, when
-  # there is one, and not to the standard output
+  # that of c.cc fails. As GCC, it writes the rule to the file of -MF, or
+  # else to that of -o, apart or joined, when there is one, and not to the
+  # standard output
   FAKE_COMPILER = <<~'RUBY'
-    abort 'not -MM' unless ARGV.include?('-MM') && !ARGV.include?('-c') && !ARGV.include?('-o')
+    abort 'not -MM' unless ARGV.include?('-MM') && !ARGV.include?('-c')
     source = ARGV.last
     exit 1 if source.end_with?('c.cc')
     more = source.end_with?('a.cc') || source.include?('third_party') ? " \\\n ../ah-concepts.H" : ''
     more = ' ../a\\ b.H' if source.end_with?('e.cc')
     rule = "x.o: #{source}#{more}\n"
     file = ARGV.index('-MF')
-    file ? File.write(ARGV[file + 1], rule) : print(rule)
+    output = ARGV.index { |a| a.start_with?('-o') }
+    file = file ? ARGV[file + 1] : output && (ARGV[output] == '-o' ? ARGV[output + 1] : ARGV[output][2..])
+    file ? File.write(file, rule) : print(rule)
   RUBY
 
   def findings(xml = REPORT)
@@ -101,6 +104,8 @@ class TestCppcheckReport < Minitest::Test
     assert_equal %w[c++ -DX -I/r -MM /r/a.cc], dependency_command(entry)
     entry = { 'directory' => '/b', 'arguments' => ['c++', '-o', 'a.o', '-c', '/r/a b.cc'] }
     assert_equal ['c++', '-MM', '/r/a b.cc'], dependency_command(entry)
+    entry = { 'directory' => '/b', 'command' => 'c++ -DX -oa.o -c /r/a.cc' }
+    assert_equal %w[c++ -DX -MM /r/a.cc], dependency_command(entry)
   end
 
   # As the compile commands of a build that writes the dependencies as it
@@ -165,7 +170,8 @@ class TestCppcheckReport < Minitest::Test
 
   # A directory to leave out of the count, relative to the root (also when
   # the report runs elsewhere) or absolute, with a slash at its end or not;
-  # and one whose name begins that of another, which leaves out nothing
+  # the root, or a directory that holds it, which leave out everything; and
+  # one whose name begins that of another, which leaves out nothing
   def test_the_count_leaves_out_the_same_sources_with_any_spelling_of_the_directory
     all = 'cppcheck analyzed 1 of 4 compile commands. It gave up 2: their sources include ' \
           'a place that it could not parse. The compiler could not list the includes of 1.'
@@ -175,11 +181,16 @@ class TestCppcheckReport < Minitest::Test
     assert_equal GAVE_UP_ONE, count(%w[--ignore <root>/third_party])
     assert_equal GAVE_UP_ONE, count(%w[--ignore <root>/third_party/])
     assert_equal GAVE_UP_ONE, count(%w[--root .. --ignore third_party], 'build')
+    none = 'cppcheck analyzed all the 0 compile commands.'
+    assert_equal none, count(%w[--ignore .])
+    assert_equal none, count(%w[--ignore <root>])
+    assert_equal none, count(%w[--ignore <root>/..])
   end
 
-  # A compile command that writes its dependencies to a file (-MD -MF), and
-  # a source that includes a header with a space in its path: cppcheck could
-  # not parse a place of each, and the count must see both
+  # A compile command that writes its dependencies to a file (-MD -MF), one
+  # with -o joined to its file, and a source that includes a header with a
+  # space in its path: cppcheck could not parse a place of each, and the
+  # count must see the three, without writing those files
   def test_the_count_reads_the_rule_of_any_compile_command
     Dir.mktmpdir do |root|
       build = File.join(root, 'build')
@@ -191,7 +202,8 @@ class TestCppcheckReport < Minitest::Test
       entries = [
         { 'directory' => build, 'file' => a,
           'command' => "ruby #{compiler} -MD -MT x.o -MF #{File.join(build, 'a.d')} -o x.o -c #{a}" },
-        { 'directory' => build, 'file' => e, 'command' => "ruby #{compiler} -o x.o -c #{e}" }
+        { 'directory' => build, 'file' => e, 'command' => "ruby #{compiler} -o x.o -c #{e}" },
+        { 'directory' => build, 'file' => a, 'command' => "ruby #{compiler} -o#{File.join(build, 'y.o')} -c #{a}" }
       ]
       File.write(File.join(root, 'compile_commands.json'), JSON.generate(entries))
       space = <<~ERROR
@@ -204,9 +216,10 @@ class TestCppcheckReport < Minitest::Test
       Dir.chdir(root) do
         capture_io { main(%w[--compile-commands compile_commands.json --out report.md cppcheck.xml]) }
         assert_includes File.read('report.md'),
-                        'cppcheck analyzed 0 of 2 compile commands. It gave up 2: their sources include ' \
+                        'cppcheck analyzed 0 of 3 compile commands. It gave up 3: their sources include ' \
                         'a place that it could not parse.'
       end
+      assert_empty Dir.children(build)
     end
   end
 

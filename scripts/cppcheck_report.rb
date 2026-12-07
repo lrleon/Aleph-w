@@ -85,8 +85,11 @@ end
 # standard output. These take no argument
 DEPENDENCY_FLAGS = %w[-MD -MMD -MP].freeze
 
-# Those that take one, apart (-MF deps.d) or joined (-MFdeps.d)
-DEPENDENCY_OPTIONS = %w[-MF -MT -MQ].freeze
+# Those that take one, apart (-MF deps.d) or joined (-MFdeps.d), and -o,
+# whose file would take the rule of -MM too. The other options of Clang
+# that begin with -o (-objcmt-..., -object-file-name=) do not change what a
+# source includes, and GCC has none
+DEPENDENCY_OPTIONS = %w[-o -MF -MT -MQ].freeze
 
 # The compile command of an entry of compile_commands.json, changed to list
 # the files that its source includes (-MM) instead of compiling it, on the
@@ -96,7 +99,7 @@ def dependency_command(entry)
   command = []
   until args.empty?
     arg = args.shift
-    if arg == '-o' || DEPENDENCY_OPTIONS.include?(arg)
+    if DEPENDENCY_OPTIONS.include?(arg)
       args.shift
     elsif !DEPENDENCY_FLAGS.include?(arg) && !arg.start_with?(*DEPENDENCY_OPTIONS)
       command << (arg == '-c' ? '-MM' : arg)
@@ -128,9 +131,9 @@ end
 # directory of ignore, relative to root or absolute, in as many threads as
 # processors
 def includes(entries, root, ignore: [])
-  dirs = ignore.map { |dir| "#{relative(File.expand_path(dir, root), root)}/" }
+  dirs = ignore.map { |dir| File.join(File.expand_path(dir, root), '') }
   entries = entries.reject do |e|
-    source = relative(File.expand_path(e['file'], e['directory']), root)
+    source = File.expand_path(e['file'], e['directory'])
     dirs.any? { |dir| source.start_with?(dir) }
   end
   queue = Queue.new
