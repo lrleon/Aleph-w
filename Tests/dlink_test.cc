@@ -1041,6 +1041,8 @@ TEST(DlinkMoveSemantics, MoveConstructor)
 
   Dlink moved(std::move(list));
 
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_TRUE(list.is_empty());
   EXPECT_FALSE(moved.is_empty());
   EXPECT_EQ(moved.get_first(), &n1);
@@ -1057,6 +1059,8 @@ TEST(DlinkMoveSemantics, MoveAssignment)
 
   list2 = std::move(list1);
 
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_TRUE(list1.is_empty());
   EXPECT_FALSE(list2.is_empty());
   EXPECT_EQ(list2.get_first(), &n1);

@@ -411,7 +411,7 @@ TEST(StlZipFoldl, ConcatStrings)
   std::vector<int> nums = {1, 2, 3};
   std::vector<std::string> strs = {"a", "b", "c"};
   
-  std::string result = stl_zip_foldl(std::string(""), [](std::string acc, auto t) {
+  std::string result = stl_zip_foldl(std::string(""), [](const std::string & acc, auto t) {
     return acc + std::to_string(std::get<0>(t)) + std::get<1>(t);
   }, nums, strs);
   

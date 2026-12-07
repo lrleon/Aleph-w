@@ -532,6 +532,8 @@ namespace Aleph
 
   public:
 
+    // As the standard adapter: no function to call until one is given
+    // cppcheck-suppress uninitMemberVar
     pointer_to_unary_function () {}
 
     explicit pointer_to_unary_function(_Result (*__x) (_Arg))
@@ -561,6 +563,8 @@ namespace Aleph
 
   public:
 
+    // As the standard adapter: no function to call until one is given
+    // cppcheck-suppress uninitMemberVar
     pointer_to_binary_function() {}
 
     explicit pointer_to_binary_function(_Result (*__x) (_Arg1, _Arg2))
@@ -780,6 +784,8 @@ namespace Aleph
   {
   public:
   
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit mem_fun_t (void (_Tp::*__pf)())
       : _M_f (__pf) {}
 
@@ -799,6 +805,8 @@ namespace Aleph
   {
   public:
   
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit const_mem_fun_t (void (_Tp::*__pf)() const)
       : _M_f (__pf) {}
 
@@ -818,6 +826,8 @@ namespace Aleph
   {
   public:
 
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit mem_fun_ref_t (void (_Tp::*__pf)()) : _M_f (__pf) {}
 
     void operator () (_Tp& __r) const
@@ -836,6 +846,8 @@ namespace Aleph
   {
   public:
 
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit const_mem_fun_ref_t (void (_Tp::*__pf) () const)
       : _M_f (__pf) {}
 
@@ -855,6 +867,8 @@ namespace Aleph
   {
   public:
     
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit mem_fun1_t(void (_Tp::*__pf) (_Arg)) : _M_f (__pf) {}
 
     void operator () (_Tp* __p, _Arg __x) const
@@ -874,6 +888,8 @@ namespace Aleph
   {
   public:
 
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit const_mem_fun1_t (void (_Tp::*__pf) (_Arg) const) : _M_f (__pf) {}
 
     void operator () (const _Tp* __p, _Arg __x) const
@@ -893,6 +909,8 @@ namespace Aleph
   {
   public:
 
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit mem_fun1_ref_t (void (_Tp::*__pf) (_Arg)) : _M_f (__pf) {}
 
     void operator () (_Tp& __r, _Arg __x) const
@@ -912,6 +930,8 @@ namespace Aleph
   {
   public:
 
+    // _M_f is initialized: cppcheck takes the member of the primary template
+    // cppcheck-suppress uninitMemberVar
     explicit const_mem_fun1_ref_t (void (_Tp::*__pf) (_Arg) const) 
       : _M_f (__pf) {}
 

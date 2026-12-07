@@ -282,6 +282,8 @@ public:
   static Dnode * data_to_node(T & data) noexcept
   {
     const size_t offset = __builtin_offsetof(Dnode<T>, data);
+    // A char * may point into any object: here, into the node of the item
+    // cppcheck-suppress invalidPointerCast
     char * addr = reinterpret_cast<char *>(&data);
     return reinterpret_cast<Dnode *>(addr - offset);
   }

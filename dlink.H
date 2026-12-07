@@ -689,6 +689,8 @@ public:
     list.next = link;
     this->prev = link->prev;  // remove from this everything from link
     link->prev->next = this;
+    // The move constructor of the returned list relinks its nodes to it
+    // cppcheck-suppress autoVariables
     link->prev = &list;  // place the cut in list
     list.prev->next = &list;
 

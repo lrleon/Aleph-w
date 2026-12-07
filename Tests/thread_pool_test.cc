@@ -278,6 +278,8 @@ TEST_F(ThreadPoolTest, ExactCancellationTakesTheRegisteredMutex)
   std::mutex mutex;
   std::condition_variable cv;
   CancellationToken::ConditionVariableRegistration registration;
+  // The canceller thread takes this mutex through notify_on_cancel()
+  // cppcheck-suppress localMutex
   std::unique_lock<std::mutex> lock(mutex);
   registration = token.notify_on_cancel(cv, mutex);
   ASSERT_FALSE(token.stop_requested());
@@ -339,6 +341,8 @@ TEST_F(ThreadPoolTest, EndingARegistrationDoesNotWaitForAnotherMutex)
   auto first = token.notify_on_cancel(first_cv, first_mutex);
   auto second = token.notify_on_cancel(second_cv, second_mutex);
 
+  // The canceller thread takes this mutex through notify_on_cancel()
+  // cppcheck-suppress localMutex
   std::unique_lock<std::mutex> lock(first_mutex);
   std::thread canceller([&] { source.request_cancel(); });
   while (not token.stop_requested())
@@ -369,6 +373,8 @@ TEST_F(ThreadPoolTest, ExactRegistrationsEndOneByOne)
   const auto token = source.token();
   std::mutex mutex;
   std::condition_variable cv;
+  // Two registrations of one condition on purpose
+  // cppcheck-suppress duplicateAssignExpression
   auto first = token.notify_on_cancel(cv, mutex);
   auto second = token.notify_on_cancel(cv, mutex);
 
@@ -404,12 +410,16 @@ TEST_F(ThreadPoolTest, MovedFromGuardCanBeMovedAgain)
   auto constructed_from = token.notify_on_cancel(cv, mutex);
   auto constructed = std::move(constructed_from);
   constructed = {};
+  // Moves from the moved-from registration on purpose
+  // cppcheck-suppress accessMoved
   auto again = std::move(constructed_from);
 
   auto assigned_from = token.notify_on_cancel(cv, mutex);
   CancellationToken::ConditionVariableRegistration assigned;
   assigned = std::move(assigned_from);
   assigned = {};
+  // Moves from the moved-from registration on purpose
+  // cppcheck-suppress accessMoved
   assigned = std::move(assigned_from);
 
   EXPECT_TRUE(cancellation_finishes_within(source, mutex, 10'000ms))

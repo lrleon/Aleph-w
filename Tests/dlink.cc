@@ -66,8 +66,9 @@ TEST(Dlink, Operations_with_empty_list)
   EXPECT_TRUE(l.is_empty());
   EXPECT_EQ(l.get_next(), &l);
   EXPECT_EQ(l.get_prev(), &l);
-  EXPECT_TRUE(laux.is_empty());
-  EXPECT_EQ(laux.get_next(), &laux);
+  // Reads the moved-from object on purpose: the state that the move leaves
+  EXPECT_TRUE(laux.is_empty());  // cppcheck-suppress accessMoved
+  EXPECT_EQ(laux.get_next(), &laux);  // cppcheck-suppress accessMoved
   EXPECT_EQ(laux.get_prev(), &laux);
 
   l = laux;                            // assignment of empty list
@@ -88,8 +89,9 @@ TEST(Dlink, Operations_with_empty_list)
 
   {
     Dlink llaux(move(laux));       // copy constructor of empty rvalue list
-    EXPECT_TRUE(laux.is_empty());
-    EXPECT_EQ(laux.get_next(), &laux);
+    // Reads the moved-from object on purpose: the state that the move leaves
+    EXPECT_TRUE(laux.is_empty());  // cppcheck-suppress accessMoved
+    EXPECT_EQ(laux.get_next(), &laux);  // cppcheck-suppress accessMoved
     EXPECT_EQ(laux.get_prev(), &laux);
     EXPECT_TRUE(llaux.is_empty());
     EXPECT_EQ(llaux.get_next(), &llaux);

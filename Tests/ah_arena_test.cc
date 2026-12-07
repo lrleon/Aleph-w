@@ -256,9 +256,10 @@ TEST(ArenaMoveSemantics, MoveConstruction)
   EXPECT_TRUE(arena2.contains(ptr));
 
   // arena1 should be invalid
-  EXPECT_FALSE(arena1.is_valid());
-  EXPECT_FALSE(arena1.owns_memory());
-  EXPECT_EQ(arena1.capacity(), 0u);
+  // Reads the moved-from object on purpose: the state that the move leaves
+  EXPECT_FALSE(arena1.is_valid());  // cppcheck-suppress accessMoved
+  EXPECT_FALSE(arena1.owns_memory());  // cppcheck-suppress accessMoved
+  EXPECT_EQ(arena1.capacity(), 0u);  // cppcheck-suppress accessMoved
 }
 
 TEST(ArenaMoveSemantics, MoveAssignment)
@@ -277,6 +278,8 @@ TEST(ArenaMoveSemantics, MoveAssignment)
   EXPECT_EQ(arena2.allocated_size(), 100u);
 
   // arena1 should be invalid
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_FALSE(arena1.is_valid());
 }
 

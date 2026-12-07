@@ -238,6 +238,8 @@ TEST(Generator, MovedFromGeneratorIsAnEmptyRange)
   Generator<int> moved = std::move(g);
   // g is now moved-from ("empty/singular"): iterating it must not resume
   // the coroutine moved's handle now owns.
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_EQ(g.begin(), g.end());
 }
 

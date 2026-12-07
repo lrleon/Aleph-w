@@ -252,6 +252,8 @@ TEST_F(SignalTestFixture, SignalMoveConstruction)
 
   Signal sig2(std::move(sig1));
 
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_FALSE(sig1.is_active());
   EXPECT_TRUE(sig2.is_active());
   EXPECT_EQ(sig2.signal_number(), SIGUSR1);
@@ -264,6 +266,8 @@ TEST_F(SignalTestFixture, SignalMoveAssignment)
 
   sig2 = std::move(sig1);
 
+  // Reads the moved-from object on purpose: the state that the move leaves
+  // cppcheck-suppress accessMoved
   EXPECT_FALSE(sig1.is_active());
   EXPECT_TRUE(sig2.is_active());
   EXPECT_EQ(sig2.signal_number(), SIGUSR1);

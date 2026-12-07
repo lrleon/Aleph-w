@@ -197,6 +197,8 @@ struct StlIterator : public SetType::Iterator
   }
 
   /// Advance the iterator `n` positions (`n` may be negative).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   StlIterator &operator += (difference_type n)
     requires AlephRandomAccessItor<Itor>
   {
@@ -205,6 +207,8 @@ struct StlIterator : public SetType::Iterator
   }
 
   /// Move the iterator back `n` positions (`n` may be negative).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   StlIterator &operator -= (difference_type n)
     requires AlephRandomAccessItor<Itor>
   {
@@ -222,6 +226,8 @@ struct StlIterator : public SetType::Iterator
   }
 
   /// Return an iterator advanced `n` positions (symmetric form).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   friend StlIterator operator + (difference_type n, const StlIterator &it)
     requires AlephRandomAccessItor<Itor>
   {
@@ -671,6 +677,8 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   }
 
   /// Advance the iterator `n` positions (`n` may be negative).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   StlConstIterator &operator += (difference_type n)
     requires AlephRandomAccessItor<Itor>
   {
@@ -679,6 +687,8 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   }
 
   /// Move the iterator back `n` positions (`n` may be negative).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   StlConstIterator &operator -= (difference_type n)
     requires AlephRandomAccessItor<Itor>
   {
@@ -696,6 +706,8 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   }
 
   /// Return an iterator advanced `n` positions (symmetric form).
+  // cppcheck takes difference_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   friend StlConstIterator operator + (difference_type n, const StlConstIterator &it)
     requires AlephRandomAccessItor<Itor>
   {

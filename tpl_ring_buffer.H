@@ -228,6 +228,8 @@ public:
     }
 
     /// Element `i` logical positions away.
+    // cppcheck takes difference_type for a class: it is an integer
+    // cppcheck-suppress passedByValue
     reference operator [] (const difference_type i) const noexcept
     {
       return (*rb_)(add_offset(idx_, i));
@@ -264,6 +266,8 @@ public:
     }
 
     /// Advance by `i` logical positions.
+    // cppcheck takes difference_type for a class: it is an integer
+    // cppcheck-suppress passedByValue
     basic_iterator &operator += (const difference_type i) noexcept
     {
       idx_ = add_offset(idx_, i);
@@ -271,6 +275,8 @@ public:
     }
 
     /// Retreat by `i` logical positions.
+    // cppcheck takes difference_type for a class: it is an integer
+    // cppcheck-suppress passedByValue
     basic_iterator &operator -= (const difference_type i) noexcept
     {
       idx_ = sub_offset(idx_, i);
@@ -278,6 +284,8 @@ public:
     }
 
     /// Iterator `i` positions forward.
+    // cppcheck takes difference_type for a class: it is an integer
+    // cppcheck-suppress passedByValue
     basic_iterator operator + (difference_type i) const noexcept
     {
       basic_iterator ret = *this;
@@ -285,6 +293,8 @@ public:
     }
 
     /// Iterator `i` positions backward.
+    // cppcheck takes difference_type for a class: it is an integer
+    // cppcheck-suppress passedByValue
     basic_iterator operator - (difference_type i) const noexcept
     {
       basic_iterator ret = *this;

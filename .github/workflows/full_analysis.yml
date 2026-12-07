@@ -18,7 +18,9 @@ jobs:
   full-analysis:
     name: full-analysis (ubuntu-24.04, gcc, Release)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Nothing is built: on GitHub the whole job took 8 minutes, cppcheck 2
+    # and Doxygen 5. cppcheck has its own limit, below
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -28,7 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake ninja-build pkg-config ccache \
+            cmake ninja-build pkg-config \
             g++ \
             ruby-full doxygen \
             cppcheck \
@@ -36,60 +38,79 @@ jobs:
             libx11-dev libpthread-stubs0-dev \
             libgtest-dev
 
+      # Only the compile commands: the CI builds and tests every pull request.
+      # With them cppcheck parses each source file with the include paths and
+      # macros of its target, as the compiler does, instead of every file of
+      # the repository under up to 12 combinations of its #ifdef: an hour,
+      # with errors in combinations that no build makes. Every target: the
+      # variable CI, which GitHub sets, leaves out the exhaustive tests of the
+      # graphs unless ALEPH_GRAPH_HARNESS_TESTS asks for them.
       - name: Configure
         run: |
           rm -rf build-full
           cmake -S . -B build-full -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_EXAMPLES=OFF \
-            -DBUILD_TESTS=ON
+            -DBUILD_EXAMPLES=ON \
+            -DBUILD_TESTS=ON \
+            -DALEPH_GRAPH_HARNESS_TESTS=ON \
+            -DBUILD_REPRODUCTIONS=ON \
+            -DBUILD_BENCHMARKS=ON \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
-      - name: Build
+      # cppcheck itself fails nothing: the report fails the step when there
+      # is a finding, and lists apart, without failing, the places that
+      # cppcheck could not parse (scripts/cppcheck_report.rb). cppcheck gives
+      # up every source file that includes one of them, so the report also
+      # counts, with the compiler, the compile commands that it analyzed.
+      # A finding that is not a defect is suppressed where it is, with its
+      # reason (// cppcheck-suppress), but for duplInheritedMember: Dnode,
+      # Snode, Slist and the iterator of DynSlist redefine on purpose members
+      # of the classes that they derive from, to return their own types.
+      # A step that runs out of its time fails, and the steps after it run:
+      # with its own limit, a cppcheck that hangs leaves the reports.
+      - name: cppcheck
+        timeout-minutes: 20
         run: |
-          cmake --build build-full --parallel
-
-      - name: Test
-        run: |
-          ctest --test-dir build-full --output-on-failure --parallel 2 --timeout 600
-
-      - name: cppcheck (full repo)
-        run: |
-          rm -f cppcheck.xml cppcheck.txt
+          rm -f cppcheck.xml cppcheck.md
           cppcheck \
+            --project=build-full/compile_commands.json \
             --enable=warning,performance,portability \
             --inconclusive \
             --inline-suppr \
             --suppress=missingIncludeSystem \
-            --error-exitcode=1 \
-            --xml --xml-version=2 \
-            -I . \
-            . 2> cppcheck.xml
-          # also provide a human-friendly text output
-          cppcheck \
-            --enable=warning,performance,portability \
-            --inconclusive \
-            --inline-suppr \
-            --suppress=missingIncludeSystem \
-            -I . \
-            . 2> cppcheck.txt || true
+            --suppress=duplInheritedMember \
+            -i third_party \
+            --suppress='*:*third_party/*' \
+            -j "$(nproc)" \
+            --xml --xml-version=2 2> cppcheck.xml
+          status=0
+          ruby scripts/cppcheck_report.rb --root "$PWD" \
+            --compile-commands build-full/compile_commands.json --ignore third_party \
+            --out cppcheck.md cppcheck.xml || status=$?
+          cat cppcheck.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Doxygen (collect warnings)
+        if: ${{ !cancelled() }}
         run: |
           rm -f doxygen_err.txt
           doxygen Doxyfile 2> doxygen_err.txt
           ruby scripts/doxygen_warnings_summary.rb doxygen_err.txt docs/doxygen_warnings.md
 
       - name: Header audit report
+        if: ${{ !cancelled() }}
         run: |
           ruby scripts/header_audit.rb --repo . --out docs/header_audit.md
 
+      # Also when a step failed, or cppcheck ran out of time
       - name: Upload full analysis reports
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: full-analysis-reports
           path: |
             cppcheck.xml
-            cppcheck.txt
+            cppcheck.md
             doxygen_err.txt
             docs/doxygen_warnings.md
             docs/header_audit.md

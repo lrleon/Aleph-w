@@ -145,7 +145,7 @@ public:
 // Large object for alignment testing
 struct alignas(64) CacheLineAligned
 {
-  char data[64];
+  char data[64] = {};
   int marker = 0xDEADBEEF;
 
   CacheLineAligned() = default;

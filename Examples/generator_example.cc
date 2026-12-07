@@ -121,6 +121,8 @@ bool is_plain_integer(const std::string &tok)
 // loop actually executes. Taking `tokens` by value sidesteps that pitfall
 // the same way `ah-comb-generators.H`'s `lazy_permutations`/
 // `lazy_combinations` do.
+// By value on purpose, as the comment above says
+// cppcheck-suppress passedByValue
 Generator<int> parse_ints(std::vector<std::string> tokens)
 {
   for (const std::string &tok : tokens)

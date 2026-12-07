@@ -323,6 +323,8 @@ public:
   }
 
   /// Compile-time size of axis `r`, or `dynamic_extent` if axis `r` is dynamic.
+  // cppcheck takes rank_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   static constexpr size_t static_extent(rank_type r) noexcept { return Static[r]; }
 
   /// All-static-or-default-initialised extents (dynamic axes start at 0).
@@ -369,6 +371,8 @@ public:
    *  @param r The axis to query.
    *  @return The extent of the specified axis.
    */
+  // cppcheck takes rank_type for a class: it is an integer
+  // cppcheck-suppress passedByValue
   [[nodiscard]] constexpr index_type extent(rank_type r) const noexcept { return values_[r]; }
 
   [[nodiscard]] friend constexpr bool operator==(const extents &a, const extents &b) noexcept

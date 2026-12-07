@@ -64,6 +64,10 @@ jobs:
         run: |
           ruby scripts/test_ci_already_tested.rb
 
+      - name: Tests of the report of cppcheck in Full Analysis
+        run: |
+          ruby scripts/test_cppcheck_report.rb
+
   # Whether the local CI already passed the required Linux jobs on what this
   # pull request merges (docs/ci-local.md). scripts/ci-local.sh --merge
   # --publish posts on the head of the pull request the status

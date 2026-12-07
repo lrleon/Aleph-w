@@ -192,6 +192,8 @@ struct ThrowOnCopy
 {
   int val = 0;
   ThrowOnCopy(int v = 0) : val(v) {}
+  // The copy constructor throws on purpose: it copies nothing
+  // cppcheck-suppress missingMemberCopy
   ThrowOnCopy(const ThrowOnCopy &) { throw std::runtime_error("copy threw"); }
   ThrowOnCopy(ThrowOnCopy &&) noexcept = default;
   ThrowOnCopy &operator=(const ThrowOnCopy &) = default;
