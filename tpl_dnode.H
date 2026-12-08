@@ -91,6 +91,7 @@
 # include <type_traits>
 # include <ahFunction.H>
 # include <dlink.H>
+# include <ah-aliasing.H>
  # include <ah-errors.H>
 
 using namespace Aleph;
@@ -110,11 +111,47 @@ private:
 
 public:
 
-  /// Return the next node to `this`
-  Dnode<T> *& get_next() const noexcept { return (Dnode<T>*&) next; }
+  /** Pointer to a node, as the type of the references to the links that
+      get_next(), get_prev(), get_first(), get_last(), get_first_ne() and
+      get_last_ne() return.
 
-  /// Return the previous node to `this`
-  Dnode<T> *& get_prev() const noexcept { return (Dnode<T>*&) prev; }
+      The links are stored as pointers to `Dlink`. This type is marked with
+      `ALEPH_MAY_ALIAS`, so that the compiler sees that an access through a
+      reference to it touches those links. For the language it is the same
+      type as `Dnode *`, and a reference declared without this name does not
+      carry the mark:
+
+      @code
+      p->get_next() = q;                          // sees the link
+      Dnode<int>::Link_Alias & r = p->get_next(); // sees the link
+      auto & s = p->get_next();                   // a common reference
+      @endcode
+
+      Use the accessor at each access, or keep this name in the declaration
+      of the reference. A function that takes the pointer by reference has
+      a common reference too: give it a copy. See ah-aliasing.H.
+  */
+  using Link_Alias ALEPH_MAY_ALIAS = Dnode *;
+
+  /** Return the next node to `this`
+
+      @return a reference to the link of `this`, so that assigning to it
+      changes the list. See `Link_Alias` before binding it to a reference.
+  */
+  Link_Alias & get_next() const noexcept
+  {
+    return reinterpret_cast<Link_Alias &>(next);
+  }
+
+  /** Return the previous node to `this`
+
+      @return a reference to the link of `this`, so that assigning to it
+      changes the list. See `Link_Alias` before binding it to a reference.
+  */
+  Link_Alias & get_prev() const noexcept
+  {
+    return reinterpret_cast<Link_Alias &>(prev);
+  }
 
   /// Remove the previous node to `this`; return its address
   Dnode<T>* remove_prev() noexcept { return (Dnode<T>*) Dlink::remove_prev(); }
@@ -122,21 +159,35 @@ public:
   /// Remove the next node to `this`; return its address
   Dnode<T>* remove_next() noexcept { return (Dnode<T>*) Dlink::remove_next(); }
 
-  /// Get the first node
-  Dnode<T> *& get_first_ne() const noexcept { return get_next(); } 
+  /** Get the first node
 
-  /// Get the last node
-  Dnode<T> *& get_last_ne() const noexcept { return get_prev(); }
+      @return a reference to the link of `this`, as get_next()
+  */
+  Link_Alias & get_first_ne() const noexcept { return get_next(); }
 
-  /// Get the first node
-  Dnode<T> *& get_first() const
+  /** Get the last node
+
+      @return a reference to the link of `this`, as get_prev()
+  */
+  Link_Alias & get_last_ne() const noexcept { return get_prev(); }
+
+  /** Get the first node
+
+      @return a reference to the link of `this`, as get_next()
+      @throw std::underflow_error if the list is empty
+  */
+  Link_Alias & get_first() const
   {
     ah_underflow_error_if(this->is_empty()) << "Dnode is empty";
     return get_first_ne();
-  } 
+  }
 
-  /// Get the last node
-  Dnode<T> *& get_last() const
+  /** Get the last node
+
+      @return a reference to the link of `this`, as get_prev()
+      @throw std::underflow_error if the list is empty
+  */
+  Link_Alias & get_last() const
   {
     ah_underflow_error_if(this->is_empty()) << "Dnode is empty";
     return get_last_ne();

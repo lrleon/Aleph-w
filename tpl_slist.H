@@ -151,7 +151,7 @@ namespace Aleph {
     {
       ah_underflow_error_if(this->is_empty()) << "list is empty";
 
-      return reinterpret_cast<const Node*>(this->Slink::get_next());
+      return static_cast<const Node*>(this->Slink::get_next());
     }
 
     /// Return the first node without checking emptiness.
@@ -160,7 +160,7 @@ namespace Aleph {
     /// Return the first node without checking emptiness (const overload).
     const Node * get_first_ne() const noexcept
     {
-      return reinterpret_cast<const Node*>(this->Slink::get_next());
+      return static_cast<const Node*>(this->Slink::get_next());
     }
 
     /** Iterator over singly linked nodes.
