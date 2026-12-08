@@ -108,17 +108,18 @@ public:
 
 private:
   // The handle that the access functor keeps for heap_node: that of the
-  // node of its arc whose handle it is
-  handle_type & handle_of(Node *heap_node)
+  // node of its arc whose handle it is. A handle is a pointer of the type
+  // that the functor gives, and it is read and written as that type
+  auto & handle_of(Node *heap_node)
   {
     typename GT::Arc *arc = heap_node->get_key();
     auto *p = static_cast<typename GT::Node *>(arc->src_node);
-    auto & handle_src = reinterpret_cast<handle_type &>(access_node(p));
+    auto & handle_src = access_node(p);
     if (handle_src == heap_node)
       return handle_src;
 
     p = static_cast<typename GT::Node *>(arc->tgt_node);
-    auto & handle_tgt = reinterpret_cast<handle_type &>(access_node(p));
+    auto & handle_tgt = access_node(p);
     assert(handle_tgt == heap_node);
     return handle_tgt;
   }
@@ -130,21 +131,20 @@ public:
   /// the heap is as it was, and tgt has in it the arc that it had, or none.
   void put_arc(typename GT::Arc *arc, typename GT::Node *tgt)
   {
-    auto & handle_storage = access_node(tgt);
-    handle_type & heap_node =
-      reinterpret_cast<handle_type &>(handle_storage);
+    auto & handle = access_node(tgt);
 
-    if (heap_node == nullptr) // Is there already an arc inserted into the heap?
+    if (handle == nullptr) // Is there already an arc inserted into the heap?
       { // No ==> create a new heap node and assign the arc
         std::unique_ptr<Node> node(new Node);
         node->get_key() = arc;
         this->insert(node.get()); // if it throws, the node is not in the heap
-        heap_node = node.release();
+        handle = node.release();
 
         return;
       }
 
     // two arcs with the same target ==> keep the smaller; discard the larger
+    const handle_type heap_node = static_cast<handle_type>(handle);
     typename GT::Arc *& arc_in_heap = heap_node->get_key();
 
     // Does arc_in_heap have a shorter distance than arc?
@@ -171,7 +171,7 @@ public:
   typename GT::Arc * get_min_arc()
   {
     Node *top = this->top();
-    handle_type & handle = handle_of(top);
+    auto & handle = handle_of(top);
 
     std::unique_ptr<Node> heap_node(this->getMin_ne()); // changes nothing if it throws
     assert(heap_node.get() == top);
@@ -225,14 +225,16 @@ private:
   Access_Heap_Node access_node;
   Heap heap;
 
-  handle_type & handle_ref(typename GT::Node *p)
+  // The handle that the access functor keeps for p: a pointer of the type
+  // that the functor gives, which is read and written as that type
+  auto & handle_ref(typename GT::Node *p)
   {
-    return reinterpret_cast<handle_type &>(access_node(p));
+    return access_node(p);
   }
 
   // The handle that the access functor keeps for heap_node: that of the
   // node of its arc whose handle it is
-  handle_type & handle_of(handle_type heap_node)
+  auto & handle_of(handle_type heap_node)
   {
     auto *arc = heap_node->data;
     auto & handle_src =
@@ -318,15 +320,16 @@ public:
   /// the heap is as it was, and tgt has in it the arc that it had, or none.
   void put_arc(typename GT::Arc *arc, typename GT::Node *tgt)
   {
-    auto & heap_node = handle_ref(tgt);
+    auto & handle = handle_ref(tgt);
 
-    if (heap_node == nullptr) // Is there already an arc inserted into the heap?
+    if (handle == nullptr) // Is there already an arc inserted into the heap?
       { // No ==> create a new heap node and assign the arc
-        heap_node = heap.insert(arc);
+        handle = heap.insert(arc);
         return;
       }
 
     // two arcs with the same target ==> keep the smaller; discard the larger
+    const handle_type heap_node = static_cast<handle_type>(handle);
     typename GT::Arc *arc_in_heap = heap_node->data;
 
     // Does arc_in_heap have a shorter distance than arc?
@@ -345,7 +348,7 @@ public:
 
     auto *heap_node = heap.get_min_node();
     auto *arc = heap_node->data;
-    handle_type & handle = handle_of(heap_node);
+    auto & handle = handle_of(heap_node);
 
     (void) heap.extract_min(); // if it throws, the node is in the heap
     handle = nullptr;
