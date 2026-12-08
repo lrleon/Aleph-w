@@ -336,6 +336,7 @@ set(HLIST
     Bellman_Ford.H
     Dijkstra.H
     Tarjan.H
+    ah-aliasing.H
     ah-arena.H
     ah-args-ctor.H
     ah-dry-mixin.H

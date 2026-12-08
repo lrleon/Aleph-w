@@ -54,6 +54,7 @@
 #include <ah-iterator.H>
 #include <ah-errors.H>
 #include <ah-dry.H>
+#include <ah-aliasing.H>
 
 #define NEXT(p) (p->get_next())
 
@@ -71,9 +72,12 @@ class Snodenc;  // forward declaration
    @note STRICT ALIASING DESIGN NOTE:
 
    This class stores `next` as `Slinknc*`. Derived classes like `Snodenc<T>`
-   need to return `Snodenc<T>*&` from `get_next()`, which requires a
-   `reinterpret_cast`. This violates C++ strict aliasing rules and requires
-   the compiler flag `-fno-strict-aliasing` for correct behavior.
+   return it from `get_next()` as a reference to `Snodenc<T>*`, which
+   requires a `reinterpret_cast`. The C++ standard leaves an access through
+   that reference undefined, and with `-fstrict-aliasing` the compiler may
+   assume that it does not touch the link. The reference is therefore to a
+   type marked with `ALEPH_MAY_ALIAS` (`Snodenc<T>::Link_Alias`), through
+   which GCC and Clang do see the link. See ah-aliasing.H.
 
    A cleaner design would use CRTP (Curiously Recurring Template Pattern):
    @code
@@ -337,13 +341,35 @@ public:
     return static_cast<Snodenc *>(Slinknc::remove_next());
   }
 
+  /** Pointer to a node, as the type of the references to the link that
+      get_next() and get_first() return.
+
+      The link is stored as a pointer to `Slinknc`. This type is marked with
+      `ALEPH_MAY_ALIAS`, so that the compiler sees that an access through a
+      reference to it touches that link. For the language it is the same
+      type as `Snodenc *`, and a reference declared without this name does
+      not carry the mark:
+
+      @code
+      p->get_next() = q;                            // sees the link
+      Snodenc<int>::Link_Alias & r = p->get_next(); // sees the link
+      auto & s = p->get_next();                     // a common reference
+      @endcode
+
+      Use the accessor at each access, or keep this name in the declaration
+      of the reference. A function that takes the pointer by reference has
+      a common reference too: give it a copy. See ah-aliasing.H.
+  */
+  using Link_Alias ALEPH_MAY_ALIAS = Snodenc *;
+
   /** Return the node following to `this`
+
+      @return a reference to the link of `this`, so that assigning to it
+      changes the list. See `Link_Alias` before binding it to a reference.
    */
-  Snodenc *&get_next() noexcept
+  Link_Alias &get_next() noexcept
   {
-    // STRICT ALIASING WARNING: This reinterpret_cast violates C++ strict
-    // aliasing rules. Requires -fno-strict-aliasing compiler flag.
-    return reinterpret_cast<Snodenc *&>(Slinknc::get_next());
+    return reinterpret_cast<Link_Alias &>(Slinknc::get_next());
   }
 
   /// @brief See `remove_next()`.
@@ -358,9 +384,10 @@ public:
       It is the node following to `this`, as in `get_next()`.
 
       @return a reference to the link of `this`, so that assigning to it
-      changes the list. The link is null if the list is empty.
+      changes the list. The link is null if the list is empty. See
+      `Link_Alias` before binding it to a reference.
   */
-  Snodenc *&get_first() noexcept
+  Link_Alias &get_first() noexcept
   {
     return Snodenc::get_next();
   }

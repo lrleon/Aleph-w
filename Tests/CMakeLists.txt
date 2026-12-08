@@ -252,6 +252,9 @@ set(TEST_PROGRAMS
     htlist
     dynlist
     strict_aliasing_test
+    strict_aliasing_nodes_test
+    strict_aliasing_heap_test
+    strict_aliasing_cookie_test
     dlink
     dnode
     dyndlist
@@ -658,11 +661,13 @@ endif()
 
 # A program built without the CMake of Aleph-w follows the rules of strict
 # aliasing, which Aleph turns off for those who link it. The options of a
-# source file go after those of its target and of Aleph, so this test is
+# source file go after those of its target and of Aleph, so these tests are
 # built under those rules, and at the optimization that broke them, in every
 # build type.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-    set_source_files_properties(strict_aliasing_test.cc PROPERTIES
+    set_source_files_properties(
+        strict_aliasing_test.cc strict_aliasing_nodes_test.cc
+        strict_aliasing_heap_test.cc strict_aliasing_cookie_test.cc PROPERTIES
         COMPILE_OPTIONS "-O2;-fstrict-aliasing")
 endif()
 

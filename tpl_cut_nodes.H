@@ -925,7 +925,7 @@ components as well as the cross arcs.
           child = tgt;
           break;
         }
-      low<GT>(f.p) = p_low;
+      set_low<GT>(f.p, p_low);
       return child;
     }
 
@@ -940,7 +940,8 @@ components as well as the cross arcs.
                                              typename GT::Arc *a)
         {
           NODE_BITS(n).set_bit(Depth_First, true);
-          low<GT>(n) = df<GT>(n) = curr_df++;
+          df<GT>(n) = curr_df++;
+          set_low<GT>(n, df<GT>(n));
           return &frames.push(n, a, sa);
         };
 
@@ -960,7 +961,7 @@ components as well as the cross arcs.
             return;
 
           f = &frames.top(); // the node from which child was visited
-          low<GT>(f->p) = std::min(low<GT>(child), low<GT>(f->p));
+          set_low<GT>(f->p, std::min(low<GT>(child), low<GT>(f->p)));
 
           if (low<GT>(child) > df<GT>(f->p)) // bridge condition
             bridges.append(arc);

@@ -40,6 +40,7 @@
 # define TPL_SNODE_NC_H
 
 # include <slink_nc.H>
+# include <ah-aliasing.H>
 
 namespace Aleph
 {
@@ -77,10 +78,36 @@ namespace Aleph
       return (Snode_Nc *) Slink_Nc::remove_next();
     }
     
-    /// Returns the node following this.
-    Snode_Nc *& get_next()
+    /** Pointer to a node, as the type of the reference to the link that
+        get_next() returns.
+
+        The link is stored as a pointer to `Slink_Nc`. This type is marked
+        with `ALEPH_MAY_ALIAS`, so that the compiler sees that an access
+        through a reference to it touches that link. For the language it is
+        the same type as `Snode_Nc *`, and a reference declared without this
+        name does not carry the mark:
+
+        @code
+        p->get_next() = q;                             // sees the link
+        Snode_Nc<int>::Link_Alias & r = p->get_next(); // sees the link
+        auto & s = p->get_next();                      // a common reference
+        @endcode
+
+        Use the accessor at each access, or keep this name in the
+        declaration of the reference. A function that takes the pointer by
+        reference has a common reference too: give it a copy. See
+        ah-aliasing.H.
+    */
+    using Link_Alias ALEPH_MAY_ALIAS = Snode_Nc *;
+
+    /** Returns the node following this.
+
+        @return a reference to the link of this, so that assigning to it
+        changes the list. See `Link_Alias` before binding it to a reference.
+    */
+    Link_Alias & get_next()
     {
-      return (Snode_Nc *&) Slink_Nc::get_next();
+      return reinterpret_cast<Link_Alias &>(Slink_Nc::get_next());
     }
 
     /** @brief Returns the node following this (constant version).

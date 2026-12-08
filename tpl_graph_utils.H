@@ -49,6 +49,7 @@
 
 # include <cassert>
 # include <cstddef>
+# include <cstdint>
 # include <limits>
 # include <memory>
 # include <tuple>
@@ -1592,12 +1593,29 @@ namespace Aleph {
     return NODE_COUNTER(p);
   }
 
-  /// @brief Internal helper: low-link value stored directly in `NODE_COOKIE(p)`.
-  /// The cookie pointer itself is reinterpreted as a long value.
-  template <AlephGraph GT> inline static 
-  long & low(typename GT::Node * p)
+  /// @brief Internal helper: low-link value kept in `NODE_COOKIE(p)`.
+  ///
+  /// The value takes the place of the pointer: the cookie holds it
+  /// converted to a pointer, and is read and written as the pointer that
+  /// it is.
+  /// @param[in] p the node
+  /// @return the value that set_low() stored in the cookie of `p`
+  /// @see set_low()
+  template <AlephGraph GT> inline static
+  long low(typename GT::Node * p) noexcept
   {
-    return reinterpret_cast<long&>(NODE_COOKIE(p));
+    return static_cast<long>(reinterpret_cast<std::intptr_t>(NODE_COOKIE(p)));
+  }
+
+  /// @brief Internal helper: stores a low-link value in `NODE_COOKIE(p)`.
+  /// @param[in] p the node
+  /// @param[in] value the value, which low() gives back
+  /// @see low()
+  template <AlephGraph GT> inline static
+  void set_low(typename GT::Node * p, const long value) noexcept
+  {
+    NODE_COOKIE(p) =
+      reinterpret_cast<void *>(static_cast<std::intptr_t>(value));
   }
 
   namespace graph_utils_detail

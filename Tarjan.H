@@ -234,7 +234,7 @@ private:
     {
       g.reset_bits(p);
       g.reset_counter(p);  // initialize df
-      low<GT>(p) = -1;     // initialize low
+      set_low<GT>(p, -1);  // initialize low
     }
   };
 
@@ -263,7 +263,8 @@ private:
     stack_.push(p);
     NODE_BITS(p).set_bit(Aleph::Min, true);
     NODE_BITS(p).set_bit(Aleph::Depth_First, true);
-    df<GT>(p) = low<GT>(p) = df_count_++;
+    df<GT>(p) = df_count_++;
+    set_low<GT>(p, df<GT>(p));
   }
 
   /** @brief Pop a node from the traversal stack.
@@ -311,7 +312,7 @@ private:
         if (is_node_in_stack(w)) // if on stack ==> v was visited before w
           v_low = std::min(v_low, df<GT>(w));
       }
-    low<GT>(v) = v_low;
+    set_low<GT>(v, v_low);
     return next;
   }
 
@@ -378,7 +379,7 @@ private:
               return false;
 
             Frame &f = frames.top(); // the node from which the last one was visited
-            low<GT>(f.v) = std::min(low<GT>(f.v), v_low);
+            set_low<GT>(f.v, std::min(low<GT>(f.v), v_low));
             do
               {
                 f.next_arc(); // past the arc to that node, or past a loop

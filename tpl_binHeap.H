@@ -221,6 +221,7 @@
 # include <utility>
 
 # include <ah-concepts.H>
+# include <ah-aliasing.H>
 # include <htlist.H>
 # include <tpl_arrayStack.H>
 # include <tpl_binNode.H>
@@ -266,7 +267,11 @@ namespace Aleph
   // their other use. See "Representation" in the description of this file
 # define PREV(p)      (p->getL())
 # define NEXT(p)      (p->getR())
-# define ULINK(p)     reinterpret_cast<Node*&>((p)->getU())
+  // The parent of a node, as a pointer to node. The node stores it as a
+  // pointer to BinHeapNode_Data, its base class: the reference is to a type
+  // marked with ALEPH_MAY_ALIAS, GenBinHeap::Parent_Link, so that the
+  // compiler sees that an access through it touches that link
+# define ULINK(p)     reinterpret_cast<Parent_Link &>((p)->getU())
 # define IS_LEAF(p)   ((p)->get_control_fields().is_leaf)
 # define IS_LEFT(p)   ((p)->get_control_fields().is_left)
 # define CTRL_BITS(p) ((p)->get_control_fields())
@@ -319,6 +324,21 @@ namespace Aleph
   public:
     using Node = NodeType<Key>;
 
+  private:
+    /// Pointer to a node, as the type of the references to the parent link
+    /// that ULINK gives. See ah-aliasing.H
+    using Parent_Link ALEPH_MAY_ALIAS = Node *;
+
+    /// Exchanges two parent links. std::swap() would take them as
+    /// references to pointers to node, without the mark of Parent_Link
+    static void swap_parents(Parent_Link & a, Parent_Link & b) noexcept
+    {
+      Node * const parent_of_a = a;
+      a = b;
+      b = parent_of_a;
+    }
+
+  public:
     Compare &key_comp() noexcept { return cmp; }
 
     Compare &get_compare() noexcept { return cmp; }
@@ -635,7 +655,7 @@ namespace Aleph
 
           // with more than 3 nodes the last one is not a child of the root
           assert(f_last != root);
-          std::swap(ULINK(root), ULINK(last));
+          swap_parents(ULINK(root), ULINK(last));
 
           std::swap(LLINK(root), LLINK(last));
           std::swap(RLINK(root), RLINK(last));

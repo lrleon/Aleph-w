@@ -605,11 +605,14 @@ TEST(DynBinHeapTest, SwapExchangesTheContents)
 
 namespace
 {
-  // The parent of a node; that of the root is the header node of its heap
+  // The parent of a node; that of the root is the header node of its heap.
+  // The link is read as what it is declared, a pointer to BinHeapNode_Data,
+  // and holds the address of a node, which the conversion through void *
+  // keeps
   template <class Node>
   Node * parent_of(Node *p)
   {
-    return reinterpret_cast<Node *&>(p->getU());
+    return static_cast<Node *>(static_cast<void *>(p->getU()));
   }
 
   // The nodes of a heap by their places, which are numbered by levels from
