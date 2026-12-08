@@ -679,9 +679,25 @@ public:
     return Aleph::select(root, i);
   }
 
-  /** Inorder iterator over the extended splay tree.
+  /** Inorder iterator over the nodes of the extended splay tree.
 
-      Allows traversing the tree elements in order.
+      It visits the nodes in the order of the comparison of the tree, each
+      one once, also those whose keys are equivalent.
+
+      The iterator keeps its node and the inorder position of it. The next
+      node is the first one of the right branch of its node, if it has
+      one; otherwise the iterator reaches it from the root by its position,
+      with the counts of the nodes. It does not splay: it does not change
+      the tree, and a search between two steps, which does change the shape
+      of the tree, does not disturb the traversal. From the root, a step
+      takes time proportional to the depth of the node that it reaches,
+      which in a splay tree is not bounded by the logarithm of the number
+      of nodes: the whole traversal of a tree built from keys in ascending
+      order takes quadratic time.
+
+      An insertion or a removal invalidates the iterator.
+
+      @ingroup Trees
    */
   class Iterator
   {
@@ -689,18 +705,41 @@ public:
     Node *curr = Node::NullPtr;
     size_t pos = 0;
 
-  public:
-    Iterator() = default;
-
-    Iterator(GenTdSplayTreeRk & tree) noexcept
-      : tree_ptr(&tree), curr(Node::NullPtr), pos(0)
+    // The number of nodes of the tree; 0 if the iterator has no tree
+    size_t num_nodes() const noexcept
     {
-      if (tree_ptr->root != Node::NullPtr)
-        curr = find_min(tree_ptr->root);
+      return tree_ptr == nullptr ? 0 : COUNT(tree_ptr->root);
     }
 
+    // The node at the inorder position `i`, or NullPtr if there is none
+    Node * node_at(const size_t i) const noexcept
+    {
+      return i < num_nodes() ? Aleph::select_ne(tree_ptr->root, i) :
+        Node::NullPtr;
+    }
+
+  public:
+    /// An iterator without a tree: it has no current node.
+    Iterator() = default;
+
+    /** Initialize an iterator on the first node of the tree, in inorder.
+
+        @param[in] tree the tree to traverse.
+     */
+    Iterator(GenTdSplayTreeRk & tree) noexcept
+      : tree_ptr(&tree), curr(node_at(0)), pos(0)
+    {
+      // empty
+    }
+
+    /// Return `true` if the iterator has a current node.
     bool has_curr() const noexcept { return curr != Node::NullPtr; }
 
+    /** Return the current node.
+
+        @return the current node.
+        @throws std::overflow_error if there is no current node.
+     */
     Node * get_curr() const
     {
       ah_overflow_error_if(curr == Node::NullPtr)
@@ -708,58 +747,62 @@ public:
       return curr;
     }
 
+    /// Return the current node, or `Node::NullPtr` if there is none,
+    /// without the check of get_curr().
     Node * get_curr_ne() const noexcept { return curr; }
 
+    /** Move the iterator to the next node, in inorder.
+
+        @throws std::overflow_error if there is no current node.
+     */
     void next()
     {
       ah_overflow_error_if(curr == Node::NullPtr)
           << "Iterator is at end";
-      curr = inorder_successor(tree_ptr->root, KEY(curr));
-      ++pos;
+      next_ne();
     }
 
+    /// Move the iterator to the next node, in inorder, without the check
+    /// of next(). Past the last node, and where there was no current node,
+    /// there is no current node.
     void next_ne() noexcept
     {
-      curr = inorder_successor(tree_ptr->root, KEY(curr));
       ++pos;
+      if (curr == Node::NullPtr or RLINK(curr) == Node::NullPtr)
+        {
+          curr = node_at(pos);
+          return;
+        }
+
+      curr = RLINK(curr);
+      while (LLINK(curr) != Node::NullPtr)
+        curr = LLINK(curr);
     }
 
+    /// Return the inorder position of the iterator; without current node,
+    /// a position that no node has.
     size_t get_pos() const noexcept { return pos; }
 
+    /// Put the iterator on the first node, in inorder.
     void reset_first() noexcept
     {
       pos = 0;
-      if (tree_ptr != nullptr && tree_ptr->root != Node::NullPtr)
-        curr = find_min(tree_ptr->root);
-      else
-        curr = Node::NullPtr;
+      curr = node_at(0);
     }
 
-  private:
-    static Node * find_min(Node *r) noexcept
+    /// Put the iterator on the last node, in inorder.
+    void reset_last() noexcept
     {
-      while (LLINK(r) != Node::NullPtr)
-        r = LLINK(r);
-      return r;
+      const size_t n = num_nodes();
+      pos = n == 0 ? 0 : n - 1;
+      curr = node_at(pos);
     }
 
-    static Node * inorder_successor(Node *root, const Key & key) noexcept
+    /// Put the iterator past the last node, without current node.
+    void end() noexcept
     {
-      Node *successor = Node::NullPtr;
-      Node *curr = root;
-
-      while (curr != Node::NullPtr)
-        {
-          if (key < KEY(curr))
-            {
-              successor = curr;
-              curr = LLINK(curr);
-            }
-          else
-            curr = RLINK(curr);
-        }
-
-      return successor;
+      pos = num_nodes();
+      curr = Node::NullPtr;
     }
   };
 };
