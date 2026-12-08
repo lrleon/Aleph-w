@@ -35,7 +35,8 @@ using AllTreeTypes = ::testing::Types<
   DynSetSplayTree<int>,
   DynSetTreap<int>,
   DynSetRandTree<int>,
-  DynSetTreapRk<int>
+  DynSetTreapRk<int>,
+  DynSetSplayRkTree<int>
 >;
 
 TYPED_TEST_SUITE(DynSetTreeTest, AllTreeTypes);

@@ -1682,9 +1682,38 @@ namespace Aleph
 
       Key &get_curr_ne() noexcept { return Base::get_curr_ne()->get_key(); }
 
-      const Key &get_curr() const { return Base::get_curr()->get_key(); }
+      /** Return the current key.
 
-      Key &get_curr() { return Base::get_curr()->get_key(); }
+          @return the key of the current node.
+          @throws std::overflow_error if there is no current key.
+      */
+      const Key &get_curr() const { return current_node()->get_key(); }
+
+      /** Return the current key.
+
+          @return the key of the current node.
+          @throws std::overflow_error if there is no current key.
+      */
+      Key &get_curr() { return current_node()->get_key(); }
+
+    private:
+      // The error of get_curr(), out of line, so that a read does not pay
+      // for the frame of its message
+      [[noreturn, gnu::noinline, gnu::cold]] static void throw_no_current_key()
+      {
+        ah_overflow_error() << "Iterator has no current key";
+      }
+
+      // The current node, checked here as well: where there is none, the
+      // iterators of the trees that keep an inorder position (Avl_Tree_Rk,
+      // Rb_Tree_Rk, Treap_Rk) do not throw, and give nullptr
+      Node * current_node() const
+      {
+        Node *p = Base::get_curr();
+        if (p == nullptr) [[unlikely]]
+          throw_no_current_key();
+        return p;
+      }
     };
 
     /// Read-only iterator: the iterator of a constant set.
