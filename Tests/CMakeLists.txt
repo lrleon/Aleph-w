@@ -254,6 +254,7 @@ set(TEST_PROGRAMS
     strict_aliasing_test
     strict_aliasing_nodes_test
     strict_aliasing_heap_test
+    strict_aliasing_cookie_test
     dlink
     dnode
     dyndlist
@@ -666,7 +667,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
     set_source_files_properties(
         strict_aliasing_test.cc strict_aliasing_nodes_test.cc
-        strict_aliasing_heap_test.cc PROPERTIES
+        strict_aliasing_heap_test.cc strict_aliasing_cookie_test.cc PROPERTIES
         COMPILE_OPTIONS "-O2;-fstrict-aliasing")
 endif()
 
