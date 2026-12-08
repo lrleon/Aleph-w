@@ -42,6 +42,13 @@
 using namespace Aleph;
 using namespace testing;
 
+// The node after `node`, by value. The macros of GoogleTest take their
+// arguments by reference, and a reference to the result of get_next() that
+// is not declared with Link_Alias does not carry its mark (ah-aliasing.H):
+// the link is read here, and the macro compares a copy
+template <class Node>
+Node * next_of(Node & node) { return node.get_next(); }
+
 TEST(Snode, BasicInsertAndRemove)
 {
   Snode<int> head; // sentinel
@@ -51,12 +58,12 @@ TEST(Snode, BasicInsertAndRemove)
   Snode<int> n2(2);
 
   head.insert_next(&n1);
-  EXPECT_EQ(head.get_next(), &n1);
+  EXPECT_EQ(next_of(head), &n1);
   EXPECT_EQ(head.get_next()->get_data(), 1);
 
   head.insert_next(&n2);
-  EXPECT_EQ(head.get_next(), &n2);
-  EXPECT_EQ(head.get_next()->get_next(), &n1);
+  EXPECT_EQ(next_of(head), &n2);
+  EXPECT_EQ(next_of(*head.get_next()), &n1);
 
   auto removed = head.remove_next();
   ASSERT_EQ(removed, &n2);
@@ -76,5 +83,5 @@ TEST(Snode, ConstAccessors)
   head.reset();
   head.insert_next(const_cast<Snode<int>*>(&node));
   const Snode<int> & cref = head;
-  EXPECT_EQ(cref.get_next(), head.get_next());
+  EXPECT_EQ(cref.get_next(), next_of(head));
 }
