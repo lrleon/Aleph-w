@@ -28,11 +28,6 @@ if(MSVC)
     # /bigobj: a large test, as ah-dry or noexcept_contract_test, exceeds the
     # default limit of sections of an object file (fatal error C1128)
     set(COMMON_FLAGS "-DMESSAGES -D_USE_MATH_DEFINES -DNOMINMAX /FIah-compat.H /bigobj")
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        # clang-cl optimizes under strict-aliasing rules like clang;
-        # htlist.H requires them disabled (see root CMakeLists).
-        set(COMMON_FLAGS "${COMMON_FLAGS} -fno-strict-aliasing")
-    endif()
 else()
     set(WARN_FLAGS "-Wall -Wextra -Wcast-align -Wno-sign-compare -Wno-write-strings -Wno-parentheses")
     set(COMMON_FLAGS "-DMESSAGES -D_GLIBCXX__PTHREADS -D_REENTRANT")

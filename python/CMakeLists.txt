@@ -63,12 +63,10 @@ else()
         "via python/pyproject.toml.")
 endif()
 
-# Match the rest of the codebase: avoid strict aliasing (htlist.H caveat
-# documented at top-level) and keep symbol visibility tight on the .so.
+# Keep symbol visibility tight on the .so.
 target_compile_features(_core PRIVATE cxx_std_20)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(_core PRIVATE
-        -fno-strict-aliasing
         -fvisibility=hidden
     )
 endif()

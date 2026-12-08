@@ -253,7 +253,7 @@ cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --parallel
 ```
 
-**Importante:** `-fno-strict-aliasing` es necesario (ver comentario en `CMakeLists.txt`).
+Desde la 7.11.0 la biblioteca cumple las reglas de *strict aliasing*, que `-O2` activa: ya no fija `-fno-strict-aliasing` ni se la pasa a los programas que enlazan `Aleph::Aleph`. Si su código guarda referencias a los enlaces de los nodos, vea `ah-aliasing.H`.
 
 #### Release con símbolos (RelWithDebInfo)
 

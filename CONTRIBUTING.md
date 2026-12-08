@@ -57,8 +57,11 @@ ctest --test-dir build -R dynlist --output-on-failure
 
 Tests live in `Tests/*.cc`; each `.cc` produces `build/Tests/<name>`.
 
-> **Note:** Release builds **require** `-fno-strict-aliasing` due to
-> `htlist.H`. The CMake configuration already propagates this; do not strip it.
+> **Note:** The library is built under the rules of strict aliasing: no build
+> sets `-fno-strict-aliasing`. An access to an object through an lvalue of
+> another type needs a type marked with `ALEPH_MAY_ALIAS` (see
+> `ah-aliasing.H`) and a case in one of `Tests/strict_aliasing_*_test.cc`,
+> which are built at `-O2` in every build type.
 
 Before opening a PR, make sure:
 

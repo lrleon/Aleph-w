@@ -24,10 +24,11 @@
 /** @file strict_aliasing_test.cc
  *  @brief Tests of DynList built under the rules of strict aliasing.
  *
- *  Aleph-w turns strict aliasing off (`-fno-strict-aliasing`) and passes
- *  the option to whoever links it through its CMake. A program built
- *  otherwise follows the rules, and so does this file: Tests/CMakeLists.txt
- *  builds it with `-O2 -fstrict-aliasing` in every build type.
+ *  Until 7.10.1 Aleph-w turned strict aliasing off (`-fno-strict-aliasing`)
+ *  and passed the option to whoever linked it through its CMake. It no
+ *  longer does, and an optimized build follows the rules. So does this
+ *  file in every build type, also in those that do not optimize:
+ *  Tests/CMakeLists.txt builds it with `-O2 -fstrict-aliasing`.
  *
  *  `DynList` writes the links of its nodes as `Slinknc *`. Its `empty()`,
  *  which the destructor calls, read them as `Snodenc<T> *`, through

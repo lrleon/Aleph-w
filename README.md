@@ -424,8 +424,7 @@ target_link_libraries(your_target PRIVATE Aleph::CA)
 
 The package ships `AlephConfig.cmake`, `AlephConfigVersion.cmake` and
 `AlephTargets.cmake` under `lib/cmake/Aleph`, exporting the imported targets
-`Aleph::Aleph` and `Aleph::CA` (with `-fno-strict-aliasing` propagated for
-`htlist.H`). A runnable example consumer lives in [`consumer/`](https://github.com/lrleon/Aleph-w/tree/master/consumer).
+`Aleph::Aleph` and `Aleph::CA`. A runnable example consumer lives in [`consumer/`](https://github.com/lrleon/Aleph-w/tree/master/consumer).
 The `.deb` and `.rpm` also ship the flat C ABI library `libalephca_c` and
 its header `ca-c-api.h`, without an imported target: a C program builds with
 `-I/usr/include/aleph -lalephca_c`. The `.deb` is built on Ubuntu 22.04 and

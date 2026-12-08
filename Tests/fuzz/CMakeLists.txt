@@ -37,9 +37,8 @@ if(ALEPH_BUILD_FUZZERS)
 
   foreach(_t ${_aleph_fuzz_targets})
     add_executable(${_t} ${_t}.cc)
-    # htlist.H requires -fno-strict-aliasing; keep it for the fuzzer TU too.
     target_compile_options(${_t} PRIVATE
-      -g -O1 -fno-strict-aliasing
+      -g -O1
       -fno-sanitize-recover=undefined
       -fsanitize=${_aleph_fuzz_sanitizers})
     target_link_options(${_t} PRIVATE
