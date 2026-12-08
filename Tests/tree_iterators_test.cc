@@ -38,6 +38,10 @@
  *  equivalent keys, it left nodes out; and it had no end(), so that a
  *  range for over its set did not compile.
  *
+ *  Where there is no current key, get_curr() of the iterator of a set
+ *  throws. Over the trees whose iterator gives no node, without throwing
+ *  (Avl_Tree_Rk, Rb_Tree_Rk and Treap_Rk), it read through a null pointer.
+ *
  *  A new tree is one more type in Every_Tree, and its set one more line in
  *  TreeIteratorsOfNamedSets.
  */
@@ -47,6 +51,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include <ahFunction.H>
@@ -370,6 +375,83 @@ namespace
       }
   }
 
+  /// What next() throws where there is no current key. A tree that is here
+  /// with another exception than the rest has a defect to fix, not a
+  /// behaviour to keep: the list can only get shorter.
+  template <class T>
+  struct Next_Error
+  {
+    using type = std::overflow_error;
+  };
+
+  /// The iterator of Treap_Rk throws underflow_error from next().
+  template <>
+  struct Next_Error<Tree_Of<Treap_Rk>>
+  {
+    using type = std::underflow_error;
+  };
+
+  /// `it`, an iterator of a set of `T` that got without current key in the
+  /// way `how`, says so, and its checked functions throw.
+  template <class T, class Iterator>
+  void expect_no_current_key(Iterator & it, const char * how)
+  {
+    using Error = typename Next_Error<T>::type;
+    SCOPED_TRACE(how);
+
+    EXPECT_FALSE(it.has_curr());
+    EXPECT_THROW((void) it.get_curr(), std::overflow_error);
+    EXPECT_THROW((void) std::as_const(it).get_curr(), std::overflow_error);
+    EXPECT_THROW(it.next(), Error);
+    EXPECT_FALSE(it.has_curr());
+  }
+
+  /// Every way in which the iterator of a set of `T` with `Compare` gets
+  /// without current key, in an empty set and in one with keys.
+  template <class T, class Compare>
+  void expect_no_current_key_throws()
+  {
+    using Set = typename T::template Set_With<Compare>;
+
+    for (const int n : {0, 1, 3})
+      {
+        SCOPED_TRACE("a set of " + std::to_string(n) + " keys");
+        Set set;
+        for (int i = 0; i < n; ++i)
+          set.insert(i);
+
+        typename Set::Iterator it(set);
+        for (int i = 0; i < n; ++i)
+          it.next();
+        expect_no_current_key<T>(it, "past the last key with next()");
+
+        it.reset_first();
+        for (int i = 0; i < n; ++i)
+          it.next_ne();
+        expect_no_current_key<T>(it, "past the last key with next_ne()");
+
+        it.reset_first();
+        it.end();
+        expect_no_current_key<T>(it, "with end()");
+
+        it.reset_last();
+        if (n > 0)
+          it.next();
+        expect_no_current_key<T>(it, "from the last key");
+
+        auto cit = std::as_const(set).get_it();
+        for (int i = 0; i < n; ++i)
+          cit.next();
+        expect_no_current_key<T>(cit, "the iterator of a constant set");
+
+        if constexpr (std::is_default_constructible_v<typename Set::Iterator>)
+          {
+            typename Set::Iterator none;
+            expect_no_current_key<T>(none, "built by default");
+          }
+      }
+  }
+
   /// A set of the type `Set` gives its keys in order through its iterator
   /// and through a range for, also as a constant.
   template <class Set>
@@ -424,6 +506,14 @@ TYPED_TEST(TreeIterators, TheSetGivesItsKeysInTheOrderOfTheComparison)
 {
   expect_the_set_iterates_in_order<TypeParam, Aleph::less<int>>();
   expect_the_set_iterates_in_order<TypeParam, Aleph::greater<int>>();
+}
+
+// Over Avl_Tree_Rk, Rb_Tree_Rk and Treap_Rk, get_curr() read through a null
+// pointer
+TYPED_TEST(TreeIterators, TheIteratorOfTheSetThrowsWithoutCurrentKey)
+{
+  expect_no_current_key_throws<TypeParam, Aleph::less<int>>();
+  expect_no_current_key_throws<TypeParam, Aleph::greater<int>>();
 }
 
 // The iterator finds its node by its inorder position, which a search does
