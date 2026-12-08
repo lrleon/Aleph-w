@@ -27,10 +27,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Time limits. Two slow steps are out of the control of a job.
+  # Installing the packages took from 13.7 to 25.2 minutes in eight jobs
+  # of a run of #259, and less than one in every job of #257. And a pull
+  # request may build without a cache the jobs that master skips
+  # (already-tested): master saves their caches only when it runs them,
+  # as it does once a week, and GitHub deletes the caches of the
+  # repository used least recently once they pass 10 GB. So a job that
+  # installs packages has at least 45 minutes, one that builds the tests
+  # at least 60, and sanitizers, which builds them with the sanitizers and
+  # runs them slower, 75.
   policy-checks:
     name: policy-checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     if: github.event_name == 'pull_request'
 
     steps:
@@ -241,7 +251,7 @@ jobs:
       ${{ needs.local-ci.outputs.verified != 'true' && matrix.os == 'ubuntu-24.04' && vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     strategy:
       fail-fast: false
@@ -448,7 +458,7 @@ jobs:
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CC: gcc
       CXX: g++
@@ -546,7 +556,7 @@ jobs:
       ${{ vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CC: gcc
       CXX: g++
@@ -637,7 +647,7 @@ jobs:
       ${{ vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CC: gcc
       CXX: g++
@@ -820,7 +830,7 @@ jobs:
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CC: gcc
       CXX: g++
@@ -1021,7 +1031,7 @@ jobs:
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       CC: gcc
       CXX: g++
@@ -1315,7 +1325,7 @@ jobs:
       ${{ needs.local-ci.outputs.verified != 'true' && vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CC: gcc
       CXX: g++
@@ -1415,7 +1425,7 @@ jobs:
       ${{ matrix.os == 'ubuntu-24.04' && vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     strategy:
       fail-fast: false
@@ -1559,7 +1569,7 @@ jobs:
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       CC: clang
       CXX: clang++
@@ -1636,7 +1646,7 @@ jobs:
       ${{ vars.ALEPH_LOCAL_RUNNERS == 'on' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       fromJSON('["self-hosted", "aleph-24.04"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CC: clang
       CXX: clang++
@@ -1720,7 +1730,7 @@ jobs:
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CC: clang
       CXX: clang++
