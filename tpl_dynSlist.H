@@ -114,13 +114,13 @@ namespace Aleph {
                cur = cur->get_next())
             {
               auto * node = new Node(cur->get_data());
-              node->get_next() = nullptr;
+              node->Slink::get_next() = nullptr;
 
               if (tail == nullptr)
                 head = tail = node;
               else
                 {
-                  tail->get_next() = node;
+                  tail->Slink::get_next() = node;
                   tail = node;
                 }
               ++n;
@@ -139,8 +139,8 @@ namespace Aleph {
 
       if (head != nullptr)
         {
-          this->get_next() = head;
-          tail->get_next() = this;
+          this->Slink::get_next() = head;
+          tail->Slink::get_next() = this;
         }
 
       num_items    = n;
@@ -166,13 +166,13 @@ namespace Aleph {
                cur = cur->get_next())
             {
               auto * node = new Node(cur->get_data());
-              node->get_next() = nullptr;
+              node->Slink::get_next() = nullptr;
 
               if (tail == nullptr)
                 head = tail = node;
               else
                 {
-                  tail->get_next() = node;
+                  tail->Slink::get_next() = node;
                   tail = node;
                 }
               ++n;
@@ -193,8 +193,8 @@ namespace Aleph {
 
       if (head != nullptr)
         {
-          this->get_next() = head;
-          tail->get_next() = this;
+          this->Slink::get_next() = head;
+          tail->Slink::get_next() = this;
         }
 
       num_items    = n;
@@ -216,8 +216,8 @@ namespace Aleph {
       while (tail->get_next() != other_sentinel)
         tail = tail->get_next();
 
-      this->get_next() = head;
-      tail->get_next() = this;
+      this->Slink::get_next() = head;
+      tail->Slink::get_next() = this;
 
       num_items = other.num_items;
 
@@ -248,8 +248,8 @@ namespace Aleph {
       while (tail->get_next() != other_sentinel)
         tail = tail->get_next();
 
-      this->get_next() = head;
-      tail->get_next() = this;
+      this->Slink::get_next() = head;
+      tail->Slink::get_next() = this;
 
       num_items = other.num_items;
 
