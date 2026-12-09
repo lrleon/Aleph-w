@@ -49,10 +49,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The compiler and the libraries are for the gate of strict aliasing,
+      # which passes the tests and the examples through the front end of GCC
       - name: Install policy dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ruby-full doxygen
+          sudo apt-get install -y ruby-full doxygen \
+            g++ libgmp-dev libmpfr-dev libgsl-dev libx11-dev \
+            libtclap-dev libgtest-dev
 
       - name: License + tests policy (changed headers)
         run: |
@@ -77,6 +81,11 @@ jobs:
       - name: Tests of the report of cppcheck in Full Analysis
         run: |
           ruby scripts/test_cppcheck_report.rb
+
+      - name: Strict-aliasing gate (casts that GCC warns of in tests and examples)
+        run: |
+          ruby scripts/test_ci_strict_aliasing_warnings.rb
+          ruby scripts/ci_strict_aliasing_warnings.rb
 
   # Whether the local CI already passed the required Linux jobs on what this
   # pull request merges (docs/ci-local.md). scripts/ci-local.sh --merge
