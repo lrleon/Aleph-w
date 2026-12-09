@@ -58,10 +58,13 @@ ctest --test-dir build -R dynlist --output-on-failure
 Tests live in `Tests/*.cc`; each `.cc` produces `build/Tests/<name>`.
 
 > **Note:** The library is built under the rules of strict aliasing: no build
-> sets `-fno-strict-aliasing`. An access to an object through an lvalue of
-> another type needs a type marked with `ALEPH_MAY_ALIAS` (see
+> sets `-fno-strict-aliasing`. Those rules let an object be accessed through
+> an lvalue of its own type, of the signed or unsigned type that corresponds
+> to it, or of `char`, `unsigned char` or `std::byte`. An access through an
+> lvalue of any other type needs a type marked with `ALEPH_MAY_ALIAS` (see
 > `ah-aliasing.H`) and a case in one of `Tests/strict_aliasing_*_test.cc`,
-> which are built at `-O2` in every build type.
+> which GCC and Clang build at `-O2` in every build type (MSVC and clang-cl
+> build them with the options of the build type).
 
 Before opening a PR, make sure:
 

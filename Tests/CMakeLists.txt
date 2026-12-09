@@ -654,11 +654,10 @@ if(NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"
     list(REMOVE_ITEM TEST_PROGRAMS gmpfrxx_test)
 endif()
 
-# A program built without the CMake of Aleph-w follows the rules of strict
-# aliasing, which Aleph turns off for those who link it. The options of a
-# source file go after those of its target and of Aleph, so these tests are
-# built under those rules, and at the optimization that broke them, in every
-# build type.
+# With GCC and Clang, these tests are built under the rules of strict
+# aliasing, and at -O2, in every build type. The options of a source file go
+# after those of the build type and of its target, so they hold even if the
+# flags of the build turn those rules off.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
     set_source_files_properties(
         strict_aliasing_test.cc strict_aliasing_nodes_test.cc

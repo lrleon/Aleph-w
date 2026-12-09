@@ -26,9 +26,9 @@
  *
  *  Until 7.10.1 Aleph-w turned strict aliasing off (`-fno-strict-aliasing`)
  *  and passed the option to whoever linked it through its CMake. It no
- *  longer does, and an optimized build follows the rules. So does this
- *  file in every build type, also in those that do not optimize:
- *  Tests/CMakeLists.txt builds it with `-O2 -fstrict-aliasing`.
+ *  longer does, and an optimized build follows the rules. With GCC and
+ *  Clang, so does this file in every build type, also in those that do not
+ *  optimize: Tests/CMakeLists.txt builds it with `-O2 -fstrict-aliasing`.
  *
  *  `DynList` writes the links of its nodes as `Slinknc *`. Its `empty()`,
  *  which the destructor calls, read them as `Snodenc<T> *`, through

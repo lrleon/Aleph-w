@@ -34,8 +34,9 @@
  *
  *  The heap accesses the link through a reference to a type marked with
  *  `ALEPH_MAY_ALIAS` (see ah-aliasing.H), which tells the compiler that the
- *  access may touch an object of any type. Tests/CMakeLists.txt builds this
- *  file with `-O2 -fstrict-aliasing` in every build type.
+ *  access may touch an object of any type. With GCC and Clang,
+ *  Tests/CMakeLists.txt builds this file with `-O2 -fstrict-aliasing` in
+ *  every build type.
  *
  *  Each case reads the parent of a node through `getU()` before and after
  *  an operation of the heap, in one function that is not inlined. The

@@ -33,8 +33,9 @@
  *  cookie as unrelated to a read of the value.
  *
  *  `low<GT>()` and `set_low<GT>()` now read and write the cookie as the
- *  pointer that it is, and convert the value. Tests/CMakeLists.txt builds
- *  this file with `-O2 -fstrict-aliasing` in every build type.
+ *  pointer that it is, and convert the value. With GCC and Clang,
+ *  Tests/CMakeLists.txt builds this file with `-O2 -fstrict-aliasing` in
+ *  every build type.
  *
  *  Each case reaches one node through two pointers, in a function that is
  *  not inlined: the value goes through one of them and the cookie through
