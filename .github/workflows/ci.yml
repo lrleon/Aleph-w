@@ -50,13 +50,15 @@ jobs:
           fetch-depth: 0
 
       # The compiler and the libraries are for the gate of strict aliasing,
-      # which passes the tests and the examples through the front end of GCC
+      # which passes the tests and the examples through the front end of GCC.
+      # Without libxml++ it would leave out Tests/xml_graph_test.cc, and then
+      # it could not tell an entry of its list that is left over.
       - name: Install policy dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ruby-full doxygen \
             g++ libgmp-dev libmpfr-dev libgsl-dev libx11-dev \
-            libtclap-dev libgtest-dev
+            libtclap-dev libgtest-dev pkg-config libxml++2.6-dev
 
       - name: License + tests policy (changed headers)
         run: |

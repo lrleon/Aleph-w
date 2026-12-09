@@ -264,6 +264,32 @@ class TestCiStrictAliasingWarnings < Minitest::Test
     end
   end
 
+  # The file left out may be the only one that reaches the entry, as the one
+  # that does not compile may
+  def test_no_entry_is_left_over_when_a_file_is_left_out
+    skip "no #{CXX}" unless compiler?
+    file = OPTIONAL.keys.first
+    tree('links.H' => HEADER, file => USER, 'Tests/b.cc' => CLEAN) do |root|
+      allowed_file(root, "links.H | #{PUN} | it is the test")
+      status, out = gate(root, env: { 'PKG_CONFIG' => 'false' })
+      assert_equal 0, status, out
+      assert_match(/^\[skip\] #{Regexp.escape(file)}: /, out)
+      assert_match(/^\[note\] .*with a file left out, an entry that is not warned of is not an error$/, out)
+      refute_match(/no warning any more/, out)
+
+      # with files, entries are never looked for, so that there is no note
+      status, out = gate(root, File.join(root, file), env: { 'PKG_CONFIG' => 'false' })
+      assert_equal 0, status, out
+      refute_match(/^\[note\]/, out)
+
+      # with the package, the file reaches the entry
+      status, out = gate(root, env: { 'PKG_CONFIG' => 'true' })
+      assert_equal 0, status, out
+      assert_match(/2 files through .*, 1 places warned of, 1 allowed/, out)
+      refute_match(/^\[note\]/, out)
+    end
+  end
+
   # With its catalogs installed, GCC writes its diagnostics in the language of
   # the locale, "aviso:" in Spanish: a compiler that does so unless it runs in
   # the C locale

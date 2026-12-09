@@ -31,7 +31,10 @@
 #        [--root DIR] [--allowed FILE] [--logs DIR] [file...]
 #
 # With files, only they are compiled, and an entry of the list that is not
-# warned of is not an error. GCC runs in the C locale: with its catalogs
+# warned of is not an error. Neither is it when a file is left out because
+# the package that it needs is missing, as the build leaves out
+# Tests/xml_graph_test.cc without libxml++: that file may be the only one
+# that reaches the entry. GCC runs in the C locale: with its catalogs
 # installed, it writes its diagnostics in the language of the locale.
 
 require 'etc'
@@ -186,12 +189,16 @@ module StrictAliasingWarnings
 
     places, failed, skipped = sweep(root, files, cxx: options[:cxx], jobs: options[:jobs], logs: options[:logs])
     unknown, stale = compare(places, allowed, root)
-    # an entry may be left over only when every file was seen
-    stale = [] unless whole && failed.empty?
+    # an entry may be left over only when every file was seen: one that does
+    # not compile, or that is left out, may be the only one that reaches it
+    stale = [] unless whole && failed.empty? && skipped.empty?
 
     puts "strict aliasing: #{files.size - skipped.size} files through #{options[:cxx]} -Wstrict-aliasing=1, " \
          "#{places.size} places warned of, #{allowed.values.sum} allowed"
     skipped.each { |f| puts "[skip] #{f}: #{OPTIONAL[f]} is not installed" }
+    if whole && skipped.any?
+      puts "[note] #{ALLOWED}: with a file left out, an entry that is not warned of is not an error"
+    end
     problems.each { |p| puts "[fail] #{p}" }
     failed.each { |f, error| puts "[fail] #{f} does not compile, so it shows no warning: #{error}" }
     unknown.each do |file, line, text|
