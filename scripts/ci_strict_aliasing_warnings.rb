@@ -31,7 +31,8 @@
 #        [--root DIR] [--allowed FILE] [--logs DIR] [file...]
 #
 # With files, only they are compiled, and an entry of the list that is not
-# warned of is not an error.
+# warned of is not an error. GCC runs in the C locale: with its catalogs
+# installed, it writes its diagnostics in the language of the locale.
 
 require 'etc'
 require 'fileutils'
@@ -41,6 +42,10 @@ require 'optparse'
 module StrictAliasingWarnings
   ALLOWED = 'scripts/strict_aliasing_allowed.list'
   WARNING = /^(.+?):(\d+):\d+: warning: .*\[-Wstrict-aliasing\]\s*$/
+  # The environment of the compiler: with its catalogs installed, GCC writes
+  # its diagnostics in the language of the locale ("aviso:" in Spanish), and
+  # WARNING reads them in English
+  COMPILER_ENV = { 'LC_ALL' => 'C' }.freeze
   # The package of pkg-config that a file needs and the build treats as
   # optional: without it the file is left out, with a note
   OPTIONAL = { 'Tests/xml_graph_test.cc' => 'libxml++-2.6' }.freeze
@@ -143,7 +148,7 @@ module StrictAliasingWarnings
             results << [file, :skipped, '']
             next
           end
-          output, status = Open3.capture2e(cxx, *flags(root), *extra, File.join(root, file))
+          output, status = Open3.capture2e(COMPILER_ENV, cxx, *flags(root), *extra, File.join(root, file))
           File.write(File.join(logs, "#{file.tr('/', '-')}.log"), output.scrub('?')) if logs
           results << [file, status.success? ? :ok : :failed, output]
         end

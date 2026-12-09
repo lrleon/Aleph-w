@@ -264,6 +264,29 @@ class TestCiStrictAliasingWarnings < Minitest::Test
     end
   end
 
+  # With its catalogs installed, GCC writes its diagnostics in the language of
+  # the locale, "aviso:" in Spanish: a compiler that does so unless it runs in
+  # the C locale
+  FAKE_GCC = <<~RUBY
+    #!/usr/bin/env ruby
+    if ENV['LC_ALL'] == 'C'
+      warn 'links.H:#{PUN_LINE}:12: warning: dereferencing type-punned pointer might break strict-aliasing rules [-Wstrict-aliasing]'
+    else
+      warn 'links.H:#{PUN_LINE}:12: aviso: la dereferencia de punteros ‘type-punned’ puede romper las reglas de alias estricto [-Wstrict-aliasing]'
+    end
+  RUBY
+
+  def test_the_compiler_runs_in_the_c_locale
+    tree('links.H' => HEADER, 'Tests/a.cc' => USER, 'gcc-es' => FAKE_GCC) do |root|
+      File.chmod(0o755, File.join(root, 'gcc-es'))
+      allowed_file(root)
+      status, out = gate(root, '--cxx', File.join(root, 'gcc-es'),
+                         env: { 'LC_ALL' => 'es_ES.UTF-8', 'LANG' => 'es_ES.UTF-8', 'LANGUAGE' => 'es' })
+      assert_equal 1, status, out
+      assert_match(/^\[fail\] links\.H:#{PUN_LINE}: a cast that may break the rules of strict aliasing: /, out)
+    end
+  end
+
   def test_a_malformed_list_fails
     skip "no #{CXX}" unless compiler?
     tree('Tests/a.cc' => CLEAN) do |root|
