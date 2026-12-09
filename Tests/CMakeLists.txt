@@ -28,11 +28,6 @@ if(MSVC)
     # /bigobj: a large test, as ah-dry or noexcept_contract_test, exceeds the
     # default limit of sections of an object file (fatal error C1128)
     set(COMMON_FLAGS "-DMESSAGES -D_USE_MATH_DEFINES -DNOMINMAX /FIah-compat.H /bigobj")
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        # clang-cl optimizes under strict-aliasing rules like clang;
-        # htlist.H requires them disabled (see root CMakeLists).
-        set(COMMON_FLAGS "${COMMON_FLAGS} -fno-strict-aliasing")
-    endif()
 else()
     set(WARN_FLAGS "-Wall -Wextra -Wcast-align -Wno-sign-compare -Wno-write-strings -Wno-parentheses")
     set(COMMON_FLAGS "-DMESSAGES -D_GLIBCXX__PTHREADS -D_REENTRANT")
@@ -659,11 +654,10 @@ if(NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"
     list(REMOVE_ITEM TEST_PROGRAMS gmpfrxx_test)
 endif()
 
-# A program built without the CMake of Aleph-w follows the rules of strict
-# aliasing, which Aleph turns off for those who link it. The options of a
-# source file go after those of its target and of Aleph, so these tests are
-# built under those rules, and at the optimization that broke them, in every
-# build type.
+# With GCC and Clang, these tests are built under the rules of strict
+# aliasing, and at -O2, in every build type. The options of a source file go
+# after those of the build type and of its target, so they hold even if the
+# flags of the build turn those rules off.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
     set_source_files_properties(
         strict_aliasing_test.cc strict_aliasing_nodes_test.cc

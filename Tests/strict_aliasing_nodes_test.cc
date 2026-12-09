@@ -34,8 +34,8 @@
  *  kept a link in a register across a write of it through the other type,
  *  or dropped the write. The type of the references that the accessors
  *  return is now marked with `ALEPH_MAY_ALIAS` (see ah-aliasing.H).
- *  Tests/CMakeLists.txt builds this file with `-O2 -fstrict-aliasing` in
- *  every build type.
+ *  With GCC and Clang, Tests/CMakeLists.txt builds this file with
+ *  `-O2 -fstrict-aliasing` in every build type.
  *
  *  A link is reached in these ways:
  *

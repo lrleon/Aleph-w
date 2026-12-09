@@ -108,11 +108,6 @@ if(MSVC)
     # NOMINMAX suppresses the Windows.h min/max macros that conflict with
     # std::numeric_limits<T>::max() and std::min/max (C2059/macro-arg errors).
     set(COMMON_FLAGS "-DMESSAGES -D_USE_MATH_DEFINES -DNOMINMAX /FIah-compat.H")
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        # clang-cl optimizes under strict-aliasing rules like clang;
-        # htlist.H requires them disabled (see the Release flags note below).
-        set(COMMON_FLAGS "${COMMON_FLAGS} -fno-strict-aliasing")
-    endif()
 else()
     set(WARN_FLAGS "-Wall -Wextra -Wcast-align -Wno-sign-compare -Wno-write-strings -Wno-parentheses")
     set(COMMON_FLAGS "-DMESSAGES -D_GLIBCXX__PTHREADS -D_REENTRANT")
@@ -174,9 +169,7 @@ endif()
 
 # Debug flags
 # (MSVC keeps CMake's defaults: /Od /Zi /RTC1 for Debug, /O2 /Ob2 /DNDEBUG
-# for Release. MSVC's cl performs no type-based aliasing optimizations, so
-# the -fno-strict-aliasing requirement below does not apply to it; for
-# clang-cl it is handled in COMMON_FLAGS above.)
+# for Release.)
 if(MSVC)
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -DDEBUG")
     set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -DDEBUG")
@@ -188,21 +181,14 @@ set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -DDEBUG -g3 -O0")
 # Note: Using -O2 instead of -O3 because -O3 can cause issues with certain
 # template-heavy code patterns.
 #
-# IMPORTANT: -fno-strict-aliasing is REQUIRED!
-# ==============================================
-# htlist.H (Snodenc<T>::get_next()) uses reinterpret_cast to return a reference
-# to the base class pointer (Slinknc*) as a derived class pointer reference
-# (Snodenc<T>*&). This violates C++ strict aliasing rules. Without this flag,
-# GCC's optimizer may generate incorrect code, causing segfaults in DynList,
-# DynListStack, DynListQueue, and other data structures that use these lists.
-#
-# The original Makefile (2017) always included this flag. It was accidentally
-# omitted when migrating to CMake. See htlist.H for a proposed CRTP refactoring
-# that would eliminate this requirement.
-#
-# DO NOT REMOVE -fno-strict-aliasing without first refactoring htlist.H!
-set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -DNDEBUG -O2 -fno-strict-aliasing -fPIE -fpic")
-set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -DNDEBUG -O2 -fno-strict-aliasing -fPIE -fpic")
+# The library is built under the rules of strict aliasing, which -O2 turns
+# on: -fno-strict-aliasing, which 7.10.1 and the versions before it set in
+# every build and handed on to whoever linked Aleph::Aleph, is not set. The
+# accesses that did not follow those rules go through types marked with
+# ALEPH_MAY_ALIAS (see ah-aliasing.H), and Tests/strict_aliasing_*_test.cc,
+# built at -O2 in every build type, check them.
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -DNDEBUG -O2 -fPIE -fpic")
+set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -DNDEBUG -O2 -fPIE -fpic")
 endif()
 
 # Include directories
@@ -1015,14 +1001,6 @@ if(ALEPH_BUILD_C_API)
     target_link_options(alephca_c PRIVATE
         $<$<PLATFORM_ID:Linux>:LINKER:--as-needed>)
 endif()
-
-# htlist.H type-puns through unions, so every consumer must also disable strict
-# aliasing (this mirrors the library's own required Release flag). Propagated as
-# a PUBLIC option so it reaches anyone linking Aleph::Aleph or Aleph::CA, and
-# the library's own sources in every build type, not only in Release.
-# AppleClang is the compiler id of Apple's clang.
-target_compile_options(Aleph PUBLIC
-    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-strict-aliasing>)
 
 # Install the libraries. `aleph_miniz` is a PRIVATE dependency of the static
 # `Aleph` archive, so it must travel in the same export set: a static archive

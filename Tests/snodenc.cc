@@ -58,6 +58,17 @@ static_assert(Has_Get_First<Snodenc<int>>);
 static_assert(not Has_Get_First<const Snodenc<int>>);
 static_assert(noexcept(std::declval<Snodenc<int> &>().get_first()));
 
+// The node after `node`, by value. The macros of GoogleTest take their
+// arguments by reference, and a reference to the result of get_next() that
+// is not declared with Link_Alias does not carry its mark (ah-aliasing.H):
+// the link is read here, and the macro compares a copy
+template <class Node>
+Node * next_of(Node & node) { return node.get_next(); }
+
+// The same for get_first()
+template <class Node>
+Node * first_of(Node & node) { return node.get_first(); }
+
 struct List_of_5_nodes : public Test
 {
   Snodenc<int> list;
@@ -117,7 +128,7 @@ TEST_F(List_of_5_nodes, Basic_operations)
 TEST(Snodenc, get_first_of_a_lone_node_is_null)
 {
   Snodenc<int> list;
-  EXPECT_EQ(list.get_first(), nullptr);
+  EXPECT_EQ(first_of(list), nullptr);
 }
 
 TEST(Snodenc, get_first_returns_the_following_node)
@@ -125,20 +136,20 @@ TEST(Snodenc, get_first_returns_the_following_node)
   Snodenc<std::string> list, a("a"), b("b");
 
   list.insert(&a);
-  EXPECT_EQ(list.get_first(), &a);
-  EXPECT_EQ(a.get_first(), nullptr);
+  EXPECT_EQ(first_of(list), &a);
+  EXPECT_EQ(first_of(a), nullptr);
 
   list.insert(&b);
-  EXPECT_EQ(list.get_first(), &b);
+  EXPECT_EQ(first_of(list), &b);
   EXPECT_EQ(list.get_first()->get_data(), "b");
-  EXPECT_EQ(b.get_first(), &a);
+  EXPECT_EQ(first_of(b), &a);
 
   EXPECT_EQ(list.remove_first(), &b);
-  EXPECT_EQ(list.get_first(), &a);
-  EXPECT_EQ(b.get_first(), nullptr);
+  EXPECT_EQ(first_of(list), &a);
+  EXPECT_EQ(first_of(b), nullptr);
 
   EXPECT_EQ(list.remove_first(), &a);
-  EXPECT_EQ(list.get_first(), nullptr);
+  EXPECT_EQ(first_of(list), nullptr);
 }
 
 TEST(Snodenc, get_first_is_a_reference_to_the_link)
@@ -147,7 +158,7 @@ TEST(Snodenc, get_first_is_a_reference_to_the_link)
   ASSERT_EQ(&list.get_first(), &list.get_next());
 
   list.get_first() = &a;
-  EXPECT_EQ(list.get_next(), &a);
+  EXPECT_EQ(next_of(list), &a);
   EXPECT_FALSE(list.is_empty());
 
   list.get_first() = nullptr;

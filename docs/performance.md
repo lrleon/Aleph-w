@@ -98,5 +98,6 @@ cmake --build build-bench
 ./build-bench/benchmarks/ca/bench_gol_1024     # prints JSON: cells_per_sec, wall_ns
 ```
 
-Always benchmark in **Release** with `-fno-strict-aliasing` (the build sets this
-automatically — it is required by `htlist.H`).
+Always benchmark in **Release**, which builds at `-O2` under the rules of
+strict aliasing since 7.11.0 (the versions before it set
+`-fno-strict-aliasing`).

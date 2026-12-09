@@ -265,9 +265,9 @@ cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release
 ```
 
-Compiler flags applied: `-DNDEBUG -O2 -fno-strict-aliasing -fPIE -fpic`
+Compiler flags applied: `-DNDEBUG -O2 -fPIE -fpic`
 
-**Important:** `-fno-strict-aliasing` is **required** due to type-punning in `htlist.H`. Do not remove this flag!
+Since 7.11.0 the library follows the rules of strict aliasing, which `-O2` turns on: `-fno-strict-aliasing` is no longer set, nor handed on to the programs that link `Aleph::Aleph`. See the sixth of the common issues under [Troubleshooting](#install-troubleshooting) if your code keeps references to the links of the nodes.
 
 #### Release with Debug Info
 
@@ -600,26 +600,26 @@ Alternatively, build with C++17:
 cmake -S . -B build -DALEPH_CXX_STANDARD=17
 ```
 
-#### 6. Linker errors with `-fno-strict-aliasing`
+#### 6. Wrong results at `-O2` in code that holds references to links
 
-**Error:**
-```
-Segmentation fault in DynList operations
-```
+**Error:** a list of nodes (`Snodenc`, `Snode`, `Snode_Nc` or `Dnode`) loses a node, or the program crashes right after it changes a link, in an optimized build only.
 
-**Cause:** The `-fno-strict-aliasing` flag was removed from Release builds.
+**Cause:** Until 7.10.1 Aleph-w was built with `-fno-strict-aliasing` and handed the option on to every program that linked `Aleph::Aleph`. Since 7.11.0 it does neither. The accessors of the nodes that give a link by reference (`get_next()`, `get_prev()`, `get_first()`, `get_last()`) return a reference to `Link_Alias`, a type marked so that the compiler sees the link through it. A reference that a program declares with `auto &` or as a reference to a pointer to node, and the parameter of a function that takes the pointer by reference, do not carry that mark, and the compiler may take an access through them as unrelated to the link.
 
 **Solution:**
 
-Ensure Release builds include `-fno-strict-aliasing`. This is required due to type-punning in `htlist.H`:
+Use the accessor at each access, declare the reference with `Link_Alias`, or work on a copy of the pointer (see `ah-aliasing.H`):
 
-```bash
-# Check if flag is present
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-grep -R "fno-strict-aliasing" build/CMakeFiles/*/flags.make
+```cpp
+Dnode<int>::Link_Alias & link = p->get_next(); // carries the mark
+Dnode<int> * next = p->get_next();             // a copy is always right
 ```
 
-If missing, the CMakeLists.txt needs to be updated (it should already include this flag).
+Or build your own targets with the option, as they were built before:
+
+```cmake
+target_compile_options(your_target PRIVATE -fno-strict-aliasing)
+```
 
 ---
 
