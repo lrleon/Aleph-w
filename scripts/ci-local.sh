@@ -46,7 +46,8 @@
 # from the Dockerfile below once a week, from the latest base image and
 # packages, as the CI installs the latest ones in every run; the first run
 # of a week builds them and compiles from scratch. The policy job runs on
-# this machine (git, ruby, doxygen and the remote of the repository), on a
+# this machine (git, ruby, doxygen, g++ with the libraries that the tests
+# and the examples include, and the remote of the repository), on a
 # temporary clone where the working tree is a commit.
 #
 # Exit status: 0 if every job passes. The log of each job, and a summary,
@@ -474,8 +475,8 @@ EOF
 # master, with the remote of the repository
 policy_job() {
   local clone="${WORK}/policy-clone" sha
-  for c in ruby doxygen; do
-    command -v "$c" >/dev/null || { echo "$c is missing: the policy job needs ruby and doxygen"; return 1; }
+  for c in ruby doxygen g++; do
+    command -v "$c" >/dev/null || { echo "$c is missing: the policy job needs ruby, doxygen and g++"; return 1; }
   done
   rm -rf "${clone}"
   git clone -q --shared --no-checkout "${ROOT_DIR}" "${clone}" || return 1
@@ -514,6 +515,8 @@ policy_job() {
     ruby scripts/ci_header_doc_coverage.rb --min 80 || status=1
     ruby scripts/test_ci_already_tested.rb || status=1
     ruby scripts/test_cppcheck_report.rb || status=1
+    ruby scripts/test_ci_strict_aliasing_warnings.rb || status=1
+    ruby scripts/ci_strict_aliasing_warnings.rb --jobs "${NCPU}" || status=1
     exit ${status}
   )
 }

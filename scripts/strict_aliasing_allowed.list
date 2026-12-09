@@ -1,0 +1,14 @@
+# Casts that GCC warns of at -Wstrict-aliasing=1 and that do not break the
+# rules of strict aliasing. scripts/ci_strict_aliasing_warnings.rb reads this
+# list, one entry on each line:
+#
+#   file | text of the line | why it is allowed
+#
+# The list only shrinks: an entry that is not warned of any more has to go.
+# A new cast between types that may not alias needs a type marked with
+# ALEPH_MAY_ALIAS (ah-aliasing.H) and a case in one of
+# Tests/strict_aliasing_*_test.cc, not an entry here.
+ahDry.H | reinterpret_cast<char *>(ptr) - offsetof(PairType, first)); | key_to_pair(): from the first member of a pair to the pair that holds it, which is the object that is there
+ahDry.H | reinterpret_cast<const char *>(ptr) - offsetof(PairType, first)); | The same, for a constant pair
+fft.H | return _mm256_loadu_pd(reinterpret_cast<const double *>(ptr)); | A std::complex<double> may be read as an array of two double
+fft.H | _mm256_storeu_pd(reinterpret_cast<double *>(ptr), value); | The same, to write it

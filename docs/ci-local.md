@@ -126,8 +126,10 @@ drift, and what keeps it in step:
   commit both in the local CI and in GitHub, and compare, before trusting
   the local CI again.
 - **The policy job** of `scripts/ci-local.sh all` runs on the machine,
-  with its Ruby and its Doxygen (the CI uses Doxygen 1.9.8), on the merge
-  with `--merge`; it always runs in GitHub too.
+  with its Ruby, its Doxygen (the CI uses Doxygen 1.9.8) and, for the gate
+  of strict aliasing, its GCC (the CI uses GCC 13) and the libraries that
+  the tests and the examples include, on the merge with `--merge`; it
+  always runs in GitHub too.
 
 After a pull request whose required jobs the local CI ran, the push to
 `master` runs every job in GitHub, so that a drift shows up at the first

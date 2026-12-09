@@ -86,6 +86,14 @@ These are enforced in review; please follow them to keep diffs small.
   [`docs/std-vector-whitelist.md`](docs/std-vector-whitelist.md).
 - **Error handling**: use the Aleph macros from `ah-errors.H`
   (`ah_out_of_range_error_if`, …). Never use raw `throw`.
+- **Strict aliasing**: read and write an object as the type that it has. An
+  access that cannot do so goes through a type marked with `ALEPH_MAY_ALIAS`
+  (see `ah-aliasing.H`) and has a case in one of
+  `Tests/strict_aliasing_*_test.cc`. A CI gate (`Strict-aliasing gate`,
+  `scripts/ci_strict_aliasing_warnings.rb`) passes the tests and the examples
+  through GCC with `-Wstrict-aliasing=1` and fails on a cast that it warns of,
+  unless it is one of those of `scripts/strict_aliasing_allowed.list`, a list
+  that only shrinks.
 
 ## Documentation
 
