@@ -390,9 +390,24 @@ namespace Aleph
           requires(T & t, const Key & k) { t.find_position(k); };
     };
 
-    // call_select for const trees (RB, AVL, etc.)
+    // call_select(), call_position() and call_find_position() take the
+    // tree as `T &`, since the member `tree` is `mutable`, and are chosen
+    // by their last argument, `0`: the overload with `int` calls the const
+    // member of the tree (RB, AVL, etc.), and is the first choice; the one
+    // with `long`, the member that is not const (the splay tree, whose
+    // lookups restructure it); the one with `...` throws.
+
+    /// Calls the const `select()` of the tree.
     template <typename T>
-    static auto call_select(const T & t, const size_t i, int)
+    static auto call_select(T & t, const size_t i, int)
+      -> decltype(std::as_const(t).select(i))
+    {
+      return std::as_const(t).select(i);
+    }
+
+    /// Calls the `select()` of the tree that is not const (the splay tree).
+    template <typename T>
+    static auto call_select(T & t, const size_t i, long)
       -> decltype(t.select(i))
     {
       return t.select(i);
@@ -406,8 +421,9 @@ namespace Aleph
       return t.select(i);
     }
 
+    /// Throws `std::domain_error`: the tree has no `select()`.
     template <typename T>
-    static Node * call_select(const T &, const size_t, ...)
+    static Node * call_select(T &, const size_t, ...)
     {
       ah_domain_error() << "select is not supported by underlying tree";
       return nullptr;
@@ -447,29 +463,51 @@ namespace Aleph
       ah_domain_error() << "split_pos is not supported by underlying tree";
     }
 
+    /// Calls the const `position()` of the tree.
     template <typename T>
-    static auto call_position(const T & t, const Key & key, int)
+    static auto call_position(T & t, const Key & key, int)
+      -> decltype(std::as_const(t).position(key))
+    {
+      return std::as_const(t).position(key);
+    }
+
+    /// Calls the `position()` of the tree that is not const (the splay
+    /// tree).
+    template <typename T>
+    static auto call_position(T & t, const Key & key, long)
       -> decltype(t.position(key))
     {
       return t.position(key);
     }
 
+    /// Throws `std::domain_error`: the tree has no `position()`.
     template <typename T>
-    static std::pair<long, Node *> call_position(const T &, const Key &, ...)
+    static std::pair<long, Node *> call_position(T &, const Key &, ...)
     {
       ah_domain_error() << "position is not supported by underlying tree";
       return std::pair<long, Node *>(0, nullptr);
     }
 
+    /// Calls the const `find_position()` of the tree.
     template <typename T>
-    static auto call_find_position(const T & t, const Key & key, int)
+    static auto call_find_position(T & t, const Key & key, int)
+      -> decltype(std::as_const(t).find_position(key))
+    {
+      return std::as_const(t).find_position(key);
+    }
+
+    /// Calls the `find_position()` of the tree that is not const (the
+    /// splay tree).
+    template <typename T>
+    static auto call_find_position(T & t, const Key & key, long)
       -> decltype(t.find_position(key))
     {
       return t.find_position(key);
     }
 
+    /// Throws `std::domain_error`: the tree has no `find_position()`.
     template <typename T>
-    static std::pair<long, Node *> call_find_position(const T &, const Key &, ...)
+    static std::pair<long, Node *> call_find_position(T &, const Key &, ...)
     {
       ah_domain_error() << "find_position is not supported by underlying tree";
       return std::pair<long, Node *>(0, nullptr);
@@ -1128,6 +1166,9 @@ namespace Aleph
         where it would be if it belonged to the tree.
 
         @warning It only works if the tree handles ranges.
+        @note Over a splay tree it splays the tree, as search() does, also
+        on a constant set; and a comparison that throws ends the program,
+        since the splay is `noexcept`.
     */
     std::pair<long, Key *> find_position(const Key & key) const
     {
@@ -1276,6 +1317,9 @@ namespace Aleph
         sorted if key found; -1 otherwise
 
         @warning It only works if the tree handles ranges.
+        @note Over a splay tree it splays the tree, as search() does, also
+        on a constant set; and a comparison that throws ends the program,
+        since the splay is `noexcept`.
     */
     long position(const Key & key) const
     {
@@ -1306,6 +1350,9 @@ namespace Aleph
       return p->get_key();
     }
 
+    /// \overload
+    /// A reference to const, also over a splay tree, whose select() is not
+    /// const.
     const Key &select(size_t i) const
     {
       ah_domain_error_if_constexpr(not Has_Range_Methods<Tree_Type>::has_select)
@@ -1314,7 +1361,8 @@ namespace Aleph
       ah_out_of_range_error_if(i >= num_nodes)
         << "select index out of range";
 
-      // For const version, only const select works (not for Splay trees)
+      // The const select() of the tree or, over a splay tree, the one that
+      // is not const
       Node *p = call_select(tree, i, 0);
       ah_logic_error_if(p == nullptr)
         << "select returned nullptr";
@@ -1879,7 +1927,8 @@ namespace Aleph
       Frequently accessed elements have faster access times.
 
       This extended version maintains subtree counts for O(log n) rank
-      operations (select, position).
+      operations (select, position). position() and find_position() splay
+      the tree, also on a constant set, as search() does.
 
       @see DynSetTree DynMapTree Splay_Tree_Rk<Key> DynSetSplayTree
       @ingroup Trees
