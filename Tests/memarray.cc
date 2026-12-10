@@ -793,6 +793,8 @@ namespace
   {
     static inline int live = 0;
     static inline int assignments_left = -1;
+    static inline bool steals = false;  ///< Whether a move assignment empties its source
+    static constexpr int emptied = std::numeric_limits<int>::min();  ///< Value of a source emptied
     int value = 0;
 
     /// @brief Count default construction of a storage slot.
@@ -815,10 +817,14 @@ namespace
       return *this;
     }
 
-    /// @brief Use the same controlled failure for move assignment.
+    /// @brief Use the same controlled failure for move assignment; with
+    /// `steals`, empty the source once the value is stored.
     ThrowingArrayItem &operator=(ThrowingArrayItem &&other)
     {
-      return *this = static_cast<const ThrowingArrayItem &>(other);
+      *this = static_cast<const ThrowingArrayItem &>(other);
+      if (steals)
+        other.value = emptied;
+      return *this;
     }
   };
 }
@@ -1163,16 +1169,19 @@ namespace
   }
 
   /// @brief Check that `a` has `count` items of values first, first +
-  /// step, ..., in one buffer of capacity `cap`, annotated up to them.
+  /// step, ..., in one buffer of capacity `cap`, annotated up to them; the
+  /// first `emptied` of them, emptied by moves, have the value
+  /// ThrowingArrayItem::emptied instead.
   void expect_one_buffer(const MemArray<ThrowingArrayItem> &a, const int first, const int step,
-                         const size_t count, const size_t cap)
+                         const size_t count, const size_t cap, const size_t emptied = 0)
   {
     ASSERT_EQ(a.size(), count);
     EXPECT_EQ(a.capacity(), cap);
     EXPECT_EQ(a.contract_threshold, cap / 4);
     EXPECT_EQ(ThrowingArrayItem::live, static_cast<int>(a.capacity()));
     for (size_t i = 0; i < count; ++i)
-      EXPECT_EQ(a(i).value, first + step * static_cast<int>(i)) << "item " << i;
+      EXPECT_EQ(a(i).value, i < emptied ? ThrowingArrayItem::emptied : first + step * static_cast<int>(i))
+        << "item " << i;
 #ifdef ALEPH_MEMARRAY_ANNOTATIONS
     EXPECT_EQ(__sanitizer_verify_contiguous_container(
                 a.get_ptr(), a.get_ptr() + a.size(), a.get_ptr() + a.capacity()), 1);
@@ -1243,7 +1252,9 @@ TEST(MemArray, every_relocation_leaves_one_buffer_with_the_items)
 // A relocation that fails leaves the array with the buffer that it had.
 // Each way of relocating is tried with each of its assignments throwing:
 // one for each item that changes of buffer, and before them, where an item
-// enters, that of the new item.
+// enters, that of the new item. The items that moved before the failure
+// are as their moves left them: as they were, with a move that copies, and
+// emptied, with one that empties its source.
 namespace
 {
   /// @brief A way of relocating an array, with the state that it starts
@@ -1281,42 +1292,50 @@ namespace
 TEST(MemArray, a_relocation_that_fails_at_any_assignment_keeps_the_buffer)
 {
   ASSERT_EQ(ThrowingArrayItem::live, 0);
-  for (const Relocation_Case &c : relocation_cases)
-    for (size_t failing = 0; failing <= c.assignments; ++failing)
-      {
-        SCOPED_TRACE(string(c.name) + ", assignment " + to_string(failing) + " throws");
+  for (const bool steals : {false, true})
+    for (const Relocation_Case &c : relocation_cases)
+      for (size_t failing = 0; failing <= c.assignments; ++failing)
         {
-          MemArray<ThrowingArrayItem> a(c.cap);
-          for (size_t i = 0; i < c.items; ++i)
-            a.put(counted(static_cast<int>(i)));
-          expect_one_buffer(a, 0, 1, c.items, c.cap);
+          SCOPED_TRACE(string(c.name) + ", assignment " + to_string(failing) + " throws, " +
+                       (steals ? "a move empties its source" : "a move copies"));
+          {
+            MemArray<ThrowingArrayItem> a(c.cap);
+            for (size_t i = 0; i < c.items; ++i)
+              a.put(counted(static_cast<int>(i)));
+            expect_one_buffer(a, 0, 1, c.items, c.cap);
 
-          const ThrowingArrayItem *const buffer = a.get_ptr();
-          ThrowingArrayItem::assignments_left = static_cast<int>(failing);
-          bool threw = false;
-          try
-            {
-              c.relocate(a);
-            }
-          catch (const std::runtime_error &)
-            {
-              threw = true;
-            }
-          ThrowingArrayItem::assignments_left = -1;
+            const ThrowingArrayItem *const buffer = a.get_ptr();
+            ThrowingArrayItem::assignments_left = static_cast<int>(failing);
+            ThrowingArrayItem::steals = steals;
+            bool threw = false;
+            try
+              {
+                c.relocate(a);
+              }
+            catch (const std::runtime_error &)
+              {
+                threw = true;
+              }
+            ThrowingArrayItem::assignments_left = -1;
+            ThrowingArrayItem::steals = false;
 
-          // It throws at each of its assignments, and has no one more
-          ASSERT_EQ(threw, failing < c.assignments);
-          if (threw)
-            {
-              // The same buffer, and not a copy of it: references survive
-              EXPECT_EQ(a.get_ptr(), buffer);
-              expect_one_buffer(a, 0, 1, c.items_if_it_fails, c.cap);
-            }
-          else
-            expect_one_buffer(a, c.first_after, 1, c.items_after, c.cap_after);
+            // It throws at each of its assignments, and has no one more
+            ASSERT_EQ(threw, failing < c.assignments);
+            if (threw)
+              {
+                // The same buffer, and not a copy of it: references survive.
+                // The items move from the first, after the new item where
+                // one enters: those before the failure, emptied or not
+                const size_t entering = c.assignments - c.items_if_it_fails;
+                const size_t moved = failing > entering ? failing - entering : 0;
+                EXPECT_EQ(a.get_ptr(), buffer);
+                expect_one_buffer(a, 0, 1, c.items_if_it_fails, c.cap, steals ? moved : 0);
+              }
+            else
+              expect_one_buffer(a, c.first_after, 1, c.items_after, c.cap_after);
+          }
+          EXPECT_EQ(ThrowingArrayItem::live, 0);
         }
-        EXPECT_EQ(ThrowingArrayItem::live, 0);
-      }
 }
 
 // A destructor of an item that throws while a relocation frees the old
