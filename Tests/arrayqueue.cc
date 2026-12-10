@@ -1129,6 +1129,30 @@ TEST(ArrayQueue, every_function_wraps_its_indices_from_every_state)
         }
 }
 
+// The mask of the capacity wraps the indices only if the capacity is a
+// power of two, whatever capacity a queue is built or reserved with: both
+// round it up.
+TEST(ArrayQueue, every_capacity_asked_for_becomes_a_power_of_two)
+{
+  for (size_t cap = 0; cap <= 130; ++cap)
+    {
+      SCOPED_TRACE("capacity " + to_string(cap));
+      ArrayQueue<int> built(cap);
+      EXPECT_GE(built.capacity(), cap);
+      EXPECT_TRUE(is_power_of_2(built.capacity()));
+      expect_it_goes_on(built, 0, 0);
+      for (const size_t first : {size_t(0), size_t(3), size_t(7)})
+        {
+          ArrayQueue<int> q = queue_at(8, first, 5);
+          q.reserve(cap);
+          EXPECT_GE(q.capacity(), cap);
+          EXPECT_TRUE(is_power_of_2(q.capacity()));
+          expect_items(q, 0, 5);
+          expect_it_goes_on(q, 0, 5);
+        }
+    }
+}
+
 // A queue moved from has no buffer, and putn() gives it the least one that
 // takes the new slots: of Min_Dim slots, or of twice as many, the most
 // that putn() takes then.
