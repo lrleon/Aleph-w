@@ -39,6 +39,7 @@
 # include <cstdio>
 # include <cstdlib>
 # include <exception>
+# include <limits>
 # include <memory>
 # include <deque>
 # include <stdexcept>
@@ -839,13 +840,16 @@ namespace
   /// those of them that read a slot never written, and whose assignment
   /// may be made to throw.
   ///
-  /// It has no move assignment: what an assignment that throws was to
-  /// move is still there.
+  /// A move copies, as an assignment from a constant does; with `steals`,
+  /// it empties then its source, as a move of a string does. A move that
+  /// throws has changed nothing.
   struct Counted_Slot
   {
     static inline size_t assignments = 0;      ///< Assignments counted
     static inline size_t unwritten_reads = 0;  ///< Of them, those from a slot never written
     static inline long assignments_left = -1;  ///< Assignments before one throws; -1: none
+    static inline bool steals = false;         ///< Whether a move empties its source
+    static constexpr int emptied = numeric_limits<int>::min();  ///< Value of a source emptied
     int value = 0;                             ///< The item
     bool written = false;                      ///< Whether an item was ever written here
 
@@ -869,6 +873,15 @@ namespace
       unwritten_reads += not other.written;
       value = other.value;
       written = other.written;
+      return *this;
+    }
+
+    /// @brief The assignment, after which `steals` empties the source.
+    Counted_Slot &operator=(Counted_Slot &&other)
+    {
+      *this = static_cast<const Counted_Slot &>(other);
+      if (steals)
+        other.value = emptied;
       return *this;
     }
   };
@@ -1013,7 +1026,9 @@ namespace
   /// by one and reach the most that putn() takes, and one more, which it
   /// refuses. Where the queue grows, only its items move, and none of the
   /// slots that were never written; each of those moves may throw, and the
-  /// queue is then as it was.
+  /// queue keeps then its buffer, its size and its indices, with the items
+  /// that moved before as their moves left them: as they were, with a move
+  /// that copies, and emptied, with one that empties its source.
   void expect_putn(const size_t cap, const size_t first, const size_t n)
   {
     const size_t most = 2 * cap - n;
@@ -1039,33 +1054,41 @@ namespace
 
         const bool grows = k > cap - n;
         const size_t moves = grows ? n : 0;
-        for (size_t failing = 0; failing <= moves; ++failing)
-          {
-            ArrayQueue<Counted_Slot> c = queue_at<Counted_Slot>(cap, first, n);
-            Counted_Slot::assignments = Counted_Slot::unwritten_reads = 0;
-            Counted_Slot::assignments_left = failing < moves ? static_cast<long>(failing) : -1;
-            bool threw = false;
-            try
-              {
-                (void) c.putn(k);
-              }
-            catch (const runtime_error &)
-              {
-                threw = true;
-              }
-            Counted_Slot::assignments_left = -1;
+        for (const bool steals : {false, true})
+          for (size_t failing = 0; failing <= moves; ++failing)
+            {
+              const char *const how = steals ? "a move that empties, " : "a move that copies, ";
+              ArrayQueue<Counted_Slot> c = queue_at<Counted_Slot>(cap, first, n);
+              Counted_Slot::assignments = Counted_Slot::unwritten_reads = 0;
+              Counted_Slot::assignments_left = failing < moves ? static_cast<long>(failing) : -1;
+              Counted_Slot::steals = steals;
+              bool threw = false;
+              try
+                {
+                  (void) c.putn(k);
+                }
+              catch (const runtime_error &)
+                {
+                  threw = true;
+                }
+              Counted_Slot::assignments_left = -1;
+              Counted_Slot::steals = false;
 
-            ASSERT_EQ(threw, failing < moves) << "assignment " << failing;
-            EXPECT_EQ(Counted_Slot::unwritten_reads, 0u) << "assignment " << failing;
-            if (not threw)
-              {
-                EXPECT_EQ(Counted_Slot::assignments, moves);
-              }
-            ASSERT_EQ(c.size(), threw ? n : n + k) << "assignment " << failing;
-            EXPECT_EQ(c.capacity(), grows and not threw ? 2 * cap : cap);
-            for (size_t i = 0; i < n; ++i)
-              EXPECT_EQ(c(i).value, static_cast<int>(i)) << "position " << i;
-          }
+              ASSERT_EQ(threw, failing < moves) << how << "assignment " << failing;
+              EXPECT_EQ(Counted_Slot::unwritten_reads, 0u) << how << "assignment " << failing;
+              if (not threw)
+                {
+                  EXPECT_EQ(Counted_Slot::assignments, moves) << how;
+                }
+              ASSERT_EQ(c.size(), threw ? n : n + k) << how << "assignment " << failing;
+              EXPECT_EQ(c.capacity(), grows and not threw ? 2 * cap : cap) << how << "assignment " << failing;
+              // The items move from the oldest: a failure leaves emptied
+              // those that moved before it, if a move empties its source
+              const size_t emptied = threw and steals ? failing : 0;
+              for (size_t i = 0; i < n; ++i)
+                EXPECT_EQ(c(i).value, i < emptied ? Counted_Slot::emptied : static_cast<int>(i))
+                  << how << "assignment " << failing << ", position " << i;
+            }
       }
   }
 }
