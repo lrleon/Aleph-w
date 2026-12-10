@@ -44,6 +44,7 @@
 #include <string>
 #include <gtest/gtest.h>
 
+#include <ah-comb.H>
 #include <tpl_dynSetTree.H>
 
 using namespace std;
@@ -2998,6 +2999,385 @@ TEST(DynSetTreeArenaSplitPos, GivenNodesSurviveASplitByPosition)
   { lender.split_pos(4, l, r); };
   check_given_nodes_survive<DynSetTree<int, Treap_Rk>>(split);
   check_given_nodes_survive<DynSetTree<int, Rand_Tree>>(split);
+}
+
+} // namespace
+
+// ============================================================================
+// Operations by position over every set on a ranked tree
+// ============================================================================
+
+// position() and find_position() of DynSetSplayRkTree threw
+// std::domain_error ("not supported by underlying tree") always, and so
+// did select() of a constant one: the set called those members of its tree
+// through a reference to const, and those of the splay tree are not const,
+// since they splay.
+namespace
+{
+
+// What a set of some of the keys 0, 2, ..., 10 must answer. The odd numbers
+// from -1 to 11, and the even ones that the set does not have, are absent
+// keys at every place of its order.
+struct Ranked_Model
+{
+  static constexpr size_t Max_Keys = 6;
+
+  bool in[Max_Keys] = {};
+  int * addr[Max_Keys] = {}; // addr[k / 2]: where the set keeps k
+
+  template <class Set>
+  void insert(Set & set, const size_t j)
+  {
+    addr[j] = set.insert(static_cast<int>(2 * j));
+    in[j] = true;
+  }
+
+  template <class Set>
+  void remove(Set & set, const size_t j)
+  {
+    set.remove(static_cast<int>(2 * j));
+    in[j] = false;
+    addr[j] = nullptr;
+  }
+
+  // The addresses of the keys in another set with the same keys
+  template <class Set>
+  void readdress(Set & set)
+  {
+    for (size_t j = 0; j < Max_Keys; ++j)
+      addr[j] = in[j] ? &set.find(static_cast<int>(2 * j)) : nullptr;
+  }
+
+  long size() const
+  {
+    long n = 0;
+    for (const bool b : in)
+      n += b;
+    return n;
+  }
+
+  bool has(const int k) const
+  {
+    return k >= 0 and k % 2 == 0 and k < static_cast<int>(2 * Max_Keys)
+           and in[k / 2];
+  }
+
+  // The number of keys of the set that go before `k` in its order
+  template <class Compare>
+  long rank(const Compare & cmp, const int k) const
+  {
+    long r = 0;
+    for (size_t j = 0; j < Max_Keys; ++j)
+      if (in[j] and cmp(static_cast<int>(2 * j), k))
+        ++r;
+    return r;
+  }
+
+  // Where the set keeps the key whose rank is `r`
+  template <class Compare>
+  const int * at_rank(const Compare & cmp, const long r) const
+  {
+    for (size_t j = 0; j < Max_Keys; ++j)
+      if (in[j] and rank(cmp, static_cast<int>(2 * j)) == r)
+        return addr[j];
+    return nullptr;
+  }
+};
+
+// Checks position(), find_position() and select() of `s`, a set or a
+// constant one, for every key and every gap, against the model `m`
+template <class S>
+void check_ranked_ops(S & s, const Ranked_Model & m, const std::string & ctx)
+{
+  const auto cmp = s.key_comp();
+  const long n = m.size();
+  for (int k = -1; k <= static_cast<int>(2 * Ranked_Model::Max_Keys); ++k)
+    {
+      const long lt = m.rank(cmp, k);
+      const auto [pos, p] = s.find_position(k);
+      if (m.has(k))
+        {
+          EXPECT_EQ(s.position(k), lt) << ctx << ", key " << k;
+          EXPECT_EQ(pos, lt) << ctx << ", key " << k;
+          EXPECT_EQ(p, m.addr[k / 2]) << ctx << ", key " << k;
+          EXPECT_EQ(&s.select(static_cast<size_t>(lt)), m.addr[k / 2])
+            << ctx << ", rank " << lt;
+          continue;
+        }
+
+      EXPECT_EQ(s.position(k), -1) << ctx << ", absent " << k;
+      if (n == 0)
+        {
+          EXPECT_EQ(pos, 0) << ctx << ", absent " << k;
+          EXPECT_EQ(p, nullptr) << ctx << ", absent " << k;
+          continue;
+        }
+
+      // As the shape has it: its rank with the key before it, or its rank
+      // less one with the key after it; at the ends, only one of them
+      const bool before = lt > 0 and pos == lt and p == m.at_rank(cmp, lt - 1);
+      const bool after = lt < n and pos == lt - 1 and p == m.at_rank(cmp, lt);
+      EXPECT_TRUE(before or after)
+        << ctx << ", absent " << k << ": " << pos << " with "
+        << (p == nullptr ? std::string("no key") : std::to_string(*p));
+    }
+  EXPECT_THROW(s.select(static_cast<size_t>(n)), std::out_of_range) << ctx;
+  EXPECT_EQ(s.size(), static_cast<size_t>(n)) << ctx;
+  EXPECT_TRUE(s.verify()) << ctx;
+}
+
+template <class Set>
+class DynSetRankedOps : public ::testing::Test
+{
+};
+
+using RankedSetTypes = ::testing::Types<
+  DynSetAvlRkTree<int>,
+  DynSetRbRkTree<int>,
+  DynSetTdRbRkTree<int>,
+  DynSetHtdRbRkTree<int>,
+  DynSetTreapRk<int>,
+  DynSetRandTree<int>,
+  DynSetSplayRkTree<int>,
+  DynSetAvlRkTree<int, Aleph::greater<int>>,
+  DynSetSplayRkTree<int, Aleph::greater<int>>>;
+TYPED_TEST_SUITE(DynSetRankedOps, RankedSetTypes);
+
+std::string order_text(const Array<size_t> & order)
+{
+  std::string s = "order";
+  for (size_t i = 0; i < order.size(); ++i)
+    s += " " + std::to_string(2 * order(i));
+  return s;
+}
+
+// Every order of insertion of up to six keys, and then each removal in
+// that order, with the operations on the set and on the constant set
+// after each change. Over a splay tree each operation changes the shape
+// of the tree, so that the next one runs on another shape.
+TYPED_TEST(DynSetRankedOps, EveryInsertionOrderOfUpToSixKeys)
+{
+  for (size_t n = 0; n <= Ranked_Model::Max_Keys; ++n)
+    {
+      Array<size_t> order;
+      for (size_t i = 0; i < n; ++i)
+        order.append(i);
+      size_t orders = 0, expected = 1;
+      for (size_t i = 2; i <= n; ++i)
+        expected *= i;
+      do
+        {
+          ++orders;
+          TypeParam set;
+          const TypeParam & const_set = set;
+          Ranked_Model m;
+          const std::string ctx = order_text(order);
+          for (size_t i = 0; i < n; ++i)
+            m.insert(set, order(i));
+          check_ranked_ops(set, m, ctx);
+          check_ranked_ops(const_set, m, "constant, " + ctx);
+          for (size_t i = 0; i < n; ++i)
+            {
+              m.remove(set, order(i));
+              const std::string less = ctx + ", without "
+                                       + std::to_string(2 * order(i));
+              check_ranked_ops(set, m, less);
+              check_ranked_ops(const_set, m, "constant, " + less);
+            }
+          if (::testing::Test::HasFailure())
+            return;
+        }
+      while (next_permutation(order, Aleph::less<size_t>(), false));
+      EXPECT_EQ(orders, expected) << n << " keys";
+    }
+}
+
+// The operations answer on a set that was copied, assigned, moved, emptied
+// and filled again
+TYPED_TEST(DynSetRankedOps, OnCopiedMovedEmptiedAndRefilledSets)
+{
+  TypeParam set;
+  Ranked_Model m;
+  for (const size_t j : {3, 0, 5, 1, 4, 2})
+    m.insert(set, j);
+  m.remove(set, 4);
+  check_ranked_ops(set, m, "original");
+
+  TypeParam copy(set);
+  Ranked_Model mc = m;
+  mc.readdress(copy);
+  check_ranked_ops(copy, mc, "copy");
+  check_ranked_ops(set, m, "original after the copy");
+
+  TypeParam assigned;
+  assigned = copy;
+  Ranked_Model ma = m;
+  ma.readdress(assigned);
+  check_ranked_ops(std::as_const(assigned), ma, "assigned");
+
+  TypeParam moved(std::move(set));
+  check_ranked_ops(moved, m, "moved"); // the nodes move with the tree
+  check_ranked_ops(set, Ranked_Model(), "moved from");
+
+  moved.empty();
+  check_ranked_ops(moved, Ranked_Model(), "emptied");
+  Ranked_Model mr;
+  for (const size_t j : {2, 5, 0})
+    mr.insert(moved, j);
+  check_ranked_ops(moved, mr, "filled again");
+  check_ranked_ops(std::as_const(moved), mr, "constant, filled again");
+}
+
+// A traversal visits every key in its order although each operation by
+// position between two steps changes, over a splay tree, the shape of the
+// tree
+TYPED_TEST(DynSetRankedOps, ATraversalWithOperationsAtEachStep)
+{
+  TypeParam set;
+  Ranked_Model m;
+  for (const size_t j : {3, 0, 5, 1, 4, 2})
+    m.insert(set, j);
+  const auto cmp = set.key_comp();
+
+  long i = 0;
+  for (typename TypeParam::Iterator it(set); it.has_curr(); it.next(), ++i)
+    {
+      const int k = it.get_curr();
+      EXPECT_EQ(m.rank(cmp, k), i) << "key " << k;
+      EXPECT_EQ(set.position(k), i) << "key " << k;
+      EXPECT_NE(std::as_const(set).find_position(k + 1).second, nullptr)
+        << "key " << k;
+      EXPECT_EQ(std::as_const(set).select(static_cast<size_t>(i)), k);
+    }
+  EXPECT_EQ(i, m.size());
+}
+
+// Every named set answers each operation by position that its tree has, on
+// a set and on a constant one, and throws std::domain_error for each one
+// that its tree does not have
+template <class Set>
+void check_the_ranked_ops_of_the_tree(const char * name)
+{
+  using Tree = typename Set::Tree_Type;
+  constexpr bool has_select = requires (Tree & t) { t.select(size_t(0)); };
+  constexpr bool has_position = requires (Tree & t, const int & k)
+  { t.position(k); };
+  constexpr bool has_find_position = requires (Tree & t, const int & k)
+  { t.find_position(k); };
+  constexpr bool has_remove_pos = requires (Tree & t)
+  { t.remove_pos(size_t(0)); };
+  constexpr bool has_split_pos = requires (Tree & t, Tree & l, Tree & r)
+  { t.split_pos(size_t(0), l, r); };
+
+  Set set;
+  const Set & const_set = set;
+  for (const int k : {20, 10, 30})
+    set.insert(k);
+
+  if constexpr (has_position)
+    {
+      EXPECT_EQ(set.position(20), 1) << name;
+      EXPECT_EQ(const_set.position(30), 2) << name;
+    }
+  else
+    {
+      EXPECT_THROW(set.position(20), std::domain_error) << name;
+      EXPECT_THROW(const_set.position(20), std::domain_error) << name;
+    }
+
+  if constexpr (has_find_position)
+    {
+      EXPECT_EQ(set.find_position(20).first, 1) << name;
+      EXPECT_EQ(*const_set.find_position(30).second, 30) << name;
+    }
+  else
+    {
+      EXPECT_THROW(set.find_position(20), std::domain_error) << name;
+      EXPECT_THROW(const_set.find_position(20), std::domain_error) << name;
+    }
+
+  if constexpr (has_select)
+    {
+      EXPECT_EQ(set.select(1), 20) << name;
+      EXPECT_EQ(const_set.select(2), 30) << name;
+    }
+  else
+    {
+      EXPECT_THROW(set.select(1), std::domain_error) << name;
+      EXPECT_THROW(const_set.select(1), std::domain_error) << name;
+    }
+
+  if constexpr (has_remove_pos)
+    {
+      EXPECT_EQ(set.remove_pos(1), 20) << name;
+      set.insert(20);
+    }
+  else
+    EXPECT_THROW(set.remove_pos(1), std::domain_error) << name;
+
+  Set l, r;
+  if constexpr (has_split_pos)
+    {
+      set.split_pos(0, l, r);
+      EXPECT_EQ(l.size(), 1u) << name;
+      EXPECT_EQ(r.size(), 2u) << name;
+    }
+  else
+    EXPECT_THROW(set.split_pos(0, l, r), std::domain_error) << name;
+}
+
+TEST(DynSetTree, EveryNamedSetAnswersTheRankedOpsOfItsTree)
+{
+  check_the_ranked_ops_of_the_tree<DynSetBinTree<int>>("DynSetBinTree");
+  check_the_ranked_ops_of_the_tree<DynSetAvlTree<int>>("DynSetAvlTree");
+  check_the_ranked_ops_of_the_tree<DynSetSplayTree<int>>("DynSetSplayTree");
+  check_the_ranked_ops_of_the_tree<DynSetSplayRkTree<int>>("DynSetSplayRkTree");
+  check_the_ranked_ops_of_the_tree<DynSetRandTree<int>>("DynSetRandTree");
+  check_the_ranked_ops_of_the_tree<DynSetTreap<int>>("DynSetTreap");
+  check_the_ranked_ops_of_the_tree<DynSetTreapRk<int>>("DynSetTreapRk");
+  check_the_ranked_ops_of_the_tree<DynSetAvlRkTree<int>>("DynSetAvlRkTree");
+  check_the_ranked_ops_of_the_tree<DynSetRbTree<int>>("DynSetRbTree");
+  check_the_ranked_ops_of_the_tree<DynSetTdRbTree<int>>("DynSetTdRbTree");
+  check_the_ranked_ops_of_the_tree<DynSetRbRkTree<int>>("DynSetRbRkTree");
+  check_the_ranked_ops_of_the_tree<DynSetTdRbRkTree<int>>("DynSetTdRbRkTree");
+  check_the_ranked_ops_of_the_tree<DynSetHtdRbTree<int>>("DynSetHtdRbTree");
+  check_the_ranked_ops_of_the_tree<DynSetHtdRbRkTree<int>>("DynSetHtdRbRkTree");
+}
+
+// A ranked tree with both forms of the operations by position, whose forms
+// that are not const answer wrong: the set calls the const ones, as it did
+// before it called those of the splay tree
+template <typename Key, class Compare>
+class Both_Forms_Rk_Tree : public Avl_Tree_Rk<Key, Compare>
+{
+  using Base = Avl_Tree_Rk<Key, Compare>;
+
+public:
+  using Base::Base;
+  using typename Base::Node;
+  using Base::position;
+  using Base::find_position;
+  using Base::select;
+
+  std::pair<long, Node *> position(const Key &) { return {-2, nullptr}; }
+
+  std::pair<long, Node *> find_position(const Key &) { return {-2, nullptr}; }
+
+  Node * select(const size_t) { return std::as_const(*this).select(0); }
+};
+
+TEST(DynSetTree, CallsTheConstFormOfATreeThatHasBoth)
+{
+  DynSetTree<int, Both_Forms_Rk_Tree> set;
+  for (const int k : {20, 10, 30})
+    set.insert(k);
+  const auto & const_set = set;
+
+  EXPECT_EQ(set.position(30), 2);
+  EXPECT_EQ(const_set.position(30), 2);
+  EXPECT_EQ(set.find_position(30).first, 2);
+  EXPECT_EQ(const_set.find_position(10).first, 0);
+  EXPECT_EQ(const_set.select(2), 30);
 }
 
 } // namespace
