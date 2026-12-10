@@ -338,11 +338,16 @@ public:
               minus size(); the effective capacity of a moved-from queue is
               Min_Dim.
       @throws std::bad_alloc or an exception from constructing/moving T.
-      @note O(1) without reallocation; O(capacity()) otherwise. Initialize
-            new scalar slots through front(i) or operator[] before reading.
+      @note O(1) without reallocation; O(capacity()) otherwise. Write each
+            new scalar slot, through front(i) or operator[], before anything
+            reads it: an access, a copy of the queue, or an operation that
+            relocates the items, as a growth or a contraction of put(),
+            putn(), reserve(), get(), getn() or remove_last() does.
       @note If the new slots do not fit, the queue grows before it counts
-            them: only its items move, no slot that was never written is
-            read, and the queue is unchanged if the growth throws.
+            them, so that the growth does not move the slots of this call.
+            If the allocation fails, the queue is unchanged; if a move of T
+            throws, the queue keeps its buffer, its size and its indices,
+            and each item that a move reached is as that move left it.
    */
   T &putn(const size_t sz)
   {
