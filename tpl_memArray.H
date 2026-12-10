@@ -234,13 +234,46 @@ protected:
 #endif
   }
 
+  /// Throw the error of a capacity that does not fit in a size_t. Out of
+  /// line, so that the functions that check it are small enough to be
+  /// inlined.
+  [[noreturn, gnu::noinline, gnu::cold]] static void throw_capacity_overflow()
+  {
+    ah_overflow_error() << "MemArray capacity overflow";
+  }
+
+  /// Throw the error of get(). Out of line as well: with its message built
+  /// in get(), Clang does not inline get() into a loop that removes items.
+  [[noreturn, gnu::noinline, gnu::cold]] static void throw_invalid_number_of_entries()
+  {
+    ah_underflow_error() << "MemArray::get(): invalid number of entries";
+  }
+
+  /// Whether the array annotates its buffer. Where the annotations are not
+  /// compiled, the answer is not used.
+  bool annotates() const noexcept
+  {
+#ifdef ALEPH_MEMARRAY_ANNOTATIONS
+    return annotated;
+#else
+    return true;
+#endif
+  }
+
+  /// The number of items at or below which an array of capacity `cap`
+  /// contracts, when it is reallocated: a quarter of it.
+  static constexpr size_t contract_threshold_of(const size_t cap) noexcept
+  {
+    return cap / 4;
+  }
+
   static size_t next_power_of_two(const size_t requested)
   {
     size_t ret = 1;
     while (ret < requested)
       {
-        ah_overflow_error_if(ret > (std::numeric_limits<size_t>::max() >> 1))
-          << "MemArray capacity overflow";
+        if (ret > (std::numeric_limits<size_t>::max() >> 1)) [[unlikely]]
+          throw_capacity_overflow();
         ret <<= 1;
       }
     return ret;
@@ -254,14 +287,73 @@ protected:
     assert(is_power_of_2(dim));
     // Before new[]: for dim items whose bytes do not fit in a size_t, what
     // new[] asks of the allocator depends on the compiler
-    ah_overflow_error_if(dim > std::numeric_limits<size_t>::max() / sizeof(T))
-      << "MemArray capacity overflow";
+    if (dim > std::numeric_limits<size_t>::max() / sizeof(T)) [[unlikely]]
+      throw_capacity_overflow();
     ptr = new T[dim];
-    contract_threshold = dim / 4;
+    contract_threshold = contract_threshold_of(dim);
     annotate(dim, n);
   }
 
-  /** @brief Relocate the logical sequence into a new buffer.
+  /// What a relocation hands over: the new buffer and its capacity. Two
+  /// words, which a function returns in registers.
+  struct Relocated_Buffer
+  {
+    T *ptr;      ///< The new buffer
+    size_t dim;  ///< Its capacity
+  };
+
+  /// Take the buffer that a relocation hands over.
+  void adopt(const Relocated_Buffer relocated) noexcept
+  {
+    ptr = relocated.ptr;
+    dim = relocated.dim;
+    contract_threshold = contract_threshold_of(dim);
+  }
+
+  /** @brief Make a buffer of another capacity with the items of an array.
+
+      It takes the buffer of the array and not the array: a function that
+      takes the address of an array makes every loop that may call it keep
+      the buffer, the size and the capacity of the array in memory, and
+      read them at each step, also when nothing is relocated.
+
+      @param[in] old Buffer of the array; nullptr in an array moved from.
+      @param[in] n Number of items of the array.
+      @param[in] dim Capacity of `old`; 0 in an array moved from.
+      @param[in] annotated Whether the array annotates its buffer.
+      @param[in] cap Requested capacity, at least `n`.
+      @param[in] first Physical index of the first logical element.
+      @return The new buffer, with the `n` items from its first slot. `old`
+              is freed.
+      @throws std::overflow_error, std::bad_alloc or any exception from
+              constructing/assigning T.
+      @note O(cap + n) time. A temporary owns the allocation on all paths;
+            throwing moves may leave some source elements moved from.
+      @note It is out of line: it runs once in many operations, and the
+            functions that call it must be small enough to be inlined.
+  */
+  [[gnu::noinline]]
+  static Relocated_Buffer relocate(T *const old, const size_t n, const size_t dim,
+                                   const bool annotated, const size_t cap, const size_t first)
+  {
+    assert(cap >= n);
+    MemArray replacement(cap);
+    if (not annotated)
+      replacement.disable_annotations();
+    replacement.putn(n);
+    for (size_t i = 0; i < n; ++i)
+      replacement.ptr[i] = std::move(old[(first + i) & (dim - 1)]);
+
+    // The new buffer leaves, and `replacement` stays with the old one and
+    // its n items, to free it as what it is
+    const Relocated_Buffer relocated{replacement.ptr, replacement.dim};
+    replacement.ptr = old;
+    replacement.dim = dim;
+
+    return relocated;
+  }
+
+  /** @brief Relocate the logical sequence into a new buffer: relocate().
       @param[in] cap Requested capacity, at least size().
       @param[in] first Physical index of the first logical element.
       @throws std::bad_alloc or any exception from constructing/assigning T.
@@ -270,16 +362,7 @@ protected:
   */
   void reallocate(const size_t cap, const size_t first = 0)
   {
-    assert(cap >= n);
-    MemArray replacement(cap);
-#ifdef ALEPH_MEMARRAY_ANNOTATIONS
-    if (not annotated)
-      replacement.disable_annotations();
-#endif
-    replacement.putn(n);
-    for (size_t i = 0; i < n; ++i)
-      replacement.ptr[i] = std::move(ptr[(first + i) & (dim - 1)]);
-    swap(replacement);
+    adopt(relocate(ptr, n, dim, annotates(), cap, first));
   }
 
   /** @brief Grow a full array, including an empty moved-from array.
@@ -301,20 +384,29 @@ protected:
     return true;
   }
 
-  /** @brief Grow a full array and insert one item into the new buffer.
+  /** @brief Make the buffer of a full array that grows, with one more item.
 
       The item is assigned before any element leaves the current buffer,
       so it may be one of those elements: growth never reads freed memory
       and inserts the value that `item` had on entry.
 
-      @param[in] pos Logical position of the new item, at most size().
-      @param[in] item Value to insert; it may be an element of this array.
+      It takes the buffer of the array and not the array, as relocate()
+      does and for its reason.
+
+      @param[in] old Buffer of the array, which is full; nullptr in an
+                 array moved from.
+      @param[in] dim Capacity of `old`, and its number of items; 0 in an
+                 array moved from.
+      @param[in] annotated Whether the array annotates its buffer.
+      @param[in] pos Logical position of the new item, at most `dim`.
+      @param[in] item Value to insert; it may be an element of `old`.
       @param[in] first Physical index of the first logical element.
-      @return Reference to the inserted item, at physical index `pos`.
+      @return The new buffer, with the `dim + 1` items from its first slot
+              and the new one at `pos`. `old` is freed.
       @throws std::overflow_error, std::bad_alloc or an exception from T.
-      @note O(dim). Requires size() == capacity(). The array is unchanged
-            if the allocation or the assignment of `item` throws; a throwing
-            move may leave some elements moved from, as in reallocate().
+      @note O(dim). `old` is untouched if the allocation or the assignment
+            of `item` throws; a throwing move may leave some elements
+            moved from, as in reallocate().
       @note It is out of line: copied into put_item(), it made that
             function too large for the loops that append to inline it.
       @note If `memcpy()` copies `T` as its assignments do
@@ -323,38 +415,53 @@ protected:
   */
   template <class U>
   [[gnu::noinline]]
-  T &relocate_and_insert(const size_t pos, U &&item, const size_t first)
+  static Relocated_Buffer relocate_and_insert(T *const old, const size_t dim,
+                                              const bool annotated, const size_t pos,
+                                              U &&item, const size_t first)
   {
-    assert(n == dim and pos <= n);
+    const size_t n = dim;  // the array is full
+    assert(pos <= n);
     ah_overflow_error_if(dim > (std::numeric_limits<size_t>::max() >> 1))
       << "MemArray::grow_and_insert(): capacity overflow";
 
     MemArray replacement(dim == 0 ? Min_Dim : dim << 1);
-#ifdef ALEPH_MEMARRAY_ANNOTATIONS
     if (not annotated)
       replacement.disable_annotations();
-#endif
     replacement.putn(n + 1);
     replacement.ptr[pos] = std::forward<U>(item);  // the old buffer is still alive
+    bool moved = false;
     if constexpr (copied_as_bytes)
       if (first == 0 and n > 0)  // in a row, from a buffer: an array moved from has none
         {
-          std::memcpy(static_cast<void *>(replacement.ptr), ptr, pos * sizeof(T));
-          std::memcpy(static_cast<void *>(replacement.ptr + pos + 1), ptr + pos,
+          std::memcpy(static_cast<void *>(replacement.ptr), old, pos * sizeof(T));
+          std::memcpy(static_cast<void *>(replacement.ptr + pos + 1), old + pos,
                       (n - pos) * sizeof(T));
-          swap(replacement);
-          return ptr[pos];
+          moved = true;
         }
-    for (size_t i = 0; i < pos; ++i)  // a loop for each side of the item:
-      replacement.ptr[i] = std::move(ptr[(first + i) & (dim - 1)]);
-    for (size_t i = pos; i < n; ++i)  // one loop would choose at each step
-      replacement.ptr[i + 1] = std::move(ptr[(first + i) & (dim - 1)]);
-    swap(replacement);
+    if (not moved)
+      {
+        for (size_t i = 0; i < pos; ++i)  // a loop for each side of the item:
+          replacement.ptr[i] = std::move(old[(first + i) & (dim - 1)]);
+        for (size_t i = pos; i < n; ++i)  // one loop would choose at each step
+          replacement.ptr[i + 1] = std::move(old[(first + i) & (dim - 1)]);
+      }
 
-    return ptr[pos];
+    // The new buffer leaves. The old one was full, so that the whole of it
+    // is accessible, as it must be to be freed
+    const Relocated_Buffer relocated{replacement.ptr, replacement.dim};
+    replacement.ptr = nullptr;
+    delete[] old;
+
+    return relocated;
   }
 
-  /** @brief Grow a full array and insert one item: relocate_and_insert().
+  /** @brief Grow a full array into a buffer that has one item more, which
+      is not counted: relocate_and_insert().
+
+      Who calls counts the item. put_item() does it in the one place where
+      it counts an item that needed no growth: counted here as well, the
+      compilers merge the two counts and lengthen the path of the item that
+      needs no growth.
 
       A scalar item goes as a copy. The growth takes its item by reference,
       and an item whose address leaves its function lives in memory: a loop
@@ -363,16 +470,40 @@ protected:
       @param[in] pos Logical position of the new item, at most size().
       @param[in] item Value to insert; it may be an element of this array.
       @param[in] first Physical index of the first logical element.
+      @throws std::overflow_error, std::bad_alloc or an exception from T.
+      @note Requires size() == capacity(). The array is unchanged if the
+            allocation or the assignment of `item` throws. On return the
+            new item is at the physical index `pos` and size() has not
+            changed.
+  */
+  template <class U>
+  void grow_with(const size_t pos, U &&item, const size_t first = 0)
+  {
+    assert(n == dim and pos <= n);
+    if constexpr (std::is_scalar_v<T>)
+      adopt(relocate_and_insert(ptr, dim, annotates(), pos, T(item), first));
+    else
+      adopt(relocate_and_insert(ptr, dim, annotates(), pos, std::forward<U>(item), first));
+  }
+
+  /** @brief Grow a full array and insert one item: grow_with(), and the
+      item counted.
+
+      @param[in] pos Logical position of the new item, at most size().
+      @param[in] item Value to insert; it may be an element of this array.
+      @param[in] first Physical index of the first logical element.
       @return Reference to the inserted item, at physical index `pos`.
       @throws std::overflow_error, std::bad_alloc or an exception from T.
+      @note Requires size() == capacity(). The array is unchanged if the
+            allocation or the assignment of `item` throws.
   */
   template <class U>
   T &grow_and_insert(const size_t pos, U &&item, const size_t first = 0)
   {
-    if constexpr (std::is_scalar_v<T>)
-      return relocate_and_insert(pos, T(item), first);
-    else
-      return relocate_and_insert(pos, std::forward<U>(item), first);
+    grow_with(pos, std::forward<U>(item), first);
+    ++n;
+
+    return ptr[pos];
   }
 
   /** Test if `n` is lesser than `contract_threshold` and eventually
@@ -611,19 +742,21 @@ private:
   T &put_item(U &&item)
   {
     if (n == dim)  // growing frees the buffer that item may live in
-      return grow_and_insert(n, std::forward<U>(item));
-
-    annotate(n, n + 1);
-    try
+      grow_with(n, std::forward<U>(item));
+    else
       {
-        ptr[n] = std::forward<U>(item);
+        annotate(n, n + 1);
+        try
+          {
+            ptr[n] = std::forward<U>(item);
+          }
+        catch (...)
+          {
+            annotate(n + 1, n);
+            throw;
+          }
       }
-    catch (...)
-      {
-        annotate(n + 1, n);
-        throw;
-      }
-    T &ret = ptr[n++];
+    T &ret = ptr[n++];  // counted here, whichever way it got its slot
     return ret;
   }
 
@@ -810,8 +943,8 @@ public:
   /// removed element
   T get(const size_t i = 1)
   {
-    ah_underflow_error_if(i == 0 or i > n)
-      << "MemArray::get(): invalid number of entries";
+    if (i == 0 or i > n) [[unlikely]]
+      throw_invalid_number_of_entries();
 
     const size_t old_n = n;
     T ret = std::move(ptr[n - i]);
