@@ -1291,6 +1291,7 @@ TEST(MemArray, a_relocation_that_fails_at_any_assignment_keeps_the_buffer)
             a.put(counted(static_cast<int>(i)));
           expect_one_buffer(a, 0, 1, c.items, c.cap);
 
+          const ThrowingArrayItem *const buffer = a.get_ptr();
           ThrowingArrayItem::assignments_left = static_cast<int>(failing);
           bool threw = false;
           try
@@ -1306,7 +1307,11 @@ TEST(MemArray, a_relocation_that_fails_at_any_assignment_keeps_the_buffer)
           // It throws at each of its assignments, and has no one more
           ASSERT_EQ(threw, failing < c.assignments);
           if (threw)
-            expect_one_buffer(a, 0, 1, c.items_if_it_fails, c.cap);
+            {
+              // The same buffer, and not a copy of it: references survive
+              EXPECT_EQ(a.get_ptr(), buffer);
+              expect_one_buffer(a, 0, 1, c.items_if_it_fails, c.cap);
+            }
           else
             expect_one_buffer(a, c.first_after, 1, c.items_after, c.cap_after);
         }
