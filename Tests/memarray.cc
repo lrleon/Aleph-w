@@ -40,8 +40,12 @@
 # include <tpl_memArray.H>
 # include <htlist.H>
 # include <concepts>
+# include <cstdio>
+# include <cstdlib>
+# include <exception>
 # include <limits>
 # include <memory>
+# include <stdexcept>
 # include <new>
 # include <string>
 # include <type_traits>
@@ -1308,6 +1312,77 @@ TEST(MemArray, a_relocation_that_fails_at_any_assignment_keeps_the_buffer)
         }
         EXPECT_EQ(ThrowingArrayItem::live, 0);
       }
+}
+
+// A destructor of an item that throws while a relocation frees the old
+// buffer ends the program, as when the array is destroyed: in each of the
+// relocations of relocation_cases, which reach the two functions that
+// relocate.
+namespace
+{
+  /// @brief An item whose destructor throws once it is armed.
+  struct Throwing_Destructor
+  {
+    static inline int armed = 0;  ///< Destructor calls up to the one that throws; 0: none
+    int value = 0;                ///< The item
+
+    /// @brief Throw at the armed call.
+    ~Throwing_Destructor() noexcept(false)
+    {
+      if (armed > 0 and --armed == 0)
+        throw std::runtime_error("a destructor threw");
+    }
+  };
+
+  /// @brief Handler of std::terminate(): say that the program ends, and
+  /// end it without the core dump of abort(), which takes a second.
+  [[noreturn]] void say_it_ends()
+  {
+    fputs("terminate: a destructor threw while a buffer was freed\n", stderr);
+    _Exit(EXIT_FAILURE);
+  }
+
+  /// @brief A relocation, from an array of `cap` slots with `items` items.
+  struct Release_Case
+  {
+    const char *name;                                   ///< The operation
+    size_t cap;                                         ///< Capacity before
+    size_t items;                                       ///< Items before
+    void (*relocate)(MemArray<Throwing_Destructor> &);  ///< It relocates
+  };
+
+  const Release_Case release_cases[] = {
+    {"reserve", 16, 5, [] (MemArray<Throwing_Destructor> &a) { a.reserve(64); }},
+    {"putn", 16, 5, [] (MemArray<Throwing_Destructor> &a) { a.putn(20); }},
+    {"get", 32, 9, [] (MemArray<Throwing_Destructor> &a) { (void) a.get(); }},
+    {"put", 16, 16, [] (MemArray<Throwing_Destructor> &a) { a.put(Throwing_Destructor()); }},
+    {"push", 16, 16, [] (MemArray<Throwing_Destructor> &a) { a.push(Throwing_Destructor()); }},
+  };
+}
+
+TEST(MemArray, a_destructor_that_throws_while_a_relocation_frees_the_buffer_ends_the_program)
+{
+  for (const Release_Case &c : release_cases)
+    {
+      SCOPED_TRACE(c.name);
+      EXPECT_DEATH(
+        {
+          set_terminate(say_it_ends);
+          MemArray<Throwing_Destructor> a(c.cap);
+          a.putn(c.items);
+          Throwing_Destructor::armed = 1;
+          try
+            {
+              c.relocate(a);
+            }
+          catch (...)  // the array may keep a freed buffer: not destroyed
+            {
+              fputs("the exception left the relocation\n", stderr);
+              _Exit(EXIT_SUCCESS);  // not a death
+            }
+        },
+        "a destructor threw while a buffer was freed");
+    }
 }
 
 // A copy has the items and the capacity of its original, whatever its size:

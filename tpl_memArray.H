@@ -406,7 +406,9 @@ protected:
       @throws std::overflow_error, std::bad_alloc or an exception from T.
       @note O(dim). `old` is untouched if the allocation or the assignment
             of `item` throws; a throwing move may leave some elements
-            moved from, as in reallocate().
+            moved from, as in reallocate(). `old` is freed by
+            free_buffer(): a destructor of T that throws there ends the
+            program, as in the destructor of an array.
       @note It is out of line: copied into put_item(), it made that
             function too large for the loops that append to inline it.
       @note If `memcpy()` copies `T` as its assignments do
@@ -450,9 +452,17 @@ protected:
     // is accessible, as it must be to be freed
     const Relocated_Buffer relocated{replacement.ptr, replacement.dim};
     replacement.ptr = nullptr;
-    delete[] old;
+    free_buffer(old);
 
     return relocated;
+  }
+
+  /// @brief Free a buffer as the destructor of an array does: a destructor
+  /// of T that throws there ends the program.
+  /// @param[in] buffer The buffer; nullptr frees nothing.
+  static void free_buffer(T *const buffer) noexcept
+  {
+    delete[] buffer;
   }
 
   /** @brief Grow a full array into a buffer that has one item more, which

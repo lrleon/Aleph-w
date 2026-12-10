@@ -36,6 +36,9 @@
  * @brief Tests for Arrayqueue
  */
 # include <gtest/gtest.h>
+# include <cstdio>
+# include <cstdlib>
+# include <exception>
 # include <memory>
 # include <deque>
 # include <stdexcept>
@@ -1154,3 +1157,53 @@ TEST(ArrayQueue, putn_gives_a_queue_moved_from_the_least_buffer_that_takes_the_s
     }
 }
 
+// A destructor of an item that throws while a growth frees the old buffer
+// ends the program, as anywhere else an array frees its buffer.
+namespace
+{
+  /// @brief An item whose destructor throws once it is armed.
+  struct Throwing_Destructor
+  {
+    static inline int armed = 0;  ///< Destructor calls up to the one that throws; 0: none
+    int value = 0;                ///< The item
+
+    /// @brief Throw at the armed call.
+    ~Throwing_Destructor() noexcept(false)
+    {
+      if (armed > 0 and --armed == 0)
+        throw runtime_error("a destructor threw");
+    }
+  };
+
+  /// @brief Handler of std::terminate(): say that the program ends, and
+  /// end it without the core dump of abort(), which takes a second.
+  [[noreturn]] void say_it_ends()
+  {
+    fputs("terminate: a destructor threw while a buffer was freed\n", stderr);
+    _Exit(EXIT_FAILURE);
+  }
+}
+
+TEST(ArrayQueue, a_destructor_that_throws_while_a_growth_frees_the_buffer_ends_the_program)
+{
+  EXPECT_DEATH(
+    {
+      set_terminate(say_it_ends);
+      ArrayQueue<Throwing_Destructor> q(4);
+      for (int i = 0; i < 4; ++i)
+        q.put(Throwing_Destructor());
+      (void) q.get();
+      q.put(Throwing_Destructor());  // full and wrapped
+      Throwing_Destructor::armed = 1;
+      try
+        {
+          q.put(Throwing_Destructor());
+        }
+      catch (...)  // the queue may keep a freed buffer: not destroyed
+        {
+          fputs("the exception left put()\n", stderr);
+          _Exit(EXIT_SUCCESS);  // not a death
+        }
+    },
+    "a destructor threw while a buffer was freed");
+}
