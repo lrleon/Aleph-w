@@ -340,6 +340,9 @@ public:
       @throws std::bad_alloc or an exception from constructing/moving T.
       @note O(1) without reallocation; O(capacity()) otherwise. Initialize
             new scalar slots through front(i) or operator[] before reading.
+      @note If the new slots do not fit, the queue grows before it counts
+            them: only its items move, no slot that was never written is
+            read, and the queue is unchanged if the growth throws.
    */
   T &putn(const size_t sz)
   {
@@ -349,22 +352,17 @@ public:
       ? std::numeric_limits<size_t>::max() - this->n : 2 * cap - this->n;
     ah_overflow_error_if(sz > max_sz) << "Maximum putn size reached";
 
-    size_t remaining = sz;
-    while (remaining > 0)
+    if (sz > this->dim - this->n)  // cap or twice cap takes them: sz <= max_sz
       {
-        const size_t available = this->dim - this->n;
-        if (available == 0)
-          {
-            if (this->expand(front_index))
-              recenter_indices();
-            continue;
-          }
-
-        const size_t delta = remaining < available ? remaining : available;
-        increase_index(rear_index, delta);
-        this->n += delta;
-        remaining -= delta;
+        const bool twice = sz > cap - this->n;
+        ah_overflow_error_if(twice and cap > (std::numeric_limits<size_t>::max() >> 1))
+          << "ArrayQueue::putn(): capacity overflow";
+        this->reallocate(twice ? cap << 1 : cap, front_index);
+        recenter_indices();
       }
+
+    increase_index(rear_index, sz);
+    this->n += sz;
 
     return rear_item();
   }

@@ -38,6 +38,7 @@
 # include <gtest/gtest.h>
 # include <memory>
 # include <deque>
+# include <stdexcept>
 # include <new>
 # include <random>
 # include <string>
@@ -831,25 +832,65 @@ namespace
     return cap <= 8 ? 0 : cap / 4 + 1;
   }
 
+  /// @brief An item that counts the assignments of all the items, and
+  /// those of them that read a slot never written, and whose assignment
+  /// may be made to throw.
+  ///
+  /// It has no move assignment: what an assignment that throws was to
+  /// move is still there.
+  struct Counted_Slot
+  {
+    static inline size_t assignments = 0;      ///< Assignments counted
+    static inline size_t unwritten_reads = 0;  ///< Of them, those from a slot never written
+    static inline long assignments_left = -1;  ///< Assignments before one throws; -1: none
+    int value = 0;                             ///< The item
+    bool written = false;                      ///< Whether an item was ever written here
+
+    /// @brief A slot never written, as those of a new buffer.
+    Counted_Slot() = default;
+
+    /// @brief The item `v`.
+    explicit Counted_Slot(const int v) : value(v), written(true) {}
+
+    /// @brief A copy, not counted.
+    Counted_Slot(const Counted_Slot &) = default;
+
+    /// @brief Count the assignment, or throw at the configured one.
+    Counted_Slot &operator=(const Counted_Slot &other)
+    {
+      if (assignments_left == 0)
+        throw runtime_error("assignment failed");
+      if (assignments_left > 0)
+        --assignments_left;
+      ++assignments;
+      unwritten_reads += not other.written;
+      value = other.value;
+      written = other.written;
+      return *this;
+    }
+  };
+
   /// @brief A queue of capacity `cap` whose oldest item is at the slot
-  /// `first`, with the items 0, 1, ..., n - 1 from the oldest.
+  /// `first`, with the items 0, 1, ..., n - 1 from the oldest, as items of
+  /// type `T` made from those numbers.
   ///
   /// Both ends reach `first` by putting an item and getting another
   /// `first` times, with items_kept(cap) items inside, which `n` must
   /// reach.
-  ArrayQueue<int> queue_at(const size_t cap, const size_t first, const size_t n)
+  template <class T = int>
+  ArrayQueue<T> queue_at(const size_t cap, const size_t first, const size_t n)
   {
-    ArrayQueue<int> q(cap);
+    ArrayQueue<T> q(cap);
     int next = -static_cast<int>(first);
     for (size_t i = 0; i < items_kept(cap); ++i)
-      q.put(next++);
+      q.put(T(next++));
     for (size_t i = 0; i < first; ++i)
       {
-        q.put(next++);
+        q.put(T(next++));
         (void) q.get();
       }
     while (next < static_cast<int>(n))
-      q.put(next++);
+      q.put(T(next++));
     return q;
   }
 
@@ -941,6 +982,89 @@ namespace
       }
     expect_items(q, oldest, count);
   }
+
+  /// @brief Check getn(k) from the queue of capacity `cap` whose oldest
+  /// item is at `first`, with `n` items, for each k up to `n`, which it
+  /// refuses: the k oldest items leave, but not all.
+  void expect_getn(const size_t cap, const size_t first, const size_t n)
+  {
+    for (size_t k = 0; k <= n; ++k)
+      {
+        ArrayQueue<int> q = queue_at(cap, first, n);
+        if (k == n)
+          {
+            EXPECT_THROW((void) q.getn(k), underflow_error);
+            expect_items(q, 0, n);
+            continue;
+          }
+        EXPECT_EQ(q.getn(k), static_cast<int>(k));
+        expect_items(q, static_cast<int>(k), n - k);
+        expect_it_goes_on(q, static_cast<int>(k), n - k);
+      }
+  }
+
+  /// @brief Check putn(k), k slots more at the rear, from the queue of
+  /// capacity `cap` whose oldest item is at `first`, with `n` items.
+  ///
+  /// The classes of k are those that leave room, fill the buffer, pass it
+  /// by one and reach the most that putn() takes, and one more, which it
+  /// refuses. Where the queue grows, only its items move, and none of the
+  /// slots that were never written; each of those moves may throw, and the
+  /// queue is then as it was.
+  void expect_putn(const size_t cap, const size_t first, const size_t n)
+  {
+    const size_t most = 2 * cap - n;
+    for (const size_t k : {size_t(1), cap - n, cap - n + 1, most, most + 1})
+      {
+        if (k == 0)
+          continue;
+        SCOPED_TRACE("putn(" + to_string(k) + ")");
+        ArrayQueue<int> q = queue_at(cap, first, n);
+        if (k > most)
+          {
+            EXPECT_THROW((void) q.putn(k), overflow_error);
+            expect_items(q, 0, n);
+            continue;
+          }
+        const int *const youngest = &q.putn(k);
+        EXPECT_EQ(youngest, &q.rear());
+        ASSERT_EQ(q.size(), n + k);
+        for (size_t j = 0; j < k; ++j)  // the new slots, from the youngest
+          q.rear(j) = static_cast<int>(n + k - 1 - j);
+        expect_items(q, 0, n + k);
+        expect_it_goes_on(q, 0, n + k);
+
+        const bool grows = k > cap - n;
+        const size_t moves = grows ? n : 0;
+        for (size_t failing = 0; failing <= moves; ++failing)
+          {
+            ArrayQueue<Counted_Slot> c = queue_at<Counted_Slot>(cap, first, n);
+            Counted_Slot::assignments = Counted_Slot::unwritten_reads = 0;
+            Counted_Slot::assignments_left = failing < moves ? static_cast<long>(failing) : -1;
+            bool threw = false;
+            try
+              {
+                (void) c.putn(k);
+              }
+            catch (const runtime_error &)
+              {
+                threw = true;
+              }
+            Counted_Slot::assignments_left = -1;
+
+            ASSERT_EQ(threw, failing < moves) << "assignment " << failing;
+            EXPECT_EQ(Counted_Slot::unwritten_reads, 0u) << "assignment " << failing;
+            if (not threw)
+              {
+                EXPECT_EQ(Counted_Slot::assignments, moves);
+              }
+            ASSERT_EQ(c.size(), threw ? n : n + k) << "assignment " << failing;
+            EXPECT_EQ(c.capacity(), grows and not threw ? 2 * cap : cap);
+            for (size_t i = 0; i < n; ++i)
+              EXPECT_EQ(c(i).value, static_cast<int>(i)) << "position " << i;
+          }
+      }
+  }
 }
 
 TEST(ArrayQueue, every_function_wraps_its_indices_from_every_state)
@@ -988,42 +1112,8 @@ TEST(ArrayQueue, every_function_wraps_its_indices_from_every_state)
                 expect_it_goes_on(youngest_out, 0, n - 1);
               }
           }
-          for (size_t k = 0; k <= n; ++k)  // getn(): the k oldest items leave, but not all
-            {
-              ArrayQueue<int> q = queue_at(cap, first, n);
-              if (k == n)
-                {
-                  EXPECT_THROW((void) q.getn(k), underflow_error);
-                  expect_items(q, 0, n);
-                  continue;
-                }
-              EXPECT_EQ(q.getn(k), static_cast<int>(k));
-              expect_items(q, static_cast<int>(k), n - k);
-              expect_it_goes_on(q, static_cast<int>(k), n - k);
-            }
-          // putn(): k slots more at the rear; the classes of k are those
-          // that leave room, fill the buffer, pass it by one and reach
-          // the most that putn() takes
-          const size_t most = 2 * cap - n;
-          for (const size_t k : {size_t(1), cap - n, cap - n + 1, most, most + 1})
-            {
-              if (k == 0)
-                continue;
-              ArrayQueue<int> q = queue_at(cap, first, n);
-              if (k > most)
-                {
-                  EXPECT_THROW((void) q.putn(k), overflow_error);
-                  expect_items(q, 0, n);
-                  continue;
-                }
-              const int *const youngest = &q.putn(k);
-              EXPECT_EQ(youngest, &q.rear());
-              ASSERT_EQ(q.size(), n + k);
-              for (size_t j = 0; j < k; ++j)  // the new slots, from the youngest
-                q.rear(j) = static_cast<int>(n + k - 1 - j);
-              expect_items(q, 0, n + k);
-              expect_it_goes_on(q, 0, n + k);
-            }
+          expect_getn(cap, first, n);
+          expect_putn(cap, first, n);
           {
             ArrayQueue<int> q = queue_at(cap, first, n);
             q.reverse();
@@ -1035,3 +1125,32 @@ TEST(ArrayQueue, every_function_wraps_its_indices_from_every_state)
           }
         }
 }
+
+// A queue moved from has no buffer, and putn() gives it the least one that
+// takes the new slots: of Min_Dim slots, or of twice as many, the most
+// that putn() takes then.
+TEST(ArrayQueue, putn_gives_a_queue_moved_from_the_least_buffer_that_takes_the_slots)
+{
+  const size_t least = ArrayQueue<int>::Min_Dim;
+  for (const size_t k : {size_t(1), least, least + 1, 2 * least, 2 * least + 1})
+    {
+      SCOPED_TRACE("putn(" + to_string(k) + ")");
+      ArrayQueue<int> q(8);
+      ArrayQueue<int> other(std::move(q));
+      ASSERT_EQ(q.capacity(), 0u);
+      if (k > 2 * least)
+        {
+          EXPECT_THROW((void) q.putn(k), overflow_error);
+          expect_items(q, 0, 0);
+          continue;
+        }
+      (void) q.putn(k);
+      EXPECT_EQ(q.capacity(), k > least ? 2 * least : least);
+      ASSERT_EQ(q.size(), k);
+      for (size_t i = 0; i < k; ++i)
+        q(i) = static_cast<int>(i);
+      expect_items(q, 0, k);
+      expect_it_goes_on(q, 0, k);
+    }
+}
+
