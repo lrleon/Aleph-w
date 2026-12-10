@@ -51,6 +51,8 @@
 #include <type_traits>
 #include <utility>
 
+#include <ah-concepts.H>
+
 namespace Aleph
 {
   // Forward declaration only: extract_from_stl_container() below names
@@ -78,6 +80,70 @@ concept AlephRandomAccessItor = requires { typename I::aleph_random_access_itera
     it.prev();
   };
 
+namespace Aleph
+{
+namespace stl_iterator_detail
+{
+  /** @brief Advance an Aleph iterator for the adapters below.
+
+      The protocol of the standard library never advances an iterator
+      that is at `end()`, so that `next_ne()` is used where the iterator
+      is an AlephIterator, and the checked `next()` where it is not.
+
+      @tparam It an Aleph iterator.
+      @param[in,out] it the iterator, which has a current item.
+      @throw what `next_ne()` throws, or `next()` where it is the one used.
+  */
+  template <class It>
+  void step(It & it)
+  {
+    if constexpr (AlephIterator<It>)
+      it.next_ne();
+    else
+      it.next();
+  }
+
+  /** @brief Whether a constant `It` gives through `get_curr_ne()` what it
+      gives through `get_curr()`.
+
+      AlephUncheckedIterator (`ah-concepts.H`) asks it of an iterator that
+      can be modified. The adapters below read through a constant one,
+      for which `get_curr_ne()` may not be there, or may give another
+      type.
+
+      @tparam It an Aleph iterator.
+  */
+  template <class It>
+  concept Reads_Unchecked =
+    requires(const It & it)
+    {
+      { it.get_curr_ne() } -> std::same_as<decltype(it.get_curr())>;
+    };
+
+  /** @brief The current item of an Aleph iterator, for the adapters below.
+
+      The protocol of the standard library never reads an iterator that
+      is at `end()`, so that `get_curr_ne()` is used where the iterator,
+      as a constant, gives through it what it gives through `get_curr()`,
+      and the checked `get_curr()` otherwise.
+
+      @tparam It an Aleph iterator.
+      @param[in] it the iterator, which has a current item.
+      @return what `get_curr()` returns.
+      @throw what `get_curr_ne()` throws, or `get_curr()` where it is the
+      one used.
+  */
+  template <class It>
+  decltype(auto) current(const It & it)
+  {
+    if constexpr (Reads_Unchecked<It>)
+      return it.get_curr_ne();
+    else
+      return it.get_curr();
+  }
+} // end namespace stl_iterator_detail
+} // end namespace Aleph
+
 /** @brief STL-compatible mutable iterator adapter for Aleph containers.
 
     This adapter wraps an Aleph-style iterator (`SetType::Iterator`) and exposes
@@ -93,6 +159,14 @@ concept AlephRandomAccessItor = requires { typename I::aleph_random_access_itera
     - `auto get_pos() const` returning a position that is stable and comparable
       between iterators over the same container.
     - `void end()` to move the iterator to the end sentinel.
+
+    @note The standard protocol never advances or reads an iterator at
+    `end()`, so that the adapter advances with `next_ne()` where the
+    iterator is an AlephIterator (`ah-concepts.H`), and reads with
+    `get_curr_ne()` where the iterator, as a constant, gives through it
+    what it gives through `get_curr()`. Then, as with the iterators of the
+    standard library, `*end()` and `++end()` are undefined, where through
+    `next()` and `get_curr()` they throw.
 */
 template <class SetType>
 struct StlIterator : public SetType::Iterator
@@ -123,7 +197,7 @@ struct StlIterator : public SetType::Iterator
   /// Pre-increment: advance to the next element.
   StlIterator &operator ++ ()
   {
-    this->next();
+    Aleph::stl_iterator_detail::step(*this);
     return *this;
   }
 
@@ -131,7 +205,7 @@ struct StlIterator : public SetType::Iterator
   StlIterator operator ++ (int)
   {
     StlIterator ret_val = *this;
-    this->next();
+    Aleph::stl_iterator_detail::step(*this);
     return ret_val;
   }
 
@@ -165,13 +239,13 @@ struct StlIterator : public SetType::Iterator
   /// Dereference: return the current element.
   reference operator * () const
   {
-    return this->get_curr();
+    return Aleph::stl_iterator_detail::current(*this);
   }
 
   /// Member access to the current element.
   pointer operator ->() const
   {
-    return &this->get_curr();
+    return &Aleph::stl_iterator_detail::current(*this);
   }
 
   // Random-access operations. These overloads exist only when the underlying
@@ -571,6 +645,9 @@ template <class C>
 /** @brief STL-compatible const iterator adapter for Aleph containers.
 
     This adapter provides a read-only view over the underlying Aleph iterator.
+    It advances and reads as StlIterator does: with `next_ne()` and
+    `get_curr_ne()` where the iterator has them, so that `*end()` and
+    `++end()` are then undefined.
 
     @tparam SetType Aleph container type.
 */
@@ -605,7 +682,7 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   /// Pre-increment: advance to the next element.
   StlConstIterator &operator ++ ()
   {
-    this->next();
+    Aleph::stl_iterator_detail::step(*this);
     return *this;
   }
 
@@ -613,7 +690,7 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   StlConstIterator operator ++ (int)
   {
     StlConstIterator ret_val = *this;
-    this->next();
+    Aleph::stl_iterator_detail::step(*this);
     return ret_val;
   }
 
@@ -644,13 +721,13 @@ struct StlConstIterator : public Aleph::Const_Iterator<typename SetType::Iterato
   /// Dereference: return the current element.
   const T &operator * () const
   {
-    return this->get_curr();
+    return Aleph::stl_iterator_detail::current(*this);
   }
 
   /// Member access to the current element.
   const T *operator ->() const
   {
-    return &this->get_curr();
+    return &Aleph::stl_iterator_detail::current(*this);
   }
 
   // Random-access operations, mirroring StlIterator. These overloads exist

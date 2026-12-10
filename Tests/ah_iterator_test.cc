@@ -44,11 +44,17 @@
 
 #include <ah-ranges.H>
 #include <array_it.H>
+#include <htlist.H>
 #include <tpl_array.H>
+#include <tpl_arrayQueue.H>
 #include <tpl_dynArray.H>
 #include <tpl_dynArrayHeap.H>
+#include <tpl_dynBinHeap.H>
 #include <tpl_dynDlist.H>
+#include <tpl_dynSetHash.H>
 #include <tpl_dynSetTree.H>
+#include <tpl_dynSkipList.H>
+#include <tpl_olhash.H>
 
 using namespace Aleph;
 
@@ -419,6 +425,382 @@ TEST(AhIteratorRandomAccess, ArrayIteratorCircularSetPosMatchesEnd)
   it.set_pos(4);
   EXPECT_FALSE(it.has_curr());
   EXPECT_EQ(it.get_pos(), at_end.get_pos());
+}
+
+namespace
+{
+
+// The calls that the iterators below count.
+struct Calls
+{
+  size_t next = 0;
+  size_t next_ne = 0;
+  size_t get_curr = 0;
+  size_t get_curr_ne = 0;
+};
+
+// Three integers, and an iterator over them with the checked functions
+// only, which counts their calls.
+template <class C>
+struct Checked_Iterator
+{
+  C * c = nullptr;
+  size_t i = 0;
+
+  Checked_Iterator() noexcept = default;
+
+  Checked_Iterator(const C & cont) noexcept : c(const_cast<C *>(&cont)) {}
+
+  bool has_curr() const noexcept { return c != nullptr and i < 3; }
+
+  long get_pos() const noexcept { return static_cast<long>(i); }
+
+  void end() noexcept { i = 3; }
+
+  void next()
+  {
+    ++c->calls.next;
+    ++i;
+  }
+
+  int & get_curr() const
+  {
+    ++c->calls.get_curr;
+    return c->items[i];
+  }
+};
+
+// With next_ne() and get_curr_ne() too.
+template <class C>
+struct Unchecked_Iterator : Checked_Iterator<C>
+{
+  using Checked_Iterator<C>::Checked_Iterator;
+
+  void next_ne() noexcept
+  {
+    ++this->c->calls.next_ne;
+    ++this->i;
+  }
+
+  int & get_curr_ne() const noexcept
+  {
+    ++this->c->calls.get_curr_ne;
+    return this->c->items[this->i];
+  }
+};
+
+// With a get_curr_ne() that hands out a copy, not what get_curr() does.
+template <class C>
+struct Copying_Iterator : Unchecked_Iterator<C>
+{
+  using Unchecked_Iterator<C>::Unchecked_Iterator;
+
+  int get_curr_ne() const noexcept
+  {
+    ++this->c->calls.get_curr_ne;
+    return this->c->items[this->i];
+  }
+};
+
+// With get_curr_ne() too, and without next_ne().
+template <class C>
+struct Reading_Unchecked_Iterator : Checked_Iterator<C>
+{
+  using Checked_Iterator<C>::Checked_Iterator;
+
+  int & get_curr_ne() const noexcept
+  {
+    ++this->c->calls.get_curr_ne;
+    return this->c->items[this->i];
+  }
+};
+
+// With a get_curr_ne() that a constant iterator does not have.
+template <class C>
+struct Not_Constant_Iterator : Checked_Iterator<C>
+{
+  using Checked_Iterator<C>::Checked_Iterator;
+
+  void next_ne() noexcept
+  {
+    ++this->c->calls.next_ne;
+    ++this->i;
+  }
+
+  int & get_curr_ne() noexcept
+  {
+    ++this->c->calls.get_curr_ne;
+    return this->c->items[this->i];
+  }
+};
+
+// With a get_curr_ne() that hands out, from a constant iterator, something
+// else than get_curr() does.
+template <class C>
+struct Other_When_Constant_Iterator : Not_Constant_Iterator<C>
+{
+  using Not_Constant_Iterator<C>::Not_Constant_Iterator;
+  using Not_Constant_Iterator<C>::get_curr_ne;
+
+  long get_curr_ne() const noexcept
+  {
+    ++this->c->calls.get_curr_ne;
+    return -1;
+  }
+};
+
+template <template <class> class It>
+struct Counted : StlAlephIterator<Counted<It>>
+{
+  using Item_Type = int;
+  using Iterator = It<Counted>;
+
+  int items[3] = {1, 2, 3};
+  mutable Calls calls;
+};
+
+// The sum of the items of c through a range for, and the calls it made.
+template <class C>
+std::pair<int, Calls> sum_through_range_for(C & c)
+{
+  c.calls = Calls();
+  int sum = 0;
+  for (const int & x : c)
+    sum += x;
+  return {sum, c.calls};
+}
+
+} // namespace
+
+TEST(AhIteratorUnchecked, AdaptersUseTheUncheckedFunctionsWhereTheIteratorHasThem)
+{
+  Counted<Unchecked_Iterator> c;
+  for (auto [sum, calls] : {sum_through_range_for(c),
+                            sum_through_range_for(std::as_const(c))})
+    {
+      EXPECT_EQ(sum, 6);
+      EXPECT_EQ(calls.next_ne, 3u);
+      EXPECT_EQ(calls.get_curr_ne, 3u);
+      EXPECT_EQ(calls.next, 0u);
+      EXPECT_EQ(calls.get_curr, 0u);
+    }
+
+  c.calls = Calls();
+  auto it = c.begin();
+  EXPECT_EQ(*it.operator->(), 1);
+  auto old = it++;
+  EXPECT_EQ(*old, 1);
+  EXPECT_EQ(*++it, 3);
+  *it = 30;
+  EXPECT_EQ(c.items[2], 30);
+  EXPECT_EQ(c.calls.next, 0u);
+  EXPECT_EQ(c.calls.get_curr, 0u);
+
+  c.calls = Calls();
+  auto cit = std::as_const(c).begin();
+  EXPECT_EQ(*cit.operator->(), 1);
+  auto cold = cit++;
+  EXPECT_EQ(*cold, 1);
+  EXPECT_EQ(*++cit, 30);
+  EXPECT_EQ(c.calls.next, 0u);
+  EXPECT_EQ(c.calls.get_curr, 0u);
+}
+
+TEST(AhIteratorUnchecked, AdaptersFallBackToTheCheckedFunctions)
+{
+  Counted<Checked_Iterator> c;
+  for (auto [sum, calls] : {sum_through_range_for(c),
+                            sum_through_range_for(std::as_const(c))})
+    {
+      EXPECT_EQ(sum, 6);
+      EXPECT_EQ(calls.next, 3u);
+      EXPECT_EQ(calls.get_curr, 3u);
+      EXPECT_EQ(calls.next_ne, 0u);
+      EXPECT_EQ(calls.get_curr_ne, 0u);
+    }
+
+  // a get_curr_ne() that hands out a copy is not taken for get_curr()
+  Counted<Copying_Iterator> d;
+  for (auto [sum, calls] : {sum_through_range_for(d),
+                            sum_through_range_for(std::as_const(d))})
+    {
+      EXPECT_EQ(sum, 6);
+      EXPECT_EQ(calls.next_ne, 3u);
+      EXPECT_EQ(calls.get_curr, 3u);
+      EXPECT_EQ(calls.next, 0u);
+      EXPECT_EQ(calls.get_curr_ne, 0u);
+    }
+  auto it = d.begin();
+  *it = 10;
+  EXPECT_EQ(d.items[0], 10);
+}
+
+TEST(AhIteratorUnchecked, AdaptersChooseTheAdvanceAndTheReadApart)
+{
+  // an iterator without next_ne() is still read with its get_curr_ne()
+  Counted<Reading_Unchecked_Iterator> c;
+  for (auto [sum, calls] : {sum_through_range_for(c),
+                            sum_through_range_for(std::as_const(c))})
+    {
+      EXPECT_EQ(sum, 6);
+      EXPECT_EQ(calls.next, 3u);
+      EXPECT_EQ(calls.get_curr_ne, 3u);
+      EXPECT_EQ(calls.next_ne, 0u);
+      EXPECT_EQ(calls.get_curr, 0u);
+    }
+}
+
+namespace
+{
+
+// What the two adapters call on an iterator whose get_curr_ne() is not for
+// a constant iterator.
+template <template <class> class It>
+void check_reading_as_a_constant_iterator()
+{
+  Counted<It> c;
+
+  // the adapter that can modify reads through a constant iterator, so
+  // that it keeps get_curr()
+  const auto [sum, calls] = sum_through_range_for(c);
+  EXPECT_EQ(sum, 6);
+  EXPECT_EQ(calls.next_ne, 3u);
+  EXPECT_EQ(calls.get_curr, 3u);
+  EXPECT_EQ(calls.next, 0u);
+  EXPECT_EQ(calls.get_curr_ne, 0u);
+
+  c.calls = Calls();
+  auto it = c.begin();
+  *it = 10;
+  EXPECT_EQ(c.items[0], 10);
+  EXPECT_EQ(*it.operator->(), 10);
+  EXPECT_EQ(c.calls.get_curr, 2u);
+  EXPECT_EQ(c.calls.get_curr_ne, 0u);
+
+  // the constant adapter reads through the iterator itself, which it
+  // keeps modifiable
+  const auto [csum, ccalls] = sum_through_range_for(std::as_const(c));
+  EXPECT_EQ(csum, 15);
+  EXPECT_EQ(ccalls.next_ne, 3u);
+  EXPECT_EQ(ccalls.get_curr_ne, 3u);
+  EXPECT_EQ(ccalls.next, 0u);
+  EXPECT_EQ(ccalls.get_curr, 0u);
+}
+
+} // namespace
+
+TEST(AhIteratorUnchecked, AdaptersReadAsAConstantIteratorDoes)
+{
+  {
+    SCOPED_TRACE("a get_curr_ne() that is not constant");
+    check_reading_as_a_constant_iterator<Not_Constant_Iterator>();
+  }
+  {
+    SCOPED_TRACE("a constant get_curr_ne() of another type");
+    check_reading_as_a_constant_iterator<Other_When_Constant_Iterator>();
+  }
+}
+
+namespace
+{
+
+template <class C>
+class AhIteratorEveryContainer : public ::testing::Test
+{
+};
+
+using Every_Container =
+  ::testing::Types<Array<int>, DynList<int>, DynDlist<int>, DynArray<int>,
+                   ArrayQueue<int>, DynArrayHeap<int>, DynBinHeap<int>,
+                   DynSetTree<int>, DynSetLhash<int>, OLhashTable<int>>;
+
+TYPED_TEST_SUITE(AhIteratorEveryContainer, Every_Container);
+
+template <class C>
+void fill(C & c, int n)
+{
+  for (int i = 0; i < n; ++i)
+    {
+      const int x = i * 37 % n; // all of 0 .. n - 1, out of order
+      if constexpr (requires { c.append(x); })
+        c.append(x);
+      else if constexpr (requires { c.insert(x); })
+        c.insert(x);
+      else
+        c.put(x);
+    }
+}
+
+// The addresses of the items of c, through its own iterator.
+template <class C>
+Array<const int *> addresses_through_the_iterator(const C & c)
+{
+  Array<const int *> v;
+  for (auto it = c.get_it(); it.has_curr(); it.next())
+    v.append(&it.get_curr());
+  return v;
+}
+
+} // namespace
+
+TYPED_TEST(AhIteratorEveryContainer, RangeForVisitsWhatTheIteratorVisits)
+{
+  // the range for goes through the adapters of StlAlephIterator
+  static_assert(std::same_as<decltype(std::declval<TypeParam &>().begin()),
+                             typename TypeParam::iterator>);
+  static_assert(std::same_as<decltype(std::declval<const TypeParam &>().begin()),
+                             typename TypeParam::const_iterator>);
+
+  for (int n : {0, 1, 2, 100})
+    {
+      TypeParam c;
+      fill(c, n);
+      const Array<const int *> expected = addresses_through_the_iterator(c);
+      ASSERT_EQ(expected.size(), static_cast<size_t>(n));
+
+      Array<const int *> seen, seen_const;
+      for (auto & x : c)
+        seen.append(&x);
+      for (const auto & x : std::as_const(c))
+        seen_const.append(&x);
+      EXPECT_EQ(seen, expected) << n << " items";
+      EXPECT_EQ(seen_const, expected) << n << " items";
+      EXPECT_EQ(std::ranges::distance(c.begin(), c.end()), n);
+    }
+}
+
+TEST(AhIteratorUnchecked, RangeForOverAQueueWhoseItemsWrapAround)
+{
+  // the items start in the middle of the array of the queue and go on at
+  // its beginning: the only state in which the advance of an iterator on
+  // an array does more than add one
+  ArrayQueue<int> q;
+  const int capacity = static_cast<int>(q.capacity());
+  ASSERT_GT(capacity, 3);
+  for (int i = 0; i < capacity; ++i)
+    q.put(i);
+  for (int i = 0; i < 3; ++i)
+    {
+      (void) q.get();
+      q.put(capacity + i);
+    }
+  ASSERT_EQ(q.capacity(), static_cast<size_t>(capacity));
+
+  const Array<const int *> expected = addresses_through_the_iterator(q);
+  ASSERT_EQ(expected.size(), static_cast<size_t>(capacity));
+  ASSERT_LT(expected.get_last(), expected.get_first()) << "the items do not wrap around";
+
+  Array<const int *> seen, seen_const;
+  int next = 3;
+  for (auto & x : q)
+    {
+      EXPECT_EQ(x, next++);
+      seen.append(&x);
+    }
+  for (const auto & x : std::as_const(q))
+    seen_const.append(&x);
+  EXPECT_EQ(seen, expected);
+  EXPECT_EQ(seen_const, expected);
 }
 
 #else // !ALEPH_HAS_RANGES
