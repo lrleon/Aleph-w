@@ -747,6 +747,47 @@ namespace
 }
 #endif
 
+// The size of a BitArray goes with its bytes. A copy assignment took the
+// size first: when the copy of the bytes had no memory, the array was left
+// with its bytes and with the size of the other, and read bits that it did
+// not have. Each allocation of the copy fails here: that of the segment
+// and that of each of its three blocks
+TEST_F(NoexceptAllocation, ABitArrayWhoseCopyAssignmentHasNoMemoryIsAsItWas)
+{
+  BitArray small(10);
+  for (size_t i = 0; i < 10; i += 3)
+    small.write_bit(i, 1);
+  const BitArray before(small);
+  BitArray large(70000);
+  for (size_t i = 0; i < 70000; i += 7)
+    large.write_bit(i, 1);
+
+  size_t failures = 0;
+  for (size_t n = 1; ; ++n)
+    {
+      ASSERT_LE(n, 10u) << "the assignment never has memory";
+      bool threw = false;
+      {
+        const Fail_At fail(n);
+        try
+          {
+            small = large;
+          }
+        catch (const std::bad_alloc &)
+          {
+            threw = true;
+          }
+      }
+      if (not threw)
+        break;
+      ++failures;
+      ASSERT_EQ(small.size(), 10u) << "after the allocation " << n << " failed";
+      ASSERT_TRUE(small == before) << "after the allocation " << n << " failed";
+    }
+  EXPECT_EQ(failures, 4u);
+  EXPECT_TRUE(small == large);
+}
+
 // A DynArray makes its directory, a block of malloc(), when it first
 // writes: building one, and what keeps one, takes no memory, and neither
 // does moving it. A linear hash table keeps its lists in a DynArray, and

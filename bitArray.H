@@ -591,8 +591,10 @@ namespace Aleph
       if (this == &array)
         return *this;
 
-      current_size = array.current_size;
+      // The bytes first: their copy is the step that may fail, and then it
+      // leaves them as they were. The size goes with the bytes that it counts
       array_of_bytes = array.array_of_bytes;
+      current_size = array.current_size;
 
       return *this;
     }
