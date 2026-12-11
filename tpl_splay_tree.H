@@ -123,13 +123,15 @@ using namespace Aleph;
     @note The comparison must not throw in the operations that splay: they
           are `noexcept`, and if it throws the program ends
           (`std::terminate()`). A splay relinks the tree as it compares, so
-          a comparison that threw in the middle would leave nodes hanging
-          from a local header, out of the tree. verify(), which does not
-          splay, lets what the comparison throws reach the caller.
-    @note Nor must the default construction of a `Key` throw: that local
-          header is a whole node, whose key each splay builds by default
-          inside `noexcept`. In a DynMapTree, whose keys are pairs, that
-          is the default construction of its `Data`.
+          a comparison that threw in the middle would leave nodes out of
+          the tree, in the two trees that the splay sets apart. verify(),
+          which does not splay, lets what the comparison throws reach the
+          caller.
+    @note No operation builds a key: a splay keeps the two trees that it
+          sets apart in two pointers, and not in a header node. The tree
+          builds one key by default when it is built, that of its own
+          header node, and what that construction throws reaches the
+          caller.
     @note Based on Danny Sleator's top-down splay tree implementation.
     @note This is a low-level implementation managing raw nodes.
           For automatic memory management, use DynSetSplayTree.
@@ -158,9 +160,18 @@ private:
 
   signed char splay_impl(const Key & key) noexcept
   {
-    Node headNode;
-    Node *l = &headNode;
-    Node *r = &headNode;
+    // The two trees that a splay sets apart as it goes down: that of the
+    // nodes that go before `key` and that of those that go after it. `l`
+    // and `r` are where the next node of each one hangs: its root, and
+    // then the right link of the last node of the first, and the left link
+    // of the last node of the second. A header node held the two roots in
+    // its links, with a key that nothing read. The roots take no initial
+    // value: each one is written through `l` or `r`, by the first node of
+    // its tree or by the reassembling, before it is read
+    Node *before;
+    Node *after;
+    Node **l = &before;
+    Node **r = &after;
     Node *t = root;
     signed char cmp_result = CmpEqual;
 
@@ -179,8 +190,8 @@ private:
                   break;
               }
 
-            LLINK(r) = t;
-            r = t;
+            *r = t;
+            r = &LLINK(t);
             t = LLINK(t);
           }
         else if (cmp(tk, key))  // tk < key: go right
@@ -196,8 +207,8 @@ private:
                   break;
               }
 
-            RLINK(l) = t;
-            l = t;
+            *l = t;
+            l = &RLINK(t);
             t = RLINK(t);
           }
         else [[unlikely]]  // key == tk: found
@@ -207,11 +218,17 @@ private:
           }
       }
 
-    /* reassembling of subtrees in one with current as root */
-    RLINK(l) = LLINK(t);
-    LLINK(r) = RLINK(t);
-    LLINK(t) = headNode.getR();
-    RLINK(t) = headNode.getL();
+    // Reassembling of the subtrees in one with t as its root: its left
+    // subtree goes after the nodes that go before the key, and its right
+    // one before those that go after it. Each link of t takes its tree
+    // before the other subtree is moved, and not the two links at the end:
+    // those two stores, one after the other, GCC joins into one of 16
+    // bytes, and the next splay, which loads each link on its own, waits
+    // for it longer than for a store of 8
+    *l = LLINK(t);
+    LLINK(t) = before;
+    *r = RLINK(t);
+    RLINK(t) = after;
 
     root = t;
 
@@ -224,8 +241,8 @@ private:
   {
     assert(r != Node::NullPtr);
 
-    Node headNode;
-    Node *l = &headNode;
+    Node *before;  // the nodes left behind, as in splay_impl()
+    Node **l = &before;
     Node *t = r;
 
     while (RLINK(t) != Node::NullPtr)
@@ -233,14 +250,14 @@ private:
         if (RLINK(RLINK(t)) != Node::NullPtr)  // zig-zig case
           t = rotate_to_left(t);
 
-        RLINK(l) = t;
-        l = t;
+        *l = t;
+        l = &RLINK(t);
         t = RLINK(t);
       }
 
     /* reassembling: what was left behind goes at the left of the maximum */
-    RLINK(l) = LLINK(t);
-    LLINK(t) = headNode.getR();
+    *l = LLINK(t);
+    LLINK(t) = before;
 
     return t;
   }

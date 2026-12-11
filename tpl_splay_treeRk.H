@@ -104,12 +104,11 @@ using namespace Aleph;
     @note The comparison must not throw: the splay of the operations that
           compare is `noexcept`, and if it throws the program ends
           (`std::terminate()`). A splay relinks the tree as it compares, so
-          a comparison that threw in the middle would leave nodes hanging
-          from a local header, out of the tree.
-    @note Nor must the default construction of a `Key` throw: that local
-          header is a whole node, whose key each splay builds by default
-          inside `noexcept`. In a DynMapTree, whose keys are pairs, that
-          is the default construction of its `Data`.
+          a comparison that threw in the middle would leave nodes out of
+          the tree, in the two trees that the splay sets apart.
+    @note No operation builds a key: a splay keeps the two trees that it
+          sets apart in two pointers, and not in a header node, and the
+          tree has none either.
 
     @see Splay_Tree Basic splay tree without rank support.
     @see DynSetSplayTree High-level wrapper.
@@ -132,10 +131,19 @@ private:
   signed char splay_impl(const Key & key) noexcept
   {
     assert(root != Node::NullPtr); // splay requires non-empty tree
-    Node header(sentinelCtor);
-    Node * head_ptr = &header;
-    Node * l = head_ptr;
-    Node * r = head_ptr;
+
+    // The two trees that a splay sets apart as it goes down: that of the
+    // nodes that go before `key` and that of those that go after it. `l`
+    // and `r` are where the next node of each one hangs: its root, and
+    // then the right link of the last node of the first, and the left link
+    // of the last node of the second. A header node held the two roots in
+    // its links, with a key that nothing read. The roots take no initial
+    // value: each one is written through `l` or `r`, by the first node of
+    // its tree or by the reassembling, before it is read
+    Node * before;
+    Node * after;
+    Node ** l = &before;
+    Node ** r = &after;
     Node * t = root;
 
     size_t l_size = 0;
@@ -157,10 +165,10 @@ private:
                   break;
               }
 
-            LLINK(r) = t;
-            r = t;
+            *r = t;
+            r = &LLINK(t);
+            r_size += 1 + COUNT(RLINK(t));
             t = LLINK(t);
-            r_size += 1 + COUNT(RLINK(r));
           }
         else if (cmp(tk, key))  // tk < key: go right
           {
@@ -175,10 +183,10 @@ private:
                   break;
               }
 
-            RLINK(l) = t;
-            l = t;
+            *l = t;
+            l = &RLINK(t);
+            l_size += 1 + COUNT(LLINK(t));
             t = RLINK(t);
-            l_size += 1 + COUNT(LLINK(l));
           }
         else [[unlikely]]  // key == tk: found
           {
@@ -191,12 +199,14 @@ private:
     r_size += COUNT(RLINK(t));
     COUNT(t) = l_size + r_size + 1;
 
-    /* reassembling of subtrees in one with t as root */
-    RLINK(l) = LLINK(t);
-    LLINK(r) = RLINK(t);
-
-    LLINK(t) = RLINK(head_ptr);
-    RLINK(t) = LLINK(head_ptr);
+    // Reassembling of the subtrees in one with t as its root. Each link of
+    // t takes its tree before the other subtree is moved, as in
+    // splay_impl() of tpl_splay_tree.H, so that the two stores are not
+    // joined into one of 16 bytes
+    *l = LLINK(t);
+    LLINK(t) = before;
+    *r = RLINK(t);
+    RLINK(t) = after;
 
     for (Node * y = LLINK(t); y != Node::NullPtr; y = RLINK(y))
       {
@@ -482,9 +492,8 @@ private:
     if (r == Node::NullPtr || RLINK(r) == Node::NullPtr)
       return r;
 
-    Node header(sentinelCtor);
-    Node * head_ptr = &header;
-    Node * l = head_ptr;
+    Node * before;  // the nodes left behind, as in splay_impl()
+    Node ** l = &before;
     Node * t = r;
 
     size_t l_size = 0;
@@ -500,19 +509,19 @@ private:
               break;
           }
 
-        // Link left: attach t to l's right
-        RLINK(l) = t;
-        l = t;
+        // Link left: t hangs after the last node left behind
+        *l = t;
+        l = &RLINK(t);
+        l_size += 1 + COUNT(LLINK(t));
         t = RLINK(t);
-        l_size += 1 + COUNT(LLINK(l));
       }
 
     // Reassemble
     l_size += COUNT(LLINK(t));
     COUNT(t) = l_size + 1;
 
-    RLINK(l) = LLINK(t);
-    LLINK(t) = RLINK(head_ptr);
+    *l = LLINK(t);
+    LLINK(t) = before;
 
     // Recompute counts along the left spine
     for (Node * y = LLINK(t); y != Node::NullPtr; y = RLINK(y))

@@ -714,9 +714,10 @@ TEST(SplayTreeRk, VerifyDetectsValidTree)
 // ============================================================================
 
 // The tree whose nodes have a virtual destructor did not compile when a
-// node was inserted, searched or removed: a splay builds its header node
+// node was inserted, searched or removed: a splay built a header node
 // with the constructor of the sentinel of the node, which was private in
-// the node with a virtual destructor, BinNodeXtVtl
+// the node with a virtual destructor, BinNodeXtVtl. A splay builds no
+// node now
 namespace
 {
   // A node derived from that of the tree, which tells when it is destroyed
