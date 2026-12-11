@@ -542,10 +542,11 @@ TEST(DynArrayCopy, ThrowingCopyLeaksNothing)
   const long live_before = Copy_Bomb::live;
   const long block = static_cast<long>(src.get_block_size());
 
-  // Each block costs 2 * block assignments: the default fill and the copy.
-  // The first assignment copies the default value itself.
-  for (const long at : {0L, 1L, block - 1, block, block + 5, 2 * block + 7,
-                        3 * block + 1, 5 * block})
+  // The first assignment copies the default value itself, and each block
+  // costs `block` more: each of its entries is assigned once, from its
+  // source. The last one is the assignment 3 * block
+  for (const long at : {0L, 1L, block - 1, block, block + 1, block + 5, 2 * block + 7,
+                        3 * block - 1, 3 * block})
     {
       Copy_Bomb::budget = at;
       EXPECT_THROW(DynArray<Copy_Bomb> copy(src), std::runtime_error)
@@ -554,6 +555,18 @@ TEST(DynArrayCopy, ThrowingCopyLeaksNothing)
       EXPECT_EQ(Copy_Bomb::live, live_before)
         << "elements leaked when throwing at assignment " << at;
     }
+
+  // With one assignment more allowed the copy is whole, and it has used
+  // them all: no entry is assigned twice
+  Copy_Bomb::budget = 3 * block + 1;
+  {
+    const DynArray<Copy_Bomb> copy(src);
+    EXPECT_EQ(Copy_Bomb::budget, 0);
+    Copy_Bomb::budget = -1;
+    EXPECT_EQ(copy.get_num_blocks(), 3u);
+    EXPECT_EQ(copy.access(9000).value, 2);
+  }
+  EXPECT_EQ(Copy_Bomb::live, live_before);
 
   // Copy assignment gives the strong guarantee: the target is unchanged.
   DynArray<Copy_Bomb> dst;
@@ -620,6 +633,414 @@ TEST(DynArrayBlocks, ABlockThatCannotBeFilledLeavesTheArrayAsItWas)
           }
       ++w;
     }
+}
+
+// --- Blocks: how they are filled, copied and released
+
+// A class that is copied as its bytes are and that is not built as they
+// come: its default constructor writes. The bytes of a BitArray are such
+struct Small_Class
+{
+  unsigned char value = 3;
+};
+
+// Three words: an entry that does not fit in a register
+struct Wide
+{
+  long a = 1, b = 2, c = 3;
+};
+
+static_assert(std::is_trivially_copyable_v<Small_Class>
+              and not std::is_trivially_default_constructible_v<Small_Class>);
+static_assert(std::is_trivially_copyable_v<Wide>);
+static_assert(not std::is_trivially_copyable_v<Copy_Bomb>);
+static_assert(not std::is_trivially_copyable_v<std::string>);
+
+// How the tests of blocks make an entry of each type from a number below
+// 256, and read the number back
+template <class T> struct Entry_Of
+{
+  static T make(const long v) { return static_cast<T>(v); }
+  static long number(const T & x) { return static_cast<long>(x); }
+};
+
+template <> struct Entry_Of<Small_Class>
+{
+  static Small_Class make(const long v) { return Small_Class{static_cast<unsigned char>(v)}; }
+  static long number(const Small_Class & x) { return x.value; }
+};
+
+template <> struct Entry_Of<Wide>
+{
+  static Wide make(const long v) { return Wide{v, v + 1000, v + 2000}; }
+  static long number(const Wide & x) { return x.b == x.a + 1000 and x.c == x.a + 2000 ? x.a : -1; }
+};
+
+template <> struct Entry_Of<Copy_Bomb>
+{
+  static Copy_Bomb make(const long v)
+  {
+    Copy_Bomb x;
+    x.value = static_cast<int>(v);
+    return x;
+  }
+  static long number(const Copy_Bomb & x) { return x.value; }
+};
+
+// Long enough to need memory of its own
+template <> struct Entry_Of<std::string>
+{
+  static std::string make(const long v) { return std::string(40, 'x') + std::to_string(v); }
+  static long number(const std::string & x)
+  {
+    return x.size() > 40 and x.compare(0, 40, std::string(40, 'x')) == 0 ? std::stol(x.substr(40)) : -1;
+  }
+};
+
+// The default value of the arrays of these tests, and what the entry `e`
+// has when it is written
+constexpr long Default_Number = 7;
+constexpr long written_number(const size_t e) { return 100 + static_cast<long>(e % 150); }
+
+// Whether the set `blocks` has the block `b`: bit b
+constexpr bool has_block(const unsigned long blocks, const size_t b) { return (blocks >> b) & 1; }
+
+// The offset, in the block `b`, of the entry that write_blocks() writes
+// with touch(), and of that which it leaves unwritten. The others it
+// writes with access(), which does not count them in the size
+constexpr size_t touched_in(const size_t b, const size_t block_size) { return b % block_size; }
+constexpr size_t unwritten_in(const size_t b, const size_t block_size) { return (b + 1) % block_size; }
+
+// Give to an empty array the blocks of the set `blocks`, each with a
+// number of its own in every entry but one
+template <class T> void write_blocks(DynArray<T> & a, const unsigned long blocks)
+{
+  const size_t bs = a.get_block_size(), slots = a.get_dir_size() * a.get_seg_size();
+  for (size_t b = 0; b < slots; ++b)
+    if (has_block(blocks, b))
+      {
+        const size_t touched = b * bs + touched_in(b, bs);
+        a.touch(touched) = Entry_Of<T>::make(written_number(touched));
+        for (size_t k = 0; k < bs; ++k)
+          if (k != touched_in(b, bs) and k != unwritten_in(b, bs))
+            a.access(b * bs + k) = Entry_Of<T>::make(written_number(b * bs + k));
+      }
+}
+
+// That an array has what write_blocks() gives: those blocks and no other,
+// each entry with its number or with the default value, and the size that
+// its last touch() left
+template <class T> void expect_blocks(const DynArray<T> & a, const unsigned long blocks)
+{
+  const size_t bs = a.get_block_size(), slots = a.get_dir_size() * a.get_seg_size();
+  size_t count = 0, size = 0;
+  for (size_t b = 0; b < slots; ++b)
+    {
+      ASSERT_EQ(a.exist(b * bs), has_block(blocks, b)) << "block " << b;
+      if (not has_block(blocks, b))
+        continue;
+      ++count;
+      size = b * bs + touched_in(b, bs) + 1;
+      for (size_t k = 0; k < bs; ++k)
+        ASSERT_EQ(Entry_Of<T>::number(a.access(b * bs + k)),
+                  k == unwritten_in(b, bs) ? Default_Number : written_number(b * bs + k))
+          << "block " << b << ", entry " << k;
+    }
+  ASSERT_EQ(a.get_num_blocks(), count);
+  ASSERT_EQ(a.size(), size);
+  for (size_t b = 0; b * bs < size; ++b)  // a block that is missing reads as the default value
+    if (not has_block(blocks, b))
+      {
+        ASSERT_EQ(Entry_Of<T>::number(a.read(b * bs)), Default_Number) << "missing block " << b;
+      }
+}
+
+// The live items of Copy_Bomb that `arrays` arrays hold, with `blocks`
+// blocks among them all: the default value of each, and its blocks
+constexpr long live_in(const long arrays, const long blocks, const size_t block_size)
+{
+  return arrays + blocks * static_cast<long>(block_size);
+}
+
+constexpr long count_blocks(unsigned long blocks)
+{
+  long n = 0;
+  for (; blocks != 0; blocks &= blocks - 1)
+    ++n;
+  return n;
+}
+
+// Every set of blocks that an array of that geometry may have: copied,
+// assigned over an array that has the other blocks, and emptied.
+// `thorough` adds what does not depend on which blocks there are
+template <class T>
+void check_every_set_of_blocks(const size_t pow_dir, const size_t pow_seg, const size_t pow_block,
+                               const bool thorough = true)
+{
+  const size_t slots = size_t{1} << (pow_dir + pow_seg), bs = size_t{1} << pow_block;
+  const unsigned long all = (1ul << slots) - 1;
+  const bool counted = std::is_same_v<T, Copy_Bomb>;
+  const long live_at_start = Copy_Bomb::live;
+  const T seven = Entry_Of<T>::make(Default_Number);
+
+  for (unsigned long blocks = 0; blocks <= all; ++blocks)
+    {
+      {
+        DynArray<T> src(pow_dir, pow_seg, pow_block);
+        src.set_default_initial_value(seven);
+        write_blocks(src, blocks);
+
+        DynArray<T> copy(src);
+        expect_blocks(copy, blocks);
+        if (testing::Test::HasFatalFailure())
+          FAIL() << "the copy of the blocks " << blocks;
+
+        // The blocks of the copy are its own: writing them all does not
+        // reach the source
+        for (size_t b = 0; b < slots; ++b)
+          if (has_block(blocks, b))
+            for (size_t k = 0; k < bs; ++k)
+              copy.access(b * bs + k) = Entry_Of<T>::make(250);
+        expect_blocks(src, blocks);
+        if (testing::Test::HasFatalFailure())
+          FAIL() << "the source of the blocks " << blocks << ", after writing its copy";
+
+        // Emptied, the copy releases all its blocks, and takes others
+        copy.cut(0);
+        ASSERT_EQ(copy.get_num_blocks(), 0u);
+        if (counted)  // the 1 is `seven`
+          {
+            ASSERT_EQ(Copy_Bomb::live, live_at_start + 1 + live_in(2, count_blocks(blocks), bs))
+              << "blocks " << blocks;
+          }
+        copy.touch(bs + 1) = Entry_Of<T>::make(9);
+        ASSERT_EQ(copy.get_num_blocks(), 1u);
+        ASSERT_EQ(Entry_Of<T>::number(copy.access(bs)), Default_Number);
+        ASSERT_EQ(Entry_Of<T>::number(copy.access(bs + 1)), 9);
+
+        if (thorough)
+          {
+            // Assigned over an array that has just the other blocks
+            DynArray<T> other(pow_dir, pow_seg, pow_block);
+            write_blocks(other, all & ~blocks);
+            other = src;
+            expect_blocks(other, blocks);
+            if (testing::Test::HasFatalFailure())
+              FAIL() << "the assignment of the blocks " << blocks;
+            if (counted)
+              {
+                ASSERT_EQ(Copy_Bomb::live, live_at_start + 1 + live_in(3, 2 * count_blocks(blocks) + 1, bs));
+              }
+
+            // A copy of the copy, and the default value, which is copied too
+            const DynArray<T> again(other);
+            expect_blocks(again, blocks);
+            if (testing::Test::HasFatalFailure())
+              FAIL() << "the copy of the copy of the blocks " << blocks;
+          }
+      }
+      if (counted)
+        {
+          ASSERT_EQ(Copy_Bomb::live, live_at_start + 1) << "blocks " << blocks;
+        }
+    }
+}
+
+// The walks of a copy and of a release stop at the last segment and at the
+// last block that the array has: every set of blocks, with its holes, of
+// two geometries of 8 blocks, for every kind of entry
+TEST(DynArrayBlocks, every_set_of_blocks_is_copied_assigned_and_released)
+{
+  {
+    SCOPED_TRACE("unsigned char");
+    check_every_set_of_blocks<unsigned char>(1, 2, 2);
+    check_every_set_of_blocks<unsigned char>(2, 1, 1);
+  }
+  {
+    SCOPED_TRACE("long");
+    check_every_set_of_blocks<long>(1, 2, 2);
+    check_every_set_of_blocks<long>(2, 1, 1);
+  }
+  {
+    SCOPED_TRACE("Small_Class");
+    check_every_set_of_blocks<Small_Class>(1, 2, 2);
+    check_every_set_of_blocks<Small_Class>(2, 1, 1);
+  }
+  {
+    SCOPED_TRACE("Wide");
+    check_every_set_of_blocks<Wide>(1, 2, 2);
+    check_every_set_of_blocks<Wide>(2, 1, 1);
+  }
+  {
+    SCOPED_TRACE("Copy_Bomb");
+    check_every_set_of_blocks<Copy_Bomb>(1, 2, 2);
+    check_every_set_of_blocks<Copy_Bomb>(2, 1, 1);
+  }
+  {
+    SCOPED_TRACE("std::string");
+    check_every_set_of_blocks<std::string>(1, 2, 2);
+    check_every_set_of_blocks<std::string>(2, 1, 1);
+  }
+}
+
+// The 65,536 sets of blocks of 4 segments of 4 blocks, whose holes may be
+// in every segment at once
+TEST(DynArrayBlocks, every_set_of_blocks_of_four_segments_is_copied_and_released)
+{
+  check_every_set_of_blocks<long>(2, 2, 1, false);
+}
+
+// A copy that fails at any of its assignments leaves no block behind, and
+// one that is assigned leaves its target as it was. Every set of blocks of
+// 2 segments of 4 blocks of 2 entries, and every assignment: the first one
+// copies the default value, and then each entry is assigned once
+TEST(DynArrayBlocks, a_copy_that_fails_at_any_assignment_releases_what_it_took)
+{
+  struct Unlimited
+  {
+    ~Unlimited() { Copy_Bomb::budget = -1; }
+  } unlimited; // even if an ASSERT leaves the test early
+
+  const unsigned long all = 0xff, kept = 0x24; // the blocks of the target of the assignments
+  Copy_Bomb seven;
+  seven.value = Default_Number;
+  for (unsigned long blocks = 0; blocks <= all; ++blocks)
+    {
+      SCOPED_TRACE(testing::Message() << "blocks " << blocks);
+      DynArray<Copy_Bomb> src(1, 2, 1);
+      src.set_default_initial_value(seven);
+      write_blocks(src, blocks);
+      DynArray<Copy_Bomb> dst(1, 2, 1);
+      dst.set_default_initial_value(seven);
+      write_blocks(dst, kept);
+      const long live = Copy_Bomb::live, assignments = 1 + 2 * count_blocks(blocks);
+
+      for (long at = 0; at < assignments; ++at)
+        {
+          Copy_Bomb::budget = at;
+          EXPECT_THROW(DynArray<Copy_Bomb> copy(src), std::runtime_error) << "assignment " << at;
+          Copy_Bomb::budget = at;
+          EXPECT_THROW(dst = src, std::runtime_error) << "assignment " << at;
+          Copy_Bomb::budget = -1;
+          ASSERT_EQ(Copy_Bomb::live, live) << "assignment " << at;
+        }
+      expect_blocks(src, blocks);
+      expect_blocks(dst, kept);
+      if (HasFatalFailure())
+        return;
+
+      Copy_Bomb::budget = assignments; // just what a copy needs
+      {
+        const DynArray<Copy_Bomb> copy(src);
+        ASSERT_EQ(Copy_Bomb::budget, 0);
+        Copy_Bomb::budget = -1;
+        expect_blocks(copy, blocks);
+      }
+      ASSERT_EQ(Copy_Bomb::live, live);
+    }
+}
+
+// An array that has segments and no block: a cut leaves the segment of the
+// last entry that it keeps, also when that segment had blocks only above.
+// And one that has a directory and nothing else: cut to nothing
+TEST(DynArrayBlocks, an_array_without_blocks_is_copied_and_released)
+{
+  const long live_at_start = Copy_Bomb::live;
+  {
+    DynArray<Copy_Bomb> src(2, 2, 2); // 4 segments of 4 blocks of 4 entries
+    src.touch(16 + 13).value = 5;     // the last block of the second segment
+    src.touch(48 + 2).value = 6;      // the first block of the last segment
+    ASSERT_EQ(src.get_num_blocks(), 2u);
+    src.cut(16 + 3); // the first block of the second segment, which does not exist
+    ASSERT_EQ(src.get_num_blocks(), 0u);
+    ASSERT_EQ(src.size(), 19u);
+    EXPECT_EQ(Copy_Bomb::live, live_at_start + 1);
+
+    DynArray<Copy_Bomb> copy(src);
+    EXPECT_EQ(copy.get_num_blocks(), 0u);
+    EXPECT_EQ(copy.size(), 19u);
+    EXPECT_EQ(Copy_Bomb::live, live_at_start + 2);
+    copy.touch(16 + 13).value = 8; // in the segment that the copy took without blocks
+    EXPECT_EQ(copy.get_num_blocks(), 1u);
+    EXPECT_FALSE(src.exist(16 + 13));
+
+    src.cut(0); // a directory and nothing else
+    ASSERT_EQ(src.size(), 0u);
+    DynArray<Copy_Bomb> bare(src);
+    EXPECT_EQ(bare.get_num_blocks(), 0u);
+    EXPECT_EQ(bare.size(), 0u);
+    bare.touch(63).value = 9;
+    EXPECT_EQ(bare.get_num_blocks(), 1u);
+    src = bare;
+    EXPECT_EQ(src.read(63).value, 9);
+    EXPECT_EQ(Copy_Bomb::live, live_at_start + 3 + 3 * 4);
+  }
+  EXPECT_EQ(Copy_Bomb::live, live_at_start);
+}
+
+// A block that a write allocates has, in every entry but the written one,
+// the default value that the array has then: each way of writing, each
+// entry of the block and each kind of entry
+template <class T> void check_new_blocks_have_the_default_value()
+{
+  using Writer = void (*)(DynArray<T> &, size_t, const T &);
+  const Writer writers[] = {
+    [] (DynArray<T> & a, const size_t i, const T & x) { a.touch(i) = x; },
+    [] (DynArray<T> & a, const size_t i, const T & x) { a.reserve(i, i); a.access(i) = x; },
+    [] (DynArray<T> & a, const size_t i, const T & x) { a[i] = x; }};
+  const T seven = Entry_Of<T>::make(Default_Number), nine = Entry_Of<T>::make(9);
+
+  size_t w = 0;
+  for (const Writer write : writers)
+    {
+      for (size_t k = 0; k < 8; ++k)
+        {
+          SCOPED_TRACE(testing::Message() << "writer " << w << ", entry " << k);
+          DynArray<T> a(2, 2, 3); // blocks of 8 entries
+          a.set_default_initial_value(seven);
+          write(a, 8 + k, Entry_Of<T>::make(50));
+          a.set_default_initial_value(nine);
+          write(a, 24 + k, Entry_Of<T>::make(60));
+
+          ASSERT_EQ(a.get_num_blocks(), 2u);
+          EXPECT_FALSE(a.exist(0));
+          EXPECT_FALSE(a.exist(16));
+          for (size_t j = 0; j < 8; ++j)
+            {
+              EXPECT_EQ(Entry_Of<T>::number(a.access(8 + j)), j == k ? 50 : Default_Number) << "entry " << 8 + j;
+              EXPECT_EQ(Entry_Of<T>::number(a.access(24 + j)), j == k ? 60 : 9) << "entry " << 24 + j;
+            }
+        }
+      ++w;
+    }
+}
+
+TEST(DynArrayBlocks, a_new_block_has_the_default_value_in_every_entry)
+{
+  {
+    SCOPED_TRACE("unsigned char");
+    check_new_blocks_have_the_default_value<unsigned char>();
+  }
+  {
+    SCOPED_TRACE("long");
+    check_new_blocks_have_the_default_value<long>();
+  }
+  {
+    SCOPED_TRACE("Small_Class");
+    check_new_blocks_have_the_default_value<Small_Class>();
+  }
+  {
+    SCOPED_TRACE("Wide");
+    check_new_blocks_have_the_default_value<Wide>();
+  }
+  {
+    SCOPED_TRACE("Copy_Bomb");
+    check_new_blocks_have_the_default_value<Copy_Bomb>();
+  }
+  {
+    SCOPED_TRACE("std::string");
+    check_new_blocks_have_the_default_value<std::string>();
+  }
 }
 
 // Reading an entry that was never written yields the default value and never
