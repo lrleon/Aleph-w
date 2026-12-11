@@ -87,33 +87,51 @@ private:
   size_t front_index;  // items are extracted from this point
   size_t rear_index;   // new item is inserted by this point
 
+  /// @brief The slot of the index `i`, which may have gone past either end
+  /// of the buffer.
+  ///
+  /// The capacity is a power of two, or zero in a queue moved from: its
+  /// mask gives what the remainder of a division by it would, and a
+  /// division costs more than all the rest of a put() or of a get().
+  size_t slot(const size_t i) const noexcept
+  {
+    assert(this->dim == 0 or is_power_of_2(this->dim));
+    return i & (this->dim - 1);
+  }
+
   /// @brief Advance a physical index modulo the allocated capacity.
   void increase_index(size_t &i, const size_t inc = 1) const noexcept
   {
-    i += inc;
-    i %= this->dim;
+    i = slot(i + inc);
   }
 
   /// @brief Access the i-th item counting backwards from the youngest item.
   T &rear_item(const size_t i = 0) noexcept
   {
-    const size_t offset = (rear_index + this->dim - (i + 1) % this->dim) % this->dim;
-    return this->access(offset);
+    return this->access(slot(rear_index - i - 1));
   }
 
   /// \overload
   /// A reference to const.
   const T &rear_item(const size_t i = 0) const noexcept
   {
-    const size_t offset = (rear_index + this->dim - (i + 1) % this->dim) % this->dim;
-    return this->access(offset);
+    return this->access(slot(rear_index - i - 1));
   }
 
   /// @brief Reset indices after relocating the logical sequence to slot zero.
   void recenter_indices() noexcept
   {
     front_index = 0;
-    rear_index = this->dim == 0 ? 0 : this->n % this->dim;
+    rear_index = slot(this->n);
+  }
+
+  /// @brief Throw the error of get() on an empty queue.
+  ///
+  /// Out of line: with its message built in get(), Clang does not inline
+  /// get() into a loop that removes items.
+  [[noreturn, gnu::noinline, gnu::cold]] static void throw_empty_queue()
+  {
+    ah_underflow_error() << "queue is empty";
   }
 
 public:
@@ -152,9 +170,9 @@ public:
   {
     this->disable_annotations();
     for (size_t i = 0; i < q.n; ++i)
-      this->access(i) = q.access((q.front_index + i) % q.dim);
+      this->access(i) = q.access(q.slot(q.front_index + i));
     this->n = q.n;
-    rear_index = q.n % this->dim;
+    rear_index = slot(q.n);
   }
 
   /// Move constructor
@@ -249,13 +267,16 @@ private:
   {
     if (this->n == this->dim)  // growing frees the buffer that item may live in
       {
-        T &ret_val = this->grow_and_insert(this->n, std::forward<U>(item), front_index);
-        recenter_indices();
-        return ret_val;
+        // The new buffer has the items in a row from its first slot, and
+        // the new one, which is not counted yet, after them
+        this->grow_with(this->n, std::forward<U>(item), front_index);
+        front_index = 0;
+        rear_index = this->n;
       }
+    else
+      this->access(rear_index) = std::forward<U>(item);
 
-    this->access(rear_index) = std::forward<U>(item);
-    return complete_put();
+    return complete_put();  // counted here, whichever way it got its slot
   }
 
 public:
@@ -317,8 +338,16 @@ public:
               minus size(); the effective capacity of a moved-from queue is
               Min_Dim.
       @throws std::bad_alloc or an exception from constructing/moving T.
-      @note O(1) without reallocation; O(capacity()) otherwise. Initialize
-            new scalar slots through front(i) or operator[] before reading.
+      @note O(1) without reallocation; O(capacity()) otherwise. Write each
+            new scalar slot, through front(i) or operator[], before anything
+            reads it: an access, a copy of the queue, or an operation that
+            relocates the items, as a growth or a contraction of put(),
+            putn(), reserve(), get(), getn() or remove_last() does.
+      @note If the new slots do not fit, the queue grows before it counts
+            them, so that the growth does not move the slots of this call.
+            If the allocation fails, the queue is unchanged; if a move of T
+            throws, the queue keeps its buffer, its size and its indices,
+            and each item that a move reached is as that move left it.
    */
   T &putn(const size_t sz)
   {
@@ -328,22 +357,17 @@ public:
       ? std::numeric_limits<size_t>::max() - this->n : 2 * cap - this->n;
     ah_overflow_error_if(sz > max_sz) << "Maximum putn size reached";
 
-    size_t remaining = sz;
-    while (remaining > 0)
+    if (sz > this->dim - this->n)  // cap or twice cap takes them: sz <= max_sz
       {
-        const size_t available = this->dim - this->n;
-        if (available == 0)
-          {
-            if (this->expand(front_index))
-              recenter_indices();
-            continue;
-          }
-
-        const size_t delta = remaining < available ? remaining : available;
-        increase_index(rear_index, delta);
-        this->n += delta;
-        remaining -= delta;
+        const bool twice = sz > cap - this->n;
+        ah_overflow_error_if(twice and cap > (std::numeric_limits<size_t>::max() >> 1))
+          << "ArrayQueue::putn(): capacity overflow";
+        this->reallocate(twice ? cap << 1 : cap, front_index);
+        recenter_indices();
       }
+
+    increase_index(rear_index, sz);
+    this->n += sz;
 
     return rear_item();
   }
@@ -355,7 +379,8 @@ public:
   */
   T get()
   {
-    ah_underflow_error_if(this->n == 0) << "queue is empty";
+    if (this->n == 0) [[unlikely]]
+      throw_empty_queue();
 
     T ret_val = std::move(this->access(front_index));
     --this->n;
@@ -396,7 +421,7 @@ public:
   {
     ah_range_error_if(i >= this->n) << "index of front out of range";
 
-    return this->access((front_index + i) % this->dim);
+    return this->access(slot(front_index + i));
   }
 
   /// \overload
@@ -405,7 +430,7 @@ public:
   {
     ah_range_error_if(i >= this->n) << "index of front out of range";
 
-    return this->access((front_index + i) % this->dim);
+    return this->access(slot(front_index + i));
   }
 
   /** Return the i-th youngest item of the queue.
@@ -459,7 +484,7 @@ public:
   T &operator()(const size_t i) noexcept
   {
     assert(i < this->n);
-    return this->access((front_index + i) % this->dim);
+    return this->access(slot(front_index + i));
   }
 
   /// \overload
@@ -467,7 +492,7 @@ public:
   const T &operator()(const size_t i) const noexcept
   {
     assert(i < this->n);
-    return this->access((front_index + i) % this->dim);
+    return this->access(slot(front_index + i));
   }
 
   /** @brief Return the oldest item, in O(1).
@@ -545,7 +570,7 @@ public:
   {
     ah_underflow_error_if(this->n == 0) << "queue is empty";
     T result = std::move(rear_item());
-    rear_index = (rear_index + this->dim - 1) % this->dim;
+    rear_index = slot(rear_index - 1);
     --this->n;
     if (this->contract(front_index))
       recenter_indices();
@@ -634,7 +659,7 @@ public:
     /// oldest item), including an empty moved-from queue.
     Iterator(ArrayQueue &q)
       : Base(q.ptr, q.dim, q.n, q.front_index,
-             q.n == 0 ? 0 : (q.rear_index + q.dim - 1) % q.dim)
+             q.n == 0 ? 0 : q.slot(q.rear_index - 1))
     {}
 
     /// A constant queue is iterated through Const_Iterator.

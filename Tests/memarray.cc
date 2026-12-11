@@ -40,8 +40,12 @@
 # include <tpl_memArray.H>
 # include <htlist.H>
 # include <concepts>
+# include <cstdio>
+# include <cstdlib>
+# include <exception>
 # include <limits>
 # include <memory>
+# include <stdexcept>
 # include <new>
 # include <string>
 # include <type_traits>
@@ -789,6 +793,8 @@ namespace
   {
     static inline int live = 0;
     static inline int assignments_left = -1;
+    static inline bool steals = false;  ///< Whether a move assignment empties its source
+    static constexpr int emptied = std::numeric_limits<int>::min();  ///< Value of a source emptied
     int value = 0;
 
     /// @brief Count default construction of a storage slot.
@@ -811,10 +817,14 @@ namespace
       return *this;
     }
 
-    /// @brief Use the same controlled failure for move assignment.
+    /// @brief Use the same controlled failure for move assignment; with
+    /// `steals`, empty the source once the value is stored.
     ThrowingArrayItem &operator=(ThrowingArrayItem &&other)
     {
-      return *this = static_cast<const ThrowingArrayItem &>(other);
+      *this = static_cast<const ThrowingArrayItem &>(other);
+      if (steals)
+        other.value = emptied;
+      return *this;
     }
   };
 }
@@ -1055,6 +1065,7 @@ namespace
           EXPECT_EQ(&ret, &ring(pos));
           ASSERT_EQ(ring.size(), 9u);
           EXPECT_EQ(ring.capacity(), 16u);
+          EXPECT_EQ(ring.contract_threshold, 4u);
           for (size_t i = 0; i < 9; ++i)
             EXPECT_EQ(ring(i), i == pos ? inserted :
                       Full_Ring<T>::item(i < pos ? i : i - 1))
@@ -1069,6 +1080,333 @@ TEST(MemArray, growth_inserts_at_any_position_of_a_sequence_from_any_slot)
 {
   check_growth_of_rings<char>();    // a scalar goes to the growth as a copy
   check_growth_of_rings<string>();  // and what is not, as it comes
+}
+
+// The number of items at which an array contracts is a quarter of its
+// capacity, and each reallocation takes it again: an array that grew has
+// that of its new capacity, and not the one that its old buffer had
+namespace
+{
+  /// @brief The capacity of an array of capacity `cap` after a removal
+  /// that leaves it with `n` items: half of it from a quarter of it down,
+  /// and never the least capacity.
+  size_t capacity_after_removal(const size_t cap, const size_t n)
+  {
+    return n <= cap / 4 and cap / 2 > MemArray<int>::Min_Dim ? cap / 2 : cap;
+  }
+
+  /// @brief Grow arrays of `T` to each capacity, by their end and by their
+  /// beginning, and empty them: they contract as their capacities say.
+  template <class T, class Make>
+  void check_contraction_after_growth(Make make)
+  {
+    for (const size_t cap : {8u, 16u, 32u, 64u, 128u})
+      {
+        // One item more than half of `cap`: the array has just grown to it
+        const size_t items = cap / 2 + 1;
+        MemArray<T> appended, pushed;
+        for (size_t i = 0; i < items; ++i)
+          {
+            appended.put(make(i));
+            pushed.push(make(i));
+          }
+        ASSERT_EQ(appended.capacity(), cap);
+        ASSERT_EQ(pushed.capacity(), cap);
+        EXPECT_EQ(appended.contract_threshold, cap / 4);
+        EXPECT_EQ(pushed.contract_threshold, cap / 4);
+
+        size_t expected = cap;
+        for (size_t n = items; n-- > 0; /* nothing */)
+          {
+            EXPECT_EQ(appended.remove_last(), make(n));
+            EXPECT_EQ(pushed.remove_first(), make(n));
+            expected = capacity_after_removal(expected, n);
+            ASSERT_EQ(appended.capacity(), expected)
+              << "from " << cap << ", with " << n << " items";
+            ASSERT_EQ(pushed.capacity(), expected)
+              << "from " << cap << ", with " << n << " items";
+            EXPECT_EQ(appended.contract_threshold, expected / 4);
+            EXPECT_EQ(pushed.contract_threshold, expected / 4);
+          }
+      }
+  }
+}
+
+TEST(MemArray, an_array_that_grew_contracts_at_a_quarter_of_its_new_capacity)
+{
+  // a scalar goes to the growth as a copy, and what is not, as it comes
+  check_contraction_after_growth<int>([] (const size_t i) { return static_cast<int>(i); });
+  check_contraction_after_growth<string>([] (const size_t i) { return to_string(i); });
+}
+
+// An array built with a capacity has the contraction threshold of it
+TEST(MemArray, the_contraction_threshold_is_a_quarter_of_the_capacity)
+{
+  for (const size_t cap : {0u, 1u, 4u, 5u, 8u, 100u, 1024u})
+    {
+      const MemArray<int> a(cap);
+      EXPECT_EQ(a.contract_threshold, a.capacity() / 4) << "built with " << cap;
+    }
+
+  MemArray<int> a;
+  a.reserve(100);
+  ASSERT_EQ(a.capacity(), 128u);
+  EXPECT_EQ(a.contract_threshold, 32u);
+}
+
+// A relocation leaves the array with one buffer, that of its capacity,
+// and with its items in their order. The items alive of the type that
+// counts them are those of the buffers alive: more than a capacity of
+// them is a buffer that was not freed.
+namespace
+{
+  /// @brief An item that counts itself, with the value `v`.
+  ThrowingArrayItem counted(const int v)
+  {
+    ThrowingArrayItem item;
+    item.value = v;
+    return item;
+  }
+
+  /// @brief Check that `a` has `count` items of values first, first +
+  /// step, ..., in one buffer of capacity `cap`, annotated up to them; the
+  /// first `emptied` of them, emptied by moves, have the value
+  /// ThrowingArrayItem::emptied instead.
+  void expect_one_buffer(const MemArray<ThrowingArrayItem> &a, const int first, const int step,
+                         const size_t count, const size_t cap, const size_t emptied = 0)
+  {
+    ASSERT_EQ(a.size(), count);
+    EXPECT_EQ(a.capacity(), cap);
+    EXPECT_EQ(a.contract_threshold, cap / 4);
+    EXPECT_EQ(ThrowingArrayItem::live, static_cast<int>(a.capacity()));
+    for (size_t i = 0; i < count; ++i)
+      EXPECT_EQ(a(i).value, i < emptied ? ThrowingArrayItem::emptied : first + step * static_cast<int>(i))
+        << "item " << i;
+#ifdef ALEPH_MEMARRAY_ANNOTATIONS
+    EXPECT_EQ(__sanitizer_verify_contiguous_container(
+                a.get_ptr(), a.get_ptr() + a.size(), a.get_ptr() + a.capacity()), 1);
+#endif
+  }
+}
+
+TEST(MemArray, every_relocation_leaves_one_buffer_with_the_items)
+{
+  ASSERT_EQ(ThrowingArrayItem::live, 0);
+  {
+    MemArray<ThrowingArrayItem> a;
+    size_t cap = MemArray<ThrowingArrayItem>::Min_Dim;
+    expect_one_buffer(a, 0, 1, 0, cap);
+
+    for (int v = 0; v < 70; ++v)  // put(): a full array doubles its capacity
+      {
+        if (a.size() == cap)
+          cap *= 2;
+        a.put(counted(v));
+        expect_one_buffer(a, 0, 1, v + 1, cap);
+      }
+    ASSERT_EQ(cap, 128u);
+
+    a.reserve(cap);  // what it has: nothing to do
+    expect_one_buffer(a, 0, 1, 70, cap);
+    a.reserve(cap + 1);  // the next power of two
+    expect_one_buffer(a, 0, 1, 70, cap = 256);
+
+    a.putn(186);  // room up to the capacity: nothing to relocate
+    for (int v = 70; v < 256; ++v)
+      a(v).value = v;
+    expect_one_buffer(a, 0, 1, 256, cap);
+    a.putn(1);  // and one item more
+    a(256).value = 256;
+    expect_one_buffer(a, 0, 1, 257, cap = 512);
+
+    while (a.size() > 0)  // get(): half the capacity when a quarter is left
+      {
+        const size_t n = a.size() - 1;
+        EXPECT_EQ(a.get().value, static_cast<int>(n));
+        expect_one_buffer(a, 0, 1, n, cap = capacity_after_removal(cap, n));
+      }
+    ASSERT_EQ(cap, 8u);
+
+    for (int v = 0; v < 70; ++v)  // push(): the same by the beginning
+      {
+        if (a.size() == cap)
+          cap *= 2;
+        a.push(counted(v));
+        expect_one_buffer(a, v, -1, v + 1, cap);
+      }
+    while (a.size() > 0)  // and remove_first()
+      {
+        const size_t n = a.size() - 1;
+        EXPECT_EQ(a.remove_first().value, static_cast<int>(n));
+        expect_one_buffer(a, static_cast<int>(n) - 1, -1, n, cap = capacity_after_removal(cap, n));
+      }
+
+    for (int v = 0; v < 70; ++v)
+      a.put(counted(v));
+    EXPECT_EQ(a.get(69).value, 1);  // 69 items at once: one contraction
+    expect_one_buffer(a, 0, 1, 1, 64);
+  }
+  EXPECT_EQ(ThrowingArrayItem::live, 0);
+}
+
+// A relocation that fails leaves the array with the buffer that it had.
+// Each way of relocating is tried with each of its assignments throwing:
+// one for each item that changes of buffer, and before them, where an item
+// enters, that of the new item. The items that moved before the failure
+// are as their moves left them: as they were, with a move that copies, and
+// emptied, with one that empties its source.
+namespace
+{
+  /// @brief A way of relocating an array, with the state that it starts
+  /// from and those that it leaves.
+  struct Relocation_Case
+  {
+    const char *name;                                   ///< For the messages
+    size_t cap;                                         ///< Capacity before
+    size_t items;                                       ///< Items before: 0, 1, ...
+    void (*relocate)(MemArray<ThrowingArrayItem> &);    ///< What relocates
+    size_t assignments;                                 ///< Those that it makes
+    size_t items_if_it_fails;                           ///< Items after a failure
+    int first_after;                                    ///< Value of the first item after
+    size_t items_after;                                 ///< Items after
+    size_t cap_after;                                   ///< Capacity after
+  };
+
+  const Relocation_Case relocation_cases[] = {
+    {"reserve", 16, 5, [] (MemArray<ThrowingArrayItem> &a) { a.reserve(64); }, 5, 5, 0, 5, 64},
+    {"putn", 16, 5,
+     [] (MemArray<ThrowingArrayItem> &a)
+     {
+       a.putn(20);
+       for (int v = 5; v < 25; ++v)
+         a(v).value = v;
+     },
+     5, 5, 0, 25, 32},
+    // the item leaves before the array contracts
+    {"get", 32, 9, [] (MemArray<ThrowingArrayItem> &a) { (void) a.get(); }, 8, 8, 0, 8, 16},
+    {"put", 16, 16, [] (MemArray<ThrowingArrayItem> &a) { a.put(counted(16)); }, 17, 16, 0, 17, 32},
+    {"push", 16, 16, [] (MemArray<ThrowingArrayItem> &a) { a.push(counted(-1)); }, 17, 16, -1, 17, 32},
+  };
+}
+
+TEST(MemArray, a_relocation_that_fails_at_any_assignment_keeps_the_buffer)
+{
+  ASSERT_EQ(ThrowingArrayItem::live, 0);
+  for (const bool steals : {false, true})
+    for (const Relocation_Case &c : relocation_cases)
+      for (size_t failing = 0; failing <= c.assignments; ++failing)
+        {
+          SCOPED_TRACE(string(c.name) + ", assignment " + to_string(failing) + " throws, " +
+                       (steals ? "a move empties its source" : "a move copies"));
+          {
+            MemArray<ThrowingArrayItem> a(c.cap);
+            for (size_t i = 0; i < c.items; ++i)
+              a.put(counted(static_cast<int>(i)));
+            expect_one_buffer(a, 0, 1, c.items, c.cap);
+
+            const ThrowingArrayItem *const buffer = a.get_ptr();
+            ThrowingArrayItem::assignments_left = static_cast<int>(failing);
+            ThrowingArrayItem::steals = steals;
+            bool threw = false;
+            try
+              {
+                c.relocate(a);
+              }
+            catch (const std::runtime_error &)
+              {
+                threw = true;
+              }
+            ThrowingArrayItem::assignments_left = -1;
+            ThrowingArrayItem::steals = false;
+
+            // It throws at each of its assignments, and has no one more
+            ASSERT_EQ(threw, failing < c.assignments);
+            if (threw)
+              {
+                // The same buffer, and not a copy of it: references survive.
+                // The items move from the first, after the new item where
+                // one enters: those before the failure, emptied or not
+                const size_t entering = c.assignments - c.items_if_it_fails;
+                const size_t moved = failing > entering ? failing - entering : 0;
+                EXPECT_EQ(a.get_ptr(), buffer);
+                expect_one_buffer(a, 0, 1, c.items_if_it_fails, c.cap, steals ? moved : 0);
+              }
+            else
+              expect_one_buffer(a, c.first_after, 1, c.items_after, c.cap_after);
+          }
+          EXPECT_EQ(ThrowingArrayItem::live, 0);
+        }
+}
+
+// A destructor of an item that throws while a relocation frees the old
+// buffer ends the program, as when the array is destroyed: in each of the
+// relocations of relocation_cases, which reach the two functions that
+// relocate.
+namespace
+{
+  /// @brief An item whose destructor throws once it is armed.
+  struct Throwing_Destructor
+  {
+    static inline int armed = 0;  ///< Destructor calls up to the one that throws; 0: none
+    int value = 0;                ///< The item
+
+    /// @brief Throw at the armed call.
+    ~Throwing_Destructor() noexcept(false)
+    {
+      if (armed > 0 and --armed == 0)
+        throw std::runtime_error("a destructor threw");
+    }
+  };
+
+  /// @brief Handler of std::terminate(): say that the program ends, and
+  /// end it without the core dump of abort(), which takes a second.
+  [[noreturn]] void say_it_ends()
+  {
+    fputs("terminate: a destructor threw while a buffer was freed\n", stderr);
+    _Exit(EXIT_FAILURE);
+  }
+
+  /// @brief A relocation, from an array of `cap` slots with `items` items.
+  struct Release_Case
+  {
+    const char *name;                                   ///< The operation
+    size_t cap;                                         ///< Capacity before
+    size_t items;                                       ///< Items before
+    void (*relocate)(MemArray<Throwing_Destructor> &);  ///< It relocates
+  };
+
+  const Release_Case release_cases[] = {
+    {"reserve", 16, 5, [] (MemArray<Throwing_Destructor> &a) { a.reserve(64); }},
+    {"putn", 16, 5, [] (MemArray<Throwing_Destructor> &a) { a.putn(20); }},
+    {"get", 32, 9, [] (MemArray<Throwing_Destructor> &a) { (void) a.get(); }},
+    {"put", 16, 16, [] (MemArray<Throwing_Destructor> &a) { a.put(Throwing_Destructor()); }},
+    {"push", 16, 16, [] (MemArray<Throwing_Destructor> &a) { a.push(Throwing_Destructor()); }},
+  };
+}
+
+TEST(MemArray, a_destructor_that_throws_while_a_relocation_frees_the_buffer_ends_the_program)
+{
+  for (const Release_Case &c : release_cases)
+    {
+      SCOPED_TRACE(c.name);
+      EXPECT_DEATH(
+        {
+          set_terminate(say_it_ends);
+          MemArray<Throwing_Destructor> a(c.cap);
+          a.putn(c.items);
+          Throwing_Destructor::armed = 1;
+          try
+            {
+              c.relocate(a);
+            }
+          catch (...)  // the array may keep a freed buffer: not destroyed
+            {
+              fputs("the exception left the relocation\n", stderr);
+              _Exit(EXIT_SUCCESS);  // not a death
+            }
+        },
+        "a destructor threw while a buffer was freed");
+    }
 }
 
 // A copy has the items and the capacity of its original, whatever its size:
