@@ -5,6 +5,33 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.11.0](https://github.com/lrleon/Aleph-w/compare/v7.10.1...v7.11.0) (2026-12-11)
+
+
+### Features
+
+* **build:** Build under the rules of strict aliasing ([#261](https://github.com/lrleon/Aleph-w/issues/261)) ([7d4ff92](https://github.com/lrleon/Aleph-w/commit/7d4ff92034de2a945e688c8b09d937ae3ccf0db1))
+
+
+### Bug Fixes
+
+* **binheap:** Mark the parent link that the heap uses as a node, so that a program built with strict aliasing sees what the heap writes to it ([#257](https://github.com/lrleon/Aleph-w/issues/257)) ([f60db91](https://github.com/lrleon/Aleph-w/commit/f60db918b6b4a416aa132131d07abf71dbbd0d00))
+* **bitarray:** Keep the size of a bit array whose assignment fails ([#266](https://github.com/lrleon/Aleph-w/issues/266)) ([84e11bb](https://github.com/lrleon/Aleph-w/commit/84e11bb54d1b8e45dd6cb9f40495c0204191e654))
+* **graph:** Keep the low-link value of Tarjan and of the bridges in the cookie as a pointer, instead of writing a long over it ([#257](https://github.com/lrleon/Aleph-w/issues/257)) ([f60db91](https://github.com/lrleon/Aleph-w/commit/f60db918b6b4a416aa132131d07abf71dbbd0d00))
+* **nodes:** Mark the links that the node accessors give as nodes, so that a program built with strict aliasing sees the writes of the list through them ([#257](https://github.com/lrleon/Aleph-w/issues/257)) ([f60db91](https://github.com/lrleon/Aleph-w/commit/f60db918b6b4a416aa132131d07abf71dbbd0d00))
+* **queue:** Let putn() of ArrayQueue grow before it counts its slots ([#265](https://github.com/lrleon/Aleph-w/issues/265)) ([816b6ef](https://github.com/lrleon/Aleph-w/commit/816b6efc33eb7d47c6f3570aea2688fe0ab42064))
+* **set:** Answer the operations by position of DynSetSplayRkTree ([#263](https://github.com/lrleon/Aleph-w/issues/263)) ([1a06a3e](https://github.com/lrleon/Aleph-w/commit/1a06a3ec3c8139822ef449d3d78c8fe0c9fb4f79))
+* **set:** Throw overflow_error from get_curr() of the iterator of a set on Avl_Tree_Rk, Rb_Tree_Rk or Treap_Rk without current key, instead of reading through a null pointer ([#259](https://github.com/lrleon/Aleph-w/issues/259)) ([a6858c7](https://github.com/lrleon/Aleph-w/commit/a6858c7aa39d0e560eb476f9f2fa87ab181fd0db))
+* **splay:** Visit every node in the iterator of the ranked splay tree, also with another comparison and with equivalent keys, and give it end() and reset_last() ([#259](https://github.com/lrleon/Aleph-w/issues/259)) ([a6858c7](https://github.com/lrleon/Aleph-w/commit/a6858c7aa39d0e560eb476f9f2fa87ab181fd0db))
+
+
+### Performance Improvements
+
+* **array:** Keep an array in registers while it appends and removes ([#265](https://github.com/lrleon/Aleph-w/issues/265)) ([816b6ef](https://github.com/lrleon/Aleph-w/commit/816b6efc33eb7d47c6f3570aea2688fe0ab42064))
+* **dynarray:** Copy and fill the blocks of an array in one pass ([#266](https://github.com/lrleon/Aleph-w/issues/266)) ([84e11bb](https://github.com/lrleon/Aleph-w/commit/84e11bb54d1b8e45dd6cb9f40495c0204191e654))
+* **iterator:** Advance and read without checks in the STL adapters ([#264](https://github.com/lrleon/Aleph-w/issues/264)) ([4524826](https://github.com/lrleon/Aleph-w/commit/452482670f859181a2e2b10598bbf1e6ddb17318))
+* **queue:** Wrap the indices of ArrayQueue with a mask ([#265](https://github.com/lrleon/Aleph-w/issues/265)) ([816b6ef](https://github.com/lrleon/Aleph-w/commit/816b6efc33eb7d47c6f3570aea2688fe0ab42064))
+
 ## [7.10.1](https://github.com/lrleon/Aleph-w/compare/v7.10.0...v7.10.1) (2026-12-07)
 
 
