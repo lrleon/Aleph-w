@@ -43,7 +43,9 @@
 #ifndef TPL_DYNARRAY_H
 #define TPL_DYNARRAY_H
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <string>
 #include <concepts>
@@ -366,16 +368,17 @@ private:
   {
     assert(dir != nullptr);
 
-    for (size_t i = 0; i < dir_size; ++i)
-      dir[i] = nullptr;
+    // With the pointer and the size by value: written as a loop on the
+    // members, each store may change them, and the compiler reads them
+    // again at each entry
+    std::fill_n(dir, dir_size, nullptr);
   }
 
   void fill_seg_to_null(T **seg) noexcept
   {
     assert(seg != nullptr);
 
-    for (size_t i = 0; i < seg_size; ++i)
-      seg[i] = nullptr;
+    std::fill_n(seg, seg_size, nullptr);  // by value, as fill_dir_to_null()
   }
 
   void allocate_dir()
@@ -443,6 +446,37 @@ private:
   T default_initial_value = T();
   T *default_initial_value_ptr = &default_initial_value;
 
+  /// Whether memcpy() copies an entry as its copy assignment does: `T` is
+  /// trivially copyable, its copy assignment is trivial, and it is not
+  /// volatile, whose pointers memcpy() does not take.
+  static constexpr bool copied_as_bytes =
+    std::is_trivially_copyable_v<T> and std::is_trivially_copy_assignable_v<T>
+    and not std::is_volatile_v<T>;
+
+  /** @brief Give the default value to every entry of a block.
+
+      A `T` that is copied as its bytes are takes the value from a local
+      copy of it. Read through the pointer of the array, each store into
+      the block may change the value, and the compiler reads it again at
+      each entry; of a local, it fills the block with what the processor
+      has for that.
+
+      @param[out] entries the block_size entries of a block.
+      @throws Any exception from copy-assigning T; the entries before that
+              which threw have the default value.
+  */
+  void fill_block(T *const entries) const
+  {
+    if constexpr (copied_as_bytes and std::is_trivially_copy_constructible_v<T>)
+      {
+        const T value = *default_initial_value_ptr;
+        std::fill_n(entries, block_size, value);
+      }
+    else
+      for (T *entry = entries, *const end = entries + block_size; entry != end; ++entry)
+        *entry = *default_initial_value_ptr;
+  }
+
   /** @brief Allocate a block filled with the default value.
 
       The array takes the block, and counts it, once it is whole: if a copy
@@ -460,8 +494,7 @@ private:
 
     std::unique_ptr<T[]> whole(new T[block_size]);
     if (default_initial_value_ptr != nullptr)
-      for (T *entry = whole.get(), *end = entry + block_size; entry != end; ++entry)
-        *entry = *default_initial_value_ptr;
+      fill_block(whole.get());
 
     block = whole.release();
     ++num_blocks;
@@ -485,14 +518,37 @@ private:
     --num_blocks;
   }
 
+  /// Whether no entry of a segment has a block. For assertions.
+  bool has_no_block(T **seg) const noexcept
+  {
+    for (size_t i = 0; i < seg_size; ++i)
+      if (seg[i] != nullptr)
+        return false;
+
+    return true;
+  }
+
+  /// Whether no entry of the directory has a segment. For assertions.
+  bool has_no_segment() const noexcept
+  {
+    for (size_t i = 0; i < dir_size; ++i)
+      if (dir[i] != nullptr)
+        return false;
+
+    return true;
+  }
+
   void release_blocks_and_segment(T **&seg) noexcept
   {
     assert(seg != nullptr);
 
-    for (size_t i = 0; i < seg_size; ++i)
+    // num_blocks counts the blocks of the whole array: once it is zero, the
+    // rest of the segment has none, and it is not walked
+    for (size_t i = 0; i < seg_size and num_blocks > 0; ++i)
       if (seg[i] != nullptr)
         release_block(seg[i]);
 
+    assert(has_no_block(seg));
     release_segment(seg);
   }
 
@@ -504,10 +560,17 @@ private:
   void release_all_segments_and_blocks() noexcept
   {
     if (dir != nullptr)  // an array that never wrote, or was moved from, has none
-      for (size_t i = 0; i < dir_size; ++i)
-        if (dir[i] != nullptr)
-          release_blocks_and_segment(dir[i]);
+      {
+        // As release_blocks_and_segment(): after the last segment, the
+        // rest of the directory is not walked
+        for (size_t i = 0; i < dir_size and num_segs > 0; ++i)
+          if (dir[i] != nullptr)
+            release_blocks_and_segment(dir[i]);
 
+        assert(has_no_segment());
+      }
+
+    assert(num_segs == 0 and num_blocks == 0);
     current_dim = 0;
   }
 
@@ -543,17 +606,50 @@ private:
     return number & mask_block;
   }
 
-  void allocate_block(T *&block, T *src_block)
+  /** @brief Allocate a block that is a copy of another.
+
+      Each entry is assigned once, from its source: a block that is copied
+      whole needs no default value first. Entries whose copy is that of
+      their bytes are copied with memcpy().
+
+      As allocate_block(T *&), the array takes the block, and counts it,
+      once it is whole.
+
+      @param[out] block where the block goes: an entry of a segment.
+      @param[in] src_block the block_size entries to copy.
+      @throw bad_alloc if there is no memory for the block.
+      @throws Any exception from copy-assigning T; nothing is leaked.
+  */
+  void allocate_block(T *&block, const T *src_block)
   {
-    allocate_block(block);
-    for (size_t i = 0; i < block_size; i++)
-      block[i] = src_block[i];
+    assert(block == nullptr and src_block != nullptr);
+
+    std::unique_ptr<T[]> whole(new T[block_size]);
+    if constexpr (copied_as_bytes)
+      std::memcpy(static_cast<void *>(whole.get()), src_block, block_size * sizeof(T));
+    else
+      for (T *entry = whole.get(), *const end = entry + block_size; entry != end; ++entry, ++src_block)
+        *entry = *src_block;
+
+    block = whole.release();
+    ++num_blocks;
   }
 
-  void allocate_segment(T **&seg, T **src_seg)
+  /** @brief Allocate a segment with a copy of each block of another.
+
+      @param[out] seg where the segment goes: an entry of the directory.
+      @param[in] src_seg the segment to copy.
+      @param[in] blocks the number of blocks of the whole array that is
+                 copied: once this one has as many, the rest of `src_seg`
+                 has none, and it is not walked.
+      @throw bad_alloc if there is no memory for the segment or a block.
+      @throws Any exception from copy-assigning T. The array keeps, and
+              counts, the segment and the blocks that were whole.
+  */
+  void allocate_segment(T **&seg, T **src_seg, const size_t blocks)
   {
     allocate_segment(seg);
-    for (size_t i = 0; i < seg_size; i++)
+    for (size_t i = 0; i < seg_size and num_blocks < blocks; ++i)
       if (src_seg[i] != nullptr)
         allocate_block(seg[i], src_seg[i]);
   }
@@ -929,11 +1025,15 @@ public:
     // its copy takes none either
     if (array.dir != nullptr)
       {
+        // The counts of `array` say when it has no more segments, and no
+        // more blocks, to copy: the rest of its directory, and of its last
+        // segment, is not walked
         allocate_dir();
-        for (size_t i = 0; i < dir_size; ++i)
+        for (size_t i = 0; i < dir_size and num_segs < array.num_segs; ++i)
           if (array.dir[i] != nullptr)
-            allocate_segment(dir[i], array.dir[i]);
+            allocate_segment(dir[i], array.dir[i], array.num_blocks);
       }
+    assert(num_segs == array.num_segs and num_blocks == array.num_blocks);
     current_dim = array.current_dim;
   }
 
