@@ -997,9 +997,10 @@ namespace
   // =========================================================================
 
   // A tree type. The splay trees search for a pair built from the key, as
-  // only their own search moves what it finds to the root; besides, they
-  // build a whole node, with a key built by default, as the header of each
-  // splay (splay_impl() of tpl_splay_tree.H and tpl_splay_treeRk.H).
+  // only their own search moves what it finds to the root. Their splay
+  // builds nothing: it used to build a whole node, with a key built by
+  // default, as its header (splay_impl() of tpl_splay_tree.H and
+  // tpl_splay_treeRk.H).
   template <template <typename, class> class T, bool Splays = false>
   struct Tree_Kind
   {
@@ -1046,7 +1047,9 @@ namespace
                                       Tree_Kind<Splay_Tree_Rk, true>>;
   TYPED_TEST_SUITE(Map_Search, Tree_Kinds);
 
-  // But in the splay trees, the searches copy no key and build no Data
+  // But in the splay trees, the searches copy no key and build no Data. In
+  // a splay tree, each one builds the pair that it searches for, and
+  // nothing else
   TYPED_TEST(Map_Search, SearchesCopyNothing)
   {
     using Map = typename TypeParam::template Map<Copy_Fails, Default_Fails>;
@@ -1082,6 +1085,11 @@ namespace
           {
             EXPECT_EQ(Failures::done, 0) << "searching for " << k << " copied a key or built a Data";
           }
+        else
+          {
+            // ten searches: a copy of the key and a Data each
+            EXPECT_EQ(Failures::done, 20) << "searching for " << k << " built more than its pairs";
+          }
         EXPECT_EQ(p != nullptr, in) << "key " << k;
         EXPECT_TRUE(q == p and r == p and s == p) << "key " << k;
         EXPECT_EQ(has, in) << "key " << k;
@@ -1098,14 +1106,15 @@ namespace
   }
 
   // What building the pair throws, in the searches of a splay tree and in
-  // remove_key(), must reach the caller and leave the map as it was. The
-  // data are long, so that the header of each splay, a node whose key is
-  // built by default inside noexcept, never fails. The search of the other
-  // trees builds nothing, so nothing of it can fail: SearchesCopyNothing
-  // checks it.
+  // remove_key(), must reach the caller and leave the map as it was: the
+  // copy of the key and the default construction of the data. Nothing
+  // fails after them: the splay builds nothing. It used to build the key
+  // of its header by default, inside noexcept, where a Data() that threw
+  // ended the program. The search of the other trees builds nothing, so
+  // nothing of it can fail: SearchesCopyNothing checks it.
   TYPED_TEST(Map_Search, SearchLetsTheFailureThrough)
   {
-    using Map = typename TypeParam::template Map<Copy_Fails, long>;
+    using Map = typename TypeParam::template Map<Copy_Fails, Default_Fails>;
     using Fixture = Map_Fixture<Map>;
     if constexpr (not TypeParam::splays)
       GTEST_SKIP() << "the search of this tree builds no pair";
@@ -1125,7 +1134,7 @@ namespace
   // A key that is not in the map, as 99, is refused with std::domain_error
   TYPED_TEST(Map_Search, RemoveKeyLetsTheFailureThrough)
   {
-    using Map = typename TypeParam::template Map<Copy_Fails, long>;
+    using Map = typename TypeParam::template Map<Copy_Fails, Default_Fails>;
     using Fixture = Map_Fixture<Map>;
     for (const long k : {0L, 98L, 99L})
       {
