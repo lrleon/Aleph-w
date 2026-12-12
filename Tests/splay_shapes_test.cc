@@ -47,9 +47,9 @@
  * the header of each splay. They build none now: the same run counts the
  * keys that each operation builds, in any way, and another one runs them
  * with a key whose default construction throws. A test checks the
- * comparison itself, on what no case gives: a cycle, and pointers that
- * are not nodes; and a last one, that the keys count each way of building
- * one.
+ * comparison itself, on what no case gives: a cycle, a key changed, and
+ * pointers that are not nodes; and a last one, that the keys count each
+ * way of building one.
  */
 
 # include <cstddef>
@@ -451,14 +451,15 @@ namespace
     }
 
     // Whether the tree of root p is that of root q of the reference: the
-    // same nodes in the same places and, in a tree that keeps counters,
-    // each with the size of its tree. It goes down the reference, which
-    // has no cycle, so that it ends whatever the links of the tree are
+    // same nodes in the same places, each with its key and, in a tree that
+    // keeps counters, with the size of its tree. It goes down the
+    // reference, which has no cycle, so that it ends whatever the links of
+    // the tree are
     bool same(Node *p, const Ref *q) const noexcept
     {
       if (p == Node::NullPtr or q == nullptr)
         return p == Node::NullPtr and q == nullptr;
-      if (number_of(p) != number_of(q))
+      if (number_of(p) != number_of(q) or KEY(p).value != q->key)
         return false;
       if constexpr (ranked)
         {
@@ -479,11 +480,12 @@ namespace
       return LLINK(p) == Node::NullPtr and RLINK(p) == Node::NullPtr;
     }
 
-    // A tree as text: each node as its number, with its counter if it
-    // keeps one, between its subtrees; a dot is an empty tree. A node met
-    // before, as in a cycle, is its number after an @, and its links are
-    // not followed again; what is not a node, its number after a !. So
-    // the text ends whatever the links of the tree are
+    // A tree as text: each node as its number, with its key after an = if
+    // it is not that of the reference, and its counter if it keeps one,
+    // between its subtrees; a dot is an empty tree. A node met before, as
+    // in a cycle, is its number after an @, and its links are not followed
+    // again; what is not a node, its number after a !. So the text ends
+    // whatever the links of the tree are
     std::string text_of(Node *p) const
     {
       unsigned long seen = 0;
@@ -501,6 +503,8 @@ namespace
         return "@" + std::to_string(i);
       seen |= 1ul << i;
       std::string s = "(" + text_of(LLINK(p), seen) + " " + std::to_string(i);
+      if (KEY(p).value != refs[i].key)
+        s += "=" + std::to_string(KEY(p).value);
       if constexpr (ranked)
         s += ":" + std::to_string(COUNT(p));
       return s + " " + text_of(RLINK(p), seen) + ")";
@@ -695,9 +699,10 @@ TYPED_TEST(Splay_Shapes, AKeyWhoseDefaultConstructionThrowsStopsNoOperation)
 }
 
 // The comparison of these tests, on what no case gives: a cycle fails it,
-// and the text of the tree ends; and neither the sentinel of the trees
-// that keep counters nor a pointer to none of the nodes passes for nullptr
-TYPED_TEST(Splay_Shapes, TheComparisonTellsACycleAndWhatIsNotANode)
+// and the text of the tree ends; a key changed fails it, and the text
+// shows it; and neither the sentinel of the trees that keep counters nor
+// a pointer to none of the nodes passes for nullptr
+TYPED_TEST(Splay_Shapes, TheComparisonTellsACycleAKeyChangedAndWhatIsNotANode)
 {
   using This_Case = Case<typename TypeParam::template Tree<Counted_Key>>;
   using Node = typename This_Case::Node;
@@ -710,6 +715,13 @@ TYPED_TEST(Splay_Shapes, TheComparisonTellsACycleAndWhatIsNotANode)
   EXPECT_EQ(c.text_of(c.tree.getRoot()),
             This_Case::ranked ? "(. 0:2 (. 1:1 @0))" : "(. 0 (. 1 @0))");
   RLINK(&c.nodes[1]) = Node::NullPtr;
+
+  KEY(&c.nodes[1]) = 15;  // 20 in the reference, and still after 10
+  EXPECT_FALSE(c.same(c.tree.getRoot(), c.reference.root));
+  EXPECT_EQ(c.text_of(c.tree.getRoot()),
+            This_Case::ranked ? "(. 0:2 (. 1=15:1 .))" : "(. 0 (. 1=15 .))");
+  KEY(&c.nodes[1]) = 20;
+  EXPECT_TRUE(c.same(c.tree.getRoot(), c.reference.root));
 
   EXPECT_EQ(c.number_of(static_cast<const Node *>(nullptr)), No_Node);
   EXPECT_EQ(c.number_of(Node::NullPtr), This_Case::ranked ? Sentinel : No_Node);
