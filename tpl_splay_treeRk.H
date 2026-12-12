@@ -108,7 +108,11 @@ using namespace Aleph;
           the tree, in the two trees that the splay sets apart.
     @note No operation builds a key: a splay keeps the two trees that it
           sets apart in two pointers, and not in a header node, and the
-          tree has none either.
+          tree has none either. The type of the nodes does build one key by
+          default, once in the program: that of `Node::NullPtr`, a static
+          node that stands for the empty tree. So `Key` must be default
+          constructible, and a default construction that throws then ends
+          the program (`std::terminate()`).
 
     @see Splay_Tree Basic splay tree without rank support.
     @see DynSetSplayTree High-level wrapper.
