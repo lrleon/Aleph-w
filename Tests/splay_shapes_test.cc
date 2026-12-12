@@ -46,7 +46,8 @@
  * The trees used to build a whole node, with a key built by default, as
  * the header of each splay. They build none now: the same run counts the
  * keys that each operation builds, and another one runs them with a key
- * whose default construction throws.
+ * whose default construction throws. A last test checks the comparison
+ * itself, on what no case gives: a cycle, and pointers that are not nodes.
  */
 
 # include <cstddef>
@@ -246,11 +247,20 @@ namespace
                                    "search_or_insert", "remove", "position",
                                    "find_position"};
 
+  // What number_of() gives for what is not a node of a case: nullptr, which
+  // an operation gives when it finds no node; `Node::NullPtr`, the sentinel
+  // of the trees that keep counters, which is not nullptr; and a pointer to
+  // none of the nodes. Each one has a number of its own, so that one of
+  // them given for another is a failure
+  constexpr long No_Node = -1;
+  constexpr long Sentinel = -2;
+  constexpr long Foreign = -3;
+
   // What an operation gives
   struct Outcome
   {
-    long node = -1;     // the node that it returns, as its number in the case
-    long position = 0;  // and the position, of those that give one
+    long node = No_Node;  // the node that it returns, as number_of() numbers it
+    long position = 0;    // and the position, of those that give one
 
     bool operator == (const Outcome &) const noexcept = default;
   };
@@ -290,19 +300,46 @@ namespace
     Case(const Case &) = delete;
     Case & operator = (const Case &) = delete;
 
-    Ref *mirror_of(Node *p) noexcept
-    {
-      return p == Node::NullPtr or p == nullptr ? nullptr : &refs[p - nodes];
-    }
-
+    // The number of p among the nodes of the case, or No_Node, Sentinel or
+    // Foreign. It compares p with each node and subtracts no pointers: a
+    // pointer to none of them is a failure, and not undefined behavior
     long number_of(const Node *p) const noexcept
     {
-      return p == Node::NullPtr or p == nullptr ? -1 : static_cast<long>(p - nodes);
+      if (p == nullptr)
+        return No_Node;
+      if (p == Node::NullPtr)
+        return Sentinel;
+      for (size_t i = 0; i <= n; ++i)
+        if (p == &nodes[i])
+          return static_cast<long>(i);
+      return Foreign;
     }
 
     long number_of(const Ref *p) const noexcept
     {
-      return p == nullptr ? -1 : static_cast<long>(p - refs);
+      if (p == nullptr)
+        return No_Node;
+      for (size_t i = 0; i <= n; ++i)
+        if (p == &refs[i])
+          return static_cast<long>(i);
+      return Foreign;
+    }
+
+    Ref *mirror_of(const Node *p) noexcept
+    {
+      const long i = number_of(p);
+      return i < 0 ? nullptr : &refs[i];
+    }
+
+    // The number of the keys of the tree that are less than `key`: the gap
+    // where it would go, for a key that is not in the tree
+    long keys_less_than(const long key) const noexcept
+    {
+      long lt = 0;
+      for (size_t i = 0; i < n; ++i)
+        if (refs[i].key < key)
+          ++lt;
+      return lt;
     }
 
     // Builds on the nodes first, ..., first + count - 1, and on their
@@ -356,11 +393,16 @@ namespace
       return {};
     }
 
-    // And on the reference. A position is the number of nodes at the left
-    // of the root that the splay leaves. For a key that is not in the
-    // tree, position() gives -1 and no node, and find_position() one less
-    // or one more than the position of the root, for a key that goes
-    // before or after it
+    // And on the reference. The nodes are numbered in order, so that the
+    // number of a node is its position. A key that is not in the tree goes
+    // in the gap after its `lt` keys less than it, between the nodes lt - 1
+    // and lt. For such a key, position() gives -1 and no node, and
+    // find_position() the node that the splay leaves at the root, one of
+    // those two: lt with the node before the gap, and lt - 1 with the one
+    // after it. So do all the trees that keep counters (DynSetRankedOps, in
+    // dynsettree.cc), though the documentation of find_position() promises
+    // lt with both: what it should give is a question apart from the
+    // splay, and this test only asks that the splay keep what it gives
     Outcome expected(const Op op, const long key)
     {
       Ref *fresh = &refs[n];
@@ -377,24 +419,25 @@ namespace
         case Op::Remove: return {number_of(reference.remove(key))};
         case Op::Position:
           if (const Ref *found = reference.search(key); found != nullptr)
-            return {number_of(found), static_cast<long>(size_of(found->left))};
-          return {-1, -1};
+            return {number_of(found), number_of(found)};
+          return {No_Node, -1};
         case Op::Find_Position:
           if (reference.root == nullptr)
-            return {-1, -1};
+            return {No_Node, -1};
+          else if (const int side = reference.splay(key); side == 0)
+            return {number_of(reference.root), number_of(reference.root)};
+          else if (const long lt = keys_less_than(key); side > 0)
+            return {lt - 1, lt};  // the node before the gap
           else
-            {
-              const int side = reference.splay(key);
-              return {number_of(reference.root),
-                      static_cast<long>(size_of(reference.root->left)) + side};
-            }
+            return {lt, lt - 1};  // the node after it
         }
       return {};
     }
 
     // Whether the tree of root p is that of root q of the reference: the
     // same nodes in the same places and, in a tree that keeps counters,
-    // each with the size of its tree
+    // each with the size of its tree. It goes down the reference, which
+    // has no cycle, so that it ends whatever the links of the tree are
     bool same(Node *p, const Ref *q) const noexcept
     {
       if (p == Node::NullPtr or q == nullptr)
@@ -421,15 +464,30 @@ namespace
     }
 
     // A tree as text: each node as its number, with its counter if it
-    // keeps one, between its subtrees; a dot is an empty tree
+    // keeps one, between its subtrees; a dot is an empty tree. A node met
+    // before, as in a cycle, is its number after an @, and its links are
+    // not followed again; what is not a node, its number after a !. So
+    // the text ends whatever the links of the tree are
     std::string text_of(Node *p) const
+    {
+      unsigned long seen = 0;
+      return text_of(p, seen);
+    }
+
+    std::string text_of(Node *p, unsigned long & seen) const
     {
       if (p == Node::NullPtr)
         return ".";
-      std::string s = "(" + text_of(LLINK(p)) + " " + std::to_string(number_of(p));
+      const long i = number_of(p);
+      if (i < 0)
+        return "!" + std::to_string(i);
+      if (seen >> i & 1)
+        return "@" + std::to_string(i);
+      seen |= 1ul << i;
+      std::string s = "(" + text_of(LLINK(p), seen) + " " + std::to_string(i);
       if constexpr (ranked)
         s += ":" + std::to_string(COUNT(p));
-      return s + " " + text_of(RLINK(p)) + ")";
+      return s + " " + text_of(RLINK(p), seen) + ")";
     }
 
     std::string text_of(const Ref *p) const
@@ -540,8 +598,11 @@ namespace
 
                       const bool out_is_alone =
                         op != Op::Remove or done.node < 0 or c.is_alone(&c.nodes[done.node]);
-                      ASSERT_TRUE(done == expected and out_is_alone and c.tree.verify() and
-                                  c.same(c.tree.getRoot(), c.reference.root))
+                      // same() before verify(), which follows the links: on a
+                      // cycle it can go round until the stack runs out
+                      ASSERT_TRUE(done == expected and out_is_alone and
+                                  c.same(c.tree.getRoot(), c.reference.root) and
+                                  c.tree.verify())
                         << what << ": " << This_Case::text_of_new(n, shape, ties)
                         << "\n  leaves   " << c.text_of(c.tree.getRoot()) << " and gives the node "
                         << done.node << ", position " << done.position
@@ -609,4 +670,27 @@ TYPED_TEST(Splay_Shapes, AKeyWhoseDefaultConstructionThrowsStopsNoOperation)
 
   EXPECT_EQ(tally.trees_and_keys, 5496u);  // those of 0 to 5 nodes
   EXPECT_EQ(tally.built_a_key, 0u);
+}
+
+// The comparison of these tests, on what no case gives: a cycle fails it,
+// and the text of the tree ends; and neither the sentinel of the trees
+// that keep counters nor a pointer to none of the nodes passes for nullptr
+TYPED_TEST(Splay_Shapes, TheComparisonTellsACycleAndWhatIsNotANode)
+{
+  using This_Case = Case<typename TypeParam::template Tree<Counted_Key>>;
+  using Node = typename This_Case::Node;
+
+  This_Case c(2, 0, 0);  // the node 0 at the root, and the node 1 at its right
+  ASSERT_TRUE(c.same(c.tree.getRoot(), c.reference.root) and c.tree.verify());
+
+  RLINK(&c.nodes[1]) = &c.nodes[0];  // and the node 0 at the right of the node 1
+  EXPECT_FALSE(c.same(c.tree.getRoot(), c.reference.root));
+  EXPECT_EQ(c.text_of(c.tree.getRoot()),
+            This_Case::ranked ? "(. 0:2 (. 1:1 @0))" : "(. 0 (. 1 @0))");
+  RLINK(&c.nodes[1]) = Node::NullPtr;
+
+  EXPECT_EQ(c.number_of(static_cast<const Node *>(nullptr)), No_Node);
+  EXPECT_EQ(c.number_of(Node::NullPtr), This_Case::ranked ? Sentinel : No_Node);
+  const Node other;
+  EXPECT_EQ(c.number_of(&other), Foreign);
 }
