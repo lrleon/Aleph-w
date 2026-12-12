@@ -45,14 +45,17 @@
  *
  * The trees used to build a whole node, with a key built by default, as
  * the header of each splay. They build none now: the same run counts the
- * keys that each operation builds, and another one runs them with a key
- * whose default construction throws. A last test checks the comparison
- * itself, on what no case gives: a cycle, and pointers that are not nodes.
+ * keys that each operation builds, in any way, and another one runs them
+ * with a key whose default construction throws. A test checks the
+ * comparison itself, on what no case gives: a cycle, and pointers that
+ * are not nodes; and a last one, that the keys count each way of building
+ * one.
  */
 
 # include <cstddef>
 # include <stdexcept>
 # include <string>
+# include <utility>
 
 # include <gtest/gtest.h>
 
@@ -271,6 +274,7 @@ namespace
   struct Case
   {
     using Node = typename Tree::Node;
+    using Key = typename Tree::key_type;
 
     static constexpr bool ranked = requires (Node *p) { p->getCount(); };
 
@@ -280,6 +284,7 @@ namespace
     Reference reference;
     size_t n = 0;
     long greatest = 0;  // the greatest key, 0 without nodes
+    long built = 0;     // the keys that the last operation built, in any way
 
     // The tree number `shape` of those of `count` nodes. The keys are 10,
     // 20, ...; the node i has the key of the one before it if the bit
@@ -367,11 +372,22 @@ namespace
       return p;
     }
 
-    // What `op` with `key` gives on the tree
+    // What `op` with `key` gives on the tree. The key and the node to
+    // insert are made before, so that `built` counts the keys that the
+    // operation itself builds: by default, from a long, by copy or by move
     Outcome done(const Op op, const long key)
     {
       Node *fresh = &nodes[n];
       KEY(fresh) = key;
+      const Key k = key;
+      const long built_before = Key::built;
+      const Outcome outcome = run(op, k, fresh);
+      built = Key::built - built_before;
+      return outcome;
+    }
+
+    Outcome run(const Op op, const Key & key, Node *fresh)
+    {
       switch (op)
         {
         case Op::Splay:
@@ -508,23 +524,31 @@ namespace
     }
   };
 
-  // A key that counts how many of it are built by default, and whose
+  // A key that counts how many of it are built, in any way, and whose
   // default construction throws when the test asks for it
   struct Counted_Key
   {
-    static inline long built_by_default = 0;
+    static inline long built = 0;
     static inline bool throws = false;
 
     long value = 0;
 
     Counted_Key()
     {
-      ++built_by_default;
+      ++built;
       if (throws)
         throw std::runtime_error("a key was built by default");
     }
 
-    Counted_Key(const long v) noexcept : value(v) {}
+    Counted_Key(const long v) noexcept : value(v) { ++built; }
+
+    Counted_Key(const Counted_Key & key) noexcept : value(key.value) { ++built; }
+
+    Counted_Key(Counted_Key && key) noexcept : value(key.value) { ++built; }
+
+    Counted_Key & operator = (const Counted_Key &) noexcept = default;
+
+    Counted_Key & operator = (Counted_Key &&) noexcept = default;
 
     bool operator < (const Counted_Key & key) const noexcept { return value < key.value; }
   };
@@ -544,7 +568,7 @@ namespace
   {
     size_t trees_and_keys = 0;  // pairs of a tree and a key
     size_t cases = 0;           // operations on them
-    size_t built_a_key = 0;     // those that built a key by default
+    size_t built_a_key = 0;     // those that built a key, in any way
     std::string first_that_built;
   };
 
@@ -583,18 +607,16 @@ namespace
                         std::to_string(n) + " nodes, ties " + std::to_string(ties);
 
                       This_Case c(n, shape, ties);
-                      const long built_before = Counted_Key::built_by_default;
                       Outcome done;
                       {
                         const Throwing_Keys throwing(keys_throw);
                         done = c.done(op, key);
                       }
-                      const long built = Counted_Key::built_by_default - built_before;
                       const Outcome expected = c.expected(op, key);
 
                       ++tally.cases;
-                      if (built != 0 and tally.built_a_key++ == 0)
-                        tally.first_that_built = what + ", which built " + std::to_string(built);
+                      if (c.built != 0 and tally.built_a_key++ == 0)
+                        tally.first_that_built = what + ", which built " + std::to_string(c.built);
 
                       const bool out_is_alone =
                         op != Op::Remove or done.node < 0 or c.is_alone(&c.nodes[done.node]);
@@ -633,9 +655,9 @@ namespace
 
 // Each operation that splays, with each key, on each tree, leaves the
 // tree that the reference leaves and gives what it gives; and it builds no
-// key. A splay keeps the two trees that it sets apart in two pointers: it
-// used to keep them in a header node, a whole node, whose key it built by
-// default each time
+// key, by default, from a long, by copy or by move. A splay keeps the two
+// trees that it sets apart in two pointers: it used to keep them in a
+// header node, a whole node, whose key it built by default each time
 TYPED_TEST(Splay_Shapes, EveryOperationOnEveryTreeIsThatOfTheReferenceAndBuildsNoKey)
 {
   using Tree = typename TypeParam::template Tree<Counted_Key>;
@@ -693,4 +715,17 @@ TYPED_TEST(Splay_Shapes, TheComparisonTellsACycleAndWhatIsNotANode)
   EXPECT_EQ(c.number_of(Node::NullPtr), This_Case::ranked ? Sentinel : No_Node);
   const Node other;
   EXPECT_EQ(c.number_of(&other), Foreign);
+}
+
+// The keys of these tests count each way of building one: by default,
+// from a long, by copy and by move
+TEST(Splay_Counted_Key, CountsEachWayOfBuildingOne)
+{
+  const long before = Counted_Key::built;
+  const Counted_Key by_default;
+  Counted_Key from_long = 10;
+  const Counted_Key copied = from_long;
+  const Counted_Key moved = std::move(from_long);
+  EXPECT_EQ(Counted_Key::built - before, 4);
+  EXPECT_EQ(by_default.value + copied.value + moved.value, 20);
 }
