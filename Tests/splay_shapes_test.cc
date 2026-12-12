@@ -605,10 +605,14 @@ namespace
                            (op == Op::Position or op == Op::Find_Position)))
                         continue;
 
-                      const std::string what =
-                        std::string(Names[static_cast<size_t>(op)]) + "(" + std::to_string(key) +
-                        ") on the tree number " + std::to_string(shape) + " of " +
-                        std::to_string(n) + " nodes, ties " + std::to_string(ties);
+                      // the case, for a message: written only when one is given
+                      const auto what = [&]
+                        {
+                          return std::string(Names[static_cast<size_t>(op)]) + "(" +
+                                 std::to_string(key) + ") on the tree number " +
+                                 std::to_string(shape) + " of " + std::to_string(n) +
+                                 " nodes, ties " + std::to_string(ties);
+                        };
 
                       This_Case c(n, shape, ties);
                       Outcome done;
@@ -620,7 +624,7 @@ namespace
 
                       ++tally.cases;
                       if (c.built != 0 and tally.built_a_key++ == 0)
-                        tally.first_that_built = what + ", which built " + std::to_string(c.built);
+                        tally.first_that_built = what() + ", which built " + std::to_string(c.built);
 
                       const bool out_is_alone =
                         op != Op::Remove or done.node < 0 or c.is_alone(&c.nodes[done.node]);
@@ -629,7 +633,7 @@ namespace
                       ASSERT_TRUE(done == expected and out_is_alone and
                                   c.same(c.tree.getRoot(), c.reference.root) and
                                   c.tree.verify())
-                        << what << ": " << This_Case::text_of_new(n, shape, ties)
+                        << what() << ": " << This_Case::text_of_new(n, shape, ties)
                         << "\n  leaves   " << c.text_of(c.tree.getRoot()) << " and gives the node "
                         << done.node << ", position " << done.position
                         << "\n  expected " << c.text_of(c.reference.root) << " and the node "
