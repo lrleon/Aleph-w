@@ -65,15 +65,20 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # The gate that also runs the examples, with the library of THING
-  def run_gate(files, *args)
+  # The library of THING, built for the block
+  def with_library
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'Thing.H'), THING)
       File.write(File.join(dir, 'library.cc'), LIBRARY)
       assert system(CXX, '-std=c++20', "-I#{dir}", '-c', "#{dir}/library.cc", '-o', "#{dir}/library.o")
       assert system('ar', 'rcs', "#{dir}/library.a", "#{dir}/library.o")
-      return gate(files, '--run', '--library', "#{dir}/library.a", *args)
+      yield "#{dir}/library.a"
     end
+  end
+
+  # The gate that also runs the examples, with the library of THING
+  def run_gate(files, *args)
+    with_library { |library| gate(files, '--run', '--library', library, *args) }
   end
 
   def places(examples)
@@ -111,10 +116,10 @@ class TestCiGuideExamples < Minitest::Test
       "```cpp\n~~~\n``\n``` c\n```\n" => "~~~\n``\n``` c\n" }.each do |text, code|
       assert_equal [code], GuideExamples.examples('README.md', text).map(&:code), text
     end
-    ["```cpp\nint a;\n``\n", "````cpp\nint a;\n```\n", "```cpp\nint a;\n~~~\n", "```cpp\nint a;\n@endcode\n",
-     " *  @code\n *  int a;\n *  ```\n"].each do |text|
-      assert_raises(RuntimeError, text) { GuideExamples.examples('a.H', text) }
+    ["```cpp\nint a;\n``\n", "````cpp\nint a;\n```\n", "```cpp\nint a;\n~~~\n", "```cpp\nint a;\n@endcode\n"].each do |text|
+      assert_raises(RuntimeError, text) { GuideExamples.examples('README.md', text) }
     end
+    assert_raises(RuntimeError) { GuideExamples.examples('a.H', "/**\n *  @code\n *  int a;\n *  ```\n */\n") }
   end
 
   # A block of another language is skipped whole: a fence of C++ in it is
@@ -126,7 +131,7 @@ class TestCiGuideExamples < Minitest::Test
       "``` a`b\n```cpp\nint a;\n```\n" => ["int a;\n"], "~~~ a`b\n```cpp\nno\n```\n~~~\n" => [] }.each do |text, code|
       assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
     end
-    header = " *  @code{.sh}\n *  ```cpp\n *  no\n *  ```\n *  @endcode\n *  @code{.cpp}\n *  int a;\n *  @endcode\n"
+    header = "/**\n *  @code{.sh}\n *  ```cpp\n *  no\n *  ```\n *  @endcode\n *  @code{.cpp}\n *  int a;\n *  @endcode\n */\n"
     assert_equal ["int a;\n"], GuideExamples.examples('a.H', header).map(&:code)
     error = assert_raises(RuntimeError) { GuideExamples.examples('README.md', "text\n~~~text\n```cpp\nint a;\n```\n") }
     assert_match(/README\.md:2: /, error.message)
@@ -155,6 +160,65 @@ class TestCiGuideExamples < Minitest::Test
     CPP
     assert_equal [[4, "int a = 1;\n  *p = a;\n\n"], [9, "int b;\n"], [16, "int c;\n"]],
                  places(GuideExamples.examples('a.H', text))
+  end
+
+  # Up to the column of the mark that opens a block, a line of its code
+  # loses its spaces, and only them: a * that begins it is code
+  def test_a_line_of_code_keeps_what_is_not_a_space_before_the_column_of_the_fence
+    text = "  ```cpp\nint x = 0, *p = &x;\n*p += 1;\n \t*p += 2;\n    x;\n  ```\n"
+    assert_equal ["int x = 0, *p = &x;\n*p += 1;\n*p += 2;\n  x;\n"], GuideExamples.examples('README.md', text).map(&:code)
+    header = "/**\n *  @code\n * *p += 1;\n *\t*p += 2;\n *    x;\n *  @endcode\n */\n"
+    assert_equal ["*p += 1;\n*p += 2;\n  x;\n"], GuideExamples.examples('a.H', header).map(&:code)
+  end
+
+  # As Doxygen 1.9.8 reads a comment: the *s that begin a line of it are a
+  # margin, unless a name or a ( follows them, as in the code *p = 1
+  def test_a_star_that_a_name_follows_is_code_in_a_comment
+    text = "/**\n    @code\n    *p = 1;\n    * margin\n    *(p + 1) = 2;\n    **q = 3;\n    @endcode\n*/\n" \
+           "/**\n *  @code\n * *p = 4;\n *  *(p) = 5;\n ** x;\n *  @endcode\n */\n"
+    assert_equal ["*p = 1;\nmargin\n*(p + 1) = 2;\n**q = 3;\n", "*p = 4;\n*(p) = 5;\nx;\n"],
+                 GuideExamples.examples('a.H', text).map(&:code)
+  end
+
+  # As GitHub shows them: a block in a quote loses its marks, each a > and
+  # one space after it, if there is one, and ends with the quote; in the
+  # first line of an item of a list, its mark is a margin
+  def test_it_takes_the_blocks_of_quotes_and_of_items_of_lists_of_every_kind
+    { "> ```cpp\n> int a;\n>\n> ```\n" => ["int a;\n\n"], ">```cpp\n>int a;\n>```\n" => ["int a;\n"],
+      ">```cpp\n>  int a;\n>```\n" => [" int a;\n"],
+      "> > ```cpp\n> > int a;\n> > > b;\n> > ```\n" => ["int a;\n> b;\n"],
+      "> ```cpp\n> int a;\ntext\n```cpp\nint b;\n```\n" => ["int a;\n", "int b;\n"],
+      "> ```cpp\n> int a;\n```cpp\nint b;\n```\n" => ["int a;\n", "int b;\n"],
+      "- ```cpp\n  int a;\n  ```\n" => ["int a;\n"], "+ ```cpp\n  int a;\n  ```\n" => ["int a;\n"],
+      "1. ```cpp\n   int a;\n   ```\n" => ["int a;\n"], "10) ```cpp\n    int a;\n    ```\n" => ["int a;\n"],
+      "- 1. ```cpp\n     int a;\n     ```\n" => ["int a;\n"], "> - ```cpp\n>   int a;\n>   ```\n" => ["int a;\n"],
+      "- ~~~text\n  ```cpp\n  no\n  ```\n  ~~~\n" => [],
+      "  > ```cpp\n   >  int a;\n  > ```\n" => [" int a;\n"] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    assert_equal [[2, "int a;\n"], [6, "int b;\n"]],
+                 places(GuideExamples.examples('README.md', "> ```cpp\n> int a;\ntext\n\n```cpp\nint b;\n```\n"))
+  end
+
+  # The language is the first word after the fence, as GitHub takes it
+  def test_the_language_is_the_first_word_after_the_fence
+    text = "```cpp title=a.cc\nint a;\n```\n~~~ c++ {.numberLines}\nint b;\n~~~\n```text cpp\nno\n```\n"
+    assert_equal ["int a;\n", "int b;\n"], GuideExamples.examples('README.md', text).map(&:code)
+  end
+
+  # In a header, as Doxygen reads them: \code as @code, the names of C++ in
+  # braces, and the comments of lines
+  def test_it_takes_the_examples_of_every_kind_of_comment_and_command
+    text = "/// \\code\n/// int a;\n/// \\endcode\n//! @code{.cc}\n//!   int b;\n//! @endcode\n" \
+           "/*! ```c++\n int c;\n ``` */\n/* @code{.CPP}\n   int d;\n   @endcode */\n/// @code{.py}\n/// no\n/// @endcode\n"
+    assert_equal [[2, "int a;\n"], [5, "  int b;\n"], [8, "int c;\n"], [11, "  int d;\n"]],
+                 places(GuideExamples.examples('a.H', text))
+  end
+
+  # In a header, only its comments: a fence in a literal or in code is text
+  def test_what_is_out_of_the_comments_of_a_header_is_not_read
+    text = "auto s = R\"(\n```cpp\nno;\n```\n)\";\n/** @code\n int a;\n @endcode */\n"
+    assert_equal [[7, "int a;\n"]], places(GuideExamples.examples('a.H', text))
   end
 
   def test_a_block_with_a_main_is_a_program_as_it_is
@@ -241,6 +305,16 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
+  # A block may be a program if it names main, out of its comments and
+  # literals; else it is only a body
+  def test_a_block_that_does_not_name_main_has_one_way
+    sizes = { "int a;\n" => 1, "domain(2);\n" => 1, "// main()\nreturn 0;\n" => 1, "auto s = \"main\";\n" => 1,
+              "x = main();\n" => 2, "#define M main\nint M() {}\n" => 2, "signed main() {}\n" => 2, "int main() {}\n" => 2 }
+    sizes.each do |code, size|
+      assert_equal size, GuideExamples.ways(GuideExamples::Example.new('README.md', 7, code)).size, code
+    end
+  end
+
   def test_the_example_of_a_header_has_the_header
     source = GuideExamples.program(GuideExamples::Example.new('a.H', 7, "int a;\n"))
     assert source.start_with?("#include <iostream>\n#include <a.H>\nusing namespace Aleph;\n"), source
@@ -283,7 +357,35 @@ class TestCiGuideExamples < Minitest::Test
       | `example.cc` | `j()` | No header |
       `a.H` gives `k()`
     MD
-    assert_equal [[3, 'a.H', 'f'], [3, 'a.H', 'G'], [4, 'b.H', 'Tree'], [5, 'a.H', 'h'], [5, 'a.H', 'i']],
+    assert_equal [[3, %w[a.H], 'f'], [3, %w[a.H], 'G'], [4, %w[b.H], 'Tree'], [5, %w[a.H], 'h'], [5, %w[a.H], 'i']],
+                 GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
+  end
+
+  # A cell of headers may have links, and more than one header, apart by
+  # commas, slashes or words; a cell with other text is not one
+  def test_a_cell_of_headers_may_have_links_and_more_than_one
+    text = <<~MD
+      | [`a.H`](a.H) | `f()` |
+      | `a.H`, `b.H` | `g()` |
+      | `a.H` / [`b.H`](docs/b.md#b) or `c.H` | `h()` |
+      | `a.H` `b.H` y `c.H` & `d.H` | `i()` |
+      | `a.H` gives | `no()` |
+      | [`a.H`](a.H) and more | `no()` |
+      | [the `a.H`](a.H) | `no()` |
+      | see `a.H` | `no()` |
+    MD
+    assert_equal [[1, %w[a.H], 'f'], [2, %w[a.H b.H], 'g'], [3, %w[a.H b.H c.H], 'h'], [4, %w[a.H b.H c.H d.H], 'i']],
+                 GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
+    assert_equal "#include <a.H>\n#include <b.H>\nusing namespace Aleph;\nnamespace guide\n{\n" \
+                 "#line 2 \"README.md\"\nusing ::g;\n}\n",
+                 GuideExamples.table_units([['README.md', 2, %w[a.H b.H], 'g']]).first.source
+  end
+
+  # A row in a block of code, of any language, is text
+  def test_a_row_in_a_block_of_code_is_text
+    text = "```text\n| `a.H` | `f()` |\n```\n| `b.H` | `g()` |\n```cpp\n| `c.H` | `h()` |\n```\n" \
+           "> ```\n> | `d.H` | `i()` |\n| `e.H` | `j()` |\n"
+    assert_equal [[4, %w[b.H], 'g'], [10, %w[e.H], 'j']],
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
   end
 
@@ -319,6 +421,50 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 1, status
     assert_match(/^\[fail\] a table .*: README\.es\.md:1:\d+: error: .*thrice/, out)
     assert_match(/^\[fail\] a table .*: README\.es\.md:2:\d+: error: .*Other/, out)
+    assert_equal 2, out.scan('[fail]').size, out
+  end
+
+  # The names of a row of several headers, or of a header with a link, are
+  # checked: each has to be in one of its headers
+  def test_a_name_of_a_row_of_headers_has_to_be_in_one_of_them
+    rows = "| `Other.H`, [`Thing.H`](Thing.H) | `twice()`, `Other` | |\n| [`Thing.H`](Thing.H) | `thrice()` | |\n"
+    status, out = gate({ 'README.es.md' => rows, 'Other.H' => "struct Other {};\n" })
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] a table .*: README\.es\.md:2:\d+: error: .*thrice/, out)
+    assert_equal 1, out.scan('[fail]').size, out
+  end
+
+  # An example passes if it compiles in one of its two ways, whichever it
+  # seems to be: a program whose main() does not begin a line, or a body
+  # with something called main that begins one
+  def test_with_run_an_example_that_ends_well_in_the_other_way_passes
+    programs = ["int one() { return 0; } int main() { return one(); }\n", "signed main() {}\n",
+                "[[maybe_unused]] int main() {}\n", "#define MAIN main\nint MAIN() {}\n"]
+    bodies = ["struct S\n{\n  int main() { return 0; }\n};\nreturn S().main();\n",
+              "#if 0\nint main() {}\n#endif\nreturn 0;\n"]
+    status, out = run_gate({ 'README.md' => (programs + bodies).map { |code| block(code) }.join })
+    assert_equal 0, status, out
+    assert_match(/\Aguides: 7 examples, 7 different, compiled and run/, out)
+  end
+
+  # A block of declarations that does not name main() compiles out of a
+  # function, but it is only a body, as it is with --run, where it would not
+  # link as a program
+  def test_a_block_that_does_not_name_main_fails_as_a_body
+    code = "template <class T> T same(T x) { return x; }\nint one = same(1);\n"
+    status, out = gate({ 'README.md' => "text\n#{block(code)}" })
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] README\.md:3: the example does not compile: README\.md:3:\d+: error: /, out)
+  end
+
+  # If it compiles in neither way, the errors are those of the first one; if
+  # the other one compiles, how its run ends
+  def test_an_example_that_fails_in_the_other_way_fails_by_it
+    status, out = run_gate({ 'README.md' => "text\n#{block("signed main() { return 3; }\n")}" \
+                                            "#{block("int one() { return 0; } int main() { return two(); }\n")}" })
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] README\.md:3: the example ends with the status 3: $/, out)
+    assert_match(/^\[fail\] README\.md:6: the example does not compile: README\.md:6:\d+: error: (?!.*two)/, out)
     assert_equal 2, out.scan('[fail]').size, out
   end
 
@@ -398,10 +544,14 @@ class TestCiGuideExamples < Minitest::Test
     { "int main() { return 3; }\n" => /ends with the status 3: /,
       "int main() { return 124; }\n" => /ends with the status 124: /,
       "#include <cstdlib>\nint main() { std::abort(); }\n" => /ends with the signal 6: /,
-      "int main() { for (volatile int i = 0; ; ) i = 1; }\n" => /ends with the status 124, out of time: /,
-      # One that does not end when it is asked to is killed
+      "int main() { for (volatile int i = 0; ; ) i = 1; }\n" => /does not end in 2 s: /,
+      # One that does not end when it is asked to is killed, and one that
+      # ends well when it is asked to is out of time all the same
       "#include <csignal>\nint main() { std::signal(SIGTERM, SIG_IGN); for (volatile int i = 0; ; ) i = 1; }\n" =>
-        /ends with the (signal 9|status 137), out of time: /,
+        /does not end in 2 s: /,
+      "#include <csignal>\n#include <cstdlib>\n" \
+      "int main() { std::signal(SIGTERM, [](int) { std::_Exit(0); }); for (volatile int i = 0; ; ) i = 1; }\n" =>
+        /does not end in 2 s: /,
       "#include <Thing.H>\nnamespace Aleph { int none(); }\nint main() { return Aleph::none(); }\n" =>
         /does not compile: .*undefined reference/ }.each do |code, reason|
       assert_equal 0, gate({ 'README.es.md' => block(code) }).first, 'it compiles'
@@ -416,6 +566,110 @@ class TestCiGuideExamples < Minitest::Test
     status, out = gate({}, '--run')
     assert_equal 1, status
     assert_match(/--library/, out)
+  end
+
+  # A script of sh in `dir`, which `run` starts as a program
+  def script(dir, text)
+    path = File.join(dir, 'example')
+    File.write(path, "#!/bin/sh\n#{text}")
+    File.chmod(0o755, path)
+    path
+  end
+
+  def seconds_of
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = yield
+    [Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, result]
+  end
+
+  # What a program leaves in its group when it ends is killed, and what keeps
+  # its output open out of the group is not waited for longer than GRACE. The
+  # program ends when the one that leaves the group says that it is out
+  def test_run_waits_for_nothing_that_the_program_leaves
+    Dir.mktmpdir do |dir|
+      program = script(dir, "(sleep 2; touch alive) &\nsetsid sh -c 'touch out; exec sleep 6' &\n" \
+                            "until [ -e out ]; do sleep 0.05; done\necho done\n")
+      elapsed, (output, status, late) = seconds_of { GuideExamples.run(program, dir, 30) }
+      assert_equal ["done\n", 0, false], [output, status.exitstatus, late]
+      assert_operator elapsed, :>=, GuideExamples::GRACE
+      assert_operator elapsed, :<, GuideExamples::GRACE + 1.5
+      sleep 3
+      refute File.exist?("#{dir}/alive"), 'what it left in its group runs on'
+    end
+  end
+
+  # Out of time, its group is asked to end, and killed GRACE seconds later.
+  # What it writes is there, but for the last KEPT bytes
+  def test_run_ends_the_group_of_a_program_out_of_time
+    Dir.mktmpdir do |dir|
+      program = script(dir, "trap 'echo asked; exit 0' TERM\necho begun\nsleep 30 &\nwait\n")
+      elapsed, (output, status, late) = seconds_of { GuideExamples.run(program, dir, 1) }
+      assert_equal ["begun\nasked\n", 0, true], [output, status.exitstatus, late]
+      assert_operator elapsed, :<, 1 + GuideExamples::GRACE
+      program = script(dir, "trap '' TERM\nhead -c 70000 /dev/zero | tr '\\0' a\necho; echo end\nsleep 30\n")
+      elapsed, (output, status, late) = seconds_of { GuideExamples.run(program, dir, 1) }
+      assert_equal [9, true], [status.termsig, late]
+      assert_equal "#{'a' * (GuideExamples::KEPT - 5)}\nend\n", output
+      assert_operator elapsed, :>=, 1 + GuideExamples::GRACE
+    end
+  end
+
+  # A program reads nothing, even if the gate has an input open, and what it
+  # writes that is not UTF-8 is a ?
+  def test_run_gives_nothing_to_read_and_takes_any_byte
+    Dir.mktmpdir do |dir|
+      reader, writer = IO.pipe
+      input = $stdin.dup
+      $stdin.reopen(reader)
+      output, status, late = GuideExamples.run(script(dir, "cat; printf 'end \\377\\n'\n"), dir, 3)
+      assert_equal ["end ?\n", 0, false], [output, status.exitstatus, late]
+    ensure
+      $stdin.reopen(input) if input
+      [reader, writer, input].each { |io| io&.close }
+    end
+  end
+
+  # A program that does not begin gives its error, and no other
+  def test_run_of_a_program_that_does_not_begin_gives_its_error
+    Dir.mktmpdir do |dir|
+      assert_raises(Errno::ENOENT) { GuideExamples.run(File.join(dir, 'none'), dir, 1) }
+    end
+  end
+
+  # Whether a process runs: not if it is gone, nor if it is a zombie, which
+  # waits for its parent
+  def running?(pid)
+    File.read("/proc/#{pid}/stat").rpartition(')').last.lstrip[0] != 'Z'
+  rescue Errno::ENOENT, Errno::ESRCH
+    false
+  end
+
+  # If the gate stops while an example runs, as with ^C, the example stops
+  # with it, though it is in a group of its own, where the signal does not
+  # reach it
+  def test_an_example_that_runs_stops_with_the_gate
+    Dir.mktmpdir do |dir|
+      mark = File.join(dir, 'pid')
+      code = "#include <fstream>\n#include <unistd.h>\n\nint main()\n{\n" \
+             "  std::ofstream(\"#{mark}\") << getpid() << '\\n';\n  pause();\n}\n"
+      with_library do |library|
+        tree({ 'README.md' => "text\n#{block(code)}" }) do |root|
+          gate = Process.detach(Process.spawn('ruby', SCRIPT, '--root', root, '--cxx', CXX, '--jobs', '1', '--run',
+                                              '--library', library, %i[out err] => File::NULL))
+          sleep 0.05 until File.size?(mark) or not gate.alive?
+          assert File.size?(mark), 'the gate ends before the example begins'
+          example = File.read(mark).to_i
+          Process.kill('INT', gate.pid)
+          gate.join
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          sleep 0.05 while running?(example) and Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+          refute running?(example), 'the example runs on'
+        ensure
+          Process.kill('KILL', gate.pid) if gate&.alive?
+          Process.kill('KILL', -example) if example and running?(example)
+        end
+      end
+    end
   end
 
   # The files that an example writes go with its directory
