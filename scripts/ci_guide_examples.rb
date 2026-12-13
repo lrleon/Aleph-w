@@ -10,9 +10,10 @@
 # headers names that they do not have. This script checks:
 #
 #   - each C++ block (```cpp) of the guides, as it is written. One with
-#     a main() is a program. One without it is the body of a function, whose
-#     #include lines go above: what it uses has to be in the block. Code that
-#     is not meant to compile goes in a block of another kind (```text);
+#     a main() is a program. One without it is the body of a function, but for
+#     its lines up to the last #include, which stay above it: what it uses has
+#     to be in the block. Code that is not meant to compile goes in a block of
+#     another kind (```text);
 #   - the examples in the comments of the headers of HEADERS, between @code
 #     and @endcode or in a ```cpp block, with their header included. The
 #     list is to grow: the examples of the other headers are not checked;
@@ -43,6 +44,8 @@ module GuideExamples
   COMPILER_ENV = { 'LC_ALL' => 'C' }.freeze
   # What an example is linked with, besides the library
   LIBRARIES = %w[-lgmpxx -lgmp -lmpfr -pthread].freeze
+  # The seconds that an example out of time has to end, before it is killed
+  GRACE = 2
   # The namespaces that a name of a table may begin with. In any other
   # qualified name, as `File_B_Tree<...>::Read_Only`, the first part is a class
   NAMESPACES = %w[Aleph CA].freeze
@@ -55,16 +58,18 @@ module GuideExamples
   module_function
 
   # The C++ blocks of a guide, or those of the comments of a header, whose
-  # code begins in the column of the mark that opens the block
+  # code begins in the column of the mark that opens the block. A fence ends
+  # with another of the same character, at least as long, as in CommonMark
   def examples(file, text)
-    first = /\A([\s*]*)(?:```\s*(?:cpp|c\+\+|cxx|cc)|@code(?:\{\.cpp\})?)\s*\z/i
-    last = /\A[\s*]*(?:```|@endcode)\s*\z/
+    first = /\A([\s*]*)(?:(`{3,}|~{3,})\s*(?:cpp|c\+\+|cxx|cc)|@code(?:\{\.cpp\})?)\s*\z/i
+    last = nil
     found = []
     margin = nil
     text.each_line.with_index(1) do |line, number|
       if margin.nil?
         mark = first.match(line) or next
         margin = mark[1].size
+        last = /\A[\s*]*#{mark[2] ? "#{mark[2]}#{mark[2][0]}*" : '@endcode'}\s*\z/
         found << Example.new(file, number + 1, +'')
       elsif line.match?(last)
         margin = nil
@@ -77,24 +82,33 @@ module GuideExamples
     found
   end
 
-  # The program of an example. The #line directives give to the compiler the
-  # lines of the file
-  def program(example)
-    place = %(#line #{example.line} "#{example.file}"\n)
-    header = example.file.end_with?('.H')
-    above = header ? "#include <iostream>\n#include <#{example.file}>\nusing namespace Aleph;\n" : ''
-    return above + place + example.code if example.code.match?(/\bmain\s*\(/)
-
-    lines = example.code.lines
-    include = /\A\s*#\s*include\b/
-    "#{above}#{place}#{lines.map { |l| l.match?(include) ? l : "\n" }.join}" \
-      "int main()\n{\n#{place}#{lines.map { |l| l.match?(include) ? "\n" : l }.join}}\n"
+  # The header that an example of its comments needs; nil for one of a guide
+  def header_of(example)
+    example.file if example.file.end_with?('.H')
   end
 
-  # The units of the examples: one for those with the same code, as the
-  # blocks that the two guides share
+  # The directive that gives to the compiler a line of a file
+  def line_directive(file, line)
+    %(#line #{line} "#{file}"\n)
+  end
+
+  # The program of an example, with the lines of its file
+  def program(example)
+    header = header_of(example)
+    above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
+    above += line_directive(example.file, example.line)
+    return above + example.code if example.code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
+
+    lines = example.code.lines
+    body = (lines.rindex { |line| line.match?(/\A\s*#\s*include\b/) } || -1) + 1
+    "#{above}#{lines.take(body).join}int main()\n{\n" \
+      "#{line_directive(example.file, example.line + body)}#{lines.drop(body).join}}\n"
+  end
+
+  # The units of the examples: one for those with the same code and the same
+  # header, as the blocks that the two guides share
   def example_units(examples)
-    examples.group_by(&:code).values.map do |same|
+    examples.group_by { |example| [example.code, header_of(example)] }.values.map do |same|
       Unit.new(program(same.first), same.map { |e| "#{e.file}:#{e.line}" })
     end
   end
@@ -126,7 +140,7 @@ module GuideExamples
   # The directive is for `::name` to find the names of Aleph too
   def table_units(names)
     names.group_by { |_, _, header, _| header }.map do |header, rows|
-      uses = rows.map { |file, line, _, name| %(#line #{line} "#{file}"\nusing ::#{name};\n) }
+      uses = rows.map { |file, line, _, name| "#{line_directive(file, line)}using ::#{name};\n" }
       Unit.new("#include <#{header}>\nusing namespace Aleph;\nnamespace guide\n{\n#{uses.join}}\n",
                rows.map { |file, line, _, _| "#{file}:#{line}" }.uniq)
     end
@@ -171,11 +185,13 @@ module GuideExamples
       next ["does not compile: #{errors(output).first}"] unless status.success?
 
       Dir.mkdir(work = File.join(dir, 'work'))
-      output, status = Open3.capture2e('timeout', options[:timeout].to_s, program, chdir: work)
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      output, status = Open3.capture2e('timeout', "--kill-after=#{GRACE}", options[:timeout].to_s, program, chdir: work)
+      late = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start >= options[:timeout]
       next [] if status.success?
 
       ["ends with #{status.signaled? ? "the signal #{status.termsig}" : "the status #{status.exitstatus}"}" \
-       "#{status.exitstatus == 124 ? ', out of time' : ''}: #{output.scrub('?').lines.last(2).join.strip}"]
+       "#{late ? ', out of time' : ''}: #{output.scrub('?').lines.last(2).join.strip}"]
     end
   end
 

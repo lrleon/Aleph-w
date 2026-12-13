@@ -104,6 +104,19 @@ class TestCiGuideExamples < Minitest::Test
     assert_match(/README\.md:2: /, error.message)
   end
 
+  # As in CommonMark: one of the same character, at least as long
+  def test_the_fence_that_ends_a_block_is_one_as_that_which_opens_it
+    { "```cpp\nint a;\n````\nint b;\n" => "int a;\n", "```cpp\nint a;\n```  \n" => "int a;\n",
+      "````cpp\n```\nint a;\n````\n" => "```\nint a;\n", "~~~cpp\n```\nint a;\n~~~~\n" => "```\nint a;\n",
+      "```cpp\n~~~\n``\n``` c\n```\n" => "~~~\n``\n``` c\n" }.each do |text, code|
+      assert_equal [code], GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    ["```cpp\nint a;\n``\n", "````cpp\nint a;\n```\n", "```cpp\nint a;\n~~~\n", "```cpp\nint a;\n@endcode\n",
+     " *  @code\n *  int a;\n *  ```\n"].each do |text|
+      assert_raises(RuntimeError, text) { GuideExamples.examples('a.H', text) }
+    end
+  end
+
   def test_it_takes_the_examples_of_the_comments_of_a_header_without_their_margin
     text = <<~CPP
       /** A function.
@@ -130,27 +143,38 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   def test_a_block_with_a_main_is_a_program_as_it_is
-    example = GuideExamples::Example.new('README.md', 7, "#include <a.H>\nint main () {}\n")
-    assert_equal "#line 7 \"README.md\"\n#include <a.H>\nint main () {}\n", GuideExamples.program(example)
+    ["#include <a.H>\nint main () {}\n", "#include <a.H>\n\n  int\nmain(int argc, char ** argv) {}\n",
+     "auto main() -> int {}\n"].each do |code|
+      assert_equal "#line 7 \"README.md\"\n#{code}",
+                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
+    end
   end
 
+  # Its lines up to the last #include stay above: in their order, as what an
+  # #include may take from a #define
   def test_one_without_it_is_the_body_of_a_function_with_the_same_lines
-    example = GuideExamples::Example.new('README.md', 7, "#include <a.H>\nint a;\n# include \"b.H\"\nint domain(2);\n")
-    assert_equal <<~CPP, GuideExamples.program(example)
+    code = "#define B <b.H>\n#include <a.H>\n\n # include B\nint domain(2);\nf();\n"
+    assert_equal <<~CPP, GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
       #line 7 "README.md"
+      #define B <b.H>
       #include <a.H>
 
-      # include "b.H"
-
+       # include B
       int main()
       {
-      #line 7 "README.md"
-
-      int a;
-
+      #line 11 "README.md"
       int domain(2);
+      f();
       }
     CPP
+  end
+
+  def test_what_only_names_main_is_the_body_of_a_function
+    ["// main()\nreturn 0;\n", "// int main() comes later\nint a;\n", "domain(2);\n", "x = main();\n",
+     "std::cout << \"int main()\";\n"].each do |code|
+      assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
+                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
+    end
   end
 
   def test_the_example_of_a_header_has_the_header
@@ -163,6 +187,15 @@ class TestCiGuideExamples < Minitest::Test
                .map { |e| GuideExamples::Example.new(*e) }
     assert_equal [%w[README.md:3 README.es.md:5], %w[README.es.md:9]],
                  GuideExamples.example_units(examples).map(&:places)
+  end
+
+  # That of a header is compiled with the header, and that of a guide is not
+  def test_the_same_code_in_a_guide_and_in_a_header_is_not_one_unit
+    examples = [['README.md', 3], ['a.H', 5], ['a.H', 9], ['b.H', 5]]
+               .map { |file, line| GuideExamples::Example.new(file, line, "int a;\n") }
+    units = GuideExamples.example_units(examples)
+    assert_equal [%w[README.md:3], %w[a.H:5 a.H:9], %w[b.H:5]], units.map(&:places)
+    assert_equal [nil, 'a.H', 'b.H'], units.map { |unit| unit.source[/#include <(\w\.H)>/, 1] }
   end
 
   def test_the_name_that_a_declaration_takes
@@ -282,8 +315,12 @@ class TestCiGuideExamples < Minitest::Test
 
   def test_with_run_an_example_fails_by_its_status_by_a_signal_and_by_its_time
     { "int main() { return 3; }\n" => /ends with the status 3: /,
+      "int main() { return 124; }\n" => /ends with the status 124: /,
       "#include <cstdlib>\nint main() { std::abort(); }\n" => /ends with the signal 6: /,
-      "int main() { for (volatile int i = 0; ; ) i = 1; }\n" => /ends with the status 124, out of time/,
+      "int main() { for (volatile int i = 0; ; ) i = 1; }\n" => /ends with the status 124, out of time: /,
+      # One that does not end when it is asked to is killed
+      "#include <csignal>\nint main() { std::signal(SIGTERM, SIG_IGN); for (volatile int i = 0; ; ) i = 1; }\n" =>
+        /ends with the (signal 9|status 137), out of time: /,
       "#include <Thing.H>\nnamespace Aleph { int none(); }\nint main() { return Aleph::none(); }\n" =>
         /does not compile: .*undefined reference/ }.each do |code, reason|
       assert_equal 0, gate({ 'README.es.md' => block(code) }).first, 'it compiles'
