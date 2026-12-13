@@ -9,11 +9,13 @@
 # two guides did not compile, 6 others aborted, and the tables gave to 18
 # headers names that they do not have. This script checks:
 #
-#   - each C++ block (```cpp) of the guides, as it is written. One with
-#     a main() is a program. One without it is the body of a function, but for
-#     its lines up to the last #include, which stay above it: what it uses has
-#     to be in the block. Code that is not meant to compile goes in a block of
-#     another kind (```text);
+#   - each C++ block (```cpp) of the guides, as it is written. One that
+#     defines main(), out of its comments and literals, is a program. One
+#     without it is the body of a function, but for its lines up to the last
+#     #include, and on to the #endif of each #if open there, which stay above
+#     it: what it uses has to be in the block. Code that is not meant to
+#     compile goes in a block of another kind (```text), where a fence of C++
+#     is text;
 #   - the examples in the comments of the headers of HEADERS, between @code
 #     and @endcode or in a ```cpp block, with their header included. The
 #     list is to grow: the examples of the other headers are not checked;
@@ -59,25 +61,34 @@ module GuideExamples
 
   # The C++ blocks of a guide, or those of the comments of a header, whose
   # code begins in the column of the mark that opens the block. A fence ends
-  # with another of the same character, at least as long, as in CommonMark
+  # with another of the same character, at least as long, as in CommonMark,
+  # and a block of another language is skipped whole: a fence in it is text
   def examples(file, text)
-    first = /\A([\s*]*)(?:(`{3,}|~{3,})\s*(?:cpp|c\+\+|cxx|cc)|@code(?:\{\.cpp\})?)\s*\z/i
-    last = nil
+    first = /\A([\s*]*)(?:(`{3,}|~{3,})(.*?)|@code(\{\.[^}]*\})?)\s*\z/
+    cpp = { fence: /\A(?:cpp|c\+\+|cxx|cc)\z/i, code: /\A(?:\{\.cpp\})?\z/i }
+    last = nil  # what ends the block that is open
+    start = nil
     found = []
-    margin = nil
+    margin = nil  # that of the block, if it is of C++
     text.each_line.with_index(1) do |line, number|
-      if margin.nil?
+      if last.nil?
         mark = first.match(line) or next
+        fence, kind = mark[2], (mark[2] ? mark[3] : mark[4]).to_s.strip
+        next if fence&.start_with?('`') and kind.include?('`')  # not a fence, in CommonMark
+
+        last = /\A[\s*]*#{fence ? "#{fence}#{fence[0]}*" : '@endcode'}\s*\z/
+        start = number
+        next unless kind.match?(cpp[fence ? :fence : :code])
+
         margin = mark[1].size
-        last = /\A[\s*]*#{mark[2] ? "#{mark[2]}#{mark[2][0]}*" : '@endcode'}\s*\z/
         found << Example.new(file, number + 1, +'')
       elsif line.match?(last)
-        margin = nil
-      else
+        last = margin = nil
+      elsif margin
         found.last.code << line.sub(/\A[ \t*]{0,#{margin}}/, '')
       end
     end
-    raise "#{file}:#{found.last.line - 1}: a block of code that does not end" if margin
+    raise "#{file}:#{start}: a block of code that does not end" if last
 
     found
   end
@@ -92,15 +103,52 @@ module GuideExamples
     %(#line #{line} "#{file}"\n)
   end
 
+  # The comments and the literals of C++, in which a main() or a directive is
+  # text: a raw string up to its delimiter, and a string on through a line
+  # that ends in a backslash
+  TEXT = %r{//[^\n]*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|
+            '(?:\\.|[^'\\\n])*'}mx
+
+  # The code with its comments and literals made blank, each of their
+  # characters but the ends of lines a space: a comment still parts two
+  # words, and each line stays where it was. And the lines that begin in one
+  # of them
+  def blank_text(code)
+    inside = []
+    blank = code.gsub(TEXT) do |text|
+      line = Regexp.last_match.pre_match.count("\n")
+      text.count("\n").times { |n| inside << line + n + 1 }
+      text.gsub(/[^\n]/, ' ')
+    end
+    [blank, inside]
+  end
+
+  # How many lines of a fragment stay above main, of its lines with their
+  # comments and literals made blank: those up to its last #include, and on
+  # to the #endif of each #if that is open there, whether its condition holds
+  # or not
+  def prologue_size(lines)
+    last = lines.rindex { |line| line.match?(/\A\s*#\s*include\b/) } or return 0
+    depth = 0
+    lines.each_with_index do |line, i|
+      depth += 1 if line.match?(/\A\s*#\s*if(?:n?def)?\b/)
+      depth -= 1 if line.match?(/\A\s*#\s*endif\b/)
+      return i + 1 if i >= last and depth <= 0
+    end
+    last + 1  # an #if that does not end: the compiler says it
+  end
+
   # The program of an example, with the lines of its file
   def program(example)
     header = header_of(example)
     above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
     above += line_directive(example.file, example.line)
-    return above + example.code if example.code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
+    code, inside = blank_text(example.code)
+    return above + example.code if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     lines = example.code.lines
-    body = (lines.rindex { |line| line.match?(/\A\s*#\s*include\b/) } || -1) + 1
+    body = prologue_size(code.lines)
+    body += 1 while inside.include?(body)  # nor in a comment or a literal
     "#{above}#{lines.take(body).join}int main()\n{\n" \
       "#{line_directive(example.file, example.line + body)}#{lines.drop(body).join}}\n"
   end

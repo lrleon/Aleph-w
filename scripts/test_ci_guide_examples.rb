@@ -117,6 +117,21 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
+  # A block of another language is skipped whole: a fence of C++ in it is
+  # text, as where a guide shows how a block is written
+  def test_a_block_of_another_language_is_text_with_its_fences
+    { "~~~text\n```cpp\nno\n```\n~~~\n" => [], "````markdown\n```cpp\nno\n```\n````\n" => [],
+      "```\n~~~cpp\nno\n~~~\n```\n" => [], "~~~\n```cpp\nno\n```\n~~~\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "```cpp\nint a;\n```\n~~~ text\n```c++\nno\n```\n~~~\n~~~cpp\nint b;\n~~~\n" => ["int a;\n", "int b;\n"],
+      "``` a`b\n```cpp\nint a;\n```\n" => ["int a;\n"], "~~~ a`b\n```cpp\nno\n```\n~~~\n" => [] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    header = " *  @code{.sh}\n *  ```cpp\n *  no\n *  ```\n *  @endcode\n *  @code{.cpp}\n *  int a;\n *  @endcode\n"
+    assert_equal ["int a;\n"], GuideExamples.examples('a.H', header).map(&:code)
+    error = assert_raises(RuntimeError) { GuideExamples.examples('README.md', "text\n~~~text\n```cpp\nint a;\n```\n") }
+    assert_match(/README\.md:2: /, error.message)
+  end
+
   def test_it_takes_the_examples_of_the_comments_of_a_header_without_their_margin
     text = <<~CPP
       /** A function.
@@ -144,7 +159,9 @@ class TestCiGuideExamples < Minitest::Test
 
   def test_a_block_with_a_main_is_a_program_as_it_is
     ["#include <a.H>\nint main () {}\n", "#include <a.H>\n\n  int\nmain(int argc, char ** argv) {}\n",
-     "auto main() -> int {}\n"].each do |code|
+     "auto main() -> int {}\n", "// /*\nint main()\n{\n}\n// */\n", "auto s = \"/*\";\nint main()\n{\n}\n// */\n",
+     "int m = '/*';\nint main()\n{\n}\n// */\n", "/* a */ int main() /* b */ {}\n", "int/**/main() {}\n",
+     "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n"].each do |code|
       assert_equal "#line 7 \"README.md\"\n#{code}",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
@@ -169,9 +186,41 @@ class TestCiGuideExamples < Minitest::Test
     CPP
   end
 
+  # A group of #if with an #include in it stays above whole, whether its
+  # condition holds or not: main does not begin in it
+  def test_a_group_of_if_with_an_include_stays_above_whole
+    { "#if 0\n#include <a.H>\n#endif\nreturn 0;\n" => 3,
+      "#ifdef A\n# include <a.H>\n#elif B\n#include <b.H>\n#else\nint c;\n#endif\nf();\n" => 7,
+      "#ifndef A\n#if B\n#include <a.H>\n#endif\nint g();\n#endif\ng();\n" => 6,
+      "#if A\n#include <a.H>\n#endif\n#if B\nint x;\n#endif\nf();\n" => 3,
+      "#include <a.H>\n#if B\nint x;\n#endif\nf();\n" => 1, "#if A\n#include <a.H>\nf();\n" => 2 }.each do |code, above|
+      lines = code.lines
+      assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
+                   "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
+                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
+    end
+  end
+
+  # A directive in a comment or in a literal is text, and main does not begin
+  # in a comment that goes on past the last #include
+  def test_a_directive_in_a_comment_or_a_literal_is_text
+    { "#if A\n/*\n#endif\n*/\n#include <a.H>\n#endif\nf();\n" => 6,
+      "#include <a.H>\nauto s = R\"(\n#include <b.H>\n)\";\nf();\n" => 1,
+      "#define B 1\n#include <a.H> /* the graphs\n  of\n  Aleph */\nf();\n" => 4,
+      "#if A /* a\n*/\n#include <a.H>\n#endif // b\nf(); /* c\n*/\n" => 4 }.each do |code, above|
+      lines = code.lines
+      assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
+                   "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
+                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
+    end
+  end
+
   def test_what_only_names_main_is_the_body_of_a_function
     ["// main()\nreturn 0;\n", "// int main() comes later\nint a;\n", "domain(2);\n", "x = main();\n",
-     "std::cout << \"int main()\";\n"].each do |code|
+     "std::cout << \"int main()\";\n", "struct S { int main() { return 0; } };\nreturn S().main();\n",
+     "/*\nint main()\n*/\nreturn 0;\n", "auto s = R\"(\nint main()\n)\";\n",
+     "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n", "auto s = \"a\\\nint main()\";\n",
+     "auto a = uR\"(\nint main()\n)\";\nauto b = UR\"(\nint main()\n)\";\nauto c = LR\"(\nint main()\n)\";\n"].each do |code|
       assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
@@ -311,6 +360,17 @@ class TestCiGuideExamples < Minitest::Test
     status, out = run_gate({ 'README.es.md' => block(FRAGMENT) })
     assert_equal 0, status, out
     assert_match(/compiled and run with/, out)
+  end
+
+  # The last #include in a group whose condition does not hold, in one whose
+  # condition holds, and with a comment that goes on past it and one with a
+  # main()
+  def test_with_run_a_fragment_with_its_includes_in_groups_of_if_passes
+    inactive = "#include <Thing.H>\n#if 0\n#include <missing.H>\n#endif\nreturn Aleph::twice(1) == 2 ? 0 : 1;\n"
+    active = "#if 1\n#include <Thing.H>\n#endif\nint four = Aleph::twice(2);\nreturn four == 4 ? 0 : 1;\n"
+    commented = "#include <Thing.H> /* the twice\n   of Aleph */\n/*\nint main() {}\n*/\nreturn Aleph::twice(2) == 4 ? 0 : 1;\n"
+    status, out = run_gate({ 'README.md' => block(inactive) + block(commented), 'README.es.md' => block(active) })
+    assert_equal 0, status, out
   end
 
   def test_with_run_an_example_fails_by_its_status_by_a_signal_and_by_its_time
