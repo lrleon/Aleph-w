@@ -9,13 +9,16 @@
 # two guides did not compile, 6 others aborted, and the tables gave to 18
 # headers names that they do not have. This script checks:
 #
-#   - each C++ block (```cpp) of the guides, as it is written. One that
-#     defines main(), out of its comments and literals, is a program. One
-#     without it is the body of a function, but for its lines up to the last
-#     #include, and on to the #endif of each #if open there, which stay above
-#     it: what it uses has to be in the block. Code that is not meant to
-#     compile goes in a block of another kind (```text), where a fence of C++
-#     is text;
+#   - each C++ block (```cpp) of the guides, as it is written. One with a
+#     line that begins with the definition of main(), out of its comments and
+#     literals, is a program. One without it is the body of a function, but
+#     for its lines up to the last #include, and on to the #endif of each #if
+#     open there and to the end of a line that goes on in the next one, which
+#     stay above it: what it uses has to be in the block. Code that is not
+#     meant to compile goes in a block of another kind (```text), where a
+#     fence of C++ is text. The script does not preprocess: a main() in a
+#     group of #if whose condition does not hold, or a member function called
+#     main that begins a line, makes a program too;
 #   - the examples in the comments of the headers of HEADERS, between @code
 #     and @endcode or in a ```cpp block, with their header included. The
 #     list is to grow: the examples of the other headers are not checked;
@@ -104,15 +107,19 @@ module GuideExamples
   end
 
   # The comments and the literals of C++, in which a main() or a directive is
-  # text: a raw string up to its delimiter, and a string on through a line
-  # that ends in a backslash
-  TEXT = %r{//[^\n]*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|
+  # text: a raw string up to its delimiter, and a comment or a string on
+  # through a line that ends in a backslash
+  TEXT = %r{//(?:[^\\\n]|\\.)*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|
             '(?:\\.|[^'\\\n])*'}mx
+
+  # A backslash at the end of a line, which joins it to the next one, as GCC
+  # and Clang do also with spaces after it
+  SPLICE = /\\[ \t\r]*\n/
 
   # The code with its comments and literals made blank, each of their
   # characters but the ends of lines a space: a comment still parts two
   # words, and each line stays where it was. And the lines that begin in one
-  # of them
+  # of them, or that go on with the line above
   def blank_text(code)
     inside = []
     blank = code.gsub(TEXT) do |text|
@@ -120,6 +127,7 @@ module GuideExamples
       text.count("\n").times { |n| inside << line + n + 1 }
       text.gsub(/[^\n]/, ' ')
     end
+    blank.lines.each_with_index { |line, i| inside << i + 1 if line.match?(/#{SPLICE}\z/) }
     [blank, inside]
   end
 
@@ -144,11 +152,11 @@ module GuideExamples
     above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
     above += line_directive(example.file, example.line)
     code, inside = blank_text(example.code)
-    return above + example.code if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
+    return above + example.code if code.gsub(SPLICE, '').match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     lines = example.code.lines
     body = prologue_size(code.lines)
-    body += 1 while inside.include?(body)  # nor in a comment or a literal
+    body += 1 while inside.include?(body)  # main begins in no comment, literal or spliced line
     "#{above}#{lines.take(body).join}int main()\n{\n" \
       "#{line_directive(example.file, example.line + body)}#{lines.drop(body).join}}\n"
   end

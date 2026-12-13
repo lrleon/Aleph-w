@@ -161,7 +161,7 @@ class TestCiGuideExamples < Minitest::Test
     ["#include <a.H>\nint main () {}\n", "#include <a.H>\n\n  int\nmain(int argc, char ** argv) {}\n",
      "auto main() -> int {}\n", "// /*\nint main()\n{\n}\n// */\n", "auto s = \"/*\";\nint main()\n{\n}\n// */\n",
      "int m = '/*';\nint main()\n{\n}\n// */\n", "/* a */ int main() /* b */ {}\n", "int/**/main() {}\n",
-     "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n"].each do |code|
+     "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n", "int \\\nmain() {}\n"].each do |code|
       assert_equal "#line 7 \"README.md\"\n#{code}",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
@@ -186,6 +186,15 @@ class TestCiGuideExamples < Minitest::Test
     CPP
   end
 
+  # That the first `above` lines of the fragment `code` stay above main, and
+  # the others are its body, with the lines of the guide
+  def assert_above(code, above)
+    lines = code.lines
+    assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
+                 "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
+                 GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
+  end
+
   # A group of #if with an #include in it stays above whole, whether its
   # condition holds or not: main does not begin in it
   def test_a_group_of_if_with_an_include_stays_above_whole
@@ -194,10 +203,7 @@ class TestCiGuideExamples < Minitest::Test
       "#ifndef A\n#if B\n#include <a.H>\n#endif\nint g();\n#endif\ng();\n" => 6,
       "#if A\n#include <a.H>\n#endif\n#if B\nint x;\n#endif\nf();\n" => 3,
       "#include <a.H>\n#if B\nint x;\n#endif\nf();\n" => 1, "#if A\n#include <a.H>\nf();\n" => 2 }.each do |code, above|
-      lines = code.lines
-      assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
-                   "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
-                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
+      assert_above(code, above)
     end
   end
 
@@ -208,16 +214,25 @@ class TestCiGuideExamples < Minitest::Test
       "#include <a.H>\nauto s = R\"(\n#include <b.H>\n)\";\nf();\n" => 1,
       "#define B 1\n#include <a.H> /* the graphs\n  of\n  Aleph */\nf();\n" => 4,
       "#if A /* a\n*/\n#include <a.H>\n#endif // b\nf(); /* c\n*/\n" => 4 }.each do |code, above|
-      lines = code.lines
-      assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
-                   "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
-                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
+      assert_above(code, above)
+    end
+  end
+
+  # A line that ends in a backslash goes on in the next one, as the compiler
+  # joins them, also with spaces after the backslash: main does not begin in
+  # a directive, a comment or a group of #if that goes on
+  def test_main_does_not_begin_in_a_line_that_goes_on
+    { "#include \\\n<iostream>\nstd::cout << 1;\n" => 2, "#include \\  \n<a.H>\nf();\n" => 2,
+      "#include <a.H> // a \\\nstill the comment\nf();\n" => 2,
+      "#if A \\\n  and B\n#include <a.H>\n#endif \\\n\nf();\n" => 5 }.each do |code, above|
+      assert_above(code, above)
     end
   end
 
   def test_what_only_names_main_is_the_body_of_a_function
     ["// main()\nreturn 0;\n", "// int main() comes later\nint a;\n", "domain(2);\n", "x = main();\n",
      "std::cout << \"int main()\";\n", "struct S { int main() { return 0; } };\nreturn S().main();\n",
+     "auto s = \"\\\\\"; /* \" x\nint main() {}\n*/\nreturn 0;\n", "char b = '\\\\'; /* ' x\nint main() {}\n*/\nreturn 0;\n",
      "/*\nint main()\n*/\nreturn 0;\n", "auto s = R\"(\nint main()\n)\";\n",
      "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n", "auto s = \"a\\\nint main()\";\n",
      "auto a = uR\"(\nint main()\n)\";\nauto b = UR\"(\nint main()\n)\";\nauto c = LR\"(\nint main()\n)\";\n"].each do |code|
@@ -370,6 +385,12 @@ class TestCiGuideExamples < Minitest::Test
     active = "#if 1\n#include <Thing.H>\n#endif\nint four = Aleph::twice(2);\nreturn four == 4 ? 0 : 1;\n"
     commented = "#include <Thing.H> /* the twice\n   of Aleph */\n/*\nint main() {}\n*/\nreturn Aleph::twice(2) == 4 ? 0 : 1;\n"
     status, out = run_gate({ 'README.md' => block(inactive) + block(commented), 'README.es.md' => block(active) })
+    assert_equal 0, status, out
+  end
+
+  # A fragment whose last #include goes on in the next line
+  def test_with_run_a_fragment_with_a_directive_that_goes_on_passes
+    status, out = run_gate({ 'README.md' => block("#include \\\n<Thing.H>\nreturn Aleph::twice(1) == 2 ? 0 : 1;\n") })
     assert_equal 0, status, out
   end
 
