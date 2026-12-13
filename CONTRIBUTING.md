@@ -103,6 +103,14 @@ carry `@par Complexity` and `@par Thread-safety`. A CI gate
 (`Header docstring coverage gate`) checks that changed public declarations are
 documented.
 
+Each `cpp` block of `README.md` and `README.es.md` has to compile as it is
+written: a whole program, or a fragment with its `#include` lines and
+everything that it uses. Code that is not meant to compile goes in a `text`
+block. A CI gate (`Guides gate`, `scripts/ci_guide_examples.rb`) compiles the
+blocks and checks that the headers in the tables of the two guides have the
+names that the tables give to them; another job links the blocks with the
+library and runs them.
+
 ## Commit Messages
 
 This repository uses [Conventional Commits](https://www.conventionalcommits.org/).
