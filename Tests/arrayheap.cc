@@ -39,6 +39,7 @@
 #include <array>
 #include <bit>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -1844,9 +1845,21 @@ namespace
   static_assert(arrayheap_detail::moves_a_hole<std::bitset<8> *>);
   static_assert(arrayheap_detail::moves_a_hole<bool *>);
 
+  // libstdc++ 16 constrains std::swap() in C++20: lookup then prefers it
+  // to the stand-in of the test of std::ranges::swap(), which takes it for
+  // a swap of the member's own, so that a class of the standard with a
+  // member of the standard, as a reference_wrapper or a std::byte, is
+  // exchanged, as before. With a std::swap() that is not constrained, as
+  // those of libstdc++ up to 15 and of libc++, it moves a hole
+#if defined(_GLIBCXX_RELEASE) and _GLIBCXX_RELEASE >= 16
+  constexpr bool std_members_move_a_hole = false;
+#else
+  constexpr bool std_members_move_a_hole = true;
+#endif
+
   // The same classes without a reference move a hole, and so does a pair
   // of a reference_wrapper, which is assigned by referring to what its
-  // source refers to, as a pointer is
+  // source refers to, as a pointer is (but with libstdc++ 16, above)
   static_assert(arrayheap_detail::moves_a_hole<std::pair<long, long> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::tuple<int, double, void *> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::tuple<> *>);
@@ -1854,7 +1867,89 @@ namespace
   static_assert(arrayheap_detail::moves_a_hole<std::array<std::pair<long, long>, 2> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::optional<std::pair<long, long>> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::variant<long, std::pair<long, long>> *>);
-  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::reference_wrapper<int>, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::reference_wrapper<int>, int> *>
+                == std_members_move_a_hole);
+
+  // A class of the user that refers to an int, as a reference to a bit
+  // refers to its bit: its assignment writes there, and a swap of its own
+  // exchanges the ints. An item of it moves a hole, as the sifts exchanged
+  // it by its moves: they call std::swap() by its qualified name, which
+  // does not find that swap. But the exchange of a class of the standard
+  // calls it for each member, and a hole would write over the element:
+  // the sifts exchange such a class
+  class Int_Ref
+  {
+    int *p;
+
+  public:
+    explicit Int_Ref(int & i) noexcept : p(&i) {}
+
+    Int_Ref(const Int_Ref &) = default;
+
+    Int_Ref & operator=(const Int_Ref & r) noexcept
+    {
+      *p = *r.p;
+      return *this;
+    }
+
+    int & get() const noexcept { return *p; }
+
+    friend void swap(Int_Ref & a, Int_Ref & b) noexcept { std::swap(*a.p, *b.p); }
+  };
+
+  // A record with a swap of its own, which exchanges its field as its
+  // moves would: a class of the standard that holds one is exchanged as
+  // well, for its exchange calls that swap, whatever it does. Nothing here
+  // calls it: the tests ask only whether lookup finds it
+  struct Swapped
+  {
+    long x;
+
+    [[maybe_unused]] friend void swap(Swapped & a, Swapped & b) noexcept { std::swap(a.x, b.x); }
+  };
+
+  static_assert(arrayheap_detail::moves_a_hole<Int_Ref *>);
+  static_assert(arrayheap_detail::moves_a_hole<Swapped *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<Int_Ref, int> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<long, Int_Ref> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::tuple<long, Int_Ref> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<std::tuple<long, Int_Ref>, int> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::array<Int_Ref, 2> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::optional<Int_Ref> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::variant<long, Int_Ref> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<Swapped, int> *>);
+
+  // A member without a swap of its own moves a hole: a record of the user,
+  // a pointer to a class with a swap of its own, and an enumeration of the
+  // standard, for which lookup finds std::swap() alone (but with libstdc++
+  // 16, above)
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<Item, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<Int_Ref *, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::byte, int> *>
+                == std_members_move_a_hole);
+
+  // A swap of its own that is a template as general as std::swap(), but
+  // constrained to the class, as a namespace may give one to several of
+  // its classes: lookup prefers it to the stand-in, which is not
+  // constrained, as the exchange of a std::pair prefers it to a
+  // std::swap() that is not (with libstdc++ 16, whose std::swap() is
+  // constrained, that exchange is ambiguous, and does not compile)
+  namespace by_template
+  {
+    struct Record { long x; };
+
+    template <class T> requires std::is_same_v<T, Record>
+    void swap(T & a, T & b) noexcept { std::swap(a.x, b.x); }
+  }
+
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<by_template::Record, int> *>);
+
+  // A member that is itself a class of the standard is looked into, as the
+  // item is, although lookup finds a swap of its own for it: without a
+  // member that writes through, it moves a hole
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::array<long, 2>, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::optional<long>, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::variant<long, double>, int> *>);
 
   // The same item, with its priority in it
   using Held = std::pair<int, int>;
@@ -1865,7 +1960,8 @@ namespace
   };
 
   // Each class of the standard that may hold a Bound: an item of it, made
-  // from the int that it refers to and its identity, and its Bound
+  // from the int that it refers to and its identity, and its Bound. And a
+  // pair of an Int_Ref, whose Bound is made of what the Int_Ref refers to
   struct In_Pair
   {
     using Item = Bound;
@@ -1906,10 +2002,19 @@ namespace
     static const Bound & bound(const Item & x) { return std::get<1>(x); }
   };
 
+  struct In_Pair_Of_Int_Ref
+  {
+    using Item = std::pair<Int_Ref, int>;
+    static constexpr const char *name = "PairOfAProxy";
+    static Item make(int & p, const int id) { return {Int_Ref(p), id}; }
+    static Bound bound(const Item & x) noexcept { return {x.first.get(), x.second}; }
+  };
+
   template <class In>
   class ArrayHeapItemsThatWriteThrough : public ::testing::Test {};
 
-  using Writing_Items = ::testing::Types<In_Pair, In_Tuple, In_Array, In_Optional, In_Variant>;
+  using Writing_Items =
+    ::testing::Types<In_Pair, In_Tuple, In_Array, In_Optional, In_Variant, In_Pair_Of_Int_Ref>;
 
   struct Writing_Item_Name
   {

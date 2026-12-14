@@ -125,6 +125,42 @@ namespace Aleph
     template <class T>
     concept Bit_Reference = requires (T & r) { r.flip(); static_cast<bool>(r); };
 
+    /** @brief The swap that the exchange of a class of the standard calls
+     *         for each of its members.
+     *
+     *  The exchange of a std::pair, a std::tuple, a std::array, a
+     *  std::optional or a std::variant calls `swap(a, b)` for each of its
+     *  members, after `using std::swap`: a swap of the member's own, if
+     *  argument-dependent lookup finds one, and std::swap() if not.
+     */
+    namespace own_swap
+    {
+      /** @brief What ordinary lookup finds, in place of std::swap().
+       *
+       *  The test of std::ranges::swap(): it is as general as std::swap()
+       *  and deleted, so that a call is ill-formed unless argument-dependent
+       *  lookup finds a swap that wins over it: one of the type's own, a
+       *  template more specialized, as that of a class of the standard (a
+       *  std::pair), or one as general that is constrained, which the
+       *  exchange of a class of the standard prefers as well to a
+       *  std::swap() that is not.
+       *
+       *  @note libstdc++ 16 constrains std::swap() in C++20, which then wins
+       *  over this one too: an item of the standard, as a std::byte or a
+       *  std::reference_wrapper, is taken to have a swap of its own, and a
+       *  class of the standard that holds one is exchanged, as it was.
+       */
+      template <class T>
+      void swap(T &, T &) = delete;
+
+      /** @brief Whether an item of type T has a swap of its own.
+       *
+       *  @tparam T the type of the item.
+       */
+      template <class T>
+      concept Found = requires (T & a, T & b) { swap(a, b); };
+    }
+
     /** @brief Whether the assignment of an item writes through a reference.
      *
      *  A reference does, and so does a std::pair, a std::tuple, a
@@ -140,35 +176,45 @@ namespace Aleph
      *  member. Two bits it exchanges with libc++, but not with libstdc++,
      *  where a qualified call finds no swap of them.
      *
-     *  The exchange of any other item is three of its moves, whatever swap
-     *  of its own it has, for the sifts call std::swap() by its qualified
-     *  name: a hole makes moves of the same kinds.
+     *  A member of one of those classes writes through as well if it has a
+     *  swap of its own (own_swap::Found), as a proxy that writes through
+     *  has: the exchange of the class calls that swap for the member, where
+     *  a hole would move it. Not so an item: the exchange of any other item
+     *  is three of its moves, whatever swap of its own it has, for the
+     *  sifts call std::swap() by its qualified name, and a hole makes moves
+     *  of the same kinds.
      *
      *  @tparam T the type of an item, or of a member of one.
+     *  @tparam In_A_Class whether T is a member of a std::pair, a
+     *          std::tuple, a std::array, a std::optional or a std::variant.
      */
-    template <class T>
-    struct Writes_Through : std::bool_constant<std::is_reference_v<T> or Bit_Reference<T>> {};
+    template <class T, bool In_A_Class = false>
+    struct Writes_Through
+      : std::bool_constant<std::is_reference_v<T> or Bit_Reference<T> or
+                           (In_A_Class and own_swap::Found<T>)> {};
 
-    /// A std::pair writes through if one of its members does.
-    template <class T1, class T2>
-    struct Writes_Through<std::pair<T1, T2>>
-      : std::disjunction<Writes_Through<T1>, Writes_Through<T2>> {};
+    /// A std::pair writes through if one of its members does, as a member.
+    template <class T1, class T2, bool In_A_Class>
+    struct Writes_Through<std::pair<T1, T2>, In_A_Class>
+      : std::disjunction<Writes_Through<T1, true>, Writes_Through<T2, true>> {};
 
-    /// A std::tuple writes through if one of its members does.
-    template <class... T>
-    struct Writes_Through<std::tuple<T...>> : std::disjunction<Writes_Through<T>...> {};
+    /// A std::tuple writes through if one of its members does, as a member.
+    template <bool In_A_Class, class... T>
+    struct Writes_Through<std::tuple<T...>, In_A_Class>
+      : std::disjunction<Writes_Through<T, true>...> {};
 
-    /// A std::array writes through if its items do.
-    template <class T, size_t N>
-    struct Writes_Through<std::array<T, N>> : Writes_Through<T> {};
+    /// A std::array writes through if its items do, as members.
+    template <class T, size_t N, bool In_A_Class>
+    struct Writes_Through<std::array<T, N>, In_A_Class> : Writes_Through<T, true> {};
 
-    /// A std::optional writes through if the item that it may hold does.
-    template <class T>
-    struct Writes_Through<std::optional<T>> : Writes_Through<T> {};
+    /// A std::optional writes through if the item that it may hold does, as a member.
+    template <class T, bool In_A_Class>
+    struct Writes_Through<std::optional<T>, In_A_Class> : Writes_Through<T, true> {};
 
-    /// A std::variant writes through if one of its alternatives does.
-    template <class... T>
-    struct Writes_Through<std::variant<T...>> : std::disjunction<Writes_Through<T>...> {};
+    /// A std::variant writes through if one of its alternatives does, as a member.
+    template <bool In_A_Class, class... T>
+    struct Writes_Through<std::variant<T...>, In_A_Class>
+      : std::disjunction<Writes_Through<T, true>...> {};
 
     /** @brief Whether the sifts move a hole through the items of an array.
      *
