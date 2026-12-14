@@ -67,10 +67,14 @@
 #include <ah-errors.H>
 #include <ah-iterator.H>
 
+#include <array>
 #include <bit>
 #include <memory>
+#include <optional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace Aleph
 {
@@ -112,14 +116,69 @@ namespace Aleph
     template <class A>
     using Item_Of = std::remove_reference_t<decltype(std::declval<A &>()[size_t()])>;
 
+    /** @brief Whether an item is a reference to a bit, as that of a
+     *  `std::vector<bool>` or that of a `std::bitset`: it flips, and it
+     *  converts to bool.
+     *
+     *  @tparam T the type of an item, or of a member of one.
+     */
+    template <class T>
+    concept Bit_Reference = requires (T & r) { r.flip(); static_cast<bool>(r); };
+
+    /** @brief Whether the assignment of an item writes through a reference.
+     *
+     *  A reference does, and so does a std::pair, a std::tuple, a
+     *  std::array, a std::optional or a std::variant that holds one: its
+     *  move constructor refers to what its source refers to, and its move
+     *  assignment writes there (that of a std::optional or a std::variant,
+     *  when both hold an item of the same kind). So does a reference to a
+     *  bit (Bit_Reference). Through a hole, the first item that took the
+     *  entry of the element would write over the element.
+     *
+     *  The sifts exchange such items with std::swap(), as they did before
+     *  they moved holes, and it exchanges what they refer to, member by
+     *  member. Two bits it exchanges with libc++, but not with libstdc++,
+     *  where a qualified call finds no swap of them.
+     *
+     *  The exchange of any other item is three of its moves, whatever swap
+     *  of its own it has, for the sifts call std::swap() by its qualified
+     *  name: a hole makes moves of the same kinds.
+     *
+     *  @tparam T the type of an item, or of a member of one.
+     */
+    template <class T>
+    struct Writes_Through : std::bool_constant<std::is_reference_v<T> or Bit_Reference<T>> {};
+
+    /// A std::pair writes through if one of its members does.
+    template <class T1, class T2>
+    struct Writes_Through<std::pair<T1, T2>>
+      : std::disjunction<Writes_Through<T1>, Writes_Through<T2>> {};
+
+    /// A std::tuple writes through if one of its members does.
+    template <class... T>
+    struct Writes_Through<std::tuple<T...>> : std::disjunction<Writes_Through<T>...> {};
+
+    /// A std::array writes through if its items do.
+    template <class T, size_t N>
+    struct Writes_Through<std::array<T, N>> : Writes_Through<T> {};
+
+    /// A std::optional writes through if the item that it may hold does.
+    template <class T>
+    struct Writes_Through<std::optional<T>> : Writes_Through<T> {};
+
+    /// A std::variant writes through if one of its alternatives does.
+    template <class... T>
+    struct Writes_Through<std::variant<T...>> : std::disjunction<Writes_Through<T>...> {};
+
     /** @brief Whether the sifts move a hole through the items of an array.
      *
      *  They do when the items own nothing, which a trivial destructor
-     *  tells, and neither their move constructor nor their move assignment
-     *  throws. Such an item moves as its fields are copied: an exchange is
-     *  three of those moves, where the hole takes one for each level, and
-     *  nothing can fail between the first move of a sift and its last one,
-     *  nor when it takes the items back.
+     *  tells, neither their move constructor nor their move assignment
+     *  throws, and their assignment does not write through a reference
+     *  (Writes_Through). Such an item moves as its fields are copied: an
+     *  exchange is three of those moves, where the hole takes one for each
+     *  level, and nothing can fail between the first move of a sift and its
+     *  last one, nor when it takes the items back.
      *
      *  The other items are exchanged. One that owns memory has as a rule an
      *  exchange of its own that costs less than three moves, which is what
@@ -133,7 +192,8 @@ namespace Aleph
     inline constexpr bool moves_a_hole =
       std::is_trivially_destructible_v<Item_Of<A>> and
       std::is_nothrow_move_constructible_v<Item_Of<A>> and
-      std::is_nothrow_move_assignable_v<Item_Of<A>>;
+      std::is_nothrow_move_assignable_v<Item_Of<A>> and
+      not Writes_Through<Item_Of<A>>::value;
 
     /** @brief The child of an entry that goes first.
      *

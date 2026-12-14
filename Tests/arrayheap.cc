@@ -36,18 +36,24 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <bitset>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <new>
 #include <numeric>
+#include <optional>
 #include <ostream>
 #include <random>
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1794,4 +1800,170 @@ TEST(ArrayHeapSifts, TheHeapsortsOfEveryOrderAreTheSameThroughAHoleAndByExchange
   EXPECT_EQ(sorted, 2 * 52610u); // the orders of 0 to 7 items
   EXPECT_EQ(failed, 13153u); // the comparisons of the sorts of up to 5 items
   EXPECT_EQ(Owner::alive, 0);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// What a hole asks of the items and of the comparison
+// ─────────────────────────────────────────────────────────────────
+
+// A std::pair, a std::tuple, a std::array, a std::optional or a
+// std::variant that holds a reference is assigned through it: its move
+// constructor refers to what its source refers to, and its move assignment
+// writes there. Through a hole, the first item that took the entry of the
+// element would write over the element; std::swap() exchanges what they
+// refer to, and so the sifts exchange them. Each class that holds a
+// reference, and the same classes without one, which move a hole
+namespace
+{
+  // An item that refers to its priority and holds its identity
+  using Bound = std::pair<int &, int>;
+
+  static_assert(std::is_trivially_destructible_v<Bound>
+                and std::is_nothrow_move_constructible_v<Bound>
+                and std::is_nothrow_move_assignable_v<Bound>);
+  static_assert(std::is_nothrow_move_assignable_v<std::pair<int &&, int>>);
+  static_assert(not arrayheap_detail::moves_a_hole<Bound *>);
+  static_assert(not arrayheap_detail::moves_a_hole<arrayheap_detail::From_One<Bound>>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<int, int &> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<int &&, int> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::tuple<int, double, int &> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::tuple<int, Bound> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::pair<std::tuple<long, int &>, int> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::array<Bound, 2> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::optional<Bound> *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::variant<long, Bound> *>);
+
+  // A reference to a bit, as that of a std::vector<bool> or that of a
+  // std::bitset, writes the bit: the sifts exchange it, as they did before
+  // they moved holes. What flips and is not a bool, or is a bool and does
+  // not flip, moves a hole
+  using Vector_Bit = std::vector<bool>::reference; // std-interop: the class that it checks
+  static_assert(not arrayheap_detail::moves_a_hole<Vector_Bit *>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::bitset<8>::reference *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::bitset<8> *>);
+  static_assert(arrayheap_detail::moves_a_hole<bool *>);
+
+  // The same classes without a reference move a hole, and so does a pair
+  // of a reference_wrapper, which is assigned by referring to what its
+  // source refers to, as a pointer is
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<long, long> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::tuple<int, double, void *> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::tuple<> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::tuple<long, int>, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::array<std::pair<long, long>, 2> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::optional<std::pair<long, long>> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::variant<long, std::pair<long, long>> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::reference_wrapper<int>, int> *>);
+
+  // The same item, with its priority in it
+  using Held = std::pair<int, int>;
+
+  struct Held_Less
+  {
+    bool operator()(const Held & a, const Held & b) const noexcept { return a.first < b.first; }
+  };
+
+  // Each class of the standard that may hold a Bound: an item of it, made
+  // from the int that it refers to and its identity, and its Bound
+  struct In_Pair
+  {
+    using Item = Bound;
+    static constexpr const char *name = "Pair";
+    static Item make(int & p, const int id) { return {p, id}; }
+    static const Bound & bound(const Item & x) noexcept { return x; }
+  };
+
+  struct In_Tuple
+  {
+    using Item = std::tuple<Bound>;
+    static constexpr const char *name = "Tuple";
+    static Item make(int & p, const int id) { return Item(Bound(p, id)); }
+    static const Bound & bound(const Item & x) noexcept { return std::get<0>(x); }
+  };
+
+  struct In_Array
+  {
+    using Item = std::array<Bound, 1>;
+    static constexpr const char *name = "Array";
+    static Item make(int & p, const int id) { return {Bound(p, id)}; }
+    static const Bound & bound(const Item & x) noexcept { return x[0]; }
+  };
+
+  struct In_Optional
+  {
+    using Item = std::optional<Bound>;
+    static constexpr const char *name = "Optional";
+    static Item make(int & p, const int id) { return Item(std::in_place, p, id); }
+    static const Bound & bound(const Item & x) noexcept { return *x; }
+  };
+
+  struct In_Variant
+  {
+    using Item = std::variant<long, Bound>;
+    static constexpr const char *name = "Variant";
+    static Item make(int & p, const int id) { return Item(std::in_place_index<1>, p, id); }
+    static const Bound & bound(const Item & x) { return std::get<1>(x); }
+  };
+
+  template <class In>
+  class ArrayHeapItemsThatWriteThrough : public ::testing::Test {};
+
+  using Writing_Items = ::testing::Types<In_Pair, In_Tuple, In_Array, In_Optional, In_Variant>;
+
+  struct Writing_Item_Name
+  {
+    template <class In>
+    static std::string GetName(int) { return In::name; }
+  };
+}
+
+TYPED_TEST_SUITE(ArrayHeapItemsThatWriteThrough, Writing_Items, Writing_Item_Name);
+
+// Every sift of every order of up to 7 items: the items that refer to
+// their priorities end as those that hold them, which move a hole, and
+// they refer to the same ints
+TYPED_TEST(ArrayHeapItemsThatWriteThrough, AreExchanged)
+{
+  using In = TypeParam;
+  using Item = typename In::Item;
+  static_assert(not arrayheap_detail::moves_a_hole<Item *>);
+  size_t sifts = 0;
+  for (size_t n = 1; n <= Most_Sifted; ++n)
+    for_each_order(n, [&] (const int *pri)
+      {
+        for_each_sift(n, [&] (const Sift sift)
+          {
+            if (::testing::Test::HasFatalFailure())
+              return;
+            int p[Most_Sifted + 1] = {}; // the priorities that the items refer to
+            auto items = [&p] <size_t... k> (std::index_sequence<k...>)
+              {
+                return std::array<Item, sizeof...(k)>{In::make(p[k], static_cast<int>(k))...};
+              }(std::make_index_sequence<Most_Sifted + 1>());
+            Held held[Most_Sifted + 1];
+            for (size_t k = 1; k <= n; ++k)
+              {
+                p[k] = pri[k - 1];
+                held[k] = Held(pri[k - 1], static_cast<int>(k));
+              }
+            auto item_less = [] (const Item & a, const Item & b)
+              {
+                return In::bound(a).first < In::bound(b).first;
+              };
+            Held_Less held_less;
+            const Item *placed = run(sift, items.data(), item_less);
+            run(sift, held, held_less);
+            for (size_t k = 1; k <= n; ++k)
+              {
+                const Bound & b = In::bound(items[k]);
+                ASSERT_EQ(&b.first, &p[k]) << order_of(pri, n) << sift.name() << ", entry " << k;
+                ASSERT_EQ(std::make_pair(p[k], b.second), held[k])
+                  << order_of(pri, n) << sift.name() << ", entry " << k;
+              }
+            ASSERT_TRUE(placed == nullptr or In::bound(*placed).second == static_cast<int>(sift.r))
+              << order_of(pri, n) << sift.name() << ": the item that sift_up() gives";
+            ++sifts;
+          });
+      });
+  EXPECT_EQ(sifts, 1164099u);
 }
