@@ -67,19 +67,28 @@
 #include <ah-errors.H>
 #include <ah-iterator.H>
 
+#include <array>
 #include <bit>
 #include <memory>
+#include <optional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace Aleph
 {
-  // The sifts exchange an item with its parent, or with a child, level by
-  // level, as they compare. An exchange is undone by another one, which
-  // compares nothing: if the comparison throws, they take the item back to
-  // its entry before the exception goes on, so that the range is as it was.
-  // A comparison that does not throw leaves nothing to undo, and the
-  // compiler drops that part.
+  // The sifts take an item up or down level by level, as they compare. An
+  // item that owns nothing leaves its entry, which is then a hole: each
+  // item that it passes takes the hole and leaves its own entry as the next
+  // one, one move for each level, and the item takes the last hole. Any
+  // other item is exchanged with each item that it passes, which is all
+  // that the heap asks of it. Both ways compare the same items in the same
+  // order and leave each one in the same entry, and both are undone by
+  // their moves, or exchanges, in reverse, which compare nothing: if the
+  // comparison throws, the items go back to their entries before the
+  // exception goes on, so that the range is as it was. A comparison that
+  // does not throw leaves nothing to undo, and the compiler drops that part.
   namespace arrayheap_detail
   {
     /** @brief The items of an array, numbered from 1.
@@ -101,6 +110,193 @@ namespace Aleph
        */
       constexpr T & operator [] (const size_t i) const noexcept { return first[i - 1]; }
     };
+
+    /// The type of the items of an array numbered from 1: of a pointer to
+    /// its entry 0 or of a From_One.
+    template <class A>
+    using Item_Of = std::remove_reference_t<decltype(std::declval<A &>()[size_t()])>;
+
+    /** @brief Whether an item is a reference to a bit, as that of a
+     *  `std::vector<bool>` or that of a `std::bitset`: it flips, and it
+     *  converts to bool.
+     *
+     *  @tparam T the type of an item, or of a member of one.
+     */
+    template <class T>
+    concept Bit_Reference = requires (T & r) { r.flip(); static_cast<bool>(r); };
+
+    /** @brief The swap that the exchange of a class of the standard calls
+     *         for each of its members.
+     *
+     *  The exchange of a std::pair, a std::tuple, a std::array, a
+     *  std::optional or a std::variant calls `swap(a, b)` for each of its
+     *  members, after `using std::swap`: a swap of the member's own, if
+     *  argument-dependent lookup finds one, and std::swap() if not.
+     */
+    namespace own_swap
+    {
+      /** @brief What ordinary lookup finds, in place of std::swap().
+       *
+       *  The test of std::ranges::swap(): it is as general as std::swap()
+       *  and deleted, so that a call is ill-formed unless argument-dependent
+       *  lookup finds a swap that wins over it: one of the type's own, a
+       *  template more specialized, as that of a class of the standard (a
+       *  std::pair), or one as general that is constrained, which the
+       *  exchange of a class of the standard prefers as well to a
+       *  std::swap() that is not.
+       *
+       *  @note libstdc++ 16 constrains std::swap() in C++20, which then wins
+       *  over this one too: an item of the standard, as a std::byte or a
+       *  std::reference_wrapper, is taken to have a swap of its own, and a
+       *  class of the standard that holds one is exchanged, as it was.
+       */
+      template <class T>
+      void swap(T &, T &) = delete;
+
+      /** @brief Whether an item of type T has a swap of its own.
+       *
+       *  @tparam T the type of the item.
+       */
+      template <class T>
+      concept Found = requires (T & a, T & b) { swap(a, b); };
+    }
+
+    /** @brief Whether the assignment of an item writes through a reference.
+     *
+     *  A reference does, and so does a std::pair, a std::tuple, a
+     *  std::array, a std::optional or a std::variant that holds one: its
+     *  move constructor refers to what its source refers to, and its move
+     *  assignment writes there (that of a std::optional or a std::variant,
+     *  when both hold an item of the same kind). So does a reference to a
+     *  bit (Bit_Reference). Through a hole, the first item that took the
+     *  entry of the element would write over the element.
+     *
+     *  The sifts exchange such items with std::swap(), as they did before
+     *  they moved holes, and it exchanges what they refer to, member by
+     *  member. Two bits it exchanges with libc++, but not with libstdc++,
+     *  where a qualified call finds no swap of them.
+     *
+     *  A member of one of those classes writes through as well if it has a
+     *  swap of its own (own_swap::Found), as a proxy that writes through
+     *  has: the exchange of the class calls that swap for the member, where
+     *  a hole would move it. Not so an item: the exchange of any other item
+     *  is three of its moves, whatever swap of its own it has, for the
+     *  sifts call std::swap() by its qualified name, and a hole makes moves
+     *  of the same kinds.
+     *
+     *  @tparam T the type of an item, or of a member of one.
+     *  @tparam In_A_Class whether T is a member of a std::pair, a
+     *          std::tuple, a std::array, a std::optional or a std::variant.
+     */
+    template <class T, bool In_A_Class = false>
+    struct Writes_Through
+      : std::bool_constant<std::is_reference_v<T> or Bit_Reference<T> or
+                           (In_A_Class and own_swap::Found<T>)> {};
+
+    /// A std::pair writes through if one of its members does, as a member.
+    template <class T1, class T2, bool In_A_Class>
+    struct Writes_Through<std::pair<T1, T2>, In_A_Class>
+      : std::disjunction<Writes_Through<T1, true>, Writes_Through<T2, true>> {};
+
+    /// A std::tuple writes through if one of its members does, as a member.
+    template <bool In_A_Class, class... T>
+    struct Writes_Through<std::tuple<T...>, In_A_Class>
+      : std::disjunction<Writes_Through<T, true>...> {};
+
+    /// A std::array writes through if its items do, as members.
+    template <class T, size_t N, bool In_A_Class>
+    struct Writes_Through<std::array<T, N>, In_A_Class> : Writes_Through<T, true> {};
+
+    /// A std::optional writes through if the item that it may hold does, as a member.
+    template <class T, bool In_A_Class>
+    struct Writes_Through<std::optional<T>, In_A_Class> : Writes_Through<T, true> {};
+
+    /// A std::variant writes through if one of its alternatives does, as a member.
+    template <bool In_A_Class, class... T>
+    struct Writes_Through<std::variant<T...>, In_A_Class>
+      : std::disjunction<Writes_Through<T, true>...> {};
+
+    /** @brief Whether the sifts move a hole through the items of an array.
+     *
+     *  They do when the items own nothing, which a trivial destructor
+     *  tells, neither their move constructor nor their move assignment
+     *  throws, and their assignment does not write through a reference
+     *  (Writes_Through). Such an item moves as its fields are copied: an
+     *  exchange is three of those moves, where the hole takes one for each
+     *  level, and nothing can fail between the first move of a sift and its
+     *  last one, nor when it takes the items back.
+     *
+     *  The other items are exchanged. One that owns memory has as a rule an
+     *  exchange of its own that costs less than three moves, which is what
+     *  a hole takes to move an item one level: with `std::string`, the
+     *  insertions, the updates and the removals were slower through a hole.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     */
+    template <class A>
+    inline constexpr bool moves_a_hole =
+      std::is_trivially_destructible_v<Item_Of<A>> and
+      std::is_nothrow_move_constructible_v<Item_Of<A>> and
+      std::is_nothrow_move_assignable_v<Item_Of<A>> and
+      not Writes_Through<Item_Of<A>>::value;
+
+    /** @brief The child of an entry that goes first.
+     *
+     *  The comparison that a sift makes at each level, on its way down,
+     *  between the two children of an entry that has both.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in] ptr the items of the heap.
+     *  @param[in] i the entry.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the child of `i` that goes first, the left one if neither
+     *          goes before the other; an entry after `r` if `i` has no
+     *          child.
+     *  @throws what the comparison throws.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t first_child(A ptr, const size_t i, const size_t r, Compare & cmp)
+    {
+      size_t c = l_index(i); // left child index (c = 2 * i)
+      if (c > r) [[unlikely]] // does it have a left child?
+        return c; // no
+
+      // Prefetch grandchildren for next iteration, in the program that runs
+      if (const size_t gc = l_index(c); gc <= r and not std::is_constant_evaluated())
+        __builtin_prefetch(std::addressof(ptr[gc]), 0, 1);
+
+      if (c + 1 <= r) // does it have a right child?
+        if (cmp(ptr[c + 1], ptr[c])) // yes ==> pick the smaller child
+          c++;
+
+      return c;
+    }
+
+    /** @brief The parent of an entry.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in] ptr the items of the heap.
+     *  @param[in] i the entry.
+     *  @param[in] l left boundary (inclusive).
+     *  @return the parent of `i`, which is in the range only if `i > l`.
+     */
+    template <class A>
+    inline constexpr
+    size_t parent_of(A ptr, const size_t i, const size_t l)
+    {
+      const size_t p = u_index(i); // parent index (p = i / 2)
+
+      // Prefetch grandparent for next iteration, in the program that runs
+      if (const size_t gp = u_index(p); gp >= l and not std::is_constant_evaluated())
+        __builtin_prefetch(std::addressof(ptr[gp]), 0, 1);
+
+      return p;
+    }
 
     /** @brief Take back down an item that sift_up() took up.
      *
@@ -141,9 +337,11 @@ namespace Aleph
         std::swap(ptr[i], ptr[u_index(i)]);
     }
 
-    /** @brief Move the element at position `l` downwards to its place.
+    /** @brief Move the element at position `l` downwards to its place, by
+     *         exchanges.
      *
-     *  What sift_down() does, with its result.
+     *  What sift_down() does with the items that do not move a hole: the
+     *  element is exchanged with a child at each level.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -157,7 +355,7 @@ namespace Aleph
      */
     template <class A, class Compare>
     inline constexpr
-    size_t sift_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    size_t exchange_down(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t i = l;
       try
@@ -190,9 +388,11 @@ namespace Aleph
         }
     }
 
-    /** @brief Move the element at position `r` upwards to its place.
+    /** @brief Move the element at position `r` upwards to its place, by
+     *         exchanges.
      *
-     *  What sift_up() does, on the items of any array numbered from 1.
+     *  What sift_up() does with the items that do not move a hole: the
+     *  element is exchanged with its parent at each level.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -206,7 +406,7 @@ namespace Aleph
      */
     template <class A, class Compare>
     inline constexpr
-    decltype(auto) sift_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    decltype(auto) exchange_up(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t i = r;
       try
@@ -232,6 +432,172 @@ namespace Aleph
         }
 
       return ptr[i];
+    }
+
+    /** @brief Move the element at position `l` downwards to its place,
+     *         through a hole.
+     *
+     *  What sift_down() does with the items that move a hole. It makes the
+     *  comparisons of exchange_down(), in the same order, and leaves each
+     *  item in the same entry: the element leaves its entry, each child
+     *  that goes first takes the hole above it, and the element takes the
+     *  last hole. Nothing moves if the element is in its place.
+     *
+     *  The result of each comparison is converted to bool before `or`,
+     *  `and` or `not` take it: those of its type, if it had them, would not
+     *  stop before comparing an entry out of the range. And the element
+     *  leaves its entry by the move constructor that moves_a_hole asks
+     *  about, also when it is explicit.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive) / starting index.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the entry where the element went: `l`, or one below it.
+     *  @throws what the comparison throws, with the range as it was.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t hole_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      size_t c = first_child(ptr, l, r, cmp);
+      if (c > r or static_cast<bool>(cmp(ptr[l], ptr[c]))) // does the heap property hold?
+        return l; // yes ==> stop: nothing moves
+
+      Item_Of<A> item(std::move(ptr[l])); // its entry is the hole
+      size_t i = l; // the hole
+      try
+        {
+          do
+            {
+              ptr[i] = std::move(ptr[c]); // the child takes the hole
+              i = c;
+              c = first_child(ptr, i, r, cmp);
+            }
+          while (c <= r and not static_cast<bool>(cmp(item, ptr[c])));
+        }
+      catch (...)
+        { // each item that went up goes back down, and the element to `l`
+          for (; i != l; i = u_index(i))
+            ptr[i] = std::move(ptr[u_index(i)]);
+          ptr[l] = std::move(item);
+          throw;
+        }
+
+      ptr[i] = std::move(item);
+      return i;
+    }
+
+    /** @brief Move the element at position `r` upwards to its place,
+     *         through a hole.
+     *
+     *  What sift_up() does with the items that move a hole. It makes the
+     *  comparisons of exchange_up(), in the same order, and leaves each
+     *  item in the same entry: the element leaves its entry, each parent
+     *  that goes after it takes the hole below it, and the element takes
+     *  the last hole. Nothing moves if the element is in its place.
+     *
+     *  The result of each comparison is converted to bool before `or`,
+     *  `and` or `not` take it: those of its type, if it had them, would not
+     *  stop before comparing an entry out of the range. And the element
+     *  leaves its entry by the move constructor that moves_a_hole asks
+     *  about, also when it is explicit.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive).
+     *  @param[in] r right boundary (inclusive) / starting index.
+     *  @param[in] cmp comparison criteria.
+     *  @return a mutable reference to the element after it has been placed.
+     *  @throws what the comparison throws, with the range as it was.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    decltype(auto) hole_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      size_t p = parent_of(ptr, r, l);
+      if (r <= l or static_cast<bool>(cmp(ptr[p], ptr[r]))) // does the heap property hold?
+        return ptr[r]; // yes ==> stop: nothing moves
+
+      Item_Of<A> item(std::move(ptr[r])); // its entry is the hole
+      size_t i = r; // the hole
+      try
+        {
+          do
+            {
+              ptr[i] = std::move(ptr[p]); // the parent takes the hole
+              i = p;
+              p = parent_of(ptr, i, l);
+            }
+          while (i > l and not static_cast<bool>(cmp(ptr[p], item)));
+        }
+      catch (...)
+        { // each item that went down goes back up, and the element to `r`
+          for (auto levels = std::bit_width(r) - std::bit_width(i); levels != 0; )
+            {
+              const size_t c = r >> --levels; // the child of i on the way to r
+              ptr[i] = std::move(ptr[c]);
+              i = c;
+            }
+          ptr[r] = std::move(item);
+          throw;
+        }
+
+      ptr[i] = std::move(item);
+      return ptr[i];
+    }
+
+    /** @brief Move the element at position `l` downwards to its place.
+     *
+     *  What sift_down() does, with its result: through a hole or by
+     *  exchanges, as moves_a_hole says of the items.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive) / starting index.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the entry where the element went: `l`, or one below it.
+     *  @throws what the comparison throws, with the range as it was if the
+     *          exchange of two items does not throw.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t sift_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      if constexpr (moves_a_hole<A>)
+        return hole_down(ptr, l, r, cmp);
+      else
+        return exchange_down(ptr, l, r, cmp);
+    }
+
+    /** @brief Move the element at position `r` upwards to its place.
+     *
+     *  What sift_up() does, on the items of any array numbered from 1:
+     *  through a hole or by exchanges, as moves_a_hole says of the items.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive).
+     *  @param[in] r right boundary (inclusive) / starting index.
+     *  @param[in] cmp comparison criteria.
+     *  @return a mutable reference to the element after it has been placed.
+     *  @throws what the comparison throws, with the range as it was if the
+     *          exchange of two items does not throw.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    decltype(auto) sift_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      if constexpr (moves_a_hole<A>)
+        return hole_up(ptr, l, r, cmp);
+      else
+        return exchange_up(ptr, l, r, cmp);
     }
   }
 
