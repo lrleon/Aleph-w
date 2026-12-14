@@ -36,6 +36,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <new>
@@ -44,6 +45,7 @@
 #include <random>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -151,6 +153,38 @@ namespace
   // assignment when the comparison throws: the heap promises to be as it
   // was only if that assignment does not throw, as with these items
   static_assert(std::is_nothrow_move_assignable_v<Item>);
+
+  // An Item that owns something, for all that the heap can tell: its
+  // destructor is not trivial. The sifts move a hole through the Items and
+  // exchange the Owners, and must do the same with both. It counts the
+  // Owners alive
+  struct Owner
+  {
+    static constexpr int gone = Item::gone;
+    static inline long alive = 0;
+
+    int pri = 0;
+    int id = 0;
+
+    Owner() noexcept { ++alive; }
+    Owner(const int p, const int i) noexcept : pri(p), id(i) { ++alive; }
+    Owner(const Owner & o) noexcept : pri(o.pri), id(o.id) { ++alive; }
+    Owner & operator=(const Owner &) = default;
+    Owner(Owner && o) noexcept : pri(o.pri), id(std::exchange(o.id, gone)) { ++alive; }
+    Owner & operator=(Owner && o) noexcept
+    {
+      pri = o.pri;
+      id = std::exchange(o.id, gone);
+      return *this;
+    }
+    ~Owner() { --alive; }
+    bool operator==(const Owner &) const = default;
+  };
+
+  void PrintTo(const Owner & x, std::ostream *os) { *os << x.pri << '#' << x.id; }
+
+  static_assert(arrayheap_detail::moves_a_hole<Item *>);
+  static_assert(not arrayheap_detail::moves_a_hole<Owner *>);
 
   // The calls of a Counted_Less: how many, the one that throws (0: none),
   // and the identities of the two items of each one, in order
@@ -302,14 +336,15 @@ namespace
 // 7.7.5, and leave every item in the same place, those of a same priority
 // too: in the insertions, of a copy and of a move, in the extractions, in
 // the removals of any item and in the updates of an item whose priority
-// changed
-TEST(ArrayHeapThrowingCompare, SameComparisonsAndPlacesAsTheOldSifts)
+// changed. The sifts of 7.7.5 exchanged every item: so do those of the
+// items that move a hole and those of the items that are still exchanged
+template <class X> void expect_the_comparisons_and_the_places_of_the_old_sifts()
 {
   std::mt19937 rng(77);
   std::uniform_int_distribution<int> values(0, 50); // many items of a same priority
   Calls calls, old_calls;
-  Counted_Heap heap(6000, Counted_Less{&calls});
-  Old_Heap old{.cmp = Counted_Less{&old_calls}};
+  ArrayHeap<X, Counted_Less_Of<X>> heap(6000, Counted_Less_Of<X>{&calls});
+  Old_Heap_Of<X> old{.cmp = Counted_Less_Of<X>{&old_calls}};
   size_t updates = 0;
   size_t removals = 0;
   for (int k = 0; k < 6000; ++k)
@@ -317,19 +352,19 @@ TEST(ArrayHeapThrowingCompare, SameComparisonsAndPlacesAsTheOldSifts)
       const unsigned op = old.n == 0 ? 0 : rng() % 8;
       if (op < 4)
         {
-          const Item x(values(rng), k + 1);
+          const X x(values(rng), k + 1);
           switch (op)
             {
             case 0: heap.insert(x); break;
-            case 1: heap.insert(Item(x)); break;
+            case 1: heap.insert(X(x)); break;
             case 2: heap.insert_ne(x); break;
-            default: heap.insert_ne(Item(x));
+            default: heap.insert_ne(X(x));
             }
           old.insert(x);
         }
       else if (op == 4)
         {
-          const Item min = heap.getMin();
+          const X min = heap.getMin();
           ASSERT_EQ(min, old.getMin());
         }
       else if (op == 5)
@@ -359,12 +394,26 @@ TEST(ArrayHeapThrowingCompare, SameComparisonsAndPlacesAsTheOldSifts)
   EXPECT_GT(heap.size(), 100u);
 }
 
+TEST(ArrayHeapThrowingCompare, SameComparisonsAndPlacesAsTheOldSifts)
+{
+  {
+    SCOPED_TRACE("an item that moves a hole");
+    expect_the_comparisons_and_the_places_of_the_old_sifts<Item>();
+  }
+  {
+    SCOPED_TRACE("an item that is exchanged");
+    expect_the_comparisons_and_the_places_of_the_old_sifts<Owner>();
+  }
+  EXPECT_EQ(Owner::alive, 0);
+}
+
 // Each failed comparison of an insertion, an extraction, a removal or an
 // update leaves the heap as it was: its items in the same places, none
 // moved from, and its size, with the key of an insertion by move untouched.
 // 7.7.5 left the item counted, or the minimum lost, and the heap out of
-// order
-TEST(ArrayHeapThrowingCompare, EveryFailedCallLeavesTheHeapAsItWas)
+// order. Through a hole, a sift takes back each item that it moved; by
+// exchanges, it exchanges them back
+template <class X> void expect_every_failed_call_to_leave_the_heap_as_it_was()
 {
   std::mt19937 rng(20261121);
   std::uniform_int_distribution<int> values(0, 30);
@@ -374,25 +423,25 @@ TEST(ArrayHeapThrowingCompare, EveryFailedCallLeavesTheHeapAsItWas)
       {
         if (op >= 4 and n == 0)
           continue;
-        std::vector<Item> items;
+        std::vector<X> items;
         for (size_t k = 0; k < n; ++k)
           items.emplace_back(values(rng), static_cast<int>(k + 1));
-        const Item key(values(rng), static_cast<int>(n + 1));
+        const X key(values(rng), static_cast<int>(n + 1));
         const size_t where = n == 0 ? 0 : 1 + rng() % n; // of the removal and of the update
         const int new_pri = values(rng);
         for (size_t at = 1; ; ++at)
           {
             SCOPED_TRACE(testing::Message() << "n " << n << ", op " << op << ", call " << at);
             Calls calls;
-            Counted_Heap heap(n + 2, Counted_Less{&calls});
-            for (const Item & x : items)
+            ArrayHeap<X, Counted_Less_Of<X>> heap(n + 2, Counted_Less_Of<X>{&calls});
+            for (const X & x : items)
               heap.insert(x);
             if (op == 6)
               heap[where].pri = new_pri; // the heap is as its user left it
-            const std::vector<Item> before = layout(heap);
+            const std::vector<X> before = layout(heap);
             calls.throw_at = calls.count + at;
             bool thrown = false;
-            Item moved = key;
+            X moved = key;
             try
               {
                 switch (op)
@@ -413,7 +462,7 @@ TEST(ArrayHeapThrowingCompare, EveryFailedCallLeavesTheHeapAsItWas)
             calls.throw_at = 0;
             if (not thrown)
               {
-                ASSERT_TRUE(valid_heap(&heap[0], 1, heap.size(), Counted_Less{&calls}));
+                ASSERT_TRUE(valid_heap(&heap[0], 1, heap.size(), Counted_Less_Of<X>{&calls}));
                 break;
               }
             ++failed;
@@ -423,6 +472,19 @@ TEST(ArrayHeapThrowingCompare, EveryFailedCallLeavesTheHeapAsItWas)
           }
       }
   EXPECT_GT(failed, 500u);
+}
+
+TEST(ArrayHeapThrowingCompare, EveryFailedCallLeavesTheHeapAsItWas)
+{
+  {
+    SCOPED_TRACE("an item that moves a hole");
+    expect_every_failed_call_to_leave_the_heap_as_it_was<Item>();
+  }
+  {
+    SCOPED_TRACE("an item that is exchanged");
+    expect_every_failed_call_to_leave_the_heap_as_it_was<Owner>();
+  }
+  EXPECT_EQ(Owner::alive, 0);
 }
 
 // A comparison that throws once, as in the notes of 7.7.5 for
@@ -1345,4 +1407,391 @@ TEST(ArrayHeapThrowingCompare, RemoveMovesNoItemOutIfThatMayThrow)
   EXPECT_TRUE(seen[static_cast<size_t>(removed) - 1].expired());
   EXPECT_EQ(drained_ids(heap, [](const Welded_Item & x) { return std::make_pair(x.first.pri, x.first.id); }),
             all_but(7, removed));
+}
+
+// ─────────────────────────────────────────────────────────────────
+// The two ways of a sift: through a hole and by exchanges
+// ─────────────────────────────────────────────────────────────────
+
+// A sift moves a hole through the items that own nothing and whose moves
+// do not throw, one move for each level, and exchanges the others. Both
+// ways must compare the same items in the same order and leave each one in
+// the same entry, those that the sifts of 7.7.5 did, and both must leave
+// the array as it was when the comparison throws
+namespace
+{
+  // An item that owns nothing and whose move constructor may throw
+  struct Wary
+  {
+    int pri = 0;
+
+    Wary() = default;
+    Wary(const Wary &) = default;
+    Wary & operator=(const Wary &) = default;
+    Wary(Wary && o) : pri(o.pri) {}
+    Wary & operator=(Wary &&) noexcept = default;
+  };
+
+  // Each of the three things that a hole asks of an item, with an item
+  // that lacks that one alone
+  static_assert(not std::is_trivially_destructible_v<Owner> and std::is_nothrow_move_constructible_v<Owner>
+                and std::is_nothrow_move_assignable_v<Owner>);
+  static_assert(std::is_trivially_destructible_v<Wary> and not std::is_nothrow_move_constructible_v<Wary>
+                and std::is_nothrow_move_assignable_v<Wary>);
+  static_assert(std::is_trivially_destructible_v<Fussy> and std::is_nothrow_move_constructible_v<Fussy>
+                and not std::is_nothrow_move_assignable_v<Fussy>);
+  static_assert(not arrayheap_detail::moves_a_hole<Owner *>);
+  static_assert(not arrayheap_detail::moves_a_hole<Wary *>);
+  static_assert(not arrayheap_detail::moves_a_hole<Fussy *>);
+  static_assert(not arrayheap_detail::moves_a_hole<arrayheap_detail::From_One<Owner>>);
+  static_assert(not arrayheap_detail::moves_a_hole<std::string *>);
+  static_assert(not arrayheap_detail::moves_a_hole<Welded_Item *>);
+
+  // And items that have the three: a pair is not trivially copyable, for
+  // its assignments are written, and it owns nothing
+  static_assert(arrayheap_detail::moves_a_hole<int *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<double, void *> *>);
+  static_assert(arrayheap_detail::moves_a_hole<Husk *>);
+  static_assert(arrayheap_detail::moves_a_hole<arrayheap_detail::From_One<Item>>);
+
+  constexpr size_t Most_Sifted = 7;
+
+  // Calls f(pri) with the priorities of each order that n items may have,
+  // those of a same priority included: each tuple of n numbers whose
+  // values are 0, 1, ..., m - 1 for some m. A sift only compares its
+  // items: what it does with n of them depends on their order alone
+  template <class F> void for_each_order(const size_t n, F f)
+  {
+    int pri[Most_Sifted] = {};
+    while (true)
+      {
+        unsigned seen = 0;
+        for (size_t k = 0; k < n; ++k)
+          seen |= 1u << pri[k];
+        if ((seen & (seen + 1)) == 0) // the values are 0, ..., m - 1
+          f(static_cast<const int *>(pri));
+        size_t k = 0;
+        while (k < n and ++pri[k] == static_cast<int>(n))
+          pri[k++] = 0;
+        if (k == n)
+          return;
+      }
+  }
+
+  std::string order_of(const int *pri, const size_t n)
+  {
+    std::string order = "priorities";
+    for (size_t k = 0; k < n; ++k)
+      order += ' ' + std::to_string(pri[k]);
+    return order;
+  }
+
+  // A call of a sift: sift_up(l, r), sift_down(l, r) or sift_down_up(1, l, r)
+  struct Sift
+  {
+    enum Which { Up, Down, Down_Up };
+
+    Which which;
+    size_t l;
+    size_t r;
+
+    std::string name() const
+    {
+      return (which == Up ? ", sift_up(" : which == Down ? ", sift_down(" : ", sift_down_up(1, ") +
+             std::to_string(l) + ", " + std::to_string(r) + ')';
+    }
+  };
+
+  // Runs a sift, and gives the item that sift_up() says that it placed
+  template <class X, class Compare> const X * run(const Sift sift, X *a, Compare & cmp)
+  {
+    switch (sift.which)
+      {
+      case Sift::Up: return &sift_up(a, sift.l, sift.r, cmp);
+      case Sift::Down: sift_down(a, sift.l, sift.r, cmp); break;
+      default: sift_down_up(a, 1, sift.l, sift.r, cmp);
+      }
+    return nullptr;
+  }
+
+  template <class X> void run(const Sift sift, Old_Heap_Of<X> & old)
+  {
+    switch (sift.which)
+      {
+      case Sift::Up: old.sift_up(sift.l, sift.r); break;
+      case Sift::Down: old.sift_down(sift.l, sift.r); break;
+      default: old.sift_down_up(1, sift.l, sift.r);
+      }
+  }
+
+  // Calls f(sift) with each sift of an array of n items that ends at its
+  // last item or at the one before it, which leaves an item out of the
+  // range, of every priority: a sift must not look at it. Those of 7 items
+  // end at the last one alone: the others would be as many again
+  template <class F> void for_each_sift(const size_t n, F f)
+  {
+    for (size_t r = n == 1 or n == Most_Sifted ? n : n - 1; r <= n; ++r)
+      for (size_t l = 1; l <= r; ++l)
+        for (const Sift::Which which : {Sift::Up, Sift::Down, Sift::Down_Up})
+          f(Sift{which, l, r});
+  }
+
+  // Every sift of every array of up to 7 items, in each order that they
+  // may have: the comparisons and the places of the sift of 7.7.5. And
+  // with each comparison of the sifts of up to 6 items throwing in turn
+  // (the throws of those of 7 would take most of the time), the array as
+  // it was, with no item moved from
+  template <class X> void expect_every_sift_of_every_order_to_be_the_old_one()
+  {
+    // The calls and the old heap are the same ones for every sift: they
+    // keep their memory, which would take most of the time of the test
+    const auto restart = [] (Calls & c, const size_t throw_at)
+    {
+      c.count = 0;
+      c.throw_at = throw_at;
+      c.items.clear();
+    };
+    Calls calls, old_calls;
+    Counted_Less_Of<X> cmp{&calls};
+    Old_Heap_Of<X> old{.cmp = Counted_Less_Of<X>{&old_calls}};
+    old.a.resize(Most_Sifted + 1);
+    size_t sifts = 0, failed = 0;
+    for (size_t n = 1; n <= Most_Sifted; ++n)
+      for_each_order(n, [&] (const int *pri)
+        {
+          for_each_sift(n, [&] (const Sift sift)
+            {
+              if (testing::Test::HasFatalFailure())
+                return;
+              X items[Most_Sifted + 1]; // numbered from 1
+              old.n = n;
+              for (size_t k = 1; k <= n; ++k)
+                old.a[k] = items[k] = X(pri[k - 1], static_cast<int>(k));
+              restart(old_calls, 0);
+              run(sift, old);
+
+              const size_t none = old_calls.count + 1; // the call that throws when none does
+              for (size_t at = n < Most_Sifted ? 1 : none; at <= none; ++at)
+                {
+                  X a[Most_Sifted + 1];
+                  for (size_t k = 1; k <= n; ++k)
+                    a[k] = items[k];
+                  restart(calls, at);
+                  bool thrown = false;
+                  const X *placed = nullptr;
+                  try
+                    {
+                      placed = run(sift, a, cmp);
+                    }
+                  catch (const std::runtime_error &)
+                    {
+                      thrown = true;
+                    }
+                  ASSERT_EQ(thrown, at <= old_calls.count) << order_of(pri, n) << sift.name() << ", call " << at;
+                  if (not thrown)
+                    {
+                      ASSERT_EQ(calls.items, old_calls.items) << order_of(pri, n) << sift.name();
+                      ASSERT_EQ(placed != nullptr, sift.which == Sift::Up);
+                      ASSERT_TRUE(placed == nullptr or placed->id == static_cast<int>(sift.r))
+                        << order_of(pri, n) << sift.name() << ": the item that sift_up() gives";
+                    }
+                  for (size_t k = 1; k <= n; ++k)
+                    {
+                      ASSERT_EQ(a[k], thrown ? items[k] : old.a[k])
+                        << order_of(pri, n) << sift.name() << ", call " << at << ", entry " << k;
+                    }
+                  failed += thrown;
+                }
+              ++sifts;
+            });
+        });
+    EXPECT_EQ(sifts, 1164099u);
+    EXPECT_EQ(failed, 227136u); // the comparisons of the sifts of up to 6 items
+  }
+
+  // An item that counts its moves, which the sifts make through a hole
+  struct Tally
+  {
+    static inline size_t moves = 0;
+
+    int pri = 0;
+    int id = 0;
+
+    Tally() = default;
+    Tally(const int p, const int i) noexcept : pri(p), id(i) {}
+    Tally(const Tally &) = default;
+    Tally & operator=(const Tally &) = default;
+    Tally(Tally && o) noexcept : pri(o.pri), id(o.id) { ++moves; }
+    Tally & operator=(Tally && o) noexcept
+    {
+      pri = o.pri;
+      id = o.id;
+      ++moves;
+      return *this;
+    }
+  };
+
+  static_assert(arrayheap_detail::moves_a_hole<Tally *>);
+
+  // A comparison that does not throw: the sifts keep nothing to undo
+  struct Tally_Less
+  {
+    bool operator()(const Tally & a, const Tally & b) const noexcept { return a.pri < b.pri; }
+  };
+
+  // A literal type whose destructor is not trivial: the sifts exchange it,
+  // also in a constant expression, where those of an int move a hole
+  struct Kept
+  {
+    int value = 0;
+
+    constexpr Kept() = default;
+    constexpr Kept(const int v) : value(v) {}
+    constexpr ~Kept() {}
+  };
+
+  struct Kept_Less
+  {
+    constexpr bool operator () (const Kept & a, const Kept & b) const noexcept { return a.value < b.value; }
+  };
+
+  constexpr bool the_heapsorts_sort_what_they_exchange()
+  {
+    Kept a[] = {5, 3, 8, 1, 9, 2, 7, 3};
+    Kept b[] = {5, 3, 8, 1, 9, 2, 7, 3};
+    heapsort(a, 8, Kept_Less());
+    faster_heapsort(b, 8, Kept_Less());
+    for (int i = 1; i < 8; ++i)
+      if (a[i - 1].value > a[i].value or b[i - 1].value > b[i].value)
+        return false;
+    return a[0].value == 1 and a[7].value == 9 and b[0].value == 1 and b[7].value == 9;
+  }
+  static_assert(not arrayheap_detail::moves_a_hole<Kept *>);
+  static_assert(the_heapsorts_sort_what_they_exchange());
+}
+
+TEST(ArrayHeapSifts, EverySiftOfUpToSevenItemsThroughAHoleIsTheOldOne)
+{
+  expect_every_sift_of_every_order_to_be_the_old_one<Item>();
+}
+
+TEST(ArrayHeapSifts, EverySiftOfUpToSevenItemsByExchangesIsTheOldOne)
+{
+  expect_every_sift_of_every_order_to_be_the_old_one<Owner>();
+  EXPECT_EQ(Owner::alive, 0);
+}
+
+// Through a hole, an item that goes k levels up or down takes k + 2 moves:
+// its own out of its entry and into the last hole, and one of each item
+// that it passes. An item that is in its place takes none. Every sift up
+// and every sift down of every order of up to 7 items
+TEST(ArrayHeapSifts, AHoleTakesOneMoveForEachLevelAndTwoMore)
+{
+  size_t in_place = 0, moved = 0;
+  for (size_t n = 1; n <= Most_Sifted; ++n)
+    for_each_order(n, [&] (const int *pri)
+      {
+        for_each_sift(n, [&] (const Sift sift)
+          {
+            if (sift.which == Sift::Down_Up or HasFatalFailure())
+              return;
+            Tally a[Most_Sifted + 1];
+            for (size_t k = 1; k <= n; ++k)
+              a[k] = Tally(pri[k - 1], static_cast<int>(k));
+            const size_t from = sift.which == Sift::Up ? sift.r : sift.l;
+            Tally_Less cmp;
+            Tally::moves = 0;
+            run(sift, a, cmp);
+            const size_t made = Tally::moves;
+
+            size_t to = 1;
+            while (a[to].id != static_cast<int>(from))
+              ++to;
+            const int levels = sift.which == Sift::Up ? std::bit_width(from) - std::bit_width(to)
+                                                      : std::bit_width(to) - std::bit_width(from);
+            ASSERT_GE(levels, 0) << order_of(pri, n) << sift.name();
+            ASSERT_EQ(made, levels == 0 ? 0u : static_cast<size_t>(levels) + 2) << order_of(pri, n) << sift.name();
+            ++(levels == 0 ? in_place : moved);
+          });
+      });
+  EXPECT_EQ(in_place, 475084u);
+  EXPECT_EQ(moved, 300982u);
+}
+
+// The heapsorts of every order of up to 7 items, of an item that moves a
+// hole and of one that is exchanged: the same comparisons, and the same
+// item in each entry; in order, each item once and with its priority. And
+// with each comparison of the orders of up to 5 items throwing in turn,
+// every item is still in the array
+TEST(ArrayHeapSifts, TheHeapsortsOfEveryOrderAreTheSameThroughAHoleAndByExchanges)
+{
+  size_t sorted = 0, failed = 0;
+  for (const bool faster : {false, true})
+    for (size_t n = 0; n <= Most_Sifted; ++n)
+      for_each_order(n, [&] (const int *pri)
+        {
+          if (HasFatalFailure())
+            return;
+          size_t comparisons = 0; // of the sort that does not fail
+          for (size_t at = 0; ; ++at) // the comparison that throws; 0: none
+            {
+              Item holes[Most_Sifted];
+              Owner exchanged[Most_Sifted];
+              for (size_t k = 0; k < n; ++k)
+                {
+                  holes[k] = Item(pri[k], static_cast<int>(k + 1));
+                  exchanged[k] = Owner(pri[k], static_cast<int>(k + 1));
+                }
+              Calls calls, other_calls;
+              calls.throw_at = other_calls.throw_at = at;
+              int thrown = 0;
+              try
+                {
+                  if (faster)
+                    faster_heapsort(holes, n, Counted_Less_Of<Item>{&calls});
+                  else
+                    heapsort(holes, n, Counted_Less_Of<Item>{&calls});
+                }
+              catch (const std::runtime_error &)
+                {
+                  ++thrown;
+                }
+              try
+                {
+                  if (faster)
+                    faster_heapsort(exchanged, n, Counted_Less_Of<Owner>{&other_calls});
+                  else
+                    heapsort(exchanged, n, Counted_Less_Of<Owner>{&other_calls});
+                }
+              catch (const std::runtime_error &)
+                {
+                  ++thrown;
+                }
+              ASSERT_EQ(thrown, at == 0 ? 0 : 2) << order_of(pri, n) << ", faster " << faster << ", call " << at;
+              ASSERT_EQ(calls.items, other_calls.items) << order_of(pri, n) << ", faster " << faster << ", call " << at;
+              unsigned seen = 0;
+              for (size_t k = 0; k < n; ++k)
+                {
+                  ASSERT_EQ(holes[k].id, exchanged[k].id)
+                    << order_of(pri, n) << ", faster " << faster << ", call " << at << ", entry " << k;
+                  ASSERT_TRUE(holes[k].id >= 1 and holes[k].id <= static_cast<int>(n));
+                  ASSERT_EQ(holes[k].pri, pri[holes[k].id - 1]);
+                  ASSERT_EQ(exchanged[k].pri, holes[k].pri);
+                  if (at == 0 and k > 0)
+                    {
+                      ASSERT_LE(holes[k - 1].pri, holes[k].pri) << order_of(pri, n) << ", faster " << faster;
+                    }
+                  seen |= 1u << holes[k].id;
+                }
+              ASSERT_EQ(seen, ((1u << n) - 1) << 1) << order_of(pri, n) << ", faster " << faster << ", call " << at;
+              ++(at == 0 ? sorted : failed);
+              if (at == 0)
+                comparisons = calls.count;
+              if (n > 5 or at == comparisons)
+                break;
+            }
+        });
+  EXPECT_EQ(sorted, 2 * 52610u); // the orders of 0 to 7 items
+  EXPECT_EQ(failed, 13153u); // the comparisons of the sorts of up to 5 items
+  EXPECT_EQ(Owner::alive, 0);
 }

@@ -74,12 +74,17 @@
 
 namespace Aleph
 {
-  // The sifts exchange an item with its parent, or with a child, level by
-  // level, as they compare. An exchange is undone by another one, which
-  // compares nothing: if the comparison throws, they take the item back to
-  // its entry before the exception goes on, so that the range is as it was.
-  // A comparison that does not throw leaves nothing to undo, and the
-  // compiler drops that part.
+  // The sifts take an item up or down level by level, as they compare. An
+  // item that owns nothing leaves its entry, which is then a hole: each
+  // item that it passes takes the hole and leaves its own entry as the next
+  // one, one move for each level, and the item takes the last hole. Any
+  // other item is exchanged with each item that it passes, which is all
+  // that the heap asks of it. Both ways compare the same items in the same
+  // order and leave each one in the same entry, and both are undone by
+  // their moves, or exchanges, in reverse, which compare nothing: if the
+  // comparison throws, the items go back to their entries before the
+  // exception goes on, so that the range is as it was. A comparison that
+  // does not throw leaves nothing to undo, and the compiler drops that part.
   namespace arrayheap_detail
   {
     /** @brief The items of an array, numbered from 1.
@@ -101,6 +106,91 @@ namespace Aleph
        */
       constexpr T & operator [] (const size_t i) const noexcept { return first[i - 1]; }
     };
+
+    /// The type of the items of an array numbered from 1: of a pointer to
+    /// its entry 0 or of a From_One.
+    template <class A>
+    using Item_Of = std::remove_reference_t<decltype(std::declval<A &>()[size_t()])>;
+
+    /** @brief Whether the sifts move a hole through the items of an array.
+     *
+     *  They do when the items own nothing, which a trivial destructor
+     *  tells, and neither their move constructor nor their move assignment
+     *  throws. Such an item moves as its fields are copied: an exchange is
+     *  three of those moves, where the hole takes one for each level, and
+     *  nothing can fail between the first move of a sift and its last one,
+     *  nor when it takes the items back.
+     *
+     *  The other items are exchanged. One that owns memory has as a rule an
+     *  exchange of its own that costs less than three moves, which is what
+     *  a hole takes to move an item one level: with `std::string`, the
+     *  insertions, the updates and the removals were slower through a hole.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     */
+    template <class A>
+    inline constexpr bool moves_a_hole =
+      std::is_trivially_destructible_v<Item_Of<A>> and
+      std::is_nothrow_move_constructible_v<Item_Of<A>> and
+      std::is_nothrow_move_assignable_v<Item_Of<A>>;
+
+    /** @brief The child of an entry that goes first.
+     *
+     *  The comparison that a sift makes at each level, on its way down,
+     *  between the two children of an entry that has both.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in] ptr the items of the heap.
+     *  @param[in] i the entry.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the child of `i` that goes first, the left one if neither
+     *          goes before the other; an entry after `r` if `i` has no
+     *          child.
+     *  @throws what the comparison throws.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t first_child(A ptr, const size_t i, const size_t r, Compare & cmp)
+    {
+      size_t c = l_index(i); // left child index (c = 2 * i)
+      if (c > r) [[unlikely]] // does it have a left child?
+        return c; // no
+
+      // Prefetch grandchildren for next iteration, in the program that runs
+      if (const size_t gc = l_index(c); gc <= r and not std::is_constant_evaluated())
+        __builtin_prefetch(std::addressof(ptr[gc]), 0, 1);
+
+      if (c + 1 <= r) // does it have a right child?
+        if (cmp(ptr[c + 1], ptr[c])) // yes ==> pick the smaller child
+          c++;
+
+      return c;
+    }
+
+    /** @brief The parent of an entry.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in] ptr the items of the heap.
+     *  @param[in] i the entry.
+     *  @param[in] l left boundary (inclusive).
+     *  @return the parent of `i`, which is in the range only if `i > l`.
+     */
+    template <class A>
+    inline constexpr
+    size_t parent_of(A ptr, const size_t i, const size_t l)
+    {
+      const size_t p = u_index(i); // parent index (p = i / 2)
+
+      // Prefetch grandparent for next iteration, in the program that runs
+      if (const size_t gp = u_index(p); gp >= l and not std::is_constant_evaluated())
+        __builtin_prefetch(std::addressof(ptr[gp]), 0, 1);
+
+      return p;
+    }
 
     /** @brief Take back down an item that sift_up() took up.
      *
@@ -141,9 +231,11 @@ namespace Aleph
         std::swap(ptr[i], ptr[u_index(i)]);
     }
 
-    /** @brief Move the element at position `l` downwards to its place.
+    /** @brief Move the element at position `l` downwards to its place, by
+     *         exchanges.
      *
-     *  What sift_down() does, with its result.
+     *  What sift_down() does with the items that do not move a hole: the
+     *  element is exchanged with a child at each level.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -157,7 +249,7 @@ namespace Aleph
      */
     template <class A, class Compare>
     inline constexpr
-    size_t sift_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    size_t exchange_down(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t i = l;
       try
@@ -190,9 +282,11 @@ namespace Aleph
         }
     }
 
-    /** @brief Move the element at position `r` upwards to its place.
+    /** @brief Move the element at position `r` upwards to its place, by
+     *         exchanges.
      *
-     *  What sift_up() does, on the items of any array numbered from 1.
+     *  What sift_up() does with the items that do not move a hole: the
+     *  element is exchanged with its parent at each level.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -206,7 +300,7 @@ namespace Aleph
      */
     template <class A, class Compare>
     inline constexpr
-    decltype(auto) sift_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    decltype(auto) exchange_up(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t i = r;
       try
@@ -232,6 +326,160 @@ namespace Aleph
         }
 
       return ptr[i];
+    }
+
+    /** @brief Move the element at position `l` downwards to its place,
+     *         through a hole.
+     *
+     *  What sift_down() does with the items that move a hole. It makes the
+     *  comparisons of exchange_down(), in the same order, and leaves each
+     *  item in the same entry: the element leaves its entry, each child
+     *  that goes first takes the hole above it, and the element takes the
+     *  last hole. Nothing moves if the element is in its place.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive) / starting index.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the entry where the element went: `l`, or one below it.
+     *  @throws what the comparison throws, with the range as it was.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t hole_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      size_t c = first_child(ptr, l, r, cmp);
+      if (c > r or cmp(ptr[l], ptr[c])) // does the heap property hold?
+        return l; // yes ==> stop: nothing moves
+
+      auto item = std::move(ptr[l]); // its entry is the hole
+      size_t i = l; // the hole
+      try
+        {
+          do
+            {
+              ptr[i] = std::move(ptr[c]); // the child takes the hole
+              i = c;
+              c = first_child(ptr, i, r, cmp);
+            }
+          while (c <= r and not cmp(item, ptr[c]));
+        }
+      catch (...)
+        { // each item that went up goes back down, and the element to `l`
+          for (; i != l; i = u_index(i))
+            ptr[i] = std::move(ptr[u_index(i)]);
+          ptr[l] = std::move(item);
+          throw;
+        }
+
+      ptr[i] = std::move(item);
+      return i;
+    }
+
+    /** @brief Move the element at position `r` upwards to its place,
+     *         through a hole.
+     *
+     *  What sift_up() does with the items that move a hole. It makes the
+     *  comparisons of exchange_up(), in the same order, and leaves each
+     *  item in the same entry: the element leaves its entry, each parent
+     *  that goes after it takes the hole below it, and the element takes
+     *  the last hole. Nothing moves if the element is in its place.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive).
+     *  @param[in] r right boundary (inclusive) / starting index.
+     *  @param[in] cmp comparison criteria.
+     *  @return a mutable reference to the element after it has been placed.
+     *  @throws what the comparison throws, with the range as it was.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    decltype(auto) hole_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      size_t p = parent_of(ptr, r, l);
+      if (r <= l or cmp(ptr[p], ptr[r])) // does the heap property hold?
+        return ptr[r]; // yes ==> stop: nothing moves
+
+      auto item = std::move(ptr[r]); // its entry is the hole
+      size_t i = r; // the hole
+      try
+        {
+          do
+            {
+              ptr[i] = std::move(ptr[p]); // the parent takes the hole
+              i = p;
+              p = parent_of(ptr, i, l);
+            }
+          while (i > l and not cmp(ptr[p], item));
+        }
+      catch (...)
+        { // each item that went down goes back up, and the element to `r`
+          for (auto levels = std::bit_width(r) - std::bit_width(i); levels != 0; )
+            {
+              const size_t c = r >> --levels; // the child of i on the way to r
+              ptr[i] = std::move(ptr[c]);
+              i = c;
+            }
+          ptr[r] = std::move(item);
+          throw;
+        }
+
+      ptr[i] = std::move(item);
+      return ptr[i];
+    }
+
+    /** @brief Move the element at position `l` downwards to its place.
+     *
+     *  What sift_down() does, with its result: through a hole or by
+     *  exchanges, as moves_a_hole says of the items.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive) / starting index.
+     *  @param[in] r right boundary (inclusive).
+     *  @param[in] cmp comparison criteria.
+     *  @return the entry where the element went: `l`, or one below it.
+     *  @throws what the comparison throws, with the range as it was if the
+     *          exchange of two items does not throw.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    size_t sift_down(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      if constexpr (moves_a_hole<A>)
+        return hole_down(ptr, l, r, cmp);
+      else
+        return exchange_down(ptr, l, r, cmp);
+    }
+
+    /** @brief Move the element at position `r` upwards to its place.
+     *
+     *  What sift_up() does, on the items of any array numbered from 1:
+     *  through a hole or by exchanges, as moves_a_hole says of the items.
+     *
+     *  @tparam A the items numbered from 1: a pointer to the entry 0 of
+     *          the array, or a From_One.
+     *  @param[in,out] ptr the items of the heap.
+     *  @param[in] l left boundary (inclusive).
+     *  @param[in] r right boundary (inclusive) / starting index.
+     *  @param[in] cmp comparison criteria.
+     *  @return a mutable reference to the element after it has been placed.
+     *  @throws what the comparison throws, with the range as it was if the
+     *          exchange of two items does not throw.
+     */
+    template <class A, class Compare>
+    inline constexpr
+    decltype(auto) sift_up(A ptr, const size_t l, const size_t r, Compare & cmp)
+    {
+      if constexpr (moves_a_hole<A>)
+        return hole_up(ptr, l, r, cmp);
+      else
+        return exchange_up(ptr, l, r, cmp);
     }
   }
 
