@@ -25,26 +25,44 @@
 #     reads them, with their header included: between @code or \code, of
 #     C++ or of no language, and its end, or in a ```cpp block. The list is
 #     to grow: the examples of the other headers are not checked;
-#   - the tables. In a row that names a header, as `Dijkstra.H`, or more than
-#     one, with a link or not, the names of the cell that goes with it have
-#     to be in one of those headers, in the namespace Aleph or in the global
-#     one. Of a name, only its class or its function is checked: arguments,
-#     as in `Thing<T>`, and members, as in `Thing::get()`, are text. A row in
-#     a block of code is text too;
+#   - the tables, as GitHub shows them, also in a quote or in an item of a
+#     list: a row, a row of dashes with a bar or a colon below it, as
+#     |---|---| or :--, and the rows up to a blank line or another block.
+#     In a row that names a header, as `Dijkstra.H`, or more than one, with
+#     a link or not, the names of the cell that goes with it have to be in
+#     one of those headers, in the namespace Aleph or in the global one. Of
+#     a name, only its class or its function is checked: arguments, as in
+#     `Thing<T>`, and members, as in `Thing::get()`, are text. A line with a
+#     bar out of a table is text, as are a row in a block of code and the
+#     cells of a row beyond those of its table;
 #   - the files that a guide names, as `Dijkstra.H` or `dijkstra_example.cc`:
 #     they have to be in the root, in Examples or in Tests.
+#
+# Some Markdown is read in another way than GitHub reads it: a quote, an
+# item of a list or the first row of a table in an item of a list, with four
+# spaces or more before it; a block that ends with the item of a list that
+# holds it, without its fence; a fence with four spaces more than the column
+# of what holds it, which GitHub shows as code of no language; the end of a
+# block whose fence has one to three spaces more than that column, which the
+# gate takes with up to three spaces more than the fence, and GitHub with up
+# to three more than the column; and a row of a table that begins with a tag
+# of HTML, which ends the table. A tab before a fence, or after the mark of
+# an item, is one space. And a main that comes from a macro is not seen:
+# such a block is a body.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
 #
 # With --run, the examples are linked with the library too, and run, each in
 # an empty directory and in a group of processes of its own: they have to
-# end in time and with the status 0. What one leaves running when it ends is
-# killed, as is the group of one out of time, or of one that runs when the
-# gate is stopped, as with ^C. The options of CXXFLAGS and LDFLAGS are added
-# to those of the script. The compiler runs in the C locale: with its
-# catalogs installed, GCC writes its diagnostics in the language of the
-# locale.
+# end in time and with the status 0. What one leaves running in its group
+# when it ends is killed, as are one out of time, or one that runs when the
+# gate is stopped, as with ^C, and their groups, also if the program left
+# its group. Another process that leaves the group, as with setsid, is not
+# killed, but the gate does not wait for it. The options of CXXFLAGS and
+# LDFLAGS are added to those of the script. The compiler runs in the C
+# locale: with its catalogs installed, GCC writes its diagnostics in the
+# language of the locale.
 
 require 'etc'
 require 'open3'
@@ -86,12 +104,15 @@ module GuideExamples
   # The C++ blocks of a guide, or those of the comments of a header, whose
   # code begins in the column of the mark that opens the block: up to that
   # column, its lines lose their spaces, and only them. A fence ends with
-  # another of the same character, at least as long, as in CommonMark, and
+  # another of the same character, at least as long and with no more than
+  # three spaces before the column of the first one, as in CommonMark, and
   # a block of another language is skipped whole: a fence in it is text. A
-  # block in a quote ends with it, in the first line without its marks. The
-  # numbers of the lines in blocks, of any language, go to `inside`
+  # block in a quote ends with it, in the first line without its marks. In
+  # a guide, @code is text. The numbers of the lines in blocks, of any
+  # language, go to `inside`
   def examples(file, text, inside = [])
-    lines = file.end_with?('.md') ? text.each_line.with_index(1).map { |line, n| [n, line.chomp] } : comment_lines(text)
+    guide = file.end_with?('.md')
+    lines = guide ? text.each_line.with_index(1).map { |line, n| [n, line.chomp] } : comment_lines(text)
     found = []
     open = nil  # the block that is open: its quotes, what ends it, its line and its margin, if it is of C++
     lines.each do |number, line|
@@ -112,10 +133,11 @@ module GuideExamples
       end
       mark = OPEN.match(line) or next
       fence = mark[2]
-      next if fence&.start_with?('`') and mark[3].include?('`')  # not a fence, in CommonMark
+      next if fence.nil? ? guide : (fence.start_with?('`') and mark[3].include?('`'))  # not a mark, in Markdown
 
       kind = fence ? mark[3].split.first.to_s : mark[4].to_s.delete_prefix('{.').delete_suffix('}')
-      open = { quotes: quotes, line: number, last: /\A[ \t]*#{fence ? "#{fence}#{fence[0]}*" : '[@\\\\]endcode'}\s*\z/ }
+      last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{fence[0]}*/ : /[ \t]*[@\\]endcode/
+      open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/ }
       next unless kind.match?(CPP) or (fence.nil? and kind.empty?)
 
       open[:margin] = mark[1].size
@@ -134,15 +156,17 @@ module GuideExamples
   end
 
   # The lines of the comments of a header as Doxygen reads them, each with
-  # its number: without the mark that opens a comment, // or /*, nor that
-  # which ends it, nor the *s that begin the other lines of a /* comment,
-  # unless a name or a ( follows them, as in *p = 1, which is code. What is
-  # out of a comment is not there, as a literal of C++
+  # its number: without the mark that opens a comment, // or /*, nor the */
+  # that ends one, nor the *s that begin the other lines of a /* comment,
+  # unless a name or a ( follows them, as in *p = 1, which is code. In a //
+  # comment, a */ is text. What is out of a comment is not there, as a
+  # literal of C++
   def comment_lines(text)
     text.to_enum(:scan, TEXT).map { Regexp.last_match }.select { |m| m[0].start_with?('/') }.flat_map do |m|
       first = m.pre_match.count("\n") + 1
       m[0].lines.each_with_index.map do |line, i|
-        line = line.chomp.delete_suffix('*/')
+        line = line.chomp
+        line = line.delete_suffix('*/') if m[0].start_with?('/*')  # only its last line ends so
         [first + i, i.zero? ? line.sub(%r{\A/(?:/[/!]?|\*[*!]?)}, '') : line.sub(/\A[ \t]*\*++(?![\w(])/, '')]
       end
     end
@@ -158,15 +182,15 @@ module GuideExamples
     %(#line #{line} "#{file}"\n)
   end
 
-  # The comments and the literals of C++, in which a main() or a directive is
-  # text: a raw string up to its delimiter, and a comment or a string on
-  # through a line that ends in a backslash
-  TEXT = %r{//(?:[^\\\n]|\\.)*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|
-            '(?:\\.|[^'\\\n])*'}mx
-
   # A backslash at the end of a line, which joins it to the next one, as GCC
   # and Clang do also with spaces after it
   SPLICE = /\\[ \t\r]*\n/
+
+  # The comments and the literals of C++, in which a main() or a directive is
+  # text: a raw string up to its delimiter, and a comment or a string on
+  # through a line that goes on in the next one
+  TEXT = %r{//(?:[^\\\n]|#{SPLICE}|\\.)*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|
+            "(?:#{SPLICE}|\\.|[^"\\\n])*"|'(?:#{SPLICE}|\\.|[^'\\\n])*'}mx
 
   # The code with its comments and literals made blank, each of their
   # characters but the ends of lines a space: a comment still parts two
@@ -186,22 +210,27 @@ module GuideExamples
   # How many lines of a fragment stay above main, of its lines with their
   # comments and literals made blank: those up to its last #include, and on
   # to the #endif of each #if that is open there, whether its condition holds
-  # or not
+  # or not. The directives are read as the compiler reads them, with the
+  # lines that go on joined, as in #inc\ and lude <a.H>
   def prologue_size(lines)
+    parts = lines.slice_after { |line| not line.match?(/#{SPLICE}\z/) }.to_a
+    ends = parts.each_with_object([]) { |part, sums| sums << sums.last.to_i + part.size }  # of each joined line
+    lines = parts.map { |part| part.join.gsub(SPLICE, '') }
     last = lines.rindex { |line| line.match?(/\A\s*#\s*include\b/) } or return 0
     depth = 0
     lines.each_with_index do |line, i|
       depth += 1 if line.match?(/\A\s*#\s*if(?:n?def)?\b/)
       depth -= 1 if line.match?(/\A\s*#\s*endif\b/)
-      return i + 1 if i >= last and depth <= 0
+      return ends[i] if i >= last and depth <= 0
     end
-    last + 1  # an #if that does not end: the compiler says it
+    ends[last]  # an #if that does not end: the compiler says it
   end
 
   # The ways of an example, with the lines of its file: as a program, as it
   # is, and as the body of main(). First goes the way that it seems to be: a
   # program if a line begins with the definition of main(). One that does
-  # not name main, out of its comments and literals, is only a body
+  # not name main, out of its comments and literals, is only a body, whose
+  # } goes below a line that goes on
   def ways(example)
     header = header_of(example)
     above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
@@ -210,8 +239,10 @@ module GuideExamples
     lines = example.code.lines
     body = prologue_size(code.lines)
     body += 1 while inside.include?(body)  # main begins in no comment, literal or spliced line
+    rest = lines.drop(body).join
+    rest += "\n" if rest.match?(/#{SPLICE}\z/)
     ways = [above + example.code, "#{above}#{lines.take(body).join}int main()\n{\n" \
-                                  "#{line_directive(example.file, example.line + body)}#{lines.drop(body).join}}\n"]
+                                  "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
     return ways if code.gsub(SPLICE, '').match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
@@ -233,10 +264,11 @@ module GuideExamples
 
   # The part of a name of a table that a using-declaration takes, without
   # arguments nor members: Gen_Polynomial of `Gen_Polynomial<C>`, and
-  # CA::Dense_Cell_Storage of `CA::Dense_Cell_Storage::view()`. It is nil if
-  # the text is not a name, as `...`
+  # CA::Dense_Cell_Storage of `CA::Dense_Cell_Storage::view()`. A :: before
+  # it is the global namespace, as in `::Aleph::Thing`. It is nil if the text
+  # is not a name, as `...`
   def name_of(text)
-    parts = text.gsub(/<.*>|\(.*\)/, '').split('::')
+    parts = text.gsub(/<.*>|\(.*\)/, '').delete_prefix('::').split('::')
     spaces = parts.take_while { |part| NAMESPACES.include?(part) }
     name = parts[spaces.size]
     (spaces - ['Aleph'] + [name]).join('::') if name&.match?(/\A[A-Za-z_]\w*\z/)
@@ -252,18 +284,83 @@ module GuideExamples
     plain.scan(header).map { |name| name.delete('`') }
   end
 
-  # The names that the rows of the tables give to their headers: the file,
-  # the line, the headers and the name. The cell of the names is the second
-  # one, or the first one if the headers are not there. A row in a block of
-  # code is text
-  def table_names(file, text)
+  # The row of a table that parts its head from its body, as |---|:--:|.
+  # Without a bar or a colon, as ---, it is the line below a heading
+  DELIMITER = /\A\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\z/
+  # A line that begins another block of Markdown, which is not a row of a
+  # table and ends one: a heading, a fence, a rule, an item of a list, HTML
+  # or, with four spaces before it, code
+  BLOCK = %r{\A(?:[ ]{4}|[ ]{0,3}(?:\t|\#{1,6}(?:[ \t]|\z)|`{3,}|~{3,}|([*_-])(?:[ \t]*\1){2,}[ \t]*\z|
+             [*+-](?:[ \t]|\z)|\d{1,9}[.)](?:[ \t]|\z)|<[A-Za-z/!?]))}x
+  # The marks of the items of lists that begin a line, with their spaces
+  ITEMS = /\A(?:[ ]{0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+)+/
+
+  # The cells of a row of a table, apart by the bars that are not escaped
+  def cells_of(row)
+    row.strip.delete_prefix('|').split(/(?<!\\)\|/).map(&:strip)
+  end
+
+  # The rows of the tables of a guide, as GitHub reads them, each with the
+  # number of its line and the cells of the table: a line followed by a row
+  # of dashes with a bar or a colon and as many cells, which is not a row,
+  # and the lines that follow them, up to a blank one, one that begins
+  # another block or one of another quote. A table may begin in an item of
+  # a list, whose lines go below its text. A line in a block of code is text
+  def table_rows(file, text)
     inside = []
     examples(file, text, inside)
     inside = inside.to_h { |number| [number, true] }
-    text.each_line.with_index(1).flat_map do |line, number|
-      next [] if inside[number]
+    lines = text.each_line.with_index(1).map do |line, number|
+      quotes = 0
+      line = line.chomp
+      while (mark = QUOTE.match(line))
+        line = mark.post_match
+        quotes += 1
+      end
+      [number, quotes, (line unless inside[number])]
+    end
+    rows = []
+    i = 0
+    while i < lines.size
+      number, quotes, head = lines[i]
+      _, below_quotes, below = lines[i + 1]
+      i += 1
+      next unless head and quotes == below_quotes
 
-      cells = line.strip.delete_prefix('|').split(/(?<!\\)\|/).map(&:strip)
+      margin = ITEMS.match(head).to_s.size
+      head = head[margin..]
+      below = in_item(below, margin)
+      next unless below&.match?(/[|:]/) and below.match?(DELIMITER) and not head.match?(BLOCK) and
+                  not below.match?(BLOCK) and (columns = cells_of(head).size) == cells_of(below).size
+
+      rows << [number, head, columns]
+      i += 1
+      while i < lines.size and lines[i][1] == quotes and (row = in_item(lines[i][2], margin)) and
+            row.match?(/\S/) and not row.match?(BLOCK)
+        rows << [lines[i][0], row, columns]
+        i += 1
+      end
+    end
+    rows
+  end
+
+  # The text of a line of a table that begins at the column `margin`, as in
+  # an item of a list, or nil if it is out of the item, if it is code, with
+  # four columns more, or if there is no line. A tab goes on to the next
+  # column that is a multiple of four
+  def in_item(line, margin)
+    blank = line.to_s[/\A[ \t]*/]
+    column = blank.each_char.inject(0) { |at, char| char == "\t" ? at + 4 - (at % 4) : at + 1 }
+    line[blank.size..] if line and column >= margin and column < margin + 4
+  end
+
+  # The names that the rows of the tables give to their headers: the file,
+  # the line, the headers and the name. The cell of the names is the second
+  # one, or the first one if the headers are not there. The cells that a row
+  # has beyond those of its table are not shown, as on GitHub
+  def table_names(file, text)
+    table_rows(file, text).flat_map do |number, row, columns|
+      cells = cells_of(row).first(columns)
       at = cells.index { |cell| headers_of(cell) } or next []
       names = cells[at.zero? ? 1 : 0].to_s.scan(/`([^`]+)`/).flatten.filter_map { |name| name_of(name) }
       names.map { |name| [file, number, headers_of(cells[at]), name] }
@@ -341,14 +438,21 @@ module GuideExamples
 
   # Runs a program in `dir`, in a group of processes of its own, with what it
   # writes in a pipe: its status, the last KEPT bytes that it wrote, and
-  # whether it did not end in `seconds`. Then its group is asked to end, and
-  # killed GRACE seconds later. When the program ends, what it leaves in its
-  # group is killed, and the pipe is read no longer than GRACE seconds more:
-  # no process can keep the gate waiting. If the gate stops first, as with
-  # ^C, the group of the program is killed too
+  # whether it did not end in `seconds`. Then it and its group are asked to
+  # end, and killed GRACE seconds later. When the program ends, what it
+  # leaves in its group is killed, and the pipe is read no longer than GRACE
+  # seconds more: no process can keep the gate waiting. If the gate stops
+  # first, as with ^C, the program and its group are killed too. The path of
+  # the program is one argument, whatever it has, as spaces.
+  #
+  # The group is that of an anchor, a process that the gate waits for only
+  # after its last signal to the group: until then, no other group can have
+  # its number, as that of a program that the gate has waited for could
   def run(program, dir, seconds)
     reader, writer = IO.pipe
-    pid = Process.spawn(program, chdir: dir, in: File::NULL, %i[out err] => writer, pgroup: true)
+    anchor = Process.spawn('sleep', (seconds + (2 * GRACE) + 1).to_s, pgroup: true, in: File::NULL,
+                                                                     %i[out err] => File::NULL)
+    pid = Process.spawn([program, program], chdir: dir, in: File::NULL, %i[out err] => writer, pgroup: anchor)
     writer.close
     written = Thread.new do
       text = String.new  # of bytes
@@ -362,21 +466,43 @@ module GuideExamples
     waiter = Process.detach(pid)
     late = waiter.join(seconds).nil?
     if late
-      signal_group('TERM', pid)
-      signal_group('KILL', pid) unless waiter.join(GRACE)
+      stop('TERM', anchor, pid, waiter)
+      stop('KILL', anchor, pid, waiter) unless waiter.join(GRACE)
     end
     status = waiter.value
-    signal_group('KILL', pid)
+    send_signal('KILL', -anchor)  # what the program leaves, which may hold the pipe
     reader.close unless written.join(GRACE)
     [written.value.force_encoding('UTF-8').scrub('?'), status, late]
   ensure
-    signal_group('KILL', pid) if pid and status.nil?  # the gate stops before the program
+    if anchor  # also if the gate stops before the program, or before its group
+      stop('KILL', anchor, pid, waiter)
+      Process.wait(anchor)
+    end
     [reader, writer].each { |end_| end_.close unless end_.nil? or end_.closed? }
   end
 
-  # Sends a signal to the group of processes of `pid`, if it is still there
-  def signal_group(signal, pid)
-    Process.kill(signal, -pid)
+  # Sends a signal to the group of `anchor`, and to the program `pid` if it
+  # left the group and `waiter` has not taken its status: then, the pid may
+  # be of another process. When the gate stops, `waiter` may be gone first,
+  # without the status, or not be there yet, as `pid`
+  def stop(signal, anchor, pid, waiter)
+    send_signal(signal, -anchor)
+    return unless pid and (waiter.nil? or waiter.alive? or waiter.value.nil?)
+
+    group = group_of(pid)
+    send_signal(signal, pid) unless group.nil? or group == anchor
+  end
+
+  # The group of processes of `pid`, or nil if it is not there
+  def group_of(pid)
+    Process.getpgid(pid)
+  rescue Errno::ESRCH
+    nil
+  end
+
+  # Sends a signal to a process, or to a group as -pid, if it is still there
+  def send_signal(signal, target)
+    Process.kill(signal, target)
   rescue Errno::ESRCH, Errno::EPERM
     nil
   end
