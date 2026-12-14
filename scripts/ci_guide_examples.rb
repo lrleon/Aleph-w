@@ -40,12 +40,17 @@
 #     more than one, with a link of any kind or not, the names of the cell
 #     that goes with it have to be in one of those headers, in the namespace
 #     Aleph or in the global one. Of a name, only its class or its function
-#     is checked: arguments, as in `Thing<T>`, and members, as in
-#     `Thing::get()`, are text. A line with a bar out of a table is text, as
-#     are a row in a block of code or in a comment of HTML and the cells of a
-#     row beyond those of its table;
-#   - the files that a guide names, as `Dijkstra.H` or `dijkstra_example.cc`:
-#     they have to be in the root, in Examples or in Tests.
+#     is checked: arguments, as in `Thing<T>` or `twice (1)`, and members,
+#     as in `Thing::get()`, are text. A line with a bar out of a table is
+#     text, as are a row in a block of code or in a comment of HTML and the
+#     cells of a row beyond those of its table;
+#   - the files that a guide names, as `Dijkstra.H`, `dijkstra_example.cc`
+#     or `Examples/dijkstra_example.cc`: they have to be in the root, in
+#     Examples or in Tests, with the folders of their names.
+#
+# An error of a file, as a block that does not end, fails the gate with its
+# place; its examples and its tables are not checked then, but the names of
+# files in it and the other files are.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
@@ -63,11 +68,42 @@
 # hides on GitHub all up to the next --> of HTML. A tab before a fence, or
 # after the mark of an item, is one space; the name of a file in a comment
 # of HTML is checked, and one in a span of code that goes on in another
-# line is not. In a header, Doxygen hides a comment of HTML that begins
-# after text in its line too, which the gate reads, and shows a @code after
-# one that ends in its line, which the gate skips. In C++, a main that comes
-# from a macro is not seen, and such a block is a body; nor is the mark of a
-# comment that a line that goes on parts, as / and * in two lines.
+# line is not. An item of a list numbered from other than 1 just below a
+# paragraph, which GitHub reads as text of the paragraph, is an item. In a
+# table, a row with four spaces or more before it, or that begins with ```
+# and not with a bar, ends the table; a row in the next item of a list, or
+# in its quote, goes on the table of the item before it; a first row that
+# is || alone, which GitHub reads as one empty cell, begins no table; a
+# link with a title or with ( in its target, or a reference with \], hides
+# the names of its row; and a name with Aleph:: is found in the global
+# namespace too, as Aleph::printf. A \` before a span pairs the backticks of
+# its line in another way, and a name of a file is read in each line as it
+# is too: it is checked also where GitHub shows no span of it, as after a
+# \`, in a block of code of another language or in a cell beyond those of
+# its table, and not in a span with blanks around it after one that comes
+# from the line before.
+#
+# In a header, Doxygen hides a comment of HTML that begins after text in
+# its line too, which the gate reads, or with <!-->, up to the next -->; and
+# it shows a @code after one that ends in its line, which the gate skips.
+# It takes as C++ too a fence of {.cpp} or .cpp, and a @code of .h, .hpp,
+# .c, .C, .H or a language that begins with .cpp, as {cpp-x}, which the
+# gate does not read. It opens a block with @code2 and \\@code too, and not
+# with @@code or a @code in a span of code, which are errors for the gate,
+# as one in a comment that is not of Doxygen, whose blocks the gate reads.
+# It ends a block with a @endcode after code in its line or with more after
+# it, which the gate does not; it shows as a line of code what follows the
+# language of a fence, as ++ in ```c++, and the braces of @code { .cpp },
+# with blanks before and in them, which the gate compiles without it; and
+# it drops the first * of a line of code that begins with one, as **q = 3,
+# in a comment without a * in the margin of its lines.
+#
+# In C++, a main that comes from a macro is not seen, and such a block is a
+# body; nor is the mark of a comment that a line that goes on parts, as /
+# and * in two lines. A ' in a hexadecimal number with a fraction, as
+# 0x1.A'Bp0, or after a line that goes on, and a // comment that goes on in
+# the next line through the last of two \, are read in another way than the
+# compiler reads them, and may hide a main or show one.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
@@ -108,6 +144,9 @@ module GuideExamples
   # What the compiler gets, and the places of the files that it comes from;
   # `other` is the example in the other way, tried if `source` does not compile
   Unit = Struct.new(:source, :places, :other)
+  # A text that the gate does not read, as one with a block that does not
+  # end: it fails the gate, with its place
+  Malformed = Class.new(RuntimeError)
 
   module_function
 
@@ -163,7 +202,7 @@ module GuideExamples
       end
       # if one was, its quote ends, and a block with it; a comment does not,
       # and GitHub hides all that follows it
-      raise "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open and open[:comment]
+      raise Malformed, "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open and open[:comment]
 
       open = nil
       quotes = 0
@@ -177,7 +216,7 @@ module GuideExamples
         next
       end
       mark = OPEN.match(line)
-      raise "#{file}:#{number}: a @code with more in its line, which Doxygen takes as code" if
+      raise Malformed, "#{file}:#{number}: a @code with more in its line, which Doxygen takes as code" if
         mark.nil? and not guide and line.match?(COMMAND)
       next unless mark
 
@@ -185,8 +224,8 @@ module GuideExamples
       next if fence.nil? ? guide : (fence.start_with?('`') and mark[3].include?('`'))  # not a mark, in Markdown
 
       kind = fence ? mark[3].split.first.to_s : mark[4].to_s
-      raise "#{file}:#{number}: the language of a fence has a \\ or an &, as GitHub reads an escape or an entity" if
-        kind.match?(/[\\&]/)
+      message = 'the language of a fence has a \\ or an &, as GitHub reads an escape or an entity'
+      raise Malformed, "#{file}:#{number}: #{message}" if kind.match?(/[\\&]/)
       last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{fence[0]}*/ : /[ \t]*[@\\]endcode/
       open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/, what: 'a block of code' }
       next unless kind.match?(CPP) or (fence.nil? and kind.empty?)
@@ -194,7 +233,7 @@ module GuideExamples
       open[:margin] = mark[1].size
       found << Example.new(file, number + 1, +'')
     end
-    raise "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open
+    raise Malformed, "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open
 
     found
   end
@@ -316,12 +355,13 @@ module GuideExamples
   end
 
   # The part of a name of a table that a using-declaration takes, without
-  # arguments nor members: Gen_Polynomial of `Gen_Polynomial<C>`, and
+  # arguments nor members, nor the blanks around it: Gen_Polynomial of
+  # `Gen_Polynomial<C>` and of `Gen_Polynomial <C>`, and
   # CA::Dense_Cell_Storage of `CA::Dense_Cell_Storage::view()`. A :: before
   # it is the global namespace, as in `::Aleph::Thing`. It is nil if the text
   # is not a name, as `...`
   def name_of(text)
-    parts = text.gsub(/<.*>|\(.*\)/, '').delete_prefix('::').split('::')
+    parts = text.gsub(/<.*>|\(.*\)/, '').strip.delete_prefix('::').split('::')
     spaces = parts.take_while { |part| NAMESPACES.include?(part) }
     name = parts[spaces.size]
     (spaces - ['Aleph'] + [name]).join('::') if name&.match?(/\A[A-Za-z_]\w*\z/)
@@ -451,11 +491,12 @@ module GuideExamples
   end
 
   # The headers and the examples that a guide names and that are not in the
-  # tree: the names in spans of code, read in each line as it is and as
-  # GitHub shows its spans, so that a span that goes on in the next line,
-  # and pairs the backticks of the line in another way, hides none
+  # tree: the names in spans of code, with the folders that they have, as
+  # `Examples/x.cc`, and their dots, as `v2.x.H`, read in each line as it is
+  # and as GitHub shows its spans, so that a span that goes on in the next
+  # line, and pairs the backticks of the line in another way, hides none
   def missing_files(root, file, text)
-    code = /`([\w-]+\.(?:H|cc|C))`/
+    code = %r{`((?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:H|cc|C))`}
     text.each_line.with_index(1).flat_map do |line, number|
       (line.scan(code) | code_spans(line).scan(code)).flatten.filter_map do |name|
         next if %w[. Examples Tests].any? { |dir| File.file?(File.join(root, dir, name)) }
@@ -627,12 +668,19 @@ module GuideExamples
     options = parse(argv)
     texts = (GUIDES + HEADERS).to_h { |f| [f, File.read(File.join(options[:root], f), encoding: 'utf-8')] }
     guides = texts.slice(*GUIDES)
-    blocks = texts.flat_map { |file, text| examples(file, text) }
+    faults = []
+    blocks = []
+    names = []
+    texts.each do |file, text|
+      blocks.concat(examples(file, text))
+      names.concat(table_names(file, text)) if guides.key?(file)
+    rescue Malformed => e
+      faults << e.message
+    end
     units = example_units(blocks)
-    names = guides.flat_map { |file, text| table_names(file, text) }
     tables = table_units(names)
 
-    faults = guides.flat_map { |file, text| missing_files(options[:root], file, text) }
+    faults.concat(guides.flat_map { |file, text| missing_files(options[:root], file, text) })
     in_parallel(units, options[:jobs]) { |unit| fault(unit, options) }.each do |unit, found|
       found.each { |text| faults << "#{unit.places.join(', ')}: the example #{text}" }
     end

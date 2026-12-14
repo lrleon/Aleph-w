@@ -500,7 +500,9 @@ class TestCiGuideExamples < Minitest::Test
       'Aleph::CA::Lattice' => 'CA::Lattice', 'File_B_Tree<...>::Read_Only' => 'File_B_Tree',
       'Scene::draw()' => 'Scene', 'Aleph::CA' => nil, '...' => nil, '*_maximum_flow()' => nil, 'a b' => nil,
       '-DBUILD' => nil, '' => nil, '::Aleph::Generator<T>' => 'Generator', '::twice()' => 'twice',
-      '::CA::Lattice' => 'CA::Lattice', '::Outside' => 'Outside', '::' => nil, ':::a' => nil }.each do |text, name|
+      '::CA::Lattice' => 'CA::Lattice', '::Outside' => 'Outside', '::' => nil, ':::a' => nil,
+      'twice (1)' => 'twice', 'Gen_Polynomial <C>' => 'Gen_Polynomial', ' find_bridges() ' => 'find_bridges',
+      'Aleph::Generator <T>' => 'Generator', ' ' => nil, 'a b ()' => nil }.each do |text, name|
       name.nil? ? assert_nil(GuideExamples.name_of(text), text) : assert_equal(name, GuideExamples.name_of(text), text)
     end
   end
@@ -721,6 +723,16 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 1, out.scan('[fail]').size, out
   end
 
+  # The tables are those of the guides: one in a comment of a header of
+  # HEADERS is not checked, though the same one in a guide fails
+  def test_a_table_of_a_header_is_not_checked
+    table = "| Header | Names |\n|---|---|\n| `Thing.H` | `ghost()` |\n"
+    assert_equal 0, gate({ 'net_apps.H' => "/**\n#{table}*/\n" }).first
+    status, out = gate({ 'README.md' => table })
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] a table names what its header does not have \(README\.md:3\): /, out)
+  end
+
   # An example passes if it compiles in one of its two ways, whichever it
   # seems to be: a program whose main() does not begin a line, or a body
   # with something called main that begins one
@@ -755,17 +767,41 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 2, out.scan('[fail]').size, out
   end
 
+  # In both guides; a name with folders is looked for with them, and one with
+  # dots in it is a name too. What is not a path of the tree, as a URL or a
+  # path that goes up, is not checked
   def test_a_file_that_is_not_in_the_tree_fails
     there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n" }
     names = "`Thing.H`, `thing_example.cc`,\n`thing_test.cc` and `Other.H`"
-    assert_equal 0, gate(there.merge('README.es.md' => names)).first
-    status, out = gate(there.merge('README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
+    paths = "`Examples/thing_example.cc`, `Tests/thing_test.cc`, `Examples/Other.H`,\n" \
+            "`https://example.com/x/Gone.H` and `../Gone.H`\n"
+    assert_equal 0, gate(there.merge('README.md' => paths, 'README.es.md' => names)).first
+    status, out = gate(there.merge('README.md' => "#{paths}`Tests/Other.H`, `Examples/gone.cc` and `v2.Gone.H`\n",
+                                   'README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
                                                      "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
     assert_equal 1, status
     assert_equal ['[fail] README.es.md:3: there is no file None.H', '[fail] README.es.md:4: there is no file No-ne.C',
                   '[fail] README.es.md:4: there is no file none.cc', '[fail] README.es.md:5: there is no file Gone.H',
-                  '[fail] README.es.md:5: there is no file gone.cc', '[fail] README.es.md:7: there is no file Lost.H'],
+                  '[fail] README.es.md:5: there is no file gone.cc', '[fail] README.es.md:7: there is no file Lost.H',
+                  '[fail] README.md:3: there is no file Examples/gone.cc',
+                  '[fail] README.md:3: there is no file Tests/Other.H', '[fail] README.md:3: there is no file v2.Gone.H'],
                  out.lines(chomp: true).grep(/fail/)
+  end
+
+  # A file that the gate does not read, for any of its errors, fails it with
+  # its place, and the gate checks the names of files in it and the other
+  # files all the same (CodeRabbit, round 5)
+  def test_a_file_that_the_gate_does_not_read_fails_with_its_place
+    status, out = gate({ 'README.md' => "See `Gone.H`.\n\n> <!-- a\n\ntext\n",
+                         'README.es.md' => "See `None.H`.\n\n```c\\+\\+\nint a;\n```\n",
+                         'net_apps.H' => "/** @code{.cpp} int a;\n @endcode */\n", 'tpl_netcapgraph.H' => "/** @code\n int a;\n */\n" })
+    assert_equal 1, status, out
+    assert_equal ['[fail] README.es.md:1: there is no file None.H',
+                  "[fail] README.es.md:3: the language of a fence has a \\ or an &, as GitHub reads an escape or an entity",
+                  '[fail] README.md:1: there is no file Gone.H', '[fail] README.md:3: a comment of HTML that does not end',
+                  '[fail] net_apps.H:1: a @code with more in its line, which Doxygen takes as code',
+                  '[fail] tpl_netcapgraph.H:1: a block of code that does not end'], out.lines(chomp: true).grep(/fail/)
+    assert_equal [], out.lines(chomp: true).reject { |line| line.start_with?('guides: ', '[fail] ') }, out
   end
 
   def test_the_options_of_the_environment_reach_the_compiler
@@ -1135,11 +1171,13 @@ class TestCiGuideExamples < Minitest::Test
             tree({ 'README.md' => "text\n#{block(code)}" }) do |root|
               gate = Process.detach(Process.spawn('ruby', SCRIPT, '--root', root, '--cxx', CXX, '--jobs', '1', '--run',
                                                   '--library', library, %i[out err] => File::NULL))
-              sleep 0.05 until File.size?(mark) or not gate.alive?
-              assert File.size?(mark), 'the gate ends before the example begins'
+              begun = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              sleep 0.05 until File.size?(mark) or not gate.alive? or
+                               Process.clock_gettime(Process::CLOCK_MONOTONIC) - begun > GATE_LIMIT
+              assert File.size?(mark), "the example does not begin in #{GATE_LIMIT} s, or the gate ends before it"
               example = File.read(mark).to_i
               Process.kill('INT', gate.pid)
-              gate.join
+              assert gate.join(GATE_LIMIT), "the gate does not end in #{GATE_LIMIT} s after ^C"
               deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
               sleep 0.05 while running?(example) and Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
               refute running?(example), "the example runs on#{' out of its group' unless leave.empty?}"
