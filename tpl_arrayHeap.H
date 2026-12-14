@@ -399,7 +399,9 @@ namespace Aleph
      *
      *  The result of each comparison is converted to bool before `or`,
      *  `and` or `not` take it: those of its type, if it had them, would not
-     *  stop before comparing an entry out of the range.
+     *  stop before comparing an entry out of the range. And the element
+     *  leaves its entry by the move constructor that moves_a_hole asks
+     *  about, also when it is explicit.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -418,7 +420,7 @@ namespace Aleph
       if (c > r or static_cast<bool>(cmp(ptr[l], ptr[c]))) // does the heap property hold?
         return l; // yes ==> stop: nothing moves
 
-      auto item = std::move(ptr[l]); // its entry is the hole
+      Item_Of<A> item(std::move(ptr[l])); // its entry is the hole
       size_t i = l; // the hole
       try
         {
@@ -453,7 +455,9 @@ namespace Aleph
      *
      *  The result of each comparison is converted to bool before `or`,
      *  `and` or `not` take it: those of its type, if it had them, would not
-     *  stop before comparing an entry out of the range.
+     *  stop before comparing an entry out of the range. And the element
+     *  leaves its entry by the move constructor that moves_a_hole asks
+     *  about, also when it is explicit.
      *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
@@ -472,7 +476,7 @@ namespace Aleph
       if (r <= l or static_cast<bool>(cmp(ptr[p], ptr[r]))) // does the heap property hold?
         return ptr[r]; // yes ==> stop: nothing moves
 
-      auto item = std::move(ptr[r]); // its entry is the hole
+      Item_Of<A> item(std::move(ptr[r])); // its entry is the hole
       size_t i = r; // the hole
       try
         {

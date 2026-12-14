@@ -2059,3 +2059,60 @@ TEST(ArrayHeapSifts, AComparisonWhoseResultHasItsOwnOrAndAndNotComparesWhatABool
       });
   EXPECT_EQ(sifts, 1164099u);
 }
+
+// An item whose move constructor is explicit and does not throw, as the
+// trait asks, and whose copy constructor may throw and counts the copies:
+// a hole takes the element out of its entry by that move. A copy would be
+// the one thing in the sift that could throw
+namespace
+{
+  struct Explicit
+  {
+    static inline size_t copies = 0;
+
+    int pri = 0;
+    int id = 0;
+
+    Explicit() = default;
+    Explicit(const int p, const int i) noexcept : pri(p), id(i) {}
+    explicit Explicit(Explicit && o) noexcept : pri(o.pri), id(o.id) {}
+    Explicit(const Explicit & o) : pri(o.pri), id(o.id) { ++copies; }
+    Explicit & operator=(Explicit &&) noexcept = default;
+    Explicit & operator=(const Explicit &) = default;
+  };
+
+  static_assert(arrayheap_detail::moves_a_hole<Explicit *>);
+  // A direct initialization takes the explicit move constructor, which
+  // does not throw; a copy initialization, "auto x = std::move(y)", cannot
+  // take it, and takes the copy constructor, which may throw
+  static_assert(std::is_nothrow_constructible_v<Explicit, Explicit &&>);
+  static_assert(not std::is_nothrow_convertible_v<Explicit &&, Explicit>);
+
+  struct Explicit_Less
+  {
+    bool operator()(const Explicit & a, const Explicit & b) const noexcept { return a.pri < b.pri; }
+  };
+}
+
+// Every sift of every order of up to 7 items, with no copy
+TEST(ArrayHeapSifts, AHoleTakesTheElementOutByItsExplicitMoveConstructor)
+{
+  size_t sifts = 0, copies = 0;
+  for (size_t n = 1; n <= Most_Sifted; ++n)
+    for_each_order(n, [&] (const int *pri)
+      {
+        for_each_sift(n, [&] (const Sift sift)
+          {
+            Explicit a[Most_Sifted + 1];
+            for (size_t k = 1; k <= n; ++k)
+              a[k] = Explicit(pri[k - 1], static_cast<int>(k));
+            Explicit_Less cmp;
+            Explicit::copies = 0;
+            run(sift, a, cmp);
+            copies += Explicit::copies;
+            ++sifts;
+          });
+      });
+  EXPECT_EQ(sifts, 1164099u);
+  EXPECT_EQ(copies, 0u);
+}
