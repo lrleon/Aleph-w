@@ -10,45 +10,64 @@
 # headers names that they do not have. This script checks:
 #
 #   - each C++ block of the guides, as GitHub shows it: the first word after
-#     its fence is its language (```cpp), and a block in a quote (>) or in
-#     an item of a list counts too. It passes if it compiles as the body of
-#     a function, but for its lines up to the last #include, and on to the
-#     #endif of each #if open there and to the end of a line that goes on in
-#     the next one, which stay above it, or, if it names main out of its
-#     comments and literals, as a program, as it is: what it uses has to be
-#     in the block. One with a line that begins with the definition of
+#     its fence is its language (```cpp), and a block in a quote (>), in an
+#     item of a list or in a quote that begins in one counts too, but not
+#     one in a comment of HTML (<!-- -->). It passes if it compiles as the
+#     body of a function, but for its lines up to the last #include, and on
+#     to the #endif of each #if open there and to the end of a line that goes
+#     on in the next one, which stay above it, or, if it names main out of
+#     its comments and literals, as a program, as it is: what it uses has to
+#     be in the block. One with a line that begins with the definition of
 #     main() is tried first as a program, and its errors are those that the
 #     gate gives if it compiles in neither way. Code that is not meant to
 #     compile goes in a block of another kind (```text), where a fence of
-#     C++ is text;
+#     C++ is text. A block or a comment that is open where the guide ends is
+#     an error, though GitHub ends it there, as are a comment that does not
+#     end in its quote, whose end hides on GitHub all that follows it, and a
+#     fence whose language has a \ or an &, as c\+\+, which GitHub reads as
+#     c++;
 #   - the examples in the comments of the headers of HEADERS, as Doxygen
 #     reads them, with their header included: between @code or \code, of
-#     C++ or of no language, and its end, or in a ```cpp block. The list is
-#     to grow: the examples of the other headers are not checked;
+#     C++, as {.cpp} or {cpp}, or of no language, and its end, or in a ```cpp
+#     block, but not in a comment of HTML. A @code with more in its line,
+#     which Doxygen takes as code, as in @code{.c++}, is an error. The list
+#     is to grow: the examples of the other headers are not checked;
 #   - the tables, as GitHub shows them, also in a quote or in an item of a
 #     list: a row, a row of dashes with a bar or a colon below it, as
-#     |---|---| or :--, and the rows up to a blank line or another block.
-#     In a row that names a header, as `Dijkstra.H`, or more than one, with
-#     a link or not, the names of the cell that goes with it have to be in
-#     one of those headers, in the namespace Aleph or in the global one. Of
-#     a name, only its class or its function is checked: arguments, as in
-#     `Thing<T>`, and members, as in `Thing::get()`, are text. A line with a
-#     bar out of a table is text, as are a row in a block of code and the
-#     cells of a row beyond those of its table;
+#     |---|---| or :--, and the rows up to a blank line or another block. A
+#     cell may be empty, and a span of code has as many backticks as it
+#     wants: ``a`` is `a`. In a row that names a header, as `Dijkstra.H`, or
+#     more than one, with a link of any kind or not, the names of the cell
+#     that goes with it have to be in one of those headers, in the namespace
+#     Aleph or in the global one. Of a name, only its class or its function
+#     is checked: arguments, as in `Thing<T>`, and members, as in
+#     `Thing::get()`, are text. A line with a bar out of a table is text, as
+#     are a row in a block of code or in a comment of HTML and the cells of a
+#     row beyond those of its table;
 #   - the files that a guide names, as `Dijkstra.H` or `dijkstra_example.cc`:
 #     they have to be in the root, in Examples or in Tests.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
 # spaces or more before it; a block that ends with the item of a list that
-# holds it, without its fence; a fence with four spaces more than the column
-# of what holds it, which GitHub shows as code of no language; the end of a
-# block whose fence has one to three spaces more than that column, which the
-# gate takes with up to three spaces more than the fence, and GitHub with up
-# to three more than the column; and a row of a table that begins with a tag
-# of HTML, which ends the table. A tab before a fence, or after the mark of
-# an item, is one space. And a main that comes from a macro is not seen:
-# such a block is a body.
+# holds it, without its fence; a fence, or the beginning of a comment of
+# HTML, with four spaces more than the column of what holds it, which GitHub
+# shows as code of no language; the end of a block whose fence has one to
+# three spaces more than that column, which the gate takes with up to three
+# spaces more than the fence, and GitHub with up to three more than the
+# column; a row of a table that begins with a tag of HTML, which ends the
+# table; a block of HTML that is not a comment, as a <details> with no
+# blank line below it, in which a fence and a table are Markdown for the
+# gate; and a comment of HTML that the item of a list that holds it ends
+# before its -->, which the gate ends in the next line with -->, and which
+# hides on GitHub all up to the next --> of HTML. A tab before a fence, or
+# after the mark of an item, is one space; the name of a file in a comment
+# of HTML is checked, and one in a span of code that goes on in another
+# line is not. In a header, Doxygen hides a comment of HTML that begins
+# after text in its line too, which the gate reads, and shows a @code after
+# one that ends in its line, which the gate skips. In C++, a main that comes
+# from a macro is not seen, and such a block is a body; nor is the mark of a
+# comment that a line that goes on parts, as / and * in two lines.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
@@ -94,10 +113,25 @@ module GuideExamples
 
   # A mark of a quote of Markdown, which holds what follows it in the line
   QUOTE = /\A {0,3}>[ \t]?/
+  # The mark of an item of a list, with the spaces before and after it
+  ITEM = /[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+/
+  # A mark of a quote in the line where the quote begins, after the marks of
+  # the items of lists that hold it, if it begins in their first line: - > a
+  BEGIN_QUOTE = /\A(?: {0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+)* {0,3}>[ \t]?/
+  # The language of a command of Doxygen, in braces, as Doxygen 1.9.8 takes
+  # it: {.cpp}, {cpp}, { .cpp } or {}, for its own. In {.c++} or {.}, the
+  # braces are code
+  LANGUAGE = /[ \t]*\{[ \t]*(?:\.?([A-Za-z_][\w-]*))?[ \t]*\}/
   # A line that opens a block: after the marks of the items of lists that
   # hold it, if it is their first line, a fence, as ```cpp, or a command of
   # Doxygen, as @code{.cpp}
-  OPEN = /\A((?:[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+)*[ \t]*)(?:(`{3,}|~{3,})(.*)|[@\\]code(\{[^}]*\})?)\s*\z/
+  OPEN = /\A((?:#{ITEM})*[ \t]*)(?:(`{3,}|~{3,})(.*)|[@\\]code(?:#{LANGUAGE})?)\s*\z/
+  # A line that begins a comment of HTML, in the same way
+  COMMENT = /\A(?:#{ITEM})*[ \t]*<!--/
+  # A command of Doxygen that opens a block, wherever it is in a line, as
+  # Doxygen 1.9.8 takes it: also after a letter, as in a@code.org, but not
+  # after a backslash, as in \@code
+  COMMAND = /(?<!\\)[@\\]code\b/
   # The names of C++ after a fence, and in a command of Doxygen
   CPP = /\A(?:cpp|c\+\+|cxx|cc)\z/i
 
@@ -106,15 +140,17 @@ module GuideExamples
   # column, its lines lose their spaces, and only them. A fence ends with
   # another of the same character, at least as long and with no more than
   # three spaces before the column of the first one, as in CommonMark, and
-  # a block of another language is skipped whole: a fence in it is text. A
-  # block in a quote ends with it, in the first line without its marks. In
-  # a guide, @code is text. The numbers of the lines in blocks, of any
-  # language, go to `inside`
+  # a block of another language is skipped whole: a fence in it is text, as
+  # in a comment of HTML, which ends in the first line with -->, and which
+  # Doxygen skips too.
+  # A block in a quote ends with it, in the first line without its marks, and
+  # a comment in a quote has to end in it. In a guide, @code is text. The
+  # numbers of the lines in blocks and comments go to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
     lines = guide ? text.each_line.with_index(1).map { |line, n| [n, line.chomp] } : comment_lines(text)
     found = []
-    open = nil  # the block that is open: its quotes, what ends it, its line and its margin, if it is of C++
+    open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
     lines.each do |number, line|
       if open and (rest = unquote(line, open[:quotes]))
         inside << number
@@ -125,25 +161,40 @@ module GuideExamples
         end
         next
       end
-      open = nil  # if one was, its quote ends, and the block with it
+      # if one was, its quote ends, and a block with it; a comment does not,
+      # and GitHub hides all that follows it
+      raise "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open and open[:comment]
+
+      open = nil
       quotes = 0
-      while (mark = QUOTE.match(line))
+      while (mark = BEGIN_QUOTE.match(line))
         line = mark.post_match
         quotes += 1
       end
-      mark = OPEN.match(line) or next
+      if line.match?(COMMENT)
+        open = { quotes: quotes, line: number, last: /-->/, what: 'a comment of HTML', comment: true } unless
+          line.include?('-->')
+        next
+      end
+      mark = OPEN.match(line)
+      raise "#{file}:#{number}: a @code with more in its line, which Doxygen takes as code" if
+        mark.nil? and not guide and line.match?(COMMAND)
+      next unless mark
+
       fence = mark[2]
       next if fence.nil? ? guide : (fence.start_with?('`') and mark[3].include?('`'))  # not a mark, in Markdown
 
-      kind = fence ? mark[3].split.first.to_s : mark[4].to_s.delete_prefix('{.').delete_suffix('}')
+      kind = fence ? mark[3].split.first.to_s : mark[4].to_s
+      raise "#{file}:#{number}: the language of a fence has a \\ or an &, as GitHub reads an escape or an entity" if
+        kind.match?(/[\\&]/)
       last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{fence[0]}*/ : /[ \t]*[@\\]endcode/
-      open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/ }
+      open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/, what: 'a block of code' }
       next unless kind.match?(CPP) or (fence.nil? and kind.empty?)
 
       open[:margin] = mark[1].size
       found << Example.new(file, number + 1, +'')
     end
-    raise "#{file}:#{open[:line]}: a block of code that does not end" if open
+    raise "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open
 
     found
   end
@@ -188,14 +239,15 @@ module GuideExamples
 
   # The comments and the literals of C++, in which a main() or a directive is
   # text: a raw string up to its delimiter, and a comment or a string on
-  # through a line that goes on in the next one
+  # through a line that goes on in the next one. And the numbers, as 1'000,
+  # whose ' begins no literal
   TEXT = %r{//(?:[^\\\n]|#{SPLICE}|\\.)*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|
-            "(?:#{SPLICE}|\\.|[^"\\\n])*"|'(?:#{SPLICE}|\\.|[^'\\\n])*'}mx
+            "(?:#{SPLICE}|\\.|[^"\\\n])*"|'(?:#{SPLICE}|\\.|[^'\\\n])*'|(?<!\w)\d(?:'?\w)*}mx
 
-  # The code with its comments and literals made blank, each of their
-  # characters but the ends of lines a space: a comment still parts two
-  # words, and each line stays where it was. And the lines that begin in one
-  # of them, or that go on with the line above
+  # The code with its comments, literals and numbers made blank, each of
+  # their characters but the ends of lines a space: a comment still parts two
+  # words, and each line stays where it was. And the lines that begin in a
+  # comment or a literal, or that go on with the line above
   def blank_text(code)
     inside = []
     blank = code.gsub(TEXT) do |text|
@@ -229,8 +281,8 @@ module GuideExamples
   # The ways of an example, with the lines of its file: as a program, as it
   # is, and as the body of main(). First goes the way that it seems to be: a
   # program if a line begins with the definition of main(). One that does
-  # not name main, out of its comments and literals, is only a body, whose
-  # } goes below a line that goes on
+  # not name main, out of its comments and literals and with the lines that
+  # go on joined, is only a body, whose } goes below a line that goes on
   def ways(example)
     header = header_of(example)
     above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
@@ -243,7 +295,8 @@ module GuideExamples
     rest += "\n" if rest.match?(/#{SPLICE}\z/)
     ways = [above + example.code, "#{above}#{lines.take(body).join}int main()\n{\n" \
                                   "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
-    return ways if code.gsub(SPLICE, '').match?(/^\s*(?:int|auto)\s+main\s*\(/)
+    code = code.gsub(SPLICE, '')
+    return ways if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
   end
@@ -275,11 +328,12 @@ module GuideExamples
   end
 
   # The headers of a cell of a table that has only headers, as `Dijkstra.H`,
-  # each with a link or not, and apart by commas, slashes or words, as
-  # [`a.H`](a.H) or `b.H`; nil for any other cell
+  # each with a link of any kind or not, and apart by commas, slashes or
+  # words, as [`a.H`](a.H), [`b.H`][b], [`c.H`] or `d.H`; nil for any other
+  # cell
   def headers_of(cell)
     header = /`[\w.-]+\.H`/
-    plain = cell.gsub(/\[(#{header})\]\([^)]*\)/, '\1')
+    plain = cell.gsub(/\[(#{header})\](?:\([^)]*\)|\[[^\]]*\])?/, '\1')
     plain.match?(/\A#{header}(?:(?:\s*[,\/&]\s*|\s+(?:and|or|y|o)\s+|\s+)#{header})*\z/) or return nil
     plain.scan(header).map { |name| name.delete('`') }
   end
@@ -295,9 +349,27 @@ module GuideExamples
   # The marks of the items of lists that begin a line, with their spaces
   ITEMS = /\A(?:[ ]{0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+)+/
 
-  # The cells of a row of a table, apart by the bars that are not escaped
+  # The cells of a row of a table, apart by the bars that are not escaped,
+  # but for one that begins the row and one that ends it. A cell may be
+  # empty, as the second one of | a | |
   def cells_of(row)
-    row.strip.delete_prefix('|').split(/(?<!\\)\|/).map(&:strip)
+    row.strip.delete_prefix('|').delete_suffix('|').split(/(?<!\\)\|/, -1).map(&:strip)
+  end
+
+  # A span of code of Markdown: a run of backticks, what follows it and the
+  # first run as long; or a run that ends none, which is text
+  CODE = /(`+)(?!`)(.+?)(?<!`)\1(?!`)|`+/
+
+  # A text with its spans of code as GitHub shows them, each between one
+  # backtick, and without a space at each end if it has one at both and
+  # more: ``a`` and `` a `` are `a`. A backtick that ends no span is text,
+  # and goes, as one in a span: no name has it
+  def code_spans(text)
+    text.gsub(CODE) do
+      code = Regexp.last_match(2) or next ''
+      code = code[1..-2] if code.match?(/\A .*[^ ].* \z/)
+      "`#{code.tr('`', ' ')}`"
+    end
   end
 
   # The rows of the tables of a guide, as GitHub reads them, each with the
@@ -305,7 +377,8 @@ module GuideExamples
   # of dashes with a bar or a colon and as many cells, which is not a row,
   # and the lines that follow them, up to a blank one, one that begins
   # another block or one of another quote. A table may begin in an item of
-  # a list, whose lines go below its text. A line in a block of code is text
+  # a list, whose lines go below its text, or in a quote that begins in one.
+  # A line in a block of code or in a comment of HTML is text
   def table_rows(file, text)
     inside = []
     examples(file, text, inside)
@@ -313,7 +386,7 @@ module GuideExamples
     lines = text.each_line.with_index(1).map do |line, number|
       quotes = 0
       line = line.chomp
-      while (mark = QUOTE.match(line))
+      while (mark = BEGIN_QUOTE.match(line))
         line = mark.post_match
         quotes += 1
       end
@@ -360,7 +433,7 @@ module GuideExamples
   # has beyond those of its table are not shown, as on GitHub
   def table_names(file, text)
     table_rows(file, text).flat_map do |number, row, columns|
-      cells = cells_of(row).first(columns)
+      cells = cells_of(row).first(columns).map { |cell| code_spans(cell) }
       at = cells.index { |cell| headers_of(cell) } or next []
       names = cells[at.zero? ? 1 : 0].to_s.scan(/`([^`]+)`/).flatten.filter_map { |name| name_of(name) }
       names.map { |name| [file, number, headers_of(cells[at]), name] }
@@ -377,10 +450,14 @@ module GuideExamples
     end
   end
 
-  # The headers and the examples that a guide names and that are not in the tree
+  # The headers and the examples that a guide names and that are not in the
+  # tree: the names in spans of code, read in each line as it is and as
+  # GitHub shows its spans, so that a span that goes on in the next line,
+  # and pairs the backticks of the line in another way, hides none
   def missing_files(root, file, text)
+    code = /`([\w-]+\.(?:H|cc|C))`/
     text.each_line.with_index(1).flat_map do |line, number|
-      line.scan(/`([\w-]+\.(?:H|cc|C))`/).flatten.filter_map do |name|
+      (line.scan(code) | code_spans(line).scan(code)).flatten.filter_map do |name|
         next if %w[. Examples Tests].any? { |dir| File.file?(File.join(root, dir, name)) }
 
         "#{file}:#{number}: there is no file #{name}"

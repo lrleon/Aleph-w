@@ -13,6 +13,10 @@ require_relative 'ci_guide_examples'
 class TestCiGuideExamples < Minitest::Test
   SCRIPT = File.join(__dir__, 'ci_guide_examples.rb')
   CXX = ENV.fetch('CXX', 'g++')
+  # The seconds that a run of the gate may take in a test: one that takes
+  # more, as one that waits for an example that does not end, fails the
+  # test that runs it, and does not keep the suite waiting
+  GATE_LIMIT = 120
 
   # The header of a library with a class and a function in Aleph, a class of
   # a namespace of it, and one out of it, as tpl_splay_tree.H has
@@ -59,11 +63,25 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # The gate on a tree: its exit status and what it prints
+  # The gate on a tree: its exit status and what it prints. One that does
+  # not end in GATE_LIMIT seconds is stopped as with ^C, which ends what it
+  # runs, and killed if it is still there 5 seconds later
   def gate(files, *args, env: {})
     tree(files) do |root|
-      out, status = Open3.capture2e(env, 'ruby', SCRIPT, '--root', root, '--cxx', CXX, '--jobs', '2', *args)
-      return [status.exitstatus, out]
+      Open3.popen2e(env, 'ruby', SCRIPT, '--root', root, '--cxx', CXX, '--jobs', '2', *args) do |input, output, waiter|
+        input.close
+        printed = Thread.new { output.read }
+        return [waiter.value.exitstatus, printed.value] if waiter.join(GATE_LIMIT)
+
+        begin
+          Process.kill('INT', waiter.pid)
+          Process.kill('KILL', waiter.pid) unless waiter.join(5)
+        rescue Errno::ESRCH
+          nil
+        end
+        printed.join(5)
+        flunk "the gate does not end in #{GATE_LIMIT} s"
+      end
     end
   end
 
@@ -161,7 +179,7 @@ class TestCiGuideExamples < Minitest::Test
        *  ```
        */
       int f();
-      /** @code is not a mark here.
+      /** A comment with no stars.
 
           @code{.cpp}
           int c;
@@ -192,7 +210,8 @@ class TestCiGuideExamples < Minitest::Test
 
   # As GitHub shows them: a block in a quote loses its marks, each a > and
   # one space after it, if there is one, and ends with the quote; in the
-  # first line of an item of a list, its mark is a margin
+  # first line of an item of a list, its mark is a margin, also before a
+  # quote that begins there. A mark with no space after it is text
   def test_it_takes_the_blocks_of_quotes_and_of_items_of_lists_of_every_kind
     { "> ```cpp\n> int a;\n>\n> ```\n" => ["int a;\n\n"], ">```cpp\n>int a;\n>```\n" => ["int a;\n"],
       ">```cpp\n>  int a;\n>```\n" => [" int a;\n"],
@@ -203,7 +222,16 @@ class TestCiGuideExamples < Minitest::Test
       "1. ```cpp\n   int a;\n   ```\n" => ["int a;\n"], "10) ```cpp\n    int a;\n    ```\n" => ["int a;\n"],
       "- 1. ```cpp\n     int a;\n     ```\n" => ["int a;\n"], "> - ```cpp\n>   int a;\n>   ```\n" => ["int a;\n"],
       "- ~~~text\n  ```cpp\n  no\n  ```\n  ~~~\n" => [],
-      "  > ```cpp\n   >  int a;\n  > ```\n" => [" int a;\n"] }.each do |text, code|
+      "  > ```cpp\n   >  int a;\n  > ```\n" => [" int a;\n"],
+      "- > ```cpp\n  > int a;\n  > ```\n\ntext\n" => ["int a;\n"],
+      "1. > ```cpp\n   > int a;\n   > ```\n" => ["int a;\n"],
+      "1) > ```cpp\n   > int a;\n   > ```\n" => ["int a;\n"],
+      "> - > ```cpp\n>   > int a;\n>   > ```\n" => ["int a;\n"],
+      "- > - ```cpp\n  >   int a;\n  >   ```\n" => ["int a;\n"],
+      "- > text\n  > ```cpp\n  > int a;\n  > ```\n" => ["int a;\n"],
+      "    - > ```cpp\n      > int a;\n      > ```\n" => [],
+      "-```cpp\nint a;\n\n```cpp\nint b;\n```\n" => ["int b;\n"],
+      "1.~~~cpp\nint a;\n\n~~~cpp\nint b;\n~~~\n" => ["int b;\n"] }.each do |text, code|
       assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
     end
     assert_equal [[2, "int a;\n"], [6, "int b;\n"]],
@@ -216,6 +244,18 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal ["int a;\n", "int b;\n"], GuideExamples.examples('README.md', text).map(&:code)
   end
 
+  # GitHub reads an escape or an entity in the language of a fence, as in
+  # c\+\+ or c&#112;p, and the gate does not: a \ or an & in it is an
+  # error, in a fence of any language, but not in a word after the language
+  def test_a_backslash_or_an_ampersand_in_the_language_of_a_fence_is_an_error
+    ["text\n```c\\+\\+\nint a;\n```\n", "text\n```c&#112;p\nint a;\n```\n", "text\n~~~ &amp;\nno\n~~~\n",
+     "text\n```\\cpp\nint a;\n```\n"].each do |text|
+      error = assert_raises(RuntimeError, text) { GuideExamples.examples('README.md', text) }
+      assert_match(/\AREADME\.md:2: the language of a fence/, error.message)
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('README.md', "```cpp a&b\\c\nint a;\n```\n").map(&:code)
+  end
+
   # In a header, as Doxygen reads them: \code as @code, the names of C++ in
   # braces, and the comments of lines
   def test_it_takes_the_examples_of_every_kind_of_comment_and_command
@@ -223,6 +263,24 @@ class TestCiGuideExamples < Minitest::Test
            "/*! ```c++\n int c;\n ``` */\n/* @code{.CPP}\n   int d;\n   @endcode */\n/// @code{.py}\n/// no\n/// @endcode\n"
     assert_equal [[2, "int a;\n"], [5, "  int b;\n"], [8, "int c;\n"], [11, "  int d;\n"]],
                  places(GuideExamples.examples('a.H', text))
+  end
+
+  # The language of a command of Doxygen is in braces as Doxygen 1.9.8 takes
+  # it: with a dot or not, with blanks or not, and none in {}. One that it
+  # does not know, as {.c-x} or {._x}, is another language: Doxygen shows it
+  # with no color. In {.c++}, {.} or {.7z}, the braces are code, and so an
+  # error, as is code after them
+  def test_the_language_of_a_command_of_doxygen_is_as_doxygen_takes_it
+    { '{cpp}' => ["int a;\n"], ' {.cpp}' => ["int a;\n"], "{ .cpp }\t" => ["int a;\n"], '{ }' => ["int a;\n"],
+      '{}' => ["int a;\n"], '{.c-x}' => [], '{._x}' => [], '{cpp-x}' => [] }.each do |braces, code|
+      text = "/** @code#{braces}\n int a;\n @endcode */\n"
+      assert_equal code, GuideExamples.examples('a.H', text).map(&:code), braces
+    end
+    ['{.c++}', '{.}', '{.7z}', '{.c\\+\\+}', '{.cpp}int a;', '{.cpp} {.cpp}', '{{.cpp}}'].each do |braces|
+      text = "/** @code#{braces}\n int a;\n @endcode */\n"
+      error = assert_raises(RuntimeError, braces) { GuideExamples.examples('a.H', text) }
+      assert_match(/\Aa\.H:1: a @code with more in its line/, error.message)
+    end
   end
 
   # A */ is the end of a comment that /* begins, and only there: in a comment
@@ -241,6 +299,55 @@ class TestCiGuideExamples < Minitest::Test
       assert_empty GuideExamples.examples('README.md', text), text
     end
     assert_equal ["int a;\n"], GuideExamples.examples('README.md', "@code\n```cpp\nint a;\n```\n@endcode\n").map(&:code)
+  end
+
+  # Doxygen 1.9.8 takes what follows @code in its line as code, as it takes
+  # a@code.org, and the gate does not read it: in a header, it is an error.
+  # \@code, @codes and a @code alone in its line are not
+  def test_a_command_of_doxygen_with_more_in_its_line_is_an_error
+    { "/** @code int a;\n @endcode */\n" => 1, "/// \\code{.cpp} int a;\n/// \\endcode\n" => 1,
+      "/** To a@code.org */\n" => 1, "/** x\\code\n int a;\n \\endcode */\n" => 1,
+      "/**\n * @code\n * int a;\n * @endcode\n * A text and @code int b;\n * @endcode\n */\n" => 5
+    }.each do |text, line|
+      error = assert_raises(RuntimeError, text) { GuideExamples.examples('a.H', text) }
+      assert_match(/\Aa\.H:#{line}: a @code with more in its line/, error.message)
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('a.H', "/** \\@code and @codes\n @code\n int a;\n @endcode */\n")
+                                            .map(&:code)
+    assert_empty GuideExamples.examples('README.md', "Text and @code int a;\n")
+  end
+
+  # A comment of HTML is not Markdown, in a guide, nor text of Doxygen, in a
+  # header: what it has is skipped, as a block of another language, up to
+  # the first line with -->. One in a quote has to end in it: GitHub hides
+  # all that follows one that does not. A <!-- after the mark of a list with
+  # no space after it is text
+  def test_a_comment_of_html_is_skipped
+    { "<!--\n```cpp\nno\n```\n-->\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "<!-- -->\n```cpp\nint a;\n```\n" => ["int a;\n"], "<!-->\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "<!--\nno --> text\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "> <!--\n> ```cpp\n> no\n> ```\n> -->\n" => [], "> <!-- -->\n\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "- <!--\n  ```cpp\n  no\n  ```\n  -->\n" => [], "- > <!--\n  > ```cpp\n  > no\n  > ```\n  > -->\n" => [],
+      "```cpp\n<!--\nint a;\n```\n" => ["<!--\nint a;\n"],
+      "Text <!--\n```cpp\nint a;\n```\n-->\n" => ["int a;\n"], "  <!--\n```cpp\nno\n```\n-->\n" => [],
+      "-<!--\n```cpp\nint a;\n```\n" => ["int a;\n"]
+    }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    ["/** <!--\n @code\n int a;\n @endcode\n -->\n @code\n int b;\n @endcode */\n",
+     "/** <!-- @code -->\n @code\n int b;\n @endcode */\n"].each do |text|
+      assert_equal ["int b;\n"], GuideExamples.examples('a.H', text).map(&:code), text
+    end
+    assert_equal [[8, 'g']], GuideExamples.table_names('README.md', "<!--\n#{HEAD}| `a.H` | `f()` | A |\n-->\n#{HEAD}" \
+                                                                    "| `b.H` | `g()` | B |\n")
+                                          .map { |_, line, _, name| [line, name] }
+    comment = /\AREADME\.md:2: a comment of HTML that does not end/
+    { "text\n<!--\n```cpp\nno\n```\n" => comment,
+      "text\n> <!--\n> ```cpp\n> no\n\n```cpp\nint a;\n```\n-->\n" => comment,
+      "text\n- > <!--\n  > no\n  text -->\n" => comment,
+      "text\n```cpp\nint a;\n" => /\AREADME\.md:2: a block of code that does not end/ }.each do |text, message|
+      assert_match message, assert_raises(RuntimeError, text) { GuideExamples.examples('README.md', text) }.message
+    end
   end
 
   # In a header, only its comments: a fence in a literal or in code is text
@@ -355,7 +462,11 @@ class TestCiGuideExamples < Minitest::Test
     sizes = { "int a;\n" => 1, "domain(2);\n" => 1, "// main()\nreturn 0;\n" => 1, "auto s = \"main\";\n" => 1,
               "x = main();\n" => 2, "#define M main\nint M() {}\n" => 2, "signed main() {}\n" => 2, "int main() {}\n" => 2,
               "auto s = \"a\\  \nint main()\";\n" => 1, "int m = '\\ \t\nmain';\n" => 1,
-              "// a \\ \nint main() {}\nf();\n" => 1 }
+              "// a \\ \nint main() {}\nf();\n" => 1, "signed ma\\\nin() {}\n" => 2, "signed ma\\  \nin() {}\n" => 2,
+              "int n = 1'000; int main() { return n == 1000 ? 0 : 'x'; }\n" => 2,
+              "auto h = 0x1'F; int main() { return 'x'; }\n" => 2,
+              "double d = .5'0; int main() { return 'a' - 'a'; }\n" => 2,
+              "auto c = u8'a'; int main() { return 'b'; }\n" => 2, "int n = 1'000; x = 'main';\n" => 1 }
     sizes.each do |code, size|
       assert_equal size, GuideExamples.ways(GuideExamples::Example.new('README.md', 7, code)).size, code
     end
@@ -408,8 +519,9 @@ class TestCiGuideExamples < Minitest::Test
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
   end
 
-  # A cell of headers may have links, and more than one header, apart by
-  # commas, slashes or words; a cell with other text is not one
+  # A cell of headers may have links of every kind, and more than one
+  # header, apart by commas, slashes or words; a cell with other text is not
+  # one. Its spans of code, and those of the names, are as GitHub shows them
   def test_a_cell_of_headers_may_have_links_and_more_than_one
     text = <<~MD
       | Headers | Names |
@@ -422,8 +534,19 @@ class TestCiGuideExamples < Minitest::Test
       | [`a.H`](a.H) and more | `no()` |
       | [the `a.H`](a.H) | `no()` |
       | see `a.H` | `no()` |
+      | [`a.H`][a] | `j()` |
+      | [`a.H`][] / [`b.H`] | `k()` |
+      | [`a.H`] more | `no()` |
+      | `` a.H `` | `` l() `` |
+      | ``a.H`` and ```b.H``` | `m()`, ``n`` |
+
+      [a]: a.H
+      [`a.H`]: a.H
+      [`b.H`]: b.H
     MD
-    assert_equal [[3, %w[a.H], 'f'], [4, %w[a.H b.H], 'g'], [5, %w[a.H b.H c.H], 'h'], [6, %w[a.H b.H c.H d.H], 'i']],
+    assert_equal [[3, %w[a.H], 'f'], [4, %w[a.H b.H], 'g'], [5, %w[a.H b.H c.H], 'h'], [6, %w[a.H b.H c.H d.H], 'i'],
+                  [11, %w[a.H], 'j'], [12, %w[a.H b.H], 'k'], [14, %w[a.H], 'l'], [15, %w[a.H b.H], 'm'],
+                  [15, %w[a.H b.H], 'n']],
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
     assert_equal "#include <a.H>\n#include <b.H>\nusing namespace Aleph;\nnamespace guide\n{\n" \
                  "#line 2 \"README.md\"\nusing ::g;\n}\n",
@@ -478,6 +601,28 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
+  # A cell may be empty, also the last one, as in | a | |: it counts
+  def test_a_cell_may_be_empty
+    { "| Header | Names ||\n|---|---|---|\n| `a.H` | `f()` | text |\n" => [[3, 'f']],
+      "| `a.H` | `f()` ||\n|---|---|---|\n" => [[1, 'f']], "| `a.H` | `f()` |||\n|---|---|---|---|\n" => [[1, 'f']],
+      "`a.H` | `f()` ||\n---|---|---\n" => [[1, 'f']], "| `a.H` || `f()` |\n|---|---|---|\n" => [],
+      "| H | N |\n|---|---|\n| `a.H` | `f()` ||\n" => [[3, 'f']] }.each do |text, names|
+      assert_equal names, GuideExamples.table_names('README.md', text).map { |_, line, _, name| [line, name] }, text
+    end
+    assert_equal ['a', '', 'b', ''], GuideExamples.cells_of('| a || b | |')
+  end
+
+  # A span of code is as GitHub shows it: between two runs of backticks as
+  # long, without a space at each end if it has one at both and more. A run
+  # that ends none is text, and goes, as a backtick in a span
+  def test_a_span_of_code_is_as_github_shows_it
+    { '``a``' => '`a`', '`` a ``' => '`a`', '` a`' => '` a`', '`  a  `' => '` a `', '` `' => '` `', '`  `' => '`  `',
+      '``a`b``' => '`a b`', '``a```b``' => '`a   b`', '```a``' => 'a', '`a``' => 'a', 'x ` y' => 'x  y',
+      '`a` and ``b``' => '`a` and `b`', '``a`` `b`' => '`a` `b`', 'no code' => 'no code' }.each do |text, shown|
+      assert_equal shown, GuideExamples.code_spans(text), text
+    end
+  end
+
   # The cells of a row beyond those of its table are not shown, and are text
   def test_the_cells_of_a_row_beyond_those_of_its_table_are_text
     { "| Header |\n|---|\n| `a.H` | `f()` |\n" => [], "| `a.H` |\n|---|\n| `b.H` | `f()` |\n" => [],
@@ -510,9 +655,18 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # A table in a quote has its marks in each row, and ends with the quote
+  # A table in a quote has its marks in each row, and ends with the quote,
+  # which may begin in the first line of an item of a list
   def test_a_table_in_a_quote_counts
-    { "> | H | N |\n> | - | - |\n> | `a.H` | `f()` |\n" => [[3, 'f']],
+    { "- > | H | N |\n  > | - | - |\n  > | `a.H` | `f()` |\n" => [[3, 'f']],
+      "1. > | H | N |\n   > |---|---|\n   > | `a.H` | `f()` |\n" => [[3, 'f']],
+      "> - > | H | N |\n>   > |---|---|\n>   > | `a.H` | `f()` |\n" => [[3, 'f']],
+      "- > - | H | N |\n  >   |---|---|\n  >   | `a.H` | `f()` |\n" => [[3, 'f']],
+      "- > | `a.H` | `f()` |\n  > | - | - |\n" => [[1, 'f']],
+      "1) > | H | N |\n   > |---|---|\n   > | `a.H` | `f()` |\n" => [[3, 'f']],
+      "    - > | H | N |\n  > |---|---|\n  > | `a.H` | `f()` |\n" => [],
+      "-> | H | N |\n-> |---|---|\n-> | `a.H` | `f()` |\n" => [],
+      "> | H | N |\n> | - | - |\n> | `a.H` | `f()` |\n" => [[3, 'f']],
       "> > | H | N |\n> > |---|---|\n> > | `a.H` | `f()` |\n> | `b.H` | `g()` |\n" => [[3, 'f']],
       ">| H | N |\n>| - | - |\n>  | `a.H` | `f()` |\n" => [[3, 'f']],
       "> | H | N |\n> | - | - |\n| `a.H` | `f()` |\n" => [], "| H | N |\n> | - | - |\n> | `a.H` | `f()` |\n" => [],
@@ -605,10 +759,13 @@ class TestCiGuideExamples < Minitest::Test
     there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n" }
     names = "`Thing.H`, `thing_example.cc`,\n`thing_test.cc` and `Other.H`"
     assert_equal 0, gate(there.merge('README.es.md' => names)).first
-    status, out = gate(there.merge('README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n"))
+    status, out = gate(there.merge('README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
+                                                     "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
     assert_equal 1, status
     assert_equal ['[fail] README.es.md:3: there is no file None.H', '[fail] README.es.md:4: there is no file No-ne.C',
-                  '[fail] README.es.md:4: there is no file none.cc'], out.lines(chomp: true).grep(/fail/)
+                  '[fail] README.es.md:4: there is no file none.cc', '[fail] README.es.md:5: there is no file Gone.H',
+                  '[fail] README.es.md:5: there is no file gone.cc', '[fail] README.es.md:7: there is no file Lost.H'],
+                 out.lines(chomp: true).grep(/fail/)
   end
 
   def test_the_options_of_the_environment_reach_the_compiler
