@@ -397,6 +397,10 @@ namespace Aleph
      *  that goes first takes the hole above it, and the element takes the
      *  last hole. Nothing moves if the element is in its place.
      *
+     *  The result of each comparison is converted to bool before `or`,
+     *  `and` or `not` take it: those of its type, if it had them, would not
+     *  stop before comparing an entry out of the range.
+     *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
      *  @param[in,out] ptr the items of the heap.
@@ -411,7 +415,7 @@ namespace Aleph
     size_t hole_down(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t c = first_child(ptr, l, r, cmp);
-      if (c > r or cmp(ptr[l], ptr[c])) // does the heap property hold?
+      if (c > r or static_cast<bool>(cmp(ptr[l], ptr[c]))) // does the heap property hold?
         return l; // yes ==> stop: nothing moves
 
       auto item = std::move(ptr[l]); // its entry is the hole
@@ -424,7 +428,7 @@ namespace Aleph
               i = c;
               c = first_child(ptr, i, r, cmp);
             }
-          while (c <= r and not cmp(item, ptr[c]));
+          while (c <= r and not static_cast<bool>(cmp(item, ptr[c])));
         }
       catch (...)
         { // each item that went up goes back down, and the element to `l`
@@ -447,6 +451,10 @@ namespace Aleph
      *  that goes after it takes the hole below it, and the element takes
      *  the last hole. Nothing moves if the element is in its place.
      *
+     *  The result of each comparison is converted to bool before `or`,
+     *  `and` or `not` take it: those of its type, if it had them, would not
+     *  stop before comparing an entry out of the range.
+     *
      *  @tparam A the items numbered from 1: a pointer to the entry 0 of
      *          the array, or a From_One.
      *  @param[in,out] ptr the items of the heap.
@@ -461,7 +469,7 @@ namespace Aleph
     decltype(auto) hole_up(A ptr, const size_t l, const size_t r, Compare & cmp)
     {
       size_t p = parent_of(ptr, r, l);
-      if (r <= l or cmp(ptr[p], ptr[r])) // does the heap property hold?
+      if (r <= l or static_cast<bool>(cmp(ptr[p], ptr[r]))) // does the heap property hold?
         return ptr[r]; // yes ==> stop: nothing moves
 
       auto item = std::move(ptr[r]); // its entry is the hole
@@ -474,7 +482,7 @@ namespace Aleph
               i = p;
               p = parent_of(ptr, i, l);
             }
-          while (i > l and not cmp(ptr[p], item));
+          while (i > l and not static_cast<bool>(cmp(ptr[p], item)));
         }
       catch (...)
         { // each item that went down goes back up, and the element to `r`

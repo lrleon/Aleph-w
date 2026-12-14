@@ -41,6 +41,7 @@
 #include <bitset>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <numeric>
@@ -1962,6 +1963,97 @@ TYPED_TEST(ArrayHeapItemsThatWriteThrough, AreExchanged)
               }
             ASSERT_TRUE(placed == nullptr or In::bound(*placed).second == static_cast<int>(sift.r))
               << order_of(pri, n) << sift.name() << ": the item that sift_up() gives";
+            ++sifts;
+          });
+      });
+  EXPECT_EQ(sifts, 1164099u);
+}
+
+// A comparison whose result is not a bool, but of a type with an `or`, an
+// `and` and a `not` of its own (the operators ||, && and !), which do not
+// stop after their first operand, as those of bool do: a sift that gave
+// them a result would make a comparison that a bool would have spared, of
+// an item out of its range
+namespace
+{
+  struct Verdict
+  {
+    bool value;
+
+    explicit operator bool() const noexcept { return value; }
+
+    friend bool operator or(const bool a, const Verdict & b) noexcept { return a or b.value; }
+    friend bool operator and(const bool a, const Verdict & b) noexcept { return a and b.value; }
+    friend Verdict operator not(const Verdict & a) noexcept { return {not a.value}; }
+  };
+
+  // A comparison of ints that gives a Result and writes down the entries
+  // of its array that it compares: -1 for the element that a hole holds,
+  // which is in none
+  template <class Result>
+  struct Logged_Less
+  {
+    const int *a; // the entry 0
+    size_t size;
+    Array<std::pair<long, long>> *log;
+
+    long entry(const int & x) const noexcept
+    {
+      const std::less<const int *> before;
+      return before(&x, a) or not before(&x, a + size) ? -1 : static_cast<long>(&x - a);
+    }
+
+    Result operator()(const int & x, const int & y) const
+    {
+      log->append(std::make_pair(entry(x), entry(y)));
+      return Result{x < y};
+    }
+  };
+}
+
+// Every sift of every order of up to 7 items: the comparisons of a bool,
+// in the same order, and the same items in the same entries
+TEST(ArrayHeapSifts, AComparisonWhoseResultHasItsOwnOrAndAndNotComparesWhatABoolDoes)
+{
+  // The `or` and the `and` of a bool and a Verdict, and the `not` of a
+  // Verdict, are those of Verdict, which take both operands
+  int made = 0;
+  const auto made_verdict = [&made] (const bool value)
+    {
+      ++made;
+      return Verdict{value};
+    };
+  const bool yes = true;
+  const bool no = false;
+  EXPECT_TRUE(yes or made_verdict(false));
+  EXPECT_FALSE(no and made_verdict(true));
+  EXPECT_FALSE(static_cast<bool>(not made_verdict(true)));
+  EXPECT_EQ(made, 3);
+
+  Array<std::pair<long, long>> verdicts, bools;
+  verdicts.reserve(64);
+  bools.reserve(64);
+  size_t sifts = 0;
+  for (size_t n = 1; n <= Most_Sifted; ++n)
+    for_each_order(n, [&] (const int *pri)
+      {
+        for_each_sift(n, [&] (const Sift sift)
+          {
+            if (HasFatalFailure())
+              return;
+            int a[2 * Most_Sifted + 2] = {}; // the children of the last entry, were they compared
+            int b[2 * Most_Sifted + 2] = {};
+            for (size_t k = 1; k <= n; ++k)
+              a[k] = b[k] = pri[k - 1];
+            verdicts.clear();
+            bools.clear();
+            Logged_Less<Verdict> verdict{a, std::size(a), &verdicts};
+            Logged_Less<bool> plain{b, std::size(b), &bools};
+            run(sift, a, verdict);
+            run(sift, b, plain);
+            ASSERT_EQ(verdicts, bools) << order_of(pri, n) << sift.name();
+            for (size_t k = 1; k <= n; ++k)
+              ASSERT_EQ(a[k], b[k]) << order_of(pri, n) << sift.name() << ", entry " << k;
             ++sifts;
           });
       });
