@@ -41,6 +41,14 @@ STD_INTEROP_TEST_FILES = %w[
   Tests/ah-zip.cc Tests/ah-zip-utils_test.cc
 ].freeze
 
+# What marks a line whose long is the type that an interface from outside
+# the library takes or gives (CONTRIBUTING.md, "Coding conventions")
+LONG_INTEROP_MARKER = 'long-interop:'.freeze
+
+# The files of the library whose purpose is such an interface: the C++
+# classes of GMP and MPFR, which take and give long
+LONG_INTEROP_FILES = %w[gmpfrxx.h].freeze
+
 
 def vendored_path?(path)
   VENDORED_PATH_PREFIXES.any? { |prefix| path.start_with?(prefix) }
@@ -192,6 +200,63 @@ def added_std_uses(before, path, old_path = nil)
 end
 
 
+# Whether path is a file of the library, in the root of the repository,
+# that must not name the type long more times than it does
+def long_checked_library_file?(path)
+  !path.include?('/') && (HEADER_EXTS + ['.C']).include?(File.extname(path)) &&
+    !LONG_INTEROP_FILES.include?(path)
+end
+
+
+# How many times the code of content names the type long, without its
+# comments and literals, nor the lines that LONG_INTEROP_MARKER marks. A
+# long beside another long, as in `unsigned long long`, or before double,
+# names another type and does not count; that of `unsigned long` and of
+# `long int` does
+def long_uses(content)
+  code = content.lines.map do |line|
+    line.include?(LONG_INTEROP_MARKER) ? line.gsub(/\blong\b/, 'long_interop') : line
+  end.join
+  tokens = cpp_token_stream(code).split("\n")
+  tokens.each_index.count do |i|
+    tokens[i] == 'long' && tokens[i + 1] != 'long' && tokens[i + 1] != 'double' &&
+      (i.zero? || tokens[i - 1] != 'long')
+  end
+end
+
+
+# How many more times than before the code of a file names the type long:
+# against the revision that the changes start from (merge_base()), and zero
+# if it does not name it more. Counting by file, moving code adds none
+def added_long_uses(before, path, old_path = nil)
+  current = long_uses(File.read(path))
+  previous = long_uses(git_show_optional("#{before}:#{old_path || path}") || '')
+  [current - previous, 0].max
+end
+
+
+# A failure for each file of the library among files_details that names
+# the type long more times than before. A long has 32 bits on 64-bit
+# Windows, where a size_t has 64: a position, an index or a count kept in
+# one is wrong there from 2^31 items on
+def long_failures(before, files_details)
+  files_details.filter_map do |detail|
+    path = detail[:path]
+    next unless long_checked_library_file?(path) && File.exist?(path)
+
+    added = added_long_uses(before, path, detail[:old_path])
+    next if added.zero?
+
+    "#{path} names the type long #{added} more #{added == 1 ? 'time' : 'times'} than before: a long " \
+      'has 32 bits on 64-bit Windows, where a container may hold 2^31 items or more; use ' \
+      'std::ptrdiff_t for a position or a difference, size_t for a count, and long long or a ' \
+      'type of <cstdint> for a number of a given width; or end each line where long is the ' \
+      'type that an interface from outside the library takes or gives with ' \
+      "`// #{LONG_INTEROP_MARKER} <why>`"
+  end
+end
+
+
 def mit_license_header?(path)
   begin
     head = path.read.lines.first(80)
@@ -321,6 +386,7 @@ def main
                 "independent oracle, with `// #{STD_INTEROP_MARKER} <why>`"
   end
 
+  failures.concat(long_failures(before, files_details))
   failures.concat(moved_from_failures(before, files_details)) unless files_details.empty?
 
   unless failures.empty?

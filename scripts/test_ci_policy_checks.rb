@@ -324,6 +324,106 @@ class TestCiPolicyChecks < Minitest::Test
     end
   end
 
+  def test_long_uses_counts_the_long_of_the_code_only
+    code = <<~CPP
+      // long in a comment
+      /* long in a block */
+      const char * s = "long in a literal";
+      long a;  unsigned long b;  long int c;  long unsigned d;
+      long long e;  unsigned long long f;  long long int g;  long double h;
+      const long & i = a;  auto j = static_cast<long>(e);  Array<long> k;
+      long n = mpz_get_si(z);  // long-interop: what GMP gives
+      int longer;  int to_long;  auto x = 5l;  auto y = 5L;
+    CPP
+    assert_equal 7, long_uses(code)
+  end
+
+  def test_long_uses_tells_long_from_long_long_and_from_long_double
+    assert_equal 0, long_uses('')
+    assert_equal 1, long_uses('long')
+    assert_equal 0, long_uses('long long')
+    assert_equal 0, long_uses('long double')
+    assert_equal 0, long_uses("long // a comment between the two\n  long m;\nlong\ndouble q;\n")
+    assert_equal 2, long_uses('void f(long, long);')
+    assert_equal 2, long_uses('long a; long b;')
+    assert_equal 1, long_uses('long long a; long b;')
+    assert_equal 1, long_uses('long a; long long b;')
+    assert_equal 1, long_uses('unsigned long long a; unsigned long b;')
+    assert_equal 1, long_uses('long double a; long b; double c;')
+  end
+
+  def test_added_long_uses_counts_what_a_file_adds
+    path = 'tpl_x.H'
+    before = 'origin/main'
+    old_content = "long a;\nlong long w;\nlong b;\n"
+    cases = {
+      old_content => 0,
+      "long b;\nlong a;\nlong long w;\n" => 0, # moved
+      "long a;\nlong long w;\n" => 0, # one less
+      "long a;\nlong long w;\nstd::ptrdiff_t b;\nlong c;\n" => 0, # one for another
+      "#{old_content}long c;\n" => 1,
+      "#{old_content}long c;\nunsigned long d;\n" => 2,
+      "#{old_content}long long c;\nlong double d;\n" => 0,
+      "#{old_content}long c = strtol(s, nullptr, 10); // long-interop: what strtol gives\n" => 0
+    }
+    def_mock_git_show({ "#{before}:#{path}" => old_content }) do
+      cases.each do |new_content, added|
+        def_mock_file_read({ path => new_content }) do
+          assert_equal added, added_long_uses(before, path), new_content
+        end
+      end
+    end
+  end
+
+  def test_added_long_uses_of_a_new_and_of_a_renamed_file
+    before = 'origin/main'
+    code = "long a;\nunsigned long b;\n"
+    def_mock_git_show({ "#{before}:old.H" => code }) do
+      def_mock_file_read({ 'new.H' => code, 'fresh.H' => code }) do
+        assert_equal 0, added_long_uses(before, 'new.H', 'old.H')
+        assert_equal 2, added_long_uses(before, 'fresh.H')
+      end
+    end
+  end
+
+  def test_long_checked_library_files
+    assert long_checked_library_file?('tpl_dynArray.H')
+    assert long_checked_library_file?('ah-convert.H')
+    assert long_checked_library_file?('hash-fct.C')
+    refute long_checked_library_file?('gmpfrxx.h')
+    refute long_checked_library_file?('Tests/dynarray.cc')
+    refute long_checked_library_file?('Tests/graph_harness.H')
+    refute long_checked_library_file?('Examples/dijkstra_example.cc')
+    refute long_checked_library_file?('scripts/ci_policy_checks.rb')
+    refute long_checked_library_file?('CMakeLists.txt')
+  end
+
+  # One failure for each file of the library that names long more times
+  # than before: not for the files of GMP, the tests, a file that is gone,
+  # one that names it fewer times, nor one renamed with what it had
+  def test_long_failures_names_each_file_of_the_library_that_adds_a_long
+    before = 'origin/main'
+    olds = { 'tpl_x.H' => "long a;\n", 'tpl_y.H' => "long a;\nlong b;\n", 'tpl_old.H' => "long a;\n" }
+    news = { 'tpl_x.H' => "long a;\nlong b;\nunsigned long c;\n", 'tpl_y.H' => "long long a;\nlong b;\n",
+             'gmpfrxx.h' => "long a;\n", 'Tests/x_test.cc' => "long a;\n", 'tpl_new.H' => "unsigned long n;\n",
+             'tpl_renamed.H' => "long a;\n", 'tpl_marked.H' => "long a; // long-interop: what GSL takes\n" }
+    details = (news.keys + ['tpl_gone.H']).map { |p| { status: 'M', path: p, old_path: p } }
+    details.find { |d| d[:path] == 'tpl_renamed.H' }.merge!(status: 'R', old_path: 'tpl_old.H')
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p('Tests')
+        news.each { |path, text| File.write(path, text) }
+        def_mock_git_show(olds.transform_keys { |path| "#{before}:#{path}" }) do
+          failures = long_failures(before, details)
+          assert_equal 2, failures.size, failures.inspect
+          assert_match(/\Atpl_x\.H names the type long 2 more times than before: /, failures[0])
+          assert_match(/\Atpl_new\.H names the type long 1 more time than before: /, failures[1])
+          failures.each { |f| assert_includes f, '`// long-interop: <why>`' }
+        end
+      end
+    end
+  end
+
   private
 
   # A test with two std::vector, a and b, apart from the assertion that a
