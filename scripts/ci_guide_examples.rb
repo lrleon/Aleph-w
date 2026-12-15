@@ -16,10 +16,11 @@
 #     body of a function, but for its lines up to the last #include, and on
 #     to the #endif of each #if open there and to the end of a line that goes
 #     on in the next one, which stay above it, or, if it names main out of
-#     its comments and literals, as a program, as it is: what it uses has to
-#     be in the block. One with a line that begins with the definition of
-#     main() is tried first as a program, and its errors are those that the
-#     gate gives if it compiles in neither way. Code that is not meant to
+#     its comments and literals, as a program, as it is, which has to declare
+#     the main of the program, and not only a main of a class: what it uses
+#     has to be in the block. One with a line that begins with the definition
+#     of main() is tried first as a program, and its errors are those that
+#     the gate gives if it compiles in neither way. Code that is not meant to
 #     compile goes in a block of another kind (```text), where a fence of
 #     C++ is text. A block or a comment that is open where the guide ends is
 #     an error, though GitHub ends it there, as are a comment that does not
@@ -46,11 +47,16 @@
 #     cells of a row beyond those of its table;
 #   - the files that a guide names, as `Dijkstra.H`, `dijkstra_example.cc`
 #     or `Examples/dijkstra_example.cc`: they have to be in the root, in
-#     Examples or in Tests, with the folders of their names.
+#     Examples or in Tests, with the folders of their names, which may have
+#     dots, as Examples/v2.1/x.cc. A name with a folder . or .. is not
+#     checked.
 #
 # An error of a file, as a block that does not end, fails the gate with its
 # place; its examples and its tables are not checked then, but the names of
-# files in it and the other files are.
+# files in it and the other files are. A file that the gate cannot read, or
+# that is not UTF-8, fails it too, and the other files are checked. A mark
+# of the order of the bytes (BOM) at the beginning of a file goes, as on
+# GitHub.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
@@ -72,16 +78,20 @@
 # paragraph, which GitHub reads as text of the paragraph, is an item. In a
 # table, a row with four spaces or more before it, or that begins with ```
 # and not with a bar, ends the table; a row in the next item of a list, or
-# in its quote, goes on the table of the item before it; a first row that
-# is || alone, which GitHub reads as one empty cell, begins no table; a
-# link with a title or with ( in its target, or a reference with \], hides
-# the names of its row; and a name with Aleph:: is found in the global
-# namespace too, as Aleph::printf. A \` before a span pairs the backticks of
-# its line in another way, and a name of a file is read in each line as it
-# is too: it is checked also where GitHub shows no span of it, as after a
-# \`, in a block of code of another language or in a cell beyond those of
-# its table, and not in a span with blanks around it after one that comes
-# from the line before.
+# in its quote, goes on the table of the item before it; a table that
+# begins in a paragraph of an item of a list after its first one is read
+# as out of the item: a row with fewer blanks than the column of the item
+# goes on the table, which GitHub ends there, and one with four or more
+# ends it, which GitHub keeps in it up to three more than that column; a
+# first row that is || alone, which GitHub reads as one empty cell, begins
+# no table; a link with a title or with ( in its target, or a reference
+# with \], hides the names of its row; and a name with Aleph:: is found in
+# the global namespace too, as Aleph::printf. A \` before a span pairs the
+# backticks of its line in another way, and a name of a file is read in
+# each line as it is too: it is checked also where GitHub shows no span of
+# it, as after a \`, in a block of code of another language or in a cell
+# beyond those of its table, and not in a span with blanks around it after
+# one that comes from the line before.
 #
 # In a header, Doxygen hides a comment of HTML that begins after text in
 # its line too, which the gate reads, or with <!-->, up to the next -->; and
@@ -103,7 +113,11 @@
 # and * in two lines. A ' in a hexadecimal number with a fraction, as
 # 0x1.A'Bp0, or after a line that goes on, and a // comment that goes on in
 # the next line through the last of two \, are read in another way than the
-# compiler reads them, and may hide a main or show one.
+# compiler reads them, and may hide a main or show one. An example that the
+# files have more than once is compiled once, in its first place, unless it
+# names __LINE__, __FILE__ or source_location, through which what it does
+# may change with its place: one that takes its place from a macro of a
+# header is checked only in the first.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
@@ -138,6 +152,14 @@ module GuideExamples
   # The namespaces that a name of a table may begin with. In any other
   # qualified name, as `File_B_Tree<...>::Read_Only`, the first part is a class
   NAMESPACES = %w[Aleph CA].freeze
+  # What goes below the headers of a unit, for its names to be found in Aleph
+  # too: the declaration of Aleph, for the directive to compile also if the
+  # headers do not declare it, as one with only global names
+  USING = "namespace Aleph {}\nusing namespace Aleph;\n"
+  # What makes an example do what it does in another way in another place,
+  # which its directive #line gives to it: its line or its file, as through
+  # std::source_location
+  PLACED = /__LINE__|__FILE__|__FILE_NAME__|__builtin_(?:LINE|FILE)|source_location/
 
   # A piece of code of a file, whose first line is `line`
   Example = Struct.new(:file, :line, :code)
@@ -318,13 +340,14 @@ module GuideExamples
   end
 
   # The ways of an example, with the lines of its file: as a program, as it
-  # is, and as the body of main(). First goes the way that it seems to be: a
-  # program if a line begins with the definition of main(). One that does
-  # not name main, out of its comments and literals and with the lines that
-  # go on joined, is only a body, whose } goes below a line that goes on
+  # is, with the main of the program (`entry`), and as the body of main().
+  # First goes the way that it seems to be: a program if a line begins with
+  # the definition of main(). One that does not name main, out of its
+  # comments and literals and with the lines that go on joined, is only a
+  # body, whose } goes below a line that goes on
   def ways(example)
     header = header_of(example)
-    above = header ? "#include <iostream>\n#include <#{header}>\nusing namespace Aleph;\n" : ''
+    above = header ? "#include <iostream>\n#include <#{header}>\n#{USING}" : ''
     above += line_directive(example.file, example.line)
     code, inside = blank_text(example.code)
     lines = example.code.lines
@@ -332,12 +355,20 @@ module GuideExamples
     body += 1 while inside.include?(body)  # main begins in no comment, literal or spliced line
     rest = lines.drop(body).join
     rest += "\n" if rest.match?(/#{SPLICE}\z/)
-    ways = [above + example.code, "#{above}#{lines.take(body).join}int main()\n{\n" \
-                                  "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
+    ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}int main()\n{\n" \
+                                                   "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
     code = code.gsub(SPLICE, '')
     return ways if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
+  end
+
+  # What the way of an example as a program ends with, in the line where the
+  # example begins: a declaration that names the main of the program, which
+  # is not there if the main of the example is that of a class, as S::main.
+  # A line that goes on, or one with no end, ends above it
+  def entry(example)
+    "\n#{line_directive(example.file, example.line)}namespace guide_entry { using ::main; }\n"
   end
 
   # The way of an example that is tried first
@@ -346,9 +377,13 @@ module GuideExamples
   end
 
   # The units of the examples: one for those with the same code and the same
-  # header, as the blocks that the two guides share
+  # header, as the blocks that the two guides share, but for one whose code
+  # names its place (PLACED), which is a unit in each place
   def example_units(examples)
-    examples.group_by { |example| [example.code, header_of(example)] }.values.map do |same|
+    same_ones = examples.group_by do |example|
+      [example.code, header_of(example), ([example.file, example.line] if example.code.match?(PLACED))]
+    end
+    same_ones.values.map do |same|
       first, other = ways(same.first)
       Unit.new(first, same.map { |e| "#{e.file}:#{e.line}" }, other)
     end
@@ -481,22 +516,23 @@ module GuideExamples
   end
 
   # The units of the tables: one for each set of headers, which declare its
-  # names. The directive is for `::name` to find the names of Aleph too
+  # names. USING is for `::name` to find the names of Aleph too
   def table_units(names)
     names.group_by { |_, _, headers, _| headers }.map do |headers, rows|
       uses = rows.map { |file, line, _, name| "#{line_directive(file, line)}using ::#{name};\n" }
-      Unit.new("#{headers.map { |header| "#include <#{header}>\n" }.join}using namespace Aleph;\nnamespace guide\n" \
+      Unit.new("#{headers.map { |header| "#include <#{header}>\n" }.join}#{USING}namespace guide\n" \
                "{\n#{uses.join}}\n", rows.map { |file, line, _, _| "#{file}:#{line}" }.uniq)
     end
   end
 
   # The headers and the examples that a guide names and that are not in the
   # tree: the names in spans of code, with the folders that they have, as
-  # `Examples/x.cc`, and their dots, as `v2.x.H`, read in each line as it is
-  # and as GitHub shows its spans, so that a span that goes on in the next
-  # line, and pairs the backticks of the line in another way, hides none
+  # `Examples/x.cc` or `Examples/v2.1/x.cc`, and their dots, as `v2.x.H`,
+  # read in each line as it is and as GitHub shows its spans, so that a span
+  # that goes on in the next line, and pairs the backticks of the line in
+  # another way, hides none. A name with a folder . or .. is not checked
   def missing_files(root, file, text)
-    code = %r{`((?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:H|cc|C))`}
+    code = %r{`((?:(?!\.\.?/)[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:H|cc|C))`}
     text.each_line.with_index(1).flat_map do |line, number|
       (line.scan(code) | code_spans(line).scan(code)).flatten.filter_map do |name|
         next if %w[. Examples Tests].any? { |dir| File.file?(File.join(root, dir, name)) }
@@ -565,7 +601,10 @@ module GuideExamples
   #
   # The group is that of an anchor, a process that the gate waits for only
   # after its last signal to the group: until then, no other group can have
-  # its number, as that of a program that the gate has waited for could
+  # its number, as that of a program that the gate has waited for could. An
+  # error between the start of the program and its waiter kills the program
+  # and its group too, but does not take its status: the gate, which takes
+  # no such error, ends with it
   def run(program, dir, seconds)
     reader, writer = IO.pipe
     anchor = Process.spawn('sleep', (seconds + (2 * GRACE) + 1).to_s, pgroup: true, in: File::NULL,
@@ -663,12 +702,28 @@ module GuideExamples
     options
   end
 
+  # The text of a file that the gate reads, without the mark of the order of
+  # its bytes (BOM) at its beginning, which GitHub drops; Malformed if it
+  # cannot be read or is not UTF-8
+  def text_of(root, file)
+    text = File.read(File.join(root, file), encoding: 'utf-8')
+    raise Malformed, "#{file}: it is not UTF-8" unless text.valid_encoding?
+
+    text.delete_prefix("\uFEFF")
+  rescue SystemCallError => e
+    raise Malformed, "#{file}: it cannot be read: #{e.message.sub(/ @ .*/m, '')}"
+  end
+
   # The gate: prints what it found and returns whether it passes
   def main(argv)
     options = parse(argv)
-    texts = (GUIDES + HEADERS).to_h { |f| [f, File.read(File.join(options[:root], f), encoding: 'utf-8')] }
-    guides = texts.slice(*GUIDES)
     faults = []
+    texts = (GUIDES + HEADERS).each_with_object({}) do |file, read|
+      read[file] = text_of(options[:root], file)
+    rescue Malformed => e
+      faults << e.message
+    end
+    guides = texts.slice(*GUIDES)
     blocks = []
     names = []
     texts.each do |file, text|
