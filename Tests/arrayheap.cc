@@ -2239,3 +2239,370 @@ TEST(ArrayHeapSifts, AHoleTakesTheElementOutByItsExplicitMoveConstructor)
   EXPECT_EQ(sifts, 1164099u);
   EXPECT_EQ(copies, 0u);
 }
+
+// The exchanges of the heap and getMin() move an item whose move
+// constructor is explicit, as a hole does: the std::swap() of libstdc++
+// and that of MSVC initialize their temporary by copy, which takes the copy
+// constructor of such an item, though they say that they do not throw, and
+// `T x = std::move(y)` takes it with any library. Before, with libstdc++,
+// a heapsort of 7 items that move a hole copied them 6 times, and
+// getMin() copied the minimum with any library
+namespace
+{
+  // Explicit, with a destructor of its own: the sifts exchange it
+  struct Explicit_Owner : Explicit
+  {
+    Explicit_Owner() = default;
+    Explicit_Owner(const int p, const int i) noexcept : Explicit(p, i) {}
+    explicit Explicit_Owner(Explicit_Owner && o) noexcept : Explicit(static_cast<Explicit &&>(o)) {}
+    Explicit_Owner(const Explicit_Owner &) = default;
+    Explicit_Owner & operator=(Explicit_Owner &&) noexcept = default;
+    Explicit_Owner & operator=(const Explicit_Owner &) = default;
+    ~Explicit_Owner() {}
+  };
+
+  static_assert(not arrayheap_detail::moves_a_hole<Explicit_Owner *>);
+  static_assert(std::is_nothrow_constructible_v<Explicit_Owner, Explicit_Owner &&>);
+  static_assert(not std::is_nothrow_convertible_v<Explicit_Owner &&, Explicit_Owner>);
+
+  // A comparison that may throw, and throws at the call that `calls` says
+  struct Explicit_Throwing_Less
+  {
+    Calls *calls;
+
+    bool operator()(const Explicit & a, const Explicit & b) const
+    {
+      if (++calls->count == calls->throw_at)
+        throw std::runtime_error("comparison");
+      return a.pri < b.pri;
+    }
+  };
+
+  // The orders of more items than these do not throw: their throws would
+  // take most of the time
+  constexpr size_t Most_Thrown = 5;
+
+  // The priorities and the identities of the entries 1 to n of an array
+  struct Contents
+  {
+    int pri[Most_Sifted + 1] = {};
+    int id[Most_Sifted + 1] = {};
+
+    template <class X> Contents(const X *a, const size_t n)
+    {
+      for (size_t k = 1; k <= n; ++k)
+        {
+          pri[k] = a[k].pri;
+          id[k] = a[k].id;
+        }
+    }
+
+    bool operator==(const Contents &) const = default;
+  };
+
+  // Whether the identities of the n items from a are 1 to n, each once
+  template <class X> bool each_once(const X *a, const size_t n)
+  {
+    unsigned seen = 0;
+    for (size_t k = 0; k < n; ++k)
+      seen |= 1u << a[k].id;
+    return seen == (2u << n) - 2;
+  }
+
+  // Each operation on every order of up to 7 items, with each comparison
+  // of those of up to 5 items throwing in turn: heapsort() and
+  // faster_heapsort(), insert() of the last item in a heap of the others,
+  // getMin(), update() of each entry to a first priority and to a last
+  // one, and remove() of each entry, with that comparison and with one that
+  // does not throw. A throw leaves the heap as it was, and a sort keeps
+  // every item. The copies of each operation, which must be none, and the
+  // runs of all, the throws among them
+  template <class X> void expect_no_operation_to_copy(const size_t expected_runs, const size_t expected_throws)
+  {
+    enum { Sort, Faster_Sort, Insert, Get_Min, Update, Remove, Safe_Remove, Operations };
+    const char * const name[Operations] = {"heapsort()", "faster_heapsort()", "insert()", "getMin()",
+                                           "update()", "remove()", "remove() with a comparison that does not throw"};
+    size_t copies[Operations] = {};
+    size_t runs = 0, throws = 0;
+    for (size_t n = 1; n <= Most_Sifted; ++n)
+      for_each_order(n, [&] (const int *pri)
+        {
+          // Runs run(at) with its comparison throwing at its call at, from
+          // 1 while it throws, and at last with none (at 0 for the orders
+          // of more items than Most_Thrown); run() says whether it threw
+          const auto each_throw = [&] (auto run)
+          {
+            for (size_t at = n <= Most_Thrown ? 1 : 0; ; ++at)
+              {
+                ++runs;
+                if (not run(at))
+                  return;
+                ++throws;
+              }
+          };
+
+          for (const int which : {Sort, Faster_Sort})
+            each_throw([&] (const size_t at)
+              {
+                X a[Most_Sifted];
+                for (size_t k = 0; k < n; ++k)
+                  a[k] = X(pri[k], static_cast<int>(k + 1));
+                Calls calls;
+                calls.throw_at = at;
+                const Explicit_Throwing_Less cmp{&calls};
+                Explicit::copies = 0;
+                bool thrown = false;
+                try
+                  {
+                    if (which == Sort)
+                      heapsort(a, n, cmp);
+                    else
+                      faster_heapsort(a, n, cmp);
+                  }
+                catch (const std::runtime_error &)
+                  {
+                    thrown = true;
+                  }
+                copies[which] += Explicit::copies;
+                EXPECT_TRUE(each_once(a, n)) << name[which] << ", " << order_of(pri, n);
+                for (size_t k = 1; k < n and not thrown; ++k)
+                  EXPECT_LE(a[k - 1].pri, a[k].pri) << name[which] << ", " << order_of(pri, n);
+                return thrown;
+              });
+
+          // op(heap) on a heap of the first m items, after prepare(heap)
+          const auto on_heap = [&] (const int which, const size_t m, auto prepare, auto op)
+          {
+            each_throw([&] (const size_t at)
+              {
+                Calls calls;
+                ArrayHeap<X, Explicit_Throwing_Less> heap(Most_Sifted + 1, Explicit_Throwing_Less{&calls});
+                for (size_t k = 0; k < m; ++k)
+                  heap.insert(X(pri[k], static_cast<int>(k + 1)));
+                prepare(heap);
+                const Contents before(&heap[0], m);
+                calls.throw_at = at == 0 ? 0 : calls.count + at;
+                Explicit::copies = 0;
+                try
+                  {
+                    op(heap);
+                  }
+                catch (const std::runtime_error &)
+                  {
+                    copies[which] += Explicit::copies;
+                    EXPECT_EQ(heap.size(), m) << name[which] << ", " << order_of(pri, n);
+                    EXPECT_TRUE(Contents(&heap[0], m) == before) << name[which] << ", " << order_of(pri, n);
+                    return true;
+                  }
+                copies[which] += Explicit::copies;
+                calls.throw_at = 0;
+                EXPECT_TRUE(valid_heap(&heap[0], 1, heap.size(), Explicit_Throwing_Less{&calls}))
+                  << name[which] << ", " << order_of(pri, n);
+                return false;
+              });
+          };
+          const auto as_built = [] (auto &) {};
+
+          on_heap(Insert, n - 1, as_built, [&] (auto & heap) { heap.insert(X(pri[n - 1], static_cast<int>(n))); });
+          on_heap(Get_Min, n, as_built, [&] (auto & heap) { EXPECT_EQ(heap.getMin().pri, 0); });
+          for (size_t e = 1; e <= n; ++e)
+            {
+              for (const int to : {-1, static_cast<int>(n)})
+                on_heap(Update, n, [&] (auto & heap) { heap[e].pri = to; }, [&] (auto & heap) { heap.update(heap[e]); });
+              on_heap(Remove, n, as_built, [&] (auto & heap) { heap.remove(heap[e]); });
+
+              ArrayHeap<X, Explicit_Less> heap(Most_Sifted + 1);
+              for (size_t k = 0; k < n; ++k)
+                heap.insert(X(pri[k], static_cast<int>(k + 1)));
+              Explicit::copies = 0;
+              heap.remove(heap[e]);
+              copies[Safe_Remove] += Explicit::copies;
+              ++runs;
+              EXPECT_TRUE(valid_heap(&heap[0], 1, heap.size(), Explicit_Less())) << order_of(pri, n);
+            }
+        });
+    for (int which = 0; which < Operations; ++which)
+      EXPECT_EQ(copies[which], 0u) << name[which];
+    EXPECT_EQ(runs, expected_runs);
+    EXPECT_EQ(throws, expected_throws);
+  }
+}
+
+TEST(ArrayHeapThrowingCompare, NoOperationCopiesAnItemWhoseMoveConstructorIsExplicit)
+{
+  {
+    SCOPED_TRACE("an item that moves a hole");
+    expect_no_operation_to_copy<Explicit>(1691014, 31778);
+  }
+  {
+    SCOPED_TRACE("an item that is exchanged");
+    expect_no_operation_to_copy<Explicit_Owner>(1691014, 31778);
+  }
+}
+
+// An item whose move constructor is explicit and that has no copy
+// constructor: the std::swap() of libstdc++ and that of MSVC cannot be
+// instantiated with it, and with libstdc++ the heapsorts and the heap did
+// not compile with it. Through a hole and by exchanges, with a comparison
+// that may throw, as a comparison that does not throw leaves out the code
+// that undoes a sift. getMin() cannot return such an item: a function
+// that returns a variable by its name initializes its result by copy, if
+// it does not build the variable in it
+namespace
+{
+  struct Moved_Only_Directly
+  {
+    int pri = 0;
+    int id = 0;
+
+    Moved_Only_Directly() = default;
+    Moved_Only_Directly(const int p, const int i) noexcept : pri(p), id(i) {}
+    explicit Moved_Only_Directly(Moved_Only_Directly && o) noexcept : pri(o.pri), id(o.id) {}
+    Moved_Only_Directly(const Moved_Only_Directly &) = delete;
+    Moved_Only_Directly & operator=(Moved_Only_Directly &&) noexcept = default;
+  };
+
+  // The same, with a destructor of its own: the sifts exchange it
+  struct Moved_Only_Directly_Owner : Moved_Only_Directly
+  {
+    Moved_Only_Directly_Owner() = default;
+    Moved_Only_Directly_Owner(const int p, const int i) noexcept : Moved_Only_Directly(p, i) {}
+    explicit Moved_Only_Directly_Owner(Moved_Only_Directly_Owner && o) noexcept
+      : Moved_Only_Directly(static_cast<Moved_Only_Directly &&>(o)) {}
+    Moved_Only_Directly_Owner & operator=(Moved_Only_Directly_Owner &&) noexcept = default;
+    ~Moved_Only_Directly_Owner() {}
+  };
+
+  static_assert(arrayheap_detail::moves_a_hole<Moved_Only_Directly *>);
+  static_assert(not arrayheap_detail::moves_a_hole<Moved_Only_Directly_Owner *>);
+  static_assert(not std::is_convertible_v<Moved_Only_Directly &&, Moved_Only_Directly>);
+  static_assert(not std::is_convertible_v<Moved_Only_Directly_Owner &&, Moved_Only_Directly_Owner>);
+
+  // A comparison that may throw
+  struct Directly_Less
+  {
+    bool operator()(const Moved_Only_Directly & a, const Moved_Only_Directly & b) const { return a.pri < b.pri; }
+  };
+
+  template <class X> void expect_the_heap_to_take_an_item_with_no_copy()
+  {
+    constexpr int n = 9;
+    const int pri[n] = {5, 3, 8, 1, 9, 2, 7, 3, 6};
+
+    X a[n], b[n];
+    for (int k = 0; k < n; ++k)
+      {
+        a[k] = X(pri[k], k);
+        b[k] = X(pri[k], k);
+      }
+    heapsort(a, n, Directly_Less());
+    faster_heapsort(b, n, Directly_Less());
+    for (int k = 1; k < n; ++k)
+      {
+        EXPECT_LE(a[k - 1].pri, a[k].pri);
+        EXPECT_LE(b[k - 1].pri, b[k].pri);
+      }
+
+    ArrayHeap<X, Directly_Less> heap(n);
+    for (int k = 0; k < n; ++k)
+      heap.insert(X(pri[k], k));
+    heap[4].pri = 0;
+    heap.update(heap[4]); // up to the root
+    heap[1].pri = 10;
+    heap.update(heap[1]); // down to a leaf
+    heap.remove(heap[3]);
+    ASSERT_EQ(heap.size(), size_t(n - 1));
+    ASSERT_TRUE(valid_heap(&heap[0], 1, heap.size(), Directly_Less()));
+    for (int last = -1; not heap.is_empty(); )
+      {
+        EXPECT_LE(last, heap.top().pri);
+        last = heap.top().pri;
+        heap.remove(heap.top());
+      }
+  }
+}
+
+TEST(ArrayHeap, AnItemWhoseMoveConstructorIsExplicitNeedsNoCopyConstructor)
+{
+  {
+    SCOPED_TRACE("an item that moves a hole");
+    expect_the_heap_to_take_an_item_with_no_copy<Moved_Only_Directly>();
+  }
+  {
+    SCOPED_TRACE("an item that is exchanged");
+    expect_the_heap_to_take_an_item_with_no_copy<Moved_Only_Directly_Owner>();
+  }
+}
+
+// The items that the exchanges of the heap move, with a direct
+// initialization, and those that they leave to std::swap(): an explicit
+// move constructor that does not throw, with a copy constructor that may
+// throw or with none, and no other. With a copy constructor that does not
+// throw either, std::swap() copies the item with libstdc++, as nothing
+// tells which constructor a copy initialization takes when neither throws
+namespace
+{
+  struct Explicit_With_Safe_Copy
+  {
+    int pri = 0;
+
+    Explicit_With_Safe_Copy() = default;
+    explicit Explicit_With_Safe_Copy(Explicit_With_Safe_Copy && o) noexcept : pri(o.pri) {}
+    Explicit_With_Safe_Copy(const Explicit_With_Safe_Copy & o) noexcept : pri(o.pri) {}
+    Explicit_With_Safe_Copy & operator=(Explicit_With_Safe_Copy &&) noexcept = default;
+    Explicit_With_Safe_Copy & operator=(const Explicit_With_Safe_Copy &) = default;
+  };
+
+  struct Explicit_That_May_Throw
+  {
+    int pri = 0;
+
+    Explicit_That_May_Throw() = default;
+    explicit Explicit_That_May_Throw(Explicit_That_May_Throw && o) : pri(o.pri) {}
+    Explicit_That_May_Throw(const Explicit_That_May_Throw & o) noexcept : pri(o.pri) {}
+    Explicit_That_May_Throw & operator=(Explicit_That_May_Throw &&) noexcept = default;
+    Explicit_That_May_Throw & operator=(const Explicit_That_May_Throw &) = default;
+  };
+
+  static_assert(arrayheap_detail::moves_only_directly<Explicit>);
+  static_assert(arrayheap_detail::moves_only_directly<Explicit_Owner>);
+  static_assert(arrayheap_detail::moves_only_directly<Moved_Only_Directly>);
+  static_assert(arrayheap_detail::moves_only_directly<Moved_Only_Directly_Owner>);
+  static_assert(not arrayheap_detail::moves_only_directly<Explicit_With_Safe_Copy>);
+  static_assert(not arrayheap_detail::moves_only_directly<Explicit_That_May_Throw>);
+  static_assert(not arrayheap_detail::moves_only_directly<Item>);
+  static_assert(not arrayheap_detail::moves_only_directly<Wary>);
+  static_assert(not arrayheap_detail::moves_only_directly<Kept>);
+  static_assert(not arrayheap_detail::moves_only_directly<int>);
+  static_assert(not arrayheap_detail::moves_only_directly<std::string>);
+  static_assert(not arrayheap_detail::moves_only_directly<std::pair<long, long>>);
+
+  // The exchange of the items says whether it may throw as std::swap()
+  // does, also when it exchanges them by their moves: it may if the move
+  // assignment may
+  struct Explicit_That_May_Throw_On_Assignment
+  {
+    int pri = 0;
+
+    Explicit_That_May_Throw_On_Assignment() = default;
+    explicit Explicit_That_May_Throw_On_Assignment(Explicit_That_May_Throw_On_Assignment && o) noexcept : pri(o.pri) {}
+    Explicit_That_May_Throw_On_Assignment(const Explicit_That_May_Throw_On_Assignment & o) : pri(o.pri) {}
+    Explicit_That_May_Throw_On_Assignment & operator=(Explicit_That_May_Throw_On_Assignment && o)
+    {
+      pri = o.pri;
+      return *this;
+    }
+  };
+
+  template <class X>
+  inline constexpr bool exchanged_with_no_throw =
+    noexcept(arrayheap_detail::swap_items(std::declval<X &>(), std::declval<X &>()));
+
+  static_assert(arrayheap_detail::moves_only_directly<Explicit_That_May_Throw_On_Assignment>);
+  static_assert(not exchanged_with_no_throw<Explicit_That_May_Throw_On_Assignment>);
+  static_assert(exchanged_with_no_throw<Explicit>);
+  static_assert(exchanged_with_no_throw<Moved_Only_Directly>);
+  static_assert(exchanged_with_no_throw<int>);
+  static_assert(exchanged_with_no_throw<Item>);
+  static_assert(not exchanged_with_no_throw<Wary>);
+}
