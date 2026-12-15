@@ -298,6 +298,51 @@ namespace Aleph
       return p;
     }
 
+    /** @brief Whether a direct initialization moves an item with no throw,
+     *         and a copy initialization may throw or cannot be made.
+     *
+     *  So it is when the move constructor of the item is explicit and does
+     *  not throw, and its copy constructor may throw or is deleted: a
+     *  direct initialization, `T x(std::move(y))`, takes the move
+     *  constructor, and a copy initialization, `T x = std::move(y)`, takes
+     *  no constructor that is explicit.
+     *
+     *  @tparam T the type of the item.
+     */
+    template <class T>
+    inline constexpr bool moves_only_directly =
+      std::is_nothrow_constructible_v<T, T &&> and not std::is_nothrow_convertible_v<T &&, T>;
+
+    /** @brief Exchange two items.
+     *
+     *  By std::swap(), but for an item that moves_only_directly says, which
+     *  is exchanged by three moves, with a direct initialization. The
+     *  generic std::swap() of libstdc++ and that of the library of MSVC
+     *  initialize their temporary by copy: they would copy such an item,
+     *  or could not be instantiated, and they say that they do not throw,
+     *  so that a copy that throws would end the program. That of libc++
+     *  initializes it directly, as this one does.
+     *
+     *  @tparam T the type of the items.
+     *  @param[in,out] a an item.
+     *  @param[in,out] b another item.
+     *  @throws what the moves of the items throw, if std::swap() says that
+     *          they may: for such an item, what its move assignment throws.
+     */
+    template <class T>
+    inline constexpr
+    void swap_items(T & a, T & b) noexcept(noexcept(std::swap(a, b)))
+    {
+      if constexpr (moves_only_directly<T>)
+        {
+          T tmp(std::move(a));
+          a = std::move(b);
+          b = std::move(tmp);
+        }
+      else
+        std::swap(a, b);
+    }
+
     /** @brief Take back down an item that sift_up() took up.
      *
      *  The item is exchanged with each item of its way, which the indexes
@@ -316,7 +361,7 @@ namespace Aleph
       for (auto levels = std::bit_width(r) - std::bit_width(i); levels != 0; )
         {
           const size_t c = r >> --levels; // the child of i on the way to r
-          std::swap(ptr[i], ptr[c]);
+          arrayheap_detail::swap_items(ptr[i], ptr[c]);
           i = c;
         }
     }
@@ -334,7 +379,7 @@ namespace Aleph
     void undo_sift_down(A ptr, size_t i, const size_t l)
     {
       for (; i != l; i = u_index(i))
-        std::swap(ptr[i], ptr[u_index(i)]);
+        arrayheap_detail::swap_items(ptr[i], ptr[u_index(i)]);
     }
 
     /** @brief Move the element at position `l` downwards to its place, by
@@ -377,7 +422,7 @@ namespace Aleph
               if (cmp(ptr[i], ptr[c])) [[likely]] // does the heap property hold?
                 return i; // yes ==> stop
 
-              std::swap(ptr[c], ptr[i]);
+              arrayheap_detail::swap_items(ptr[c], ptr[i]);
               i = c;
             }
         }
@@ -422,7 +467,7 @@ namespace Aleph
               if (cmp(ptr[p], ptr[i])) [[likely]] // does the heap property hold?
                 return ptr[i]; // yes, the entire range is already a heap
 
-              std::swap(ptr[p], ptr[i]); // swap nodes and restore level p
+              arrayheap_detail::swap_items(ptr[p], ptr[i]); // swap nodes and restore level p
             }
         }
       catch (...)
@@ -711,7 +756,7 @@ namespace Aleph
       arrayheap_detail::sift_up(items, 1, i, inv_cmp);
     for (size_t i = n; i > 1; --i)
       {
-        std::swap(items[1], items[i]); // place the i-th item at the root
+        arrayheap_detail::swap_items(items[1], items[i]); // place the i-th item at the root
         arrayheap_detail::sift_down(items, 1, i - 1, inv_cmp);
       }
   }
@@ -747,7 +792,7 @@ namespace Aleph
       arrayheap_detail::sift_down(items, i, n, inv_cmp);
     for (size_t i = n; i > 1; --i)
       {
-        std::swap(items[1], items[i]); // place the i-th item at the root
+        arrayheap_detail::swap_items(items[1], items[i]); // place the i-th item at the root
         arrayheap_detail::sift_down(items, 1, i - 1, inv_cmp);
       }
   }
@@ -1108,7 +1153,7 @@ namespace Aleph
       // If the comparison throws, sift_down() takes it back to the root,
       // and the two go back to their entries
       const size_t n = num_items - 1; // the items that stay
-      T ret_val = std::move(array[1]);
+      T ret_val(std::move(array[1])); // by the move constructor, explicit or not
       if (n > 0)
         {
           T & last = array[n + 1];
@@ -1224,14 +1269,14 @@ namespace Aleph
           // entry with the last one, which goes to its place from there. If
           // the comparison throws, sift_down_up() takes it back there, and
           // the two exchange their entries again
-          std::swap(item, last);
+          arrayheap_detail::swap_items(item, last);
           try
             {
               sift_down_up(array, 1, idx, n, cmp);
             }
           catch (...)
             {
-              std::swap(item, last);
+              arrayheap_detail::swap_items(item, last);
               throw;
             }
           num_items = n;
