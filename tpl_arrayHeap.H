@@ -132,33 +132,101 @@ namespace Aleph
      *  std::optional or a std::variant calls `swap(a, b)` for each of its
      *  members, after `using std::swap`: a swap of the member's own, if
      *  argument-dependent lookup finds one, and std::swap() if not.
+     *
+     *  A stand-in of std::swap() that is as general as it and deleted
+     *  tells whether lookup finds one, as the test of std::ranges::swap()
+     *  does: a call is ill-formed unless argument-dependent lookup finds a
+     *  swap that wins over the stand-in. Where std::swap() is
+     *  constrained, as in libstdc++ 16 in C++20, it wins over the
+     *  stand-in too, as a swap of the member's own would; a second
+     *  stand-in, which is constrained, tells them apart there: no swap of
+     *  the standard wins over it.
      */
     namespace own_swap
     {
-      /** @brief What ordinary lookup finds, in place of std::swap().
+      /// The stand-in that is not constrained, as that of the test of
+      /// std::ranges::swap().
+      namespace loose
+      {
+        /** @brief What ordinary lookup finds, in place of std::swap().
+         *
+         *  As general as std::swap() and deleted: a call is ill-formed
+         *  unless argument-dependent lookup finds a swap that wins over
+         *  it: one of the type's own, a template more specialized, as that
+         *  of a class of the standard (a std::pair), or one as general
+         *  that is constrained, which the exchange of a class of the
+         *  standard prefers as well to a std::swap() that is not. Where
+         *  std::swap() is constrained, it wins too.
+         */
+        template <class T>
+        void swap(T &, T &) = delete;
+
+        /** @brief Whether lookup finds, for an item of type T, a swap that
+         *         wins over the stand-in.
+         *
+         *  @tparam T the type of the item.
+         */
+        template <class T>
+        concept Wins = requires (T & a, T & b) { swap(a, b); };
+
+        /** @brief A class whose associated namespaces are this one and
+         *         that of its argument.
+         *
+         *  For a Probe of a std::byte, argument-dependent lookup finds no
+         *  swap but those of the standard, of which only the generic one,
+         *  std::swap() itself, takes it.
+         */
+        template <class>
+        struct Probe {};
+      }
+
+      /// The stand-in that is constrained.
+      namespace tight
+      {
+        /** @brief What ordinary lookup finds, in place of std::swap(),
+         *         constrained.
+         *
+         *  As general as std::swap() and deleted. A swap of the type's own
+         *  or a template more specialized wins over it, but not a swap as
+         *  general that is constrained, as the std::swap() of libstdc++ 16
+         *  or one of the user: neither wins over the other, and the call is
+         *  ambiguous.
+         */
+        template <class T> requires true
+        void swap(T &, T &) = delete;
+
+        /** @brief Whether lookup finds, for an item of type T, a swap that
+         *         wins over the stand-in.
+         *
+         *  @tparam T the type of the item.
+         */
+        template <class T>
+        concept Wins = requires (T & a, T & b) { swap(a, b); };
+      }
+
+      /** @brief Whether std::swap() wins over the stand-in that is not
+       *         constrained.
        *
-       *  The test of std::ranges::swap(): it is as general as std::swap()
-       *  and deleted, so that a call is ill-formed unless argument-dependent
-       *  lookup finds a swap that wins over it: one of the type's own, a
-       *  template more specialized, as that of a class of the standard (a
-       *  std::pair), or one as general that is constrained, which the
-       *  exchange of a class of the standard prefers as well to a
-       *  std::swap() that is not.
-       *
-       *  @note libstdc++ 16 constrains std::swap() in C++20, which then wins
-       *  over this one too: an item of the standard, as a std::byte or a
-       *  std::reference_wrapper, is taken to have a swap of its own, and a
-       *  class of the standard that holds one is exchanged, as it was.
+       *  It does where it is constrained, as in libstdc++ 16 in C++20;
+       *  not with the libstdc++ up to 15, with libc++, nor with the
+       *  library of MSVC.
        */
-      template <class T>
-      void swap(T &, T &) = delete;
+      inline constexpr bool std_swap_wins = loose::Wins<loose::Probe<std::byte>>;
 
       /** @brief Whether an item of type T has a swap of its own.
+       *
+       *  Whether a swap wins over the stand-in that is not constrained
+       *  and, where std::swap() wins over it too (std_swap_wins), over the
+       *  constrained one as well, which no swap of the standard does. A
+       *  swap of the user that is as general as std::swap() and
+       *  constrained is then not found either, but with such a library the
+       *  exchange of a class of the standard that holds a member with one
+       *  is ambiguous, and does not compile: no exchange calls it.
        *
        *  @tparam T the type of the item.
        */
       template <class T>
-      concept Found = requires (T & a, T & b) { swap(a, b); };
+      concept Found = loose::Wins<T> and (not std_swap_wins or tight::Wins<T>);
     }
 
     /** @brief Whether the assignment of an item writes through a reference.
