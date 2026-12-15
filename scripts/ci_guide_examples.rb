@@ -48,15 +48,17 @@
 #   - the files that a guide names, as `Dijkstra.H`, `dijkstra_example.cc`
 #     or `Examples/dijkstra_example.cc`: they have to be in the root, in
 #     Examples or in Tests, with the folders of their names, which may have
-#     dots, as Examples/v2.1/x.cc. A name with a folder . or .. is not
-#     checked.
+#     dots, as Examples/v2.1/x.cc. A name may have a +, as
+#     ah_stdc++_utils.H, and one with a folder . or .. is not checked.
 #
 # An error of a file, as a block that does not end, fails the gate with its
 # place; its examples and its tables are not checked then, but the names of
 # files in it and the other files are. A file that the gate cannot read, or
 # that is not UTF-8, fails it too, and the other files are checked. A mark
 # of the order of the bytes (BOM) at the beginning of a file goes, as on
-# GitHub.
+# GitHub. The files, and what the compiler says, are read as bytes: no
+# encoding that Ruby is given, as with RUBYOPT=-EUTF-8:US-ASCII, converts
+# them.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
@@ -113,11 +115,23 @@
 # and * in two lines. A ' in a hexadecimal number with a fraction, as
 # 0x1.A'Bp0, or after a line that goes on, and a // comment that goes on in
 # the next line through the last of two \, are read in another way than the
-# compiler reads them, and may hide a main or show one. An example that the
-# files have more than once is compiled once, in its first place, unless it
-# names __LINE__, __FILE__ or source_location, through which what it does
-# may change with its place: one that takes its place from a macro of a
-# header is checked only in the first.
+# compiler reads them, and may hide a main or show one, or a name of the
+# place below. An example that the files have more than once is compiled
+# once, in its first place, unless its code names __LINE__, __FILE__ or
+# source_location, through which what it does may change with its place:
+# one that takes its place in another way is checked only in the first, as
+# one that takes it from a macro of a header, from a name that ## makes, as
+# with __LI and NE__, or from an argument by default of a function of a
+# header, or one whose lambda Clang names with its place.
+#
+# Without --run, an example is not linked: a program whose main is only
+# declared, or is not the function of the global namespace, as one in a
+# namespace without a name, one that a using-directive brings or a type,
+# passes, and fails with --run. A header in a folder, as `a/b.H`, is not one
+# for the tables, and the names of its row are not checked. A header of
+# HEADERS, or of a table, that makes Aleph an alias, as with
+# `namespace Aleph = impl;`, does not compile with USING, which declares
+# the namespace Aleph.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
@@ -158,8 +172,10 @@ module GuideExamples
   USING = "namespace Aleph {}\nusing namespace Aleph;\n"
   # What makes an example do what it does in another way in another place,
   # which its directive #line gives to it: its line or its file, as through
-  # std::source_location
-  PLACED = /__LINE__|__FILE__|__FILE_NAME__|__builtin_(?:LINE|FILE)|source_location/
+  # std::source_location. It is a word of the code, as the compiler reads
+  # it: not one in a comment or a literal, nor a part of a longer name, and
+  # one that a line that goes on parts is one
+  PLACED = /\b(?:__(?:LINE|FILE|FILE_NAME)__|__builtin_(?:LINE|FILE|FILE_NAME|source_location)|source_location)\b/
 
   # A piece of code of a file, whose first line is `line`
   Example = Struct.new(:file, :line, :code)
@@ -366,9 +382,11 @@ module GuideExamples
   # What the way of an example as a program ends with, in the line where the
   # example begins: a declaration that names the main of the program, which
   # is not there if the main of the example is that of a class, as S::main.
-  # A line that goes on, or one with no end, ends above it
+  # It is in a namespace without a name, so that it takes no name from the
+  # example, and a macro main of the example goes before it. A line that
+  # goes on, or one with no end, ends above it
   def entry(example)
-    "\n#{line_directive(example.file, example.line)}namespace guide_entry { using ::main; }\n"
+    "\n#undef main\n#{line_directive(example.file, example.line)}namespace { using ::main; }\n"
   end
 
   # The way of an example that is tried first
@@ -381,12 +399,18 @@ module GuideExamples
   # names its place (PLACED), which is a unit in each place
   def example_units(examples)
     same_ones = examples.group_by do |example|
-      [example.code, header_of(example), ([example.file, example.line] if example.code.match?(PLACED))]
+      [example.code, header_of(example), ([example.file, example.line] if placed?(example.code))]
     end
     same_ones.values.map do |same|
       first, other = ways(same.first)
       Unit.new(first, same.map { |e| "#{e.file}:#{e.line}" }, other)
     end
+  end
+
+  # Whether a code names its place: out of its comments and literals, and
+  # with the lines that go on joined
+  def placed?(code)
+    blank_text(code).first.gsub(SPLICE, '').match?(PLACED)
   end
 
   # The part of a name of a table that a using-declaration takes, without
@@ -402,12 +426,12 @@ module GuideExamples
     (spaces - ['Aleph'] + [name]).join('::') if name&.match?(/\A[A-Za-z_]\w*\z/)
   end
 
-  # The headers of a cell of a table that has only headers, as `Dijkstra.H`,
-  # each with a link of any kind or not, and apart by commas, slashes or
-  # words, as [`a.H`](a.H), [`b.H`][b], [`c.H`] or `d.H`; nil for any other
-  # cell
+  # The headers of a cell of a table that has only headers, as `Dijkstra.H`
+  # or `ah_stdc++_utils.H`, each with a link of any kind or not, and apart
+  # by commas, slashes or words, as [`a.H`](a.H), [`b.H`][b], [`c.H`] or
+  # `d.H`; nil for any other cell
   def headers_of(cell)
-    header = /`[\w.-]+\.H`/
+    header = /`[\w.+-]+\.H`/
     plain = cell.gsub(/\[(#{header})\](?:\([^)]*\)|\[[^\]]*\])?/, '\1')
     plain.match?(/\A#{header}(?:(?:\s*[,\/&]\s*|\s+(?:and|or|y|o)\s+|\s+)#{header})*\z/) or return nil
     plain.scan(header).map { |name| name.delete('`') }
@@ -527,12 +551,13 @@ module GuideExamples
 
   # The headers and the examples that a guide names and that are not in the
   # tree: the names in spans of code, with the folders that they have, as
-  # `Examples/x.cc` or `Examples/v2.1/x.cc`, and their dots, as `v2.x.H`,
-  # read in each line as it is and as GitHub shows its spans, so that a span
-  # that goes on in the next line, and pairs the backticks of the line in
-  # another way, hides none. A name with a folder . or .. is not checked
+  # `Examples/x.cc` or `Examples/v2.1/x.cc`, and their dots and their +, as
+  # `v2.x.H` or `ah_stdc++_utils.H`, read in each line as it is and as
+  # GitHub shows its spans, so that a span that goes on in the next line,
+  # and pairs the backticks of the line in another way, hides none. A name
+  # with a folder . or .. is not checked
   def missing_files(root, file, text)
-    code = %r{`((?:(?!\.\.?/)[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:H|cc|C))`}
+    code = %r{`((?:(?!\.\.?/)[\w.+-]+/)*[\w+-]+(?:\.[\w+-]+)*\.(?:H|cc|C))`}
     text.each_line.with_index(1).flat_map do |line, number|
       (line.scan(code) | code_spans(line).scan(code)).flatten.filter_map do |name|
         next if %w[. Examples Tests].any? { |dir| File.file?(File.join(root, dir, name)) }
@@ -542,11 +567,14 @@ module GuideExamples
     end
   end
 
-  # What the compiler says of a source, and whether it took it
+  # What the compiler says of a source, and whether it took it. What it says
+  # is read as bytes, as Clang quotes a line of the source: no encoding that
+  # Ruby is given, as with -E UTF-8:US-ASCII, converts it
   def compile(source, options, *action, libraries: [])
     flags = Shellwords.split(ENV.fetch('CXXFLAGS', ''))
-    Open3.capture2e(COMPILER_ENV, options[:cxx], '-std=c++20', "-I#{options[:root]}", *flags, *action,
-                    '-x', 'c++', '-', *libraries, stdin_data: source)
+    output, status = Open3.capture2e(COMPILER_ENV, options[:cxx], '-std=c++20', "-I#{options[:root]}", *flags,
+                                     *action, '-x', 'c++', '-', *libraries, stdin_data: source, binmode: true)
+    [output.force_encoding(Encoding::UTF_8), status]
   end
 
   # The lines of a failed compilation that say an error, or its last one: a
@@ -704,9 +732,10 @@ module GuideExamples
 
   # The text of a file that the gate reads, without the mark of the order of
   # its bytes (BOM) at its beginning, which GitHub drops; Malformed if it
-  # cannot be read or is not UTF-8
+  # cannot be read or is not UTF-8. It is read as bytes: no encoding that
+  # Ruby is given, as with -E UTF-8:US-ASCII, converts it
   def text_of(root, file)
-    text = File.read(File.join(root, file), encoding: 'utf-8')
+    text = File.binread(File.join(root, file)).force_encoding(Encoding::UTF_8)
     raise Malformed, "#{file}: it is not UTF-8" unless text.valid_encoding?
 
     text.delete_prefix("\uFEFF")

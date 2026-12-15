@@ -361,13 +361,13 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   # With a declaration that names the main of the program, in the line where
-  # the block begins
+  # the block begins, below the end of a macro main
   def test_a_block_with_a_main_is_a_program_as_it_is
     ["#include <a.H>\nint main () {}\n", "#include <a.H>\n\n  int\nmain(int argc, char ** argv) {}\n",
      "auto main() -> int {}\n", "// /*\nint main()\n{\n}\n// */\n", "auto s = \"/*\";\nint main()\n{\n}\n// */\n",
      "int m = '/*';\nint main()\n{\n}\n// */\n", "/* a */ int main() /* b */ {}\n", "int/**/main() {}\n",
      "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n", "int \\\nmain() {}\n"].each do |code|
-      assert_equal "#line 7 \"README.md\"\n#{code}\n#line 7 \"README.md\"\nnamespace guide_entry { using ::main; }\n",
+      assert_equal "#line 7 \"README.md\"\n#{code}\n#undef main\n#line 7 \"README.md\"\nnamespace { using ::main; }\n",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
   end
@@ -492,14 +492,23 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   # Unless it names its place, which its #line gives to it: then it is a unit
-  # in each place, as what it does may change with it (CodeRabbit, round 6)
+  # in each place, as what it does may change with it (CodeRabbit, round 6),
+  # also through a line that goes on, and not in a comment, a literal or a
+  # longer name (Codex, round 7)
   def test_the_same_code_that_names_its_place_is_a_unit_in_each_place
     ['f(__LINE__);', 'f(__FILE__);', 'f(__FILE_NAME__);', 'f(__builtin_LINE());', 'f(__builtin_FILE());',
-     'auto at = std::source_location::current();'].each do |code|
+     'f(__builtin_FILE_NAME());', 'auto at = std::source_location::current();',
+     'auto at = __builtin_source_location();', "f(__LI\\\nNE__);", "f(__FI\\ \nLE__);"].each do |code|
       examples = [['README.md', 3], ['README.es.md', 3], ['README.md', 9]]
                  .map { |file, line| GuideExamples::Example.new(file, line, "#{code}\n") }
       units = GuideExamples.example_units(examples).map(&:places)
       assert_equal [%w[README.md:3], %w[README.es.md:3], %w[README.md:9]], units, code
+    end
+    ["f(1); // __LINE__\n", "f(\"__FILE__\");\n", "/* std::source_location */ f(1);\n", "f(R\"x(__LINE__)x\");\n",
+     "int source_location_count = 1;\n", "int my__LINE__ = 1;\n", "f(__builtin_LINE_x());\n"].each do |code|
+      examples = [['README.md', 3], ['README.es.md', 3]]
+                 .map { |file, line| GuideExamples::Example.new(file, line, code) }
+      assert_equal [%w[README.md:3 README.es.md:3]], GuideExamples.example_units(examples).map(&:places), code
     end
     code = "static_assert(__LINE__ == 4);\n"
     status, out = gate({ 'README.md' => "# Guide\n\n#{block(code)}", 'README.es.md' => block(code) })
@@ -566,6 +575,7 @@ class TestCiGuideExamples < Minitest::Test
       | [`a.H`] more | `no()` |
       | `` a.H `` | `` l() `` |
       | ``a.H`` and ```b.H``` | `m()`, ``n`` |
+      | `a++.H` | `o()` |
 
       [a]: a.H
       [`a.H`]: a.H
@@ -573,7 +583,7 @@ class TestCiGuideExamples < Minitest::Test
     MD
     assert_equal [[3, %w[a.H], 'f'], [4, %w[a.H b.H], 'g'], [5, %w[a.H b.H c.H], 'h'], [6, %w[a.H b.H c.H d.H], 'i'],
                   [11, %w[a.H], 'j'], [12, %w[a.H b.H], 'k'], [14, %w[a.H], 'l'], [15, %w[a.H b.H], 'm'],
-                  [15, %w[a.H b.H], 'n']],
+                  [15, %w[a.H b.H], 'n'], [16, %w[a++.H], 'o']],
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
     assert_equal "#include <a.H>\n#include <b.H>\nnamespace Aleph {}\nusing namespace Aleph;\nnamespace guide\n{\n" \
                  "#line 2 \"README.md\"\nusing ::g;\n}\n",
@@ -808,6 +818,17 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 1, out.scan('[fail]').size, out
   end
 
+  # That declaration takes no name from the program, which may have one of
+  # its own in a namespace without a name, and a macro main below the main
+  # of the program does not hide it (Codex, round 7)
+  def test_the_declaration_of_the_main_of_the_program_takes_nothing_from_it
+    programs = ["int guide_entry = 0;\nint main() { return guide_entry; }\n",
+                "namespace { int other = 0; }\nint main() { return other; }\n",
+                "int main() { return 0; }\n#define main demo_main\n"]
+    status, out = gate({ 'README.md' => "text\n#{programs.map { |code| block(code) }.join}" })
+    assert_equal 0, status, out
+  end
+
   # If it compiles in neither way, the errors are those of the first one; if
   # the other one compiles, how its run ends
   def test_an_example_that_fails_in_the_other_way_fails_by_it
@@ -820,26 +841,33 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   # In both guides; a name with folders is looked for with them, and one with
-  # dots in it or in its folders is a name too. What is not a path of the
-  # tree, as a URL or a path with a folder . or .., is not checked
+  # dots or a + in it or in its folders is a name too (Codex, round 7). What
+  # is not a path of the tree, as a URL or a path with a folder . or .., is
+  # not checked
   def test_a_file_that_is_not_in_the_tree_fails
-    there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n", 'Examples/v2.1/here.cc' => "\n" }
+    there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n", 'Examples/v2.1/here.cc' => "\n",
+              'Examples/c++/v2.1/here++.cc' => "\n" }
     names = "`Thing.H`, `thing_example.cc`,\n`thing_test.cc` and `Other.H`"
     paths = "`Examples/thing_example.cc`, `Tests/thing_test.cc`, `Examples/Other.H`,\n" \
-            "`Examples/v2.1/here.cc`, `https://example.com/x/Gone.H`, `./Gone.H`, `Examples/../Gone.H` and " \
-            "`../Gone.H`\n"
+            "`Examples/v2.1/here.cc`, `https://example.com/x/Gone.H`, `./Gone.H`, `Examples/../Gone.H`, " \
+            "`Examples/./Gone.H`, `../Gone.H` and `Examples/c++/v2.1/here++.cc`\n"
     assert_equal 0, gate(there.merge('README.md' => paths, 'README.es.md' => names)).first
     status, out = gate(there.merge('README.md' => "#{paths}`Tests/Other.H`, `Examples/gone.cc`, " \
-                                                   "`Examples/v2.1/gone.cc` and `v2.Gone.H`\n",
+                                                   "`Examples/v2.1/gone.cc`, `Examples/v2.1/x/gone.cc`, " \
+                                                   "`Examples/c++/gone.cc`, `gone++.H`, `v2.Gone.H` and " \
+                                                   "`v2.gone++.H`\n",
                                    'README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
                                                      "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
     assert_equal 1, status
     assert_equal ['[fail] README.es.md:3: there is no file None.H', '[fail] README.es.md:4: there is no file No-ne.C',
                   '[fail] README.es.md:4: there is no file none.cc', '[fail] README.es.md:5: there is no file Gone.H',
                   '[fail] README.es.md:5: there is no file gone.cc', '[fail] README.es.md:7: there is no file Lost.H',
+                  '[fail] README.md:3: there is no file Examples/c++/gone.cc',
                   '[fail] README.md:3: there is no file Examples/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/gone.cc',
-                  '[fail] README.md:3: there is no file Tests/Other.H', '[fail] README.md:3: there is no file v2.Gone.H'],
+                  '[fail] README.md:3: there is no file Examples/v2.1/x/gone.cc',
+                  '[fail] README.md:3: there is no file Tests/Other.H', '[fail] README.md:3: there is no file gone++.H',
+                  '[fail] README.md:3: there is no file v2.Gone.H', '[fail] README.md:3: there is no file v2.gone++.H'],
                  out.lines(chomp: true).grep(/fail/)
   end
 
@@ -878,6 +906,30 @@ class TestCiGuideExamples < Minitest::Test
                  out
     assert_equal 5, fails.size, out
     assert_equal [], out.lines(chomp: true).reject { |line| line.start_with?('guides: ', '[fail] ') }, out
+  end
+
+  # The mark goes in each guide, not only in the first one (Codex, round 7)
+  def test_a_mark_of_the_order_of_the_bytes_goes_in_each_guide
+    status, out = gate({ 'README.es.md' => "\uFEFF```cpp\nint a = not_there;\n```\n" })
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] README\.es\.md:2: the example does not compile: README\.es\.md:2:\d+: error: /, out)
+    assert_equal 1, out.scan('[fail]').size, out
+  end
+
+  # Whatever the encodings that Ruby is given, the gate reads the files and
+  # what the compiler says as bytes, and what is not UTF-8 in what the
+  # compiler says is a ? (Codex, round 7)
+  def test_no_encoding_of_ruby_converts_what_the_gate_reads
+    env = { 'RUBYOPT' => '-EUTF-8:US-ASCII' }
+    status, out = gate({ 'README.md' => "# Gu\xC3\xADa\n\n#{block("int a = not_there; // \xC3\xA1\n")}",
+                         'net_apps.H' => "/* \xFF */\n".b }, env: env)
+    assert_equal 1, status, out
+    assert_match(/^\[fail\] README\.md:4: the example does not compile: README\.md:4:\d+: error: /, out)
+    assert_match(/^\[fail\] net_apps\.H: it is not UTF-8$/, out)
+    assert_equal 2, out.scan('[fail]').size, out
+    status, out = gate_with_compiler("printf 'a.H:1: error: \\303\\241 \\377\\n'; exit 1", env: env)
+    assert_equal 1, status, out
+    assert_equal ["\xC3\xA1 ?"], out.scan(/error: (.*)/).flatten.uniq, out
   end
 
   def test_the_options_of_the_environment_reach_the_compiler
@@ -958,6 +1010,25 @@ class TestCiGuideExamples < Minitest::Test
         /does not compile: .*undefined reference/ }.each do |code, reason|
       assert_equal 0, gate({ 'README.es.md' => block(code) }).first, 'it compiles'
       status, out = run_gate({ 'README.es.md' => block(code) }, '--timeout', '2')
+      assert_equal 1, status, code
+      assert_match(reason, out)
+      assert_equal 1, out.scan('[fail]').size, out
+    end
+  end
+
+  # Only the link sees a program whose main is only declared, or is not the
+  # function of the global namespace: one in a namespace without a name, one
+  # that a using-directive brings, or a type. As the header of the script
+  # declares, such a program passes without --run, and fails with it
+  def test_with_run_a_program_without_the_main_of_the_program_fails
+    no_main = /does not compile: .*undefined reference to .main'/
+    { "int main();\ntemplate <class T> T id(T x) { return x; }\n" => no_main,
+      "namespace {\nint main() { return 0; }\n}\n" => no_main,
+      "namespace other {\nint main() { return 0; }\n}\nusing namespace other;\n" => no_main,
+      # One that does not seem to be a program fails by the error of its body
+      "struct main {};\nint f() { return 0; }\n" => /does not compile: .*error: / }.each do |code, reason|
+      assert_equal 0, gate({ 'README.md' => block(code) }).first, code
+      status, out = run_gate({ 'README.md' => block(code) })
       assert_equal 1, status, code
       assert_match(reason, out)
       assert_equal 1, out.scan('[fail]').size, out
