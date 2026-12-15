@@ -39,6 +39,7 @@
 #include <array>
 #include <bit>
 #include <bitset>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -52,6 +53,7 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -1845,21 +1847,21 @@ namespace
   static_assert(arrayheap_detail::moves_a_hole<std::bitset<8> *>);
   static_assert(arrayheap_detail::moves_a_hole<bool *>);
 
-  // libstdc++ 16 constrains std::swap() in C++20: lookup then prefers it
-  // to the stand-in of the test of std::ranges::swap(), which takes it for
-  // a swap of the member's own, so that a class of the standard with a
-  // member of the standard, as a reference_wrapper or a std::byte, is
-  // exchanged, as before. With a std::swap() that is not constrained, as
-  // those of libstdc++ up to 15 and of libc++, it moves a hole
+  // Whether std::swap() is constrained, which the sifts probe for: it is
+  // in libstdc++ 16 in C++20, and not in the libstdc++ up to 15, in libc++
+  // nor in the library of MSVC. Where it is, lookup prefers it to the
+  // stand-in of the test of std::ranges::swap(), as it would a swap of the
+  // member's own
 #if defined(_GLIBCXX_RELEASE) and _GLIBCXX_RELEASE >= 16
-  constexpr bool std_members_move_a_hole = false;
+  constexpr bool std_swap_is_constrained = true;
 #else
-  constexpr bool std_members_move_a_hole = true;
+  constexpr bool std_swap_is_constrained = false;
 #endif
+  static_assert(arrayheap_detail::own_swap::std_swap_wins == std_swap_is_constrained);
 
   // The same classes without a reference move a hole, and so does a pair
   // of a reference_wrapper, which is assigned by referring to what its
-  // source refers to, as a pointer is (but with libstdc++ 16, above)
+  // source refers to, as a pointer is
   static_assert(arrayheap_detail::moves_a_hole<std::pair<long, long> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::tuple<int, double, void *> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::tuple<> *>);
@@ -1867,8 +1869,7 @@ namespace
   static_assert(arrayheap_detail::moves_a_hole<std::array<std::pair<long, long>, 2> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::optional<std::pair<long, long>> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::variant<long, std::pair<long, long>> *>);
-  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::reference_wrapper<int>, int> *>
-                == std_members_move_a_hole);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::reference_wrapper<int>, int> *>);
 
   // A class of the user that refers to an int, as a reference to a bit
   // refers to its bit: its assignment writes there, and a swap of its own
@@ -1920,20 +1921,24 @@ namespace
   static_assert(not arrayheap_detail::moves_a_hole<std::pair<Swapped, int> *>);
 
   // A member without a swap of its own moves a hole: a record of the user,
-  // a pointer to a class with a swap of its own, and an enumeration of the
-  // standard, for which lookup finds std::swap() alone (but with libstdc++
-  // 16, above)
+  // a pointer to a class with a swap of its own, and the members of the
+  // standard for which lookup finds std::swap() alone, constrained or not:
+  // an enumeration, a duration and a time point, a string_view and a
+  // bitset
   static_assert(arrayheap_detail::moves_a_hole<std::pair<Item, int> *>);
   static_assert(arrayheap_detail::moves_a_hole<std::pair<Int_Ref *, int> *>);
-  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::byte, int> *>
-                == std_members_move_a_hole);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::byte, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::chrono::nanoseconds, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::tuple<long, std::chrono::steady_clock::time_point> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<std::string_view, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::array<std::bitset<8>, 2> *>);
 
   // A swap of its own that is a template as general as std::swap(), but
   // constrained to the class, as a namespace may give one to several of
-  // its classes: lookup prefers it to the stand-in, which is not
-  // constrained, as the exchange of a std::pair prefers it to a
-  // std::swap() that is not (with libstdc++ 16, whose std::swap() is
-  // constrained, that exchange is ambiguous, and does not compile)
+  // its classes: the exchange of a std::pair prefers it to a std::swap()
+  // that is not constrained, and the sifts exchange such a pair. Where
+  // std::swap() is constrained, neither wins over the other: that exchange
+  // is ambiguous, and does not compile, and the sifts move a hole
   namespace by_template
   {
     struct Record { long x; };
@@ -1942,7 +1947,20 @@ namespace
     void swap(T & a, T & b) noexcept { std::swap(a.x, b.x); }
   }
 
-  static_assert(not arrayheap_detail::moves_a_hole<std::pair<by_template::Record, int> *>);
+  static_assert(arrayheap_detail::moves_a_hole<std::pair<by_template::Record, int> *>
+                == std_swap_is_constrained);
+
+  // What each stand-in tells: a swap of the type's own wins over both; a
+  // template as general that is constrained, only over the one that is
+  // not; std::swap(), over that one where it is constrained, and never
+  // over the constrained one
+  namespace own_swap = arrayheap_detail::own_swap;
+  static_assert(own_swap::loose::Wins<Int_Ref> and own_swap::tight::Wins<Int_Ref>);
+  static_assert(own_swap::loose::Wins<by_template::Record>
+                and not own_swap::tight::Wins<by_template::Record>);
+  static_assert(own_swap::loose::Wins<std::byte> == std_swap_is_constrained
+                and not own_swap::tight::Wins<std::byte>);
+  static_assert(not own_swap::loose::Wins<long> and not own_swap::tight::Wins<long>);
 
   // A member that is itself a class of the standard is looked into, as the
   // item is, although lookup finds a swap of its own for it: without a
