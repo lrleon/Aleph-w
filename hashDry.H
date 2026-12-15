@@ -54,6 +54,7 @@
  *  @author Leandro Rabindranath León
 */
 
+# include <cstddef>
 # include <limits>
 # include <type_traits>
 # include <utility>
@@ -413,7 +414,7 @@ public:
   void copy_from_table(const HashTbl & other)
   {
     assert(me()->N == 0 and me()->len >= other.N);
-    for (long i = 0, c = 0; c < other.N; ++i)
+    for (size_t i = 0, c = 0; c < other.N; ++i)
       {
         auto & bucket = other.table[i];
         if (bucket.status != HashTbl::BUSY)
@@ -435,7 +436,7 @@ public:
   */
   void clean_table()
   {
-    for (long i = 0; i < me()->len; ++i)
+    for (size_t i = 0; i < me()->len; ++i)
       me()->table[i].reset();
     me()->N = 0;
     me()->deleted_buckets = 0;
@@ -990,10 +991,10 @@ public:
     HashTbl * table_ptr = nullptr;  ///< Pointer to the hash table being iterated.
     /// Index of the bucket of the current entry; -1 before the first
     /// entry and the capacity of the table past the last one.
-    long curr_idx          = 0;
+    std::ptrdiff_t curr_idx = 0;
     /// Logical position: the count of entries before the current one; -1
     /// before the first entry and the count of entries past the last one.
-    long ordinal           = 0;
+    std::ptrdiff_t ordinal = 0;
 
     /** @brief Validates iterator state (debug only).
         @return true if iterator state is consistent.
@@ -1001,8 +1002,8 @@ public:
     [[nodiscard]] bool check() const noexcept
     {
       assert(table_ptr != nullptr);
-      const auto len = static_cast<long>(table_ptr->len);
-      const auto n = static_cast<long>(table_ptr->size());
+      const auto len = static_cast<std::ptrdiff_t>(table_ptr->len);
+      const auto n = static_cast<std::ptrdiff_t>(table_ptr->size());
       if (ordinal == -1)
         return curr_idx == -1;
       if (ordinal == n)
@@ -1019,10 +1020,10 @@ public:
     void locate_next_available_entry_ne() noexcept
     {
       assert(check());
-      assert(ordinal < static_cast<long>(table_ptr->size()));
-      if (++ordinal == table_ptr->size())
+      assert(ordinal < static_cast<std::ptrdiff_t>(table_ptr->size()));
+      if (++ordinal == static_cast<std::ptrdiff_t>(table_ptr->size()))
         { // past the last entry: prev() looks from the end of the table
-          curr_idx = static_cast<long>(table_ptr->len);
+          curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
           return;
         }
 
@@ -1053,7 +1054,7 @@ public:
     */
     void locate_next_available_entry()
     {
-      ah_overflow_error_if(ordinal >= static_cast<long>(table_ptr->size()))
+      ah_overflow_error_if(ordinal >= static_cast<std::ptrdiff_t>(table_ptr->size()))
         << "Iterator next() overflow";
       locate_next_available_entry_ne();
     }
@@ -1125,15 +1126,21 @@ public:
     void end() noexcept
     {
       assert(table_ptr != nullptr);
-      curr_idx = static_cast<long>(table_ptr->len);
-      ordinal = static_cast<long>(table_ptr->size());
+      curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
+      ordinal = static_cast<std::ptrdiff_t>(table_ptr->size());
     }
 
     /** @brief Returns the current logical position.
         @return The 0-based ordinal position of the current entry; -1
         before the first entry and the count of entries past the last one.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first entry, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
     */
-    [[nodiscard]] constexpr long get_pos() const noexcept { return ordinal; }
+    [[nodiscard]] constexpr std::ptrdiff_t get_pos() const noexcept { return ordinal; }
 
     /** @brief Returns a reference to the current entry without checking.
         @return Reference to the current key.
@@ -1190,7 +1197,7 @@ public:
       assert(table_ptr != nullptr);
       if (table_ptr->is_empty())
         return false;
-      return ordinal >= 0 and ordinal < table_ptr->size();
+      return ordinal >= 0 and static_cast<size_t>(ordinal) < table_ptr->size();
     }
 
     /** @brief Checks if the iterator is at the last entry.
@@ -1265,9 +1272,9 @@ public:
 
       table_ptr->deallocate_bucket(&table_ptr->table[curr_idx]);
       // the last entry has no next one: looking for it went past the end
-      if (ordinal == static_cast<long>(table_ptr->size()))
+      if (ordinal == static_cast<std::ptrdiff_t>(table_ptr->size()))
         {
-          curr_idx = static_cast<long>(table_ptr->len);
+          curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
           return;
         }
 
