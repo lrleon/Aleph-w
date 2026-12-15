@@ -45,6 +45,7 @@
 */
 
 #include <cassert>
+#include <cstddef>
 #include <tuple>
 #include <aleph.H>
 #include <ahDefs.H>
@@ -84,12 +85,12 @@ template <class T>
 class Array_Iterator
 {
   T *ptr = nullptr;
-  long dim = 0;
-  long num_items = 0;
-  long idx = 0;
-  long first = 0;
-  long last = 0;
-  long pos = 0;
+  std::ptrdiff_t dim = 0;
+  std::ptrdiff_t num_items = 0;
+  std::ptrdiff_t idx = 0;
+  std::ptrdiff_t first = 0;
+  std::ptrdiff_t last = 0;
+  std::ptrdiff_t pos = 0;
 
   /// @cond INTERNAL
   static void ensure_base_pointer(T *p, const size_t sz)
@@ -103,14 +104,14 @@ class Array_Iterator
     ah_domain_error_if(n > sz) << "Array_Iterator(): num_items greater than dim";
   }
 
-  static void ensure_index_in_range(const size_t sz, const long value, const char *msg)
+  static void ensure_index_in_range(const size_t sz, const std::ptrdiff_t value, const char *msg)
   {
     ah_domain_error_if(value < 0 or static_cast<size_t>(value) >= sz) << msg;
   }
 
-  static long compute_last_index(const size_t n) noexcept
+  static std::ptrdiff_t compute_last_index(const size_t n) noexcept
   {
-    return n == 0 ? 0 : static_cast<long>(n - 1);
+    return n == 0 ? 0 : static_cast<std::ptrdiff_t>(n - 1);
   }
   /// @endcond
 
@@ -187,7 +188,7 @@ public:
       @throw std::invalid_argument if p is null but sz > 0.
       @throw std::domain_error if parameters are inconsistent.
   */
-  Array_Iterator(T *p, const size_t sz, const size_t n, const long f, const long l)
+  Array_Iterator(T *p, const size_t sz, const size_t n, const std::ptrdiff_t f, const std::ptrdiff_t l)
     : ptr(p), dim(sz), num_items(n), idx(f), first(f), last(n == 0 ? f : l)
   {
     ensure_base_pointer(ptr, sz);
@@ -209,7 +210,8 @@ public:
       @param f First index.
       @param l Last index.
   */
-  Array_Iterator(NoExceptionCtor, T *p, const size_t sz, const size_t n, const long f, const long l)
+  Array_Iterator(NoExceptionCtor, T *p, const size_t sz, const size_t n, const std::ptrdiff_t f,
+                 const std::ptrdiff_t l)
     : ptr(p), dim(sz), num_items(n), idx(f), first(f), last(n == 0 ? f : l)
   {
     assert(ptr);
@@ -245,8 +247,14 @@ public:
 
   /** @brief Get the current position index.
       @return Logical position (0 to num_items-1).
+
+      The position is a `std::ptrdiff_t`: signed, for the -1 before the
+      first item, and of 64 bits on every 64-bit system. It was a `long`,
+      which has 32 bits on 64-bit Windows, where a container may hold
+      2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+      `long` itself, so nothing changes there.
   */
-  [[nodiscard]] constexpr long get_pos() const noexcept
+  [[nodiscard]] constexpr std::ptrdiff_t get_pos() const noexcept
   {
     return pos;
   }
@@ -347,7 +355,7 @@ public:
       @warning No bounds checking: `new_pos` outside `[0, num_items]` yields an
                iterator with no current item.
   */
-  void set_pos(const long new_pos) noexcept
+  void set_pos(const std::ptrdiff_t new_pos) noexcept
   {
     pos = new_pos;
     if (dim > 0)

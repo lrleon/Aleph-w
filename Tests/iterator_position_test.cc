@@ -63,6 +63,8 @@
  *  - A new iterator, built over memory filled with ones, as the stack may
  *    be: over 0, 1 and 3 items it is at the position zero, and so is one
  *    built without a container, where the iterator admits it.
+ *  - The type of the position: `get_pos()` gives a `std::ptrdiff_t`, and
+ *    `set_pos()` takes one, in each case.
  *  - Leaving the sequence and coming back: `prev()` from past the last
  *    item and `next()` from before the first one. The iterators of the
  *    arrays and of the open tables move to the last and to the first item;
@@ -82,6 +84,7 @@
  *    `iterator_position_64_test.cc`.
  */
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -139,6 +142,11 @@ namespace
 
   template <class It>
   concept Has_Set_Pos = requires(It it) { it.set_pos(0); };
+
+  /// An iterator whose `set_pos()` takes every position: a parameter of
+  /// fewer bits than `std::ptrdiff_t` would not take it between braces.
+  template <class It>
+  concept Takes_Every_Position = requires(It it, std::ptrdiff_t p) { it.set_pos({p}); };
 
   /// A case whose iterator removes its current item.
   template <class C>
@@ -448,7 +456,7 @@ namespace
         case Kind::Set_Pos:
           if constexpr (Has_Set_Pos<It>)
             {
-              it.set_pos(static_cast<long>(m.k));
+              it.set_pos(static_cast<std::ptrdiff_t>(m.k));
               s.p = m.k;
               s.known = true;
             }
@@ -1380,6 +1388,21 @@ namespace
     last.reset_last();
     return reinterpret_cast<const char *>(std::addressof(last.get_curr())) -
            reinterpret_cast<const char *>(std::addressof(first.get_curr()));
+  }
+
+  // The position is a std::ptrdiff_t, which holds the count of items of any
+  // container; where there is a set_pos(), it takes one. A long has 32 bits
+  // on 64-bit Windows.
+  TYPED_TEST(Iterator_Position, GivesItsPositionInAPtrdiff)
+  {
+    using It = typename TypeParam::Iterator;
+    EXPECT_TRUE((std::same_as<decltype(std::declval<const It &>().get_pos()), std::ptrdiff_t>))
+      << TypeParam::name << ": get_pos() gives a type of " << sizeof(std::declval<const It &>().get_pos())
+      << " bytes";
+    if constexpr (Has_Set_Pos<It>)
+      {
+        EXPECT_TRUE(Takes_Every_Position<It>) << TypeParam::name << ": set_pos() takes fewer bits";
+      }
   }
 
   // The layouts that the cases promise: without them the cases above would

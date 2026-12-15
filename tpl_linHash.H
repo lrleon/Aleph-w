@@ -50,6 +50,7 @@
 # ifndef TPL_LINHASH_H
 # define TPL_LINHASH_H
 
+# include <cstddef>
 # include <iostream>
 # include <new>
 # include <primes.H>
@@ -722,7 +723,7 @@ public:
   private:
 
     GenLinearHashTable * hash_table = nullptr;
-    long pos = 0;
+    std::ptrdiff_t pos = 0;
 
   public:
 
@@ -805,7 +806,7 @@ public:
     void reset_last() noexcept
     {
       this->Dlink::Iterator::reset_last();
-      pos = static_cast<long>(hash_table->size()) - 1;
+      pos = static_cast<std::ptrdiff_t>(hash_table->size()) - 1;
     }
 
     /// Puts the iterator past the last bucket, at the position of the
@@ -813,15 +814,21 @@ public:
     void end() noexcept
     {
       this->Dlink::Iterator::end();
-      pos = static_cast<long>(hash_table->size());
+      pos = static_cast<std::ptrdiff_t>(hash_table->size());
     }
 
     /** @brief Returns the position of the current bucket.
 
         @return the count of buckets before the current one; -1 before
         the first bucket and the count of buckets past the last one.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first bucket, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
     */
-    long get_pos() const noexcept { return pos; }
+    std::ptrdiff_t get_pos() const noexcept { return pos; }
   };
 };
 
