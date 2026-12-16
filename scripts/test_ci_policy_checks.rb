@@ -480,6 +480,14 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 1, long_uses("long m; f(R\"(\n)\"); long n; // long-interop: why\n")
     assert_equal 1, long_uses("long m; f(\"a\\\nb\"); long n; // long-interop: why\n")
     assert_equal 1, long_uses("long n; // long-interop: why\n\n/* a comment\n   of two lines */ f(R\"(\n)\"); long m;\n")
+    # The reason has a letter or a digit, of any script: not only blanks that do not show, nor a sign
+    assert_equal 1, long_uses("long n; // long-interop: \u00A0\n")
+    assert_equal 1, long_uses("long n; // long-interop: \u200B\u2003\uFEFF\n")
+    assert_equal 1, long_uses("long n; // long-interop: -\n")
+    assert_equal 1, long_uses("long n; // the reason before it, long-interop:\n")
+    assert_equal 0, long_uses("long n; // long-interop: \u00A0what GMP gives\n")
+    assert_equal 0, long_uses("long n; // long-interop: \u03BB\n")
+    assert_equal 0, long_uses("long n; // long-interop: 64\n")
   end
   
   def test_std_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
@@ -505,6 +513,10 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal one, std_uses("std::\n  vector<int> v; // std-interop: why\n")
     assert_empty std_uses("std:: // std-interop: why\n  vector<int> v;\n")
     assert_equal({ 'list' => 1 }, std_uses("std::vector<int> v; std::list<int> // std-interop: why\n  l; std::list<int> m;\n"))
+    # The reason has a letter or a digit
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: \u00A0\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: -\n")
+    assert_empty std_uses("std::vector<int> v; // std-interop: \u03BB\n")
   end
   
   def test_added_long_uses_counts_what_a_file_adds

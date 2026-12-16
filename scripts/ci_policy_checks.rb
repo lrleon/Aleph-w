@@ -179,14 +179,14 @@ def cpp_token_stream(content)
 end
 
 
-# The lines that a count leaves out: those whose comment has marker and a
-# reason after it, as in `// std-interop: <why>`. comments are those that
-# // starts in the code, by their line, as cpp_scan() gives them: the
-# marker without a reason, in a block comment or in a literal leaves
-# nothing out, and neither does a literal or a block comment that holds
-# the whole comment
+# The lines that a count leaves out: those whose comment has marker and,
+# after it, a reason, which has a letter or a digit of any script, as in
+# `// std-interop: <why>`. comments are those that // starts in the code,
+# by their line, as cpp_scan() gives them: the marker without a reason,
+# in a block comment or in a literal leaves nothing out, and neither does
+# a literal or a block comment that holds the whole comment
 def interop_lines(comments, marker)
-  comments.select { |_, comment| comment.match?(/#{Regexp.escape(marker)}\s*\S/) }
+  comments.select { |_, comment| comment.match?(/#{Regexp.escape(marker)}.*[[:alnum:]]/) }
 end
 
 
