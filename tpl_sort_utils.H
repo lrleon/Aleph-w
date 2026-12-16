@@ -1937,7 +1937,7 @@ template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void quicksort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
                       const Compare &cmp = Compare())
 {
-  if (r - l < Quicksort_Threshold)
+  if (r - l < static_cast<std::ptrdiff_t>(Quicksort_Threshold))
     {
       insertion_sort(a, l, r, cmp);
       return;
@@ -1958,7 +1958,7 @@ inline void quicksort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
       if (diff <= 0)
         continue;
 
-      if (diff < Quicksort_Threshold)
+      if (diff < static_cast<std::ptrdiff_t>(Quicksort_Threshold))
         {
           insertion_sort(a, fst, snd, cmp);
           continue;
@@ -2776,13 +2776,13 @@ inline void quicksort_insertion(T *a, const std::ptrdiff_t l, const std::ptrdiff
   bool left_done = false;         // true if left partition is sorted
   bool right_done = false;        // true if der partition is sorted
 
-  if (l_size <= Aleph::Insertion_Threshold)
+  if (l_size <= static_cast<std::ptrdiff_t>(Aleph::Insertion_Threshold))
     {  // sort left partition by insertion
       insertion_sort<T, Compare>(a, l, pivot - 1, cmp);
       left_done = true;
     }
 
-  if (r_size <= Aleph::Insertion_Threshold)
+  if (r_size <= static_cast<std::ptrdiff_t>(Aleph::Insertion_Threshold))
     {  // sort der partition by insertion
       insertion_sort<T, Compare>(a, pivot + 1, r, cmp);
       right_done = true;
