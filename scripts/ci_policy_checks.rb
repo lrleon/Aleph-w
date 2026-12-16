@@ -111,11 +111,12 @@ def git_show_optional(spec)
 end
 
 
-# The tokens of the code of content, one per line: identifiers, numbers,
-# literals (raw strings included) and single characters, without the
-# whitespace and the comments. A scanner takes each token whole: walking the
-# text one character at a time took minutes on the largest headers.
-def cpp_token_stream(content)
+# The tokens of the code of content: identifiers, numbers, literals (raw
+# strings included) and single characters, without the whitespace and the
+# comments. A literal is one token, with the line breaks that it has. A
+# scanner takes each token whole: walking the text one character at a time
+# took minutes on the largest headers.
+def cpp_tokens(content)
   s = StringScanner.new(content)
   tokens = []
   until s.eos?
@@ -144,7 +145,24 @@ def cpp_token_stream(content)
     tokens << (s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch)
   end
 
-  tokens.join("\n")
+  tokens
+end
+
+
+# Those tokens, one per line: the same text for two files with the same
+# code. Not to be split again into tokens, as a literal may have line breaks
+def cpp_token_stream(content)
+  cpp_tokens(content).join("\n")
+end
+
+
+# Whether line has, in a comment that // starts, marker and a reason after
+# it, as in `// std-interop: <why>`: what leaves the line out of a count.
+# The marker without a reason, in a block comment or in a literal leaves
+# nothing out. The line is not read as code: a literal that held the whole
+# comment would pass for it
+def interop_marked?(line, marker)
+  line.match?(%r{//.*#{Regexp.escape(marker)}\s*\S})
 end
 
 
@@ -174,13 +192,13 @@ end
 
 # How many times the code of content names each of
 # STD_NAMES_WITH_ALEPH_EQUIVALENT, without its comments and literals, nor
-# the lines that STD_INTEROP_MARKER marks
+# the lines that STD_INTEROP_MARKER marks (interop_marked?())
 def std_uses(content)
   code = content.lines.map do |line|
-    line.include?(STD_INTEROP_MARKER) ? line.gsub(/\bstd(\s*::)/, 'std_interop\1') : line
+    interop_marked?(line, STD_INTEROP_MARKER) ? line.gsub(/\bstd(\s*::)/, 'std_interop\1') : line
   end.join
   counts = Hash.new(0)
-  cpp_token_stream(code).split("\n").each_cons(4) do |a, b, c, name|
+  cpp_tokens(code).each_cons(4) do |a, b, c, name|
     counts[name] += 1 if a == 'std' && b == ':' && c == ':' && STD_NAMES_WITH_ALEPH_EQUIVALENT.include?(name)
   end
   counts
@@ -209,15 +227,23 @@ end
 
 
 # How many times the code of content names the type long, without its
-# comments and literals, nor the lines that LONG_INTEROP_MARKER marks. A
-# long beside another long, as in `unsigned long long`, or before double,
-# names another type and does not count; that of `unsigned long` and of
-# `long int` does
+# comments and literals, nor the lines that LONG_INTEROP_MARKER marks
+# (interop_marked?()). A long beside another long, as in
+# `unsigned long long`, or before double, names another type and does not
+# count; that of `unsigned long` and of `long int` does. Only the tokens
+# beside each long, and in its line, are looked at, so that the rule can
+# only count too many: `long unsigned long`, `double long` and a
+# `long long` with a line break between its two words, which nobody writes,
+# count as two, one and two. Taking the specifiers of a type together,
+# whatever their order and their lines, would join the long that ends a
+# `#define` with the type that starts the next line, and count neither
 def long_uses(content)
   code = content.lines.map do |line|
-    line.include?(LONG_INTEROP_MARKER) ? line.gsub(/\blong\b/, 'long_interop') : line
+    interop_marked?(line, LONG_INTEROP_MARKER) ? line.gsub(/\blong\b/, 'long_interop') : line
   end.join
-  tokens = cpp_token_stream(code).split("\n")
+  # A `;`, which is in no type, at each line break: the last token of a
+  # line and the first one of the next are not beside each other
+  tokens = cpp_tokens(code.gsub("\n", "\n;"))
   tokens.each_index.count do |i|
     tokens[i] == 'long' && tokens[i + 1] != 'long' && tokens[i + 1] != 'double' &&
       (i.zero? || tokens[i - 1] != 'long')

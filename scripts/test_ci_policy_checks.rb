@@ -343,7 +343,7 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 1, long_uses('long')
     assert_equal 0, long_uses('long long')
     assert_equal 0, long_uses('long double')
-    assert_equal 0, long_uses("long // a comment between the two\n  long m;\nlong\ndouble q;\n")
+    assert_equal 0, long_uses('long /* a comment between the two */ long m; long /* and here */ double q;')
     assert_equal 2, long_uses('void f(long, long);')
     assert_equal 2, long_uses('long a; long b;')
     assert_equal 1, long_uses('long long a; long b;')
@@ -352,6 +352,60 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 1, long_uses('long double a; long b; double c;')
   end
 
+  def test_long_uses_counts_a_type_with_its_specifiers_in_another_order_or_in_two_lines
+    assert_equal 0, long_uses('unsigned long long a; long long unsigned b; long long int c;')
+    assert_equal 2, long_uses('long unsigned long a;')
+    assert_equal 2, long_uses('long int long a;')
+    assert_equal 2, long_uses('long const long a;')
+    assert_equal 1, long_uses('double long a;')
+    assert_equal 2, long_uses("long\nlong a;")
+    assert_equal 2, long_uses("unsigned long // a comment and a line break between the two\n  long a;")
+    assert_equal 1, long_uses("long\ndouble a;")
+  end
+  
+  def test_long_uses_counts_the_long_that_ends_a_directive
+    assert_equal 1, long_uses("#define ALEPH_INDEX long\nlong long wide = 0;\n")
+    assert_equal 2, long_uses("#define ALEPH_INDEX long\nlong narrow = 0;\n")
+    assert_equal 1, long_uses("#define ALEPH_COUNT unsigned long\n\n// The mean of them\ndouble mean = 0;\n")
+    assert_equal 2, long_uses("#define ALEPH_INDEX long\nconst long limit = 0;\n")
+    assert_equal 0, long_uses("#define ALEPH_WIDE long long\nlong double x = 0;\n")
+  end
+  
+  def test_the_counts_take_a_literal_with_line_breaks_as_one_token
+    literal = "R\"(\nlong\nstd\n:\n:\nvector\n)\""
+    assert_equal 0, long_uses("const char * s = #{literal};")
+    assert_empty std_uses("const char * s = #{literal};")
+    assert_equal [literal], cpp_tokens(literal)
+    assert_equal 1, long_uses("long n = sizeof(#{literal});")
+    assert_equal({ 'vector' => 1 }, std_uses("std::vector<char> v(sizeof(#{literal}));"))
+    assert_equal 0, long_uses("const char * s = \"a \\\nlong\\\nb\";")
+  end
+  
+  def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
+    assert_equal 0, long_uses("long n = strtol(s, nullptr, 10); // long-interop: what strtol gives\n")
+    assert_equal 0, long_uses("long n = f(\"http://x\"); // of GMP (long-interop: what it gives)\n")
+    assert_equal 0, long_uses('long n = strtol(s, nullptr, 10); // long-interop: without a line break')
+    assert_equal 1, long_uses("long n; const char * s = \"long-interop:\";\n")
+    assert_equal 1, long_uses("const char * marker = \"long-interop: why\"; long value;\n")
+    assert_equal 1, long_uses("long n; // long-interop:\n")
+    assert_equal 1, long_uses("long n; // long-interop: \t \n")
+    assert_equal 1, long_uses('long n; // long-interop:')
+    assert_equal 1, long_uses("long n; /* long-interop: why */\n")
+    assert_equal 2, long_uses("long a; // long-interop:\nlong b; // the reason, a line below\n")
+    assert_equal 1, long_uses("long a; // long-interop: why\nlong b;\n")
+  end
+  
+  def test_std_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
+    one = { 'vector' => 1 }
+    assert_empty std_uses("std::vector<int> v; // std-interop: what the other library takes\n")
+    assert_empty std_uses('std::vector<int> v; // std-interop: without a line break')
+    assert_equal one, std_uses("std::vector<int> v; const char * s = \"std-interop: why\";\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop:\n")
+    assert_equal one, std_uses('std::vector<int> v; // std-interop:')
+    assert_equal one, std_uses("std::vector<int> v; /* std-interop: why */\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: why\nstd::vector<int> w;\n")
+  end
+  
   def test_added_long_uses_counts_what_a_file_adds
     path = 'tpl_x.H'
     before = 'origin/main'
