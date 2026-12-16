@@ -423,17 +423,36 @@ class TestCiPolicyChecks < Minitest::Test
                  std_uses("#error can't be alone\nstd::vector<int> a;\nchar c = 'x';\nstd::vector<int> b;\n"))
     assert_equal ['s', '=', '"it has no end', 'long', 'a', ';'], cpp_tokens("s = \"it has no end\nlong a;\n")
     assert_equal 1, long_uses("const char * s = \"it has no end\nlong a;\n")
-    # A backslash before the line break continues the literal, also with a carriage return
+    # A backslash before the line break continues the literal, whatever ends the line
     assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\nb\" c")
-    assert_equal ["\"a\\\r\nb\"", 'c'], cpp_tokens("\"a\\\r\nb\" c")
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\r\nb\" c")
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\rb\" c")
     assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\n' c")
-    assert_equal ["'\\\r\n'", 'c'], cpp_tokens("'\\\r\n' c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\r\n' c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\r' c")
     # An escaped quote does not end it, and an escaped backslash does not escape the quote
     assert_equal ["'\\''", "\"a\\\"b\"", "\"c\\\\\"", 'd'], cpp_tokens("'\\'' \"a\\\"b\" \"c\\\\\" d")
     # The literal that the text cuts is one token
     assert_equal ["\"abc\\"], cpp_tokens("\"abc\\")
     assert_equal ["'a\\"], cpp_tokens("'a\\")
     assert_equal ['"abc'], cpp_tokens('"abc')
+  end
+  
+  def test_a_carriage_return_ends_a_line_alone_and_before_a_line_feed
+    # As GCC and Clang read it: a comment, a directive and the line of a marker end there
+    assert_equal 2, long_uses("long a; // a note\rlong b;\n")
+    assert_equal 2, long_uses("// a comment\rlong a;\rlong b;\r")
+    assert_equal 1, long_uses("#define ALEPH_INDEX long\rdouble mean = 0;\n")
+    assert_equal 1, long_uses("long a;\rlong b; // long-interop: why\n")
+    assert_equal 0, long_uses("long a; // long-interop: why\r")
+    assert_equal({ 'vector' => 1 }, std_uses("int x; // a note\rstd::vector<int> v;\n"))
+    assert_empty std_uses("std::vector<int> v; // std-interop: why\r")
+    # and with a line feed after it, it is one line end, as before
+    assert_equal 2, long_uses("long a; // a note\r\nlong b;\r\n")
+    assert_equal 1, long_uses("long a;\r\nlong b; // long-interop: why\r\n")
+    # The lines of the tokens and of the comments count each line end once
+    assert_equal [%w[a b c], [0, 1, 4], { 2 => '// x' }], cpp_scan("a\rb\r\n// x\r\rc")
+    assert_equal [["R\"(\n\n)\"", 'd'], [0, 2], {}], cpp_scan("R\"(\r\r\n)\" d")
   end
   
   def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason

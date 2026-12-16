@@ -114,15 +114,17 @@ end
 # The code of content, read once: its tokens (identifiers, numbers,
 # literals, raw strings included, and single characters, without the
 # whitespace and the comments), the line where each one starts, from 0,
-# and the comments that // starts, by their line. A literal is one token,
-# with the line breaks that it has. The counts take from here what is
+# and the comments that // starts, by their line. A line ends at a line
+# feed, at a carriage return or at the two together, as GCC and Clang
+# read it. A literal is one token, with the line breaks that it has, each
+# of them a line feed. The counts take from here what is
 # code, what is in the same line and what a comment says, and leave the
 # text as it is: a change in a line reaches its literals too, and with
 # the delimiter of a raw one changed the lines after it are read as
 # another literal. A scanner takes each token whole: walking the text one
 # character at a time took minutes on the largest headers.
 def cpp_scan(content)
-  s = StringScanner.new(content)
+  s = StringScanner.new(content.gsub(/\r\n?/, "\n"))
   tokens = []
   lines = []
   comments = {}
@@ -151,7 +153,7 @@ def cpp_scan(content)
     # literal, as the apostrophe in the text of an #error, takes the rest
     # of its line and no more
     if token.nil? && (quote = s.scan(/["']/))
-      body = s.scan(quote == '"' ? /(?:[^\\"\n]|\\\r?\n|\\.|\\\z)*/ : /(?:[^\\'\n]|\\\r?\n|\\.|\\\z)*/)
+      body = s.scan(quote == '"' ? /(?:[^\\"\n]|\\\n|\\.|\\\z)*/ : /(?:[^\\'\n]|\\\n|\\.|\\\z)*/)
       token = "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
     end
     token ||= s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch
