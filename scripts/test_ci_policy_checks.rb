@@ -455,6 +455,34 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal [["R\"(\n\n)\"", 'd'], [0, 2], {}], cpp_scan("R\"(\r\r\n)\" d")
   end
   
+  def test_an_identifier_is_one_token_whatever_its_letters
+    # The case of the review of #275: a letter that is not ASCII, or a universal character name, glued to
+    # the word makes another name
+    assert_equal 0, long_uses("int long\u00E9 = 0;")
+    assert_equal 0, long_uses("int \u00E9long = 0;")
+    assert_equal 0, long_uses("int long\\u00E9 = 0; int \\u00E9long = 0;")
+    assert_equal 0, long_uses("int long\\U000000E9 = 0;")
+    assert_equal ['int', "long\u00E9", '=', '0', ';'], cpp_tokens("int long\u00E9 = 0;")
+    assert_equal 1, long_uses('long n;')
+    # A digit of another script and a mark go on with a name, and do not start one
+    assert_equal 0, long_uses("int long\u0663 = 0; int long\u0301 = 0;")
+    assert_equal 2, long_uses("\u0663long a; \u0301long b;")
+    # A letter of ASCII of either case and `_` start a name and go on with it
+    assert_equal 0, long_uses('int Along = 0; int _long = 0; int long_min = 0;')
+    # A universal character name starts a name too: no count sees it, the tokens do
+    assert_equal ['\u00E9long', '\U000000E9long'], cpp_tokens('\u00E9long \U000000E9long')
+    # GCC, Clang and MSVC take a $ in a name
+    assert_equal 0, long_uses('int $long = 0; int long$ = 0;')
+    # A blank that does not show and a byte order mark are not letters
+    assert_equal 2, long_uses("long\u00A0a; \uFEFFlong b;")
+    # The R at the end of a name does not start a raw literal
+    assert_equal 1, long_uses("#define $R\nconst char * a = $R\"(\"; long x = 0; const char * b = \")\";\n")
+    assert_equal 1, long_uses("#define \u00F1R\nconst char * a = \u00F1R\"(\"; long x = 0; const char * b = \")\";\n")
+    # The same for the standard names
+    assert_empty std_uses("\u00F1std::vector<int> v; std::vector\u00E9<int> w;")
+    assert_equal({ 'vector' => 1 }, std_uses('std::vector<int> v;'))
+  end
+  
   def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
     assert_equal 0, long_uses("long n = strtol(s, nullptr, 10); // long-interop: what strtol gives\n")
     assert_equal 0, long_uses("long n = f(\"http://x\"); // of GMP (long-interop: what it gives)\n")

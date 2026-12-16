@@ -111,6 +111,15 @@ def git_show_optional(spec)
 end
 
 
+# An identifier: a letter of any script, `_`, `$` (which GCC, Clang and
+# MSVC take) or a universal character name (\u00E9, \U000000E9), and
+# then those, digits and marks. A word glued to one of them is another
+# name: `long\u00E9`, and `long` with the letter that it stands for,
+# before or after it, are not the type; and the R at the end of such a
+# name does not start a raw literal. The compilers take a few signs more
+# into a name (U+203F, U+00B7): after one, a `long` counts once too many
+CPP_IDENTIFIER = /(?:[[:alpha:]_$]|\\u\h{4}|\\U\h{8})(?:[[:alnum:]_$\p{M}]|\\u\h{4}|\\U\h{8})*/.freeze
+
 # The code of content, read once: its tokens (identifiers, numbers,
 # literals, raw strings included, and single characters, without the
 # whitespace and the comments), the line where each one starts, from 0,
@@ -156,7 +165,7 @@ def cpp_scan(content)
       body = s.scan(quote == '"' ? /(?:[^\\"\n]|\\\n|\\.|\\\z)*/ : /(?:[^\\'\n]|\\\n|\\.|\\\z)*/)
       token = "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
     end
-    token ||= s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch
+    token ||= s.scan(CPP_IDENTIFIER) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch
     tokens << token
     lines << line
     line += token.count("\n")
