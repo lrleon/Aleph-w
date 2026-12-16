@@ -111,41 +111,59 @@ def git_show_optional(spec)
 end
 
 
-# The tokens of the code of content: identifiers, numbers, literals (raw
-# strings included) and single characters, without the whitespace and the
-# comments. A literal is one token, with the line breaks that it has. A
-# scanner takes each token whole: walking the text one character at a time
-# took minutes on the largest headers.
-def cpp_tokens(content)
+# The code of content, read once: its tokens (identifiers, numbers,
+# literals, raw strings included, and single characters, without the
+# whitespace and the comments), the line where each one starts, from 0,
+# and the comments that // starts, by their line. A literal is one token,
+# with the line breaks that it has. The counts take from here what is
+# code, what is in the same line and what a comment says, and leave the
+# text as it is: a change in a line reaches its literals too, and with
+# the delimiter of a raw one changed the lines after it are read as
+# another literal. A scanner takes each token whole: walking the text one
+# character at a time took minutes on the largest headers.
+def cpp_scan(content)
   s = StringScanner.new(content)
   tokens = []
+  lines = []
+  comments = {}
+  line = 0
   until s.eos?
-    next if s.skip(/\s+/)
-    next if s.skip(%r{//[^\n]*})
+    if (blank = s.scan(/\s+/))
+      line += blank.count("\n")
+      next
+    end
+
+    if (comment = s.scan(%r{//[^\n]*}))
+      comments[line] = comment
+      next
+    end
 
     if s.skip(%r{/\*})
-      s.skip_until(%r{\*/}) or s.terminate
+      line += (s.scan_until(%r{\*/}) || s.scan(/.*/m)).count("\n")
       next
     end
 
     # R"delimiter( ... )delimiter", with its prefix (u8, u, U, L), which
     # is not an identifier: else the literal inside would end at a quote
-    if (literal = s.scan(/(?:u8|[uUL])?R"([^\s\\)(]*)\(.*?\)\1"/m))
-      tokens << literal
-      next
-    end
-
+    token = s.scan(/(?:u8|[uUL])?R"([^\s\\)(]*)\(.*?\)\1"/m)
     # A quoted literal ends at its unescaped quote, or at the end of the text
-    if (quote = s.scan(/["']/))
+    if token.nil? && (quote = s.scan(/["']/))
       body = quote == '"' ? s.scan(/(?:[^\\"]|\\.|\\\z)*/m) : s.scan(/(?:[^\\']|\\.|\\\z)*/m)
-      tokens << "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
-      next
+      token = "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
     end
-
-    tokens << (s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch)
+    token ||= s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch
+    tokens << token
+    lines << line
+    line += token.count("\n")
   end
 
-  tokens
+  [tokens, lines, comments]
+end
+
+
+# The tokens of the code of content, as cpp_scan() reads them
+def cpp_tokens(content)
+  cpp_scan(content).first
 end
 
 
@@ -156,13 +174,14 @@ def cpp_token_stream(content)
 end
 
 
-# Whether line has, in a comment that // starts, marker and a reason after
-# it, as in `// std-interop: <why>`: what leaves the line out of a count.
-# The marker without a reason, in a block comment or in a literal leaves
-# nothing out. The line is not read as code: a literal that held the whole
-# comment would pass for it
-def interop_marked?(line, marker)
-  line.match?(%r{//.*#{Regexp.escape(marker)}\s*\S})
+# The lines that a count leaves out: those whose comment has marker and a
+# reason after it, as in `// std-interop: <why>`. comments are those that
+# // starts in the code, by their line, as cpp_scan() gives them: the
+# marker without a reason, in a block comment or in a literal leaves
+# nothing out, and neither does a literal or a block comment that holds
+# the whole comment
+def interop_lines(comments, marker)
+  comments.select { |_, comment| comment.match?(/#{Regexp.escape(marker)}\s*\S/) }
 end
 
 
@@ -192,14 +211,16 @@ end
 
 # How many times the code of content names each of
 # STD_NAMES_WITH_ALEPH_EQUIVALENT, without its comments and literals, nor
-# the lines that STD_INTEROP_MARKER marks (interop_marked?())
+# the uses whose `std` is in a line that STD_INTEROP_MARKER marks
+# (interop_lines())
 def std_uses(content)
-  code = content.lines.map do |line|
-    interop_marked?(line, STD_INTEROP_MARKER) ? line.gsub(/\bstd(\s*::)/, 'std_interop\1') : line
-  end.join
+  tokens, lines, comments = cpp_scan(content)
+  marked = interop_lines(comments, STD_INTEROP_MARKER)
   counts = Hash.new(0)
-  cpp_tokens(code).each_cons(4) do |a, b, c, name|
-    counts[name] += 1 if a == 'std' && b == ':' && c == ':' && STD_NAMES_WITH_ALEPH_EQUIVALENT.include?(name)
+  tokens.each_cons(4).with_index do |(a, b, c, name), i|
+    next unless a == 'std' && b == ':' && c == ':' && STD_NAMES_WITH_ALEPH_EQUIVALENT.include?(name)
+
+    counts[name] += 1 unless marked.key?(lines[i])
   end
   counts
 end
@@ -228,7 +249,7 @@ end
 
 # How many times the code of content names the type long, without its
 # comments and literals, nor the lines that LONG_INTEROP_MARKER marks
-# (interop_marked?()). A long beside another long, as in
+# (interop_lines()). A long beside another long, as in
 # `unsigned long long`, or before double, names another type and does not
 # count; that of `unsigned long` and of `long int` does. Only the tokens
 # beside each long, and in its line, are looked at, so that the rule can
@@ -238,15 +259,14 @@ end
 # whatever their order and their lines, would join the long that ends a
 # `#define` with the type that starts the next line, and count neither
 def long_uses(content)
-  code = content.lines.map do |line|
-    interop_marked?(line, LONG_INTEROP_MARKER) ? line.gsub(/\blong\b/, 'long_interop') : line
-  end.join
-  # A `;`, which is in no type, at each line break: the last token of a
-  # line and the first one of the next are not beside each other
-  tokens = cpp_tokens(code.gsub("\n", "\n;"))
+  tokens, lines, comments = cpp_scan(content)
+  marked = interop_lines(comments, LONG_INTEROP_MARKER)
+  # The token at j, if it is in the line of that at i: the last token of
+  # a line and the first one of the next are not beside each other
+  beside = ->(i, j) { tokens[j] if j >= 0 && lines[j] == lines[i] }
   tokens.each_index.count do |i|
-    tokens[i] == 'long' && tokens[i + 1] != 'long' && tokens[i + 1] != 'double' &&
-      (i.zero? || tokens[i - 1] != 'long')
+    tokens[i] == 'long' && !marked.key?(lines[i]) && beside.(i, i + 1) != 'long' &&
+      beside.(i, i + 1) != 'double' && beside.(i, i - 1) != 'long'
   end
 end
 

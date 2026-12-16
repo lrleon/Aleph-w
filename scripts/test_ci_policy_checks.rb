@@ -361,6 +361,9 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 2, long_uses("long\nlong a;")
     assert_equal 2, long_uses("unsigned long // a comment and a line break between the two\n  long a;")
     assert_equal 1, long_uses("long\ndouble a;")
+    # A comment of two lines between the two words is a line break too
+    assert_equal 2, long_uses("long /* a comment\n   of two lines */ long a;")
+    assert_equal 1, long_uses("long /* a comment\n   of two lines */ double a;")
   end
   
   def test_long_uses_counts_the_long_that_ends_a_directive
@@ -381,6 +384,36 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 0, long_uses("const char * s = \"a \\\nlong\\\nb\";")
   end
   
+  def test_cpp_scan_gives_the_line_of_each_token_and_of_each_line_comment
+    code = "a /* x\n y */ b // one\n\nR\"(\n// in it\n)\" c // two\n\"p\\\nq\" d /* // none */\n"
+    tokens, lines, comments = cpp_scan(code)
+    assert_equal ['a', 'b', "R\"(\n// in it\n)\"", 'c', "\"p\\\nq\"", 'd'], tokens
+    assert_equal [0, 1, 3, 5, 6, 7], lines
+    assert_equal({ 1 => '// one', 5 => '// two' }, comments)
+    assert_equal tokens, cpp_tokens(code)
+    assert_equal [[], [], {}], cpp_scan('')
+    assert_equal [[], [], { 0 => '// only a comment' }], cpp_scan('// only a comment')
+    assert_equal [['a'], [0], {}], cpp_scan("a /* a block comment\nthat does not end")
+  end
+  
+  def test_the_counts_leave_the_delimiter_of_a_raw_literal_in_a_marked_line_as_it_is
+    # The case of the review of #275: the literal closes in a line with the marker, and has a quote
+    literal = "R\"long(\n\"\n)long\""
+    code = "const char * s = #{literal}; long exempt; // long-interop: an outside API\nlong counted;\n"
+    assert_equal 1, long_uses(code)
+    assert_includes cpp_tokens(code), literal
+    assert_equal 1, long_uses(code.sub("\n\"\n", "\n"))
+    literal = "R\"std::(\n\"\n)std::\""
+    code = "const char * s = #{literal}; std::vector<int> exempt; // std-interop: an outside API\n" \
+           "std::list<int> counted;\n"
+    assert_equal({ 'list' => 1 }, std_uses(code))
+    # and it opens in a line that reads as one with the marker
+    assert_equal 2, long_uses("const char * s = R\"long( // long-interop: why\n\" )long\"; long a;\nlong b;\n")
+    assert_equal({ 'vector' => 1, 'list' => 1 },
+                 std_uses("const char * s = R\"std::( // std-interop: why\n\" )std::\"; std::vector<int> a;\n" \
+                          "std::list<int> b;\n"))
+  end
+  
   def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
     assert_equal 0, long_uses("long n = strtol(s, nullptr, 10); // long-interop: what strtol gives\n")
     assert_equal 0, long_uses("long n = f(\"http://x\"); // of GMP (long-interop: what it gives)\n")
@@ -393,6 +426,19 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal 1, long_uses("long n; /* long-interop: why */\n")
     assert_equal 2, long_uses("long a; // long-interop:\nlong b; // the reason, a line below\n")
     assert_equal 1, long_uses("long a; // long-interop: why\nlong b;\n")
+    # Only a comment of the code marks: not one that a literal or a block comment holds
+    assert_equal 1, long_uses("long n; const char * s = \"// long-interop: why\";\n")
+    assert_equal 1, long_uses("/* // long-interop: why */ long n;\n")
+    assert_equal 1, long_uses("const char * s = R\"(\n// long-interop: why )\"; long n;\n")
+    assert_equal 0, long_uses("/* a note */ long n; // long-interop: why\n")
+    assert_equal 0, long_uses("const char * s = \"// a literal\"; long n; // long-interop: why\n")
+    # and it marks its line alone, whatever the lines of what is before it
+    assert_equal 1, long_uses("// long-interop: why\nlong n;\n")
+    assert_equal 1, long_uses("long m;\n\nlong n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; /* a comment\n   of two lines */ long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; f(R\"(\n)\"); long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; f(\"a\\\nb\"); long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long n; // long-interop: why\n\n/* a comment\n   of two lines */ f(R\"(\n)\"); long m;\n")
   end
   
   def test_std_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
@@ -404,6 +450,20 @@ class TestCiPolicyChecks < Minitest::Test
     assert_equal one, std_uses('std::vector<int> v; // std-interop:')
     assert_equal one, std_uses("std::vector<int> v; /* std-interop: why */\n")
     assert_equal one, std_uses("std::vector<int> v; // std-interop: why\nstd::vector<int> w;\n")
+    # Only a comment of the code marks: not one that a literal or a block comment holds
+    assert_equal one, std_uses("std::vector<int> v; const char * s = \"// std-interop: why\";\n")
+    assert_equal one, std_uses("/* // std-interop: why */ std::vector<int> v;\n")
+    assert_equal one, std_uses("const char * s = R\"(\n// std-interop: why )\"; std::vector<int> v;\n")
+    assert_empty std_uses("/* a note */ std::vector<int> v; // std-interop: why\n")
+    # and it marks its line alone, whatever the lines of what is before it
+    assert_equal one, std_uses("// std-interop: why\nstd::vector<int> v;\n")
+    assert_equal one, std_uses("std::vector<int> w;\n\nstd::vector<int> v; // std-interop: why\n")
+    assert_equal one, std_uses("std::vector<int> w; /* a comment\n   of two lines */ std::vector<int> v; // std-interop: why\n")
+    assert_equal one, std_uses("std::vector<int> w; f(R\"(\n)\"); std::vector<int> v; // std-interop: why\n")
+    # The line of a use is that of its std
+    assert_equal one, std_uses("std::\n  vector<int> v; // std-interop: why\n")
+    assert_empty std_uses("std:: // std-interop: why\n  vector<int> v;\n")
+    assert_equal({ 'list' => 1 }, std_uses("std::vector<int> v; std::list<int> // std-interop: why\n  l; std::list<int> m;\n"))
   end
   
   def test_added_long_uses_counts_what_a_file_adds
