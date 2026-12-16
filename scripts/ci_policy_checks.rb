@@ -146,9 +146,12 @@ def cpp_scan(content)
     # R"delimiter( ... )delimiter", with its prefix (u8, u, U, L), which
     # is not an identifier: else the literal inside would end at a quote
     token = s.scan(/(?:u8|[uUL])?R"([^\s\\)(]*)\(.*?\)\1"/m)
-    # A quoted literal ends at its unescaped quote, or at the end of the text
+    # A quoted literal ends at its unescaped quote, with its line, unless
+    # a backslash continues it, or with the text. A quote that opens no
+    # literal, as the apostrophe in the text of an #error, takes the rest
+    # of its line and no more
     if token.nil? && (quote = s.scan(/["']/))
-      body = quote == '"' ? s.scan(/(?:[^\\"]|\\.|\\\z)*/m) : s.scan(/(?:[^\\']|\\.|\\\z)*/m)
+      body = s.scan(quote == '"' ? /(?:[^\\"\n]|\\\r?\n|\\.|\\\z)*/ : /(?:[^\\'\n]|\\\r?\n|\\.|\\\z)*/)
       token = "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
     end
     token ||= s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch

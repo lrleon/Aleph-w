@@ -414,6 +414,28 @@ class TestCiPolicyChecks < Minitest::Test
                           "std::list<int> b;\n"))
   end
   
+  def test_a_quoted_literal_ends_with_its_line
+    # A quote that opens no literal takes the rest of its line, and no more
+    assert_equal ['#', 'error', 'can', "'t be alone", 'long', 'a', ';'], cpp_tokens("#error can't be alone\nlong a;\n")
+    assert_equal 2, long_uses("#error can't be alone\nlong a;\nchar c = 'x';\nlong b;\n")
+    assert_equal 1, long_uses("#if 0\nit doesn't matter\n#endif\nlong a;\n")
+    assert_equal({ 'vector' => 2 },
+                 std_uses("#error can't be alone\nstd::vector<int> a;\nchar c = 'x';\nstd::vector<int> b;\n"))
+    assert_equal ['s', '=', '"it has no end', 'long', 'a', ';'], cpp_tokens("s = \"it has no end\nlong a;\n")
+    assert_equal 1, long_uses("const char * s = \"it has no end\nlong a;\n")
+    # A backslash before the line break continues the literal, also with a carriage return
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\nb\" c")
+    assert_equal ["\"a\\\r\nb\"", 'c'], cpp_tokens("\"a\\\r\nb\" c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\n' c")
+    assert_equal ["'\\\r\n'", 'c'], cpp_tokens("'\\\r\n' c")
+    # An escaped quote does not end it, and an escaped backslash does not escape the quote
+    assert_equal ["'\\''", "\"a\\\"b\"", "\"c\\\\\"", 'd'], cpp_tokens("'\\'' \"a\\\"b\" \"c\\\\\" d")
+    # The literal that the text cuts is one token
+    assert_equal ["\"abc\\"], cpp_tokens("\"abc\\")
+    assert_equal ["'a\\"], cpp_tokens("'a\\")
+    assert_equal ['"abc'], cpp_tokens('"abc')
+  end
+  
   def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
     assert_equal 0, long_uses("long n = strtol(s, nullptr, 10); // long-interop: what strtol gives\n")
     assert_equal 0, long_uses("long n = f(\"http://x\"); // of GMP (long-interop: what it gives)\n")
