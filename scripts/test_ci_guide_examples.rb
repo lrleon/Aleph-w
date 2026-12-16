@@ -50,13 +50,14 @@ class TestCiGuideExamples < Minitest::Test
 
   # A tree with what the gate reads: `files` go over the guides and the
   # headers that pass; one that is nil is not there, and one that is
-  # :folder is a folder. It is in a folder named `folder`, if it gives one
+  # :folder is a folder. It is in a folder named `folder`, if it gives one,
+  # joined as bytes: in the locale C, the name of TMPDIR comes as bytes
   def tree(files = {}, folder: nil)
     defaults = { 'README.md' => "# Guide\n\n#{block(PROGRAM)}\n#{HEAD}#{ROW}", 'README.es.md' => block(PROGRAM),
                  'Thing.H' => THING, 'net_apps.H' => "/* Nothing */\n", 'tpl_netcapgraph.H' => "/* Nothing */\n",
                  'Examples/thing_example.cc' => "int main() {}\n" }
     Dir.mktmpdir do |base|
-      root = folder ? File.join(base, folder) : base
+      root = folder ? File.join(base.b, folder.b) : base
       FileUtils.mkdir_p(root)
       defaults.merge(files).each do |path, text|
         next if text.nil?
@@ -368,7 +369,7 @@ class TestCiGuideExamples < Minitest::Test
     ["#include <a.H>\nint main () {}\n", "#include <a.H>\n\n  int\nmain(int argc, char ** argv) {}\n",
      "auto main() -> int {}\n", "// /*\nint main()\n{\n}\n// */\n", "auto s = \"/*\";\nint main()\n{\n}\n// */\n",
      "int m = '/*';\nint main()\n{\n}\n// */\n", "/* a */ int main() /* b */ {}\n", "int/**/main() {}\n",
-     "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n", "int \\\nmain() {}\n"].each do |code|
+     "auto s = R\"(x)\";\nint main() { auto t = R\"(y)\"; }\n"].each do |code|
       assert_equal "#line 7 \"README.md\"\n#{code}\n#undef main\n" \
                    "#line 7 \"README.md\"\nnamespace __guide_entry { using ::main; }\n",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
@@ -426,43 +427,25 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # A line that ends in a backslash goes on in the next one, as the compiler
-  # joins them, also with spaces after the backslash: main does not begin in
-  # a directive, a comment or a group of #if that goes on, and a directive
-  # is read with its lines joined
-  def test_main_does_not_begin_in_a_line_that_goes_on
-    { "#include \\\n<iostream>\nstd::cout << 1;\n" => 2, "#include \\  \n<a.H>\nf();\n" => 2,
-      "#include <a.H> // a \\\nstill the comment\nf();\n" => 2,
-      "#include <a.H> // a \\ \t\nstill the comment\nf();\n" => 2,
-      "#if A \\\n  and B\n#include <a.H>\n#endif \\\n\nf();\n" => 5, "#inc\\\nlude <a.H>\nf();\n" => 2,
-      "# \\\n  include <a.H>\nf();\n" => 2, "#in\\  \ncl\\\nude <a.H>\nf();\n" => 3,
-      "#if A\n#include <a.H>\n#end\\\nif\nf();\n" => 4, "#i\\\nf A\n#include <a.H>\n#endif\nf();\n" => 4,
-      "#include <a.H>\nf(); \\\n// the end\n" => 1, "#include <a.H> /* a\nb */ int v = 1 + \\\n2;\nf();\n" => 3,
-      "#include <a.H> /* a\nb */ int v = 1 + \\  \n2;\nf();\n" => 3 }.each do |code, above|
-      assert_above(code, above)
-    end
-  end
-
-  # The } of main goes below a last line that goes on, which would take it
-  def test_the_end_of_main_goes_below_a_line_that_goes_on
-    ["f(); // note \\\n", "f(); // note \\ \t\n", "f(); // note\n", "f(); /* \\ */\n"].each do |code|
-      ends = code.match?(/\\[ \t]*\n\z/) ? "\n}\n" : "}\n"
-      assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}#{ends}",
-                   GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
-    end
-  end
-
   def test_what_only_names_main_is_the_body_of_a_function
     ["// main()\nreturn 0;\n", "// int main() comes later\nint a;\n", "domain(2);\n", "x = main();\n",
      "std::cout << \"int main()\";\n", "struct S { int main() { return 0; } };\nreturn S().main();\n",
      "auto s = \"\\\\\"; /* \" x\nint main() {}\n*/\nreturn 0;\n", "char b = '\\\\'; /* ' x\nint main() {}\n*/\nreturn 0;\n",
      "/*\nint main()\n*/\nreturn 0;\n", "auto s = R\"(\nint main()\n)\";\n",
-     "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n", "auto s = \"a\\\nint main()\";\n",
-     "auto s = \"a\\  \nint main()\";\n", "int m = '\\ \t\nmain';\n", "// a \\ \nint main() {}\nf();\n",
+     "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n",
      "auto a = uR\"(\nint main()\n)\";\nauto b = UR\"(\nint main()\n)\";\nauto c = LR\"(\nint main()\n)\";\n"].each do |code|
       assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
+  end
+
+  # A directive with the digraph %: is code for the gate, which puts it in
+  # main, where an include fails, as the header of the script declares
+  # (Codex, round 10)
+  def test_a_directive_with_the_digraph_goes_in_main
+    code = "%:include <a.H>\nf();\n"
+    assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
+                 GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
   end
 
   # A block may be a program if it names main, out of its comments and
@@ -470,8 +453,6 @@ class TestCiGuideExamples < Minitest::Test
   def test_a_block_that_does_not_name_main_has_one_way
     sizes = { "int a;\n" => 1, "domain(2);\n" => 1, "// main()\nreturn 0;\n" => 1, "auto s = \"main\";\n" => 1,
               "x = main();\n" => 2, "#define M main\nint M() {}\n" => 2, "signed main() {}\n" => 2, "int main() {}\n" => 2,
-              "auto s = \"a\\  \nint main()\";\n" => 1, "int m = '\\ \t\nmain';\n" => 1,
-              "// a \\ \nint main() {}\nf();\n" => 1, "signed ma\\\nin() {}\n" => 2, "signed ma\\  \nin() {}\n" => 2,
               "int n = 1'000; int main() { return n == 1000 ? 0 : 'x'; }\n" => 2,
               "auto h = 0x1'F; int main() { return 'x'; }\n" => 2,
               "double d = .5'0; int main() { return 'a' - 'a'; }\n" => 2,
@@ -496,19 +477,14 @@ class TestCiGuideExamples < Minitest::Test
 
   # Unless it names its place, which its #line gives to it: then it is a unit
   # in each place, as what it does may change with it (CodeRabbit, round 6),
-  # also through a line that goes on, with blanks of any kind, and not in a
-  # longer name (Codex, round 7). One in a comment or in a literal counts
-  # too: a string whose line goes on after a \\, an R parted from its string
-  # or a " that bounds a raw one would hide the next (Codex, round 8). A name
-  # may go on through more than one line, and the examples of a header are
-  # units in each place too (Codex, round 9)
+  # and not in a longer name (Codex, round 7). One in a comment or in a
+  # literal counts too: a " that bounds a raw string would hide the next
+  # (Codex, round 8). The examples of a header are units in each place too
+  # (Codex, round 9)
   def test_the_same_code_that_names_its_place_is_a_unit_in_each_place
     ['f(__LINE__);', 'f(__FILE__);', 'f(__FILE_NAME__);', 'f(__builtin_LINE());', 'f(__builtin_FILE());',
      'f(__builtin_FILE_NAME());', 'auto at = std::source_location::current();',
-     'auto at = __builtin_source_location();', "f(__LI\\\nNE__);", "f(__FI\\ \nLE__);", "f(__LI\\\t\nNE__);",
-     "f(__F\\\nIL\\\nE__);",
-     "f(__LI\\\v\nNE__);", "f(__LI\\\f\nNE__);", "f(__LI\\\r\nNE__);", 'f(1); // __LINE__', 'f("__FILE__");',
-     "auto s = \"x\\\\\nn\"; f(__FILE__, \"a\");", "auto s = R\\\n\"(\")\"; f(__FILE__, \"a\");",
+     'auto at = __builtin_source_location();', 'f(1); // __LINE__', 'f("__FILE__");',
      "auto s = R\"\"( \" )\"\"; f(__FILE__, \"a\");", "auto d = 0x1.f'fp0; f(__LINE__, 'a');"].each do |code|
       examples = [['README.md', 3], ['README.es.md', 3], ['README.md', 9]]
                  .map { |file, line| GuideExamples::Example.new(file, line, "#{code}\n") }
@@ -570,7 +546,8 @@ class TestCiGuideExamples < Minitest::Test
   # A cell of headers may have links of every kind, and more than one
   # header, apart by commas, slashes or words; a cell with other text is not
   # one. Its spans of code, and those of the names, are as GitHub shows them.
-  # A header may have the ++ of C++ and dots in its name
+  # A header may have the ++ of C++ and dots in its name, and be one of C,
+  # as c-api.h (Codex, round 10)
   def test_a_cell_of_headers_may_have_links_and_more_than_one
     text = <<~MD
       | Headers | Names |
@@ -590,6 +567,7 @@ class TestCiGuideExamples < Minitest::Test
       | ``a.H`` and ```b.H``` | `m()`, ``n`` |
       | `a++.H` | `o()` |
       | `v2.a.H` | `p()` |
+      | `c-api.h` | `q()` |
 
       [a]: a.H
       [`a.H`]: a.H
@@ -597,7 +575,7 @@ class TestCiGuideExamples < Minitest::Test
     MD
     assert_equal [[3, %w[a.H], 'f'], [4, %w[a.H b.H], 'g'], [5, %w[a.H b.H c.H], 'h'], [6, %w[a.H b.H c.H d.H], 'i'],
                   [11, %w[a.H], 'j'], [12, %w[a.H b.H], 'k'], [14, %w[a.H], 'l'], [15, %w[a.H b.H], 'm'],
-                  [15, %w[a.H b.H], 'n'], [16, %w[a++.H], 'o'], [17, %w[v2.a.H], 'p']],
+                  [15, %w[a.H b.H], 'n'], [16, %w[a++.H], 'o'], [17, %w[v2.a.H], 'p'], [18, %w[c-api.h], 'q']],
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
     assert_equal "#include <a.H>\n#include <b.H>\nnamespace Aleph {}\nusing namespace Aleph;\nnamespace guide\n{\n" \
                  "#line 2 \"README.md\"\nusing ::g;\n}\n",
@@ -859,33 +837,39 @@ class TestCiGuideExamples < Minitest::Test
   # dots or a ++ in it or in its folders is a name too (Codex, round 7). What
   # is not a path of the tree, as a URL or a path with a folder . or .., is
   # not checked, nor is a sum (Codex, round 8), nor a ++ after a digit or a
-  # _, as i2++/q.H (Codex, round 9)
+  # _, as i2++/q.H (Codex, round 9). A header of C, as c-api.h, and a name
+  # with two bars in a row are checked, and so is i++/q.H, which may be an
+  # expression, but not a header of the system in its brackets, as <gmp.h>
+  # (Codex, round 10)
   def test_a_file_that_is_not_in_the_tree_fails
     there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n", 'Examples/v2.1/here.cc' => "\n",
-              'Examples/c++/v2.1/here++.cc' => "\n", 'Examples/C++/Y++.H' => "\n" }
+              'Examples/c++/v2.1/here++.cc' => "\n", 'Examples/C++/Y++.H' => "\n", 'c-api.h' => "\n" }
     names = "`Thing.H`, `thing_example.cc`,\n`thing_test.cc` and `Other.H`"
     paths = "`Examples/thing_example.cc`, `Tests/thing_test.cc`, `Examples/Other.H`,\n" \
             "`Examples/v2.1/here.cc`, `https://example.com/x/Gone.H`, `./Gone.H`, `Examples/../Gone.H`, " \
-            "`Examples/./Gone.H`, `../Gone.H`, `Examples/c++/v2.1/here++.cc` and `Examples/C++/Y++.H`\n"
+            "`Examples/./Gone.H`, `../Gone.H`, `Examples/c++/v2.1/here++.cc`, `Examples/C++/Y++.H`, " \
+            "`Examples//C++/Y++.H`, `<gone.h>` and `c-api.h`\n"
     sums = "`p.H+q.H`, `++p.H`, `p+q.H`, `p/+q.H`, `i2++/q.H`, `p2++.H`, `p_++.H`\n\n| E | N |\n|---|---|\n" \
            "| `p.H+q.H` | `p()` |\n| `++p.H` | `p()` |\n| `p2++.H` | `p()` |\n| `p_++.H` | `p()` |\n"
     assert_equal 0, gate(there.merge('README.md' => paths + sums, 'README.es.md' => names)).first
     status, out = gate(there.merge('README.md' => "#{paths}`Tests/Other.H`, `Examples/gone.cc`, " \
                                                    "`Examples/v2.1/gone.cc`, `Examples/v2.1/x/gone.cc`, " \
-                                                   "`Examples/c++/gone.cc`, `gone++.H`, `GONE++.H`, `v2.Gone.H` and " \
-                                                   "`v2.gone++.H`\n",
+                                                   "`Examples/c++/gone.cc`, `Examples//gone.cc`, `gone++.H`, " \
+                                                   "`GONE++.H`, `gone.h`, `i++/q.H`, `v2.Gone.H` and `v2.gone++.H`\n",
                                    'README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
                                                      "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
     assert_equal 1, status
     assert_equal ['[fail] README.es.md:3: there is no file None.H', '[fail] README.es.md:4: there is no file No-ne.C',
                   '[fail] README.es.md:4: there is no file none.cc', '[fail] README.es.md:5: there is no file Gone.H',
                   '[fail] README.es.md:5: there is no file gone.cc', '[fail] README.es.md:7: there is no file Lost.H',
+                  '[fail] README.md:3: there is no file Examples//gone.cc',
                   '[fail] README.md:3: there is no file Examples/c++/gone.cc',
                   '[fail] README.md:3: there is no file Examples/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/x/gone.cc',
                   '[fail] README.md:3: there is no file GONE++.H',
                   '[fail] README.md:3: there is no file Tests/Other.H', '[fail] README.md:3: there is no file gone++.H',
+                  '[fail] README.md:3: there is no file gone.h', '[fail] README.md:3: there is no file i++/q.H',
                   '[fail] README.md:3: there is no file v2.Gone.H', '[fail] README.md:3: there is no file v2.gone++.H'],
                  out.lines(chomp: true).grep(/fail/)
   end
@@ -927,25 +911,68 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal [], out.lines(chomp: true).reject { |line| line.start_with?('guides: ', '[fail] ') }, out
   end
 
-  # A file with a CR without a LF after it, or with a NUL, fails it with
-  # its name: GitHub ends a line with a CR, as the fence of the first guide
-  # here, which the gate would not see, and GCC and Clang may join a line
-  # to the next one through a \ and a CR, a NUL or a LF and a CR, as in the
-  # second guide (Codex, round 9). A CR before a LF ends a line, as in the
-  # files of Windows, and passes
-  def test_a_file_with_a_cr_alone_or_a_nul_fails_with_its_name
+  # A file with a CR without a LF after it, a NUL, a VT or a FF fails it
+  # with its name: GitHub ends a line with a CR, as the fence of the first
+  # guide here, which the gate would not see, and GCC and Clang may join a
+  # line to the next one through a \ and a CR, a NUL or a LF and a CR, as in
+  # the second guide (Codex, round 9); and GitHub does not end a block with
+  # a fence that a VT or a FF follows, which are blanks for Ruby (Codex,
+  # round 10). A CR before a LF ends a line, as in the files of Windows, and
+  # passes
+  def test_a_file_with_a_cr_alone_a_nul_a_vt_or_a_ff_fails_with_its_name
+    fault = 'it has a CR without a LF after it, a NUL, a VT or a FF'
     status, out = gate({ 'README.md' => "# Guide\n\n```cpp\rint a = not_there;\r```\r\n",
                          'README.es.md' => block("static_assert(sizeof(__FI\\\0\nLE__) == 13);\n"),
-                         'net_apps.H' => "/* a\n\r b */\n" })
+                         'net_apps.H' => "/* a\n\r b */\n", 'tpl_netcapgraph.H' => "/* a \v b */\n" })
     assert_equal 1, status, out
-    assert_equal ['[fail] README.es.md: it has a CR without a LF after it, or a NUL',
-                  '[fail] README.md: it has a CR without a LF after it, or a NUL',
-                  '[fail] net_apps.H: it has a CR without a LF after it, or a NUL'],
-                 out.lines(chomp: true).grep(/fail/), out
+    assert_equal ["[fail] README.es.md: #{fault}", "[fail] README.md: #{fault}", "[fail] net_apps.H: #{fault}",
+                  "[fail] tpl_netcapgraph.H: #{fault}"], out.lines(chomp: true).grep(/fail/), out
+    status, out = gate({ 'README.md' => "# Guide\n\n```cpp\nint a = 1;\n```\f\nint b = not_there;\n```\n" \
+                                        "```cpp\nint c = 3;\n```\n" })
+    assert_equal 1, status, out
+    assert_equal ["[fail] README.md: #{fault}"], out.lines(chomp: true).grep(/fail/), out
     windows = "# Guide\n\n#{block(PROGRAM)}\n#{HEAD}#{ROW}".gsub("\n", "\r\n")
     status, out = gate({ 'README.md' => windows, 'net_apps.H' => "/* Nothing */\r\n" })
     assert_equal 0, status, out
     assert_match(/\Aguides: 2 examples, 1 different, compiled with \S+; 5 names of 1 headers$/, out)
+  end
+
+  # A line that goes on in the next one, with a \ at its end, also with
+  # blanks after it or before a CR and a LF, fails its file with its place:
+  # one of a block of C++ of a guide, in its code, in a comment, in a
+  # literal, also a raw string, in a directive, in a quote or at its end:
+  # with a raw string whose R a \ parts from its quote, the gate took a line
+  # of the string for a directive and passed an example that the compilers
+  # reject. And any of a header of HEADERS, as Doxygen reads in another way
+  # a comment /// that goes on, which may hide a @code (Codex, round 10). A \
+  # elsewhere in a line, or at the end of one out of a block of C++ of a
+  # guide, is text, as is a ??/ at the end of a line, which is a \ only for
+  # a compiler given -trigraphs
+  def test_a_line_that_goes_on_in_the_next_one_fails_with_its_place
+    fault = 'a line that goes on in the next one, with a \\ at its end, which the gate does not read'
+    { "# G\n\n```cpp\nconst char* s = R\\\n\"(a\n)\";\nint main() {}\n```\n" => 4,
+      "# G\n\n```cpp\nint a;\nf(); // a \\\n```\n" => 5, "# G\n\n```cpp\nauto s = \"a\\ \nb\";\n```\n" => 4,
+      "# G\n\n```cpp\nauto s = R\"(a\\\n)\";\n```\n" => 4,
+      "# G\n\n> ```cpp\n> #include \\\t\n> <a.H>\n> ```\n" => 4, "# G\r\n\r\n```cpp\r\nf(); \\\r\n```\r\n" => 4,
+      "#ifndef A_H\n/// @code\n/// #if __LI\\\n/// NE__ > 12\n/// @endcode\n" => 3,
+      "/** @code\n f(); \\ \n @endcode */\n" => 2, "#define X 1 \\\r\n  + 2\r\n" => 1 }.each do |text, line|
+      file = text.start_with?('# G') ? 'README.md' : 'a.H'
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples(file, text) }
+      assert_equal "#{file}:#{line}: #{fault}", error.message, text
+    end
+    { "# G\n\n```cpp\nauto s = \"a\\n\";\nchar c = '\\\\';\n```\n" => 1,
+      "# G\n\nA line \\\nends.\n```text\na \\\n```\n" => 0, "/// @code\n/// auto s = \"\\\\\";\n/// @endcode\n" => 1,
+      "/// a \\ b\n" => 0, "# G\n\n```cpp\nf(); // ??/\n```\n" => 1, "/// a ??/\n" => 0 }.each do |text, size|
+      file = text.start_with?('# G') ? 'README.md' : 'a.H'
+      assert_equal size, GuideExamples.examples(file, text).size, text
+    end
+    status, out = gate({ 'README.md' => "# Guide\n\n```cpp\nconst char* s = R\\\n\"(\n#include <Thing.H>\n)\";\n" \
+                                        "int main() { return 0; }\nnamespace Open {\n```\n",
+                         'net_apps.H' => "/// A note \\\n/// @code\n/// int a = 1;\n/// @endcode\n" })
+    assert_equal 1, status, out
+    assert_equal ["[fail] README.md:4: #{fault}", "[fail] net_apps.H:1: #{fault}"], out.lines(chomp: true).grep(/fail/),
+                 out
+    assert_match(/\Aguides: 1 examples, /, out)
   end
 
   # The mark goes in each guide, not only in the first one (Codex, round 7)
@@ -961,7 +988,8 @@ class TestCiGuideExamples < Minitest::Test
   # compiler says is a ? (Codex, round 7). And it prints bytes (Codex, round
   # 8). Its tree and its compiler are in folders with a letter out of ASCII,
   # as that of TMPDIR may be: these encodings convert no argument of the
-  # gate, as -EISO-8859-1:UTF-8 would (Codex, round 9)
+  # gate, as -EISO-8859-1:UTF-8 would (Codex, round 9), also in the locale
+  # C, where the name of TMPDIR comes as bytes (Codex, round 10)
   def test_no_encoding_of_ruby_converts_what_the_gate_reads
     %w[-EUTF-8:US-ASCII -EUS-ASCII:UTF-8].map { |e| { 'RUBYOPT' => e } }.each do |env|
       status, out = gate({ 'README.md' => "# Gu\xC3\xADa\n\n#{block("int a = not_there; // \xC3\xA1\n")}",
@@ -987,7 +1015,7 @@ class TestCiGuideExamples < Minitest::Test
   # in a folder named `folder`, if it gives one, as the tree
   def gate_with_compiler(command, env: {}, folder: nil)
     Dir.mktmpdir do |base|
-      dir = folder ? File.join(base, folder) : base
+      dir = folder ? File.join(base.b, folder.b) : base
       FileUtils.mkdir_p(dir)
       compiler = File.join(dir, 'cxx')
       File.write(compiler, "#!/bin/sh\ncat > /dev/null\n#{command}\n")
@@ -1033,12 +1061,6 @@ class TestCiGuideExamples < Minitest::Test
     active = "#if 1\n#include <Thing.H>\n#endif\nint four = Aleph::twice(2);\nreturn four == 4 ? 0 : 1;\n"
     commented = "#include <Thing.H> /* the twice\n   of Aleph */\n/*\nint main() {}\n*/\nreturn Aleph::twice(2) == 4 ? 0 : 1;\n"
     status, out = run_gate({ 'README.md' => block(inactive) + block(commented), 'README.es.md' => block(active) })
-    assert_equal 0, status, out
-  end
-
-  # A fragment whose last #include goes on in the next line
-  def test_with_run_a_fragment_with_a_directive_that_goes_on_passes
-    status, out = run_gate({ 'README.md' => block("#include \\\n<Thing.H>\nreturn Aleph::twice(1) == 2 ? 0 : 1;\n") })
     assert_equal 0, status, out
   end
 

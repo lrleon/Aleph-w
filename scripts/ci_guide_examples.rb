@@ -14,54 +14,62 @@
 #     item of a list or in a quote that begins in one counts too, but not
 #     one in a comment of HTML (<!-- -->). It passes if it compiles as the
 #     body of a function, but for its lines up to the last #include, and on
-#     to the #endif of each #if open there and to the end of a line that goes
-#     on in the next one, which stay above it, or, if it names main out of
-#     its comments and literals, as a program, as it is, which has to declare
-#     the main of the program, and not only a main of a class: what it uses
-#     has to be in the block. One with a line that begins with the definition
-#     of main() is tried first as a program, and its errors are those that
-#     the gate gives if it compiles in neither way. Code that is not meant to
-#     compile goes in a block of another kind (```text), where a fence of
-#     C++ is text. A block or a comment that is open where the guide ends is
-#     an error, though GitHub ends it there, as are a comment that does not
-#     end in its quote, whose end hides on GitHub all that follows it, and a
-#     fence whose language has a \ or an &, as c\+\+, which GitHub reads as
-#     c++;
+#     to the #endif of each #if open there, which stay above it, or, if it
+#     names main out of its comments and literals, as a program, as it is,
+#     which has to declare the main of the program, and not only a main of a
+#     class: what it uses has to be in the block. One with a line that begins
+#     with the definition of main() is tried first as a program, and its
+#     errors are those that the gate gives if it compiles in neither way.
+#     Code that is not meant to compile goes in a block of another kind
+#     (```text), where a fence of C++ is text. A block or a comment that is
+#     open where the guide ends is an error, though GitHub ends it there, as
+#     are a comment that does not end in its quote, whose end hides on GitHub
+#     all that follows it, a fence whose language has a \ or an &, as c\+\+,
+#     which GitHub reads as c++, and a line of a block with a \ at its end,
+#     also with blanks after it or in a raw string, which the gate does not
+#     join to the next one as the compilers do, and would read in another
+#     way, as a raw string whose R a \ parts from its quote;
 #   - the examples in the comments of the headers of HEADERS, as Doxygen
 #     reads them, with their header included: between @code or \code, of
 #     C++, as {.cpp} or {cpp}, or of no language, and its end, or in a ```cpp
 #     block, but not in a comment of HTML. A @code with more in its line,
-#     which Doxygen takes as code, as in @code{.c++}, is an error. The list
-#     is to grow: the examples of the other headers are not checked;
+#     which Doxygen takes as code, as in @code{.c++}, is an error, as is a
+#     line of the header with a \ at its end, also with blanks after it, in
+#     a comment or in its code: Doxygen reads a comment /// that goes on in
+#     the next line in another way than the gate. The list is to grow, but
+#     not with a header with such a line, as a macro of more than one line:
+#     the examples of the other headers are not checked;
 #   - the tables, as GitHub shows them, also in a quote or in an item of a
 #     list: a row, a row of dashes with a bar or a colon below it, as
 #     |---|---| or :--, and the rows up to a blank line or another block. A
 #     cell may be empty, and a span of code has as many backticks as it
-#     wants: ``a`` is `a`. In a row that names a header, as `Dijkstra.H`, or
-#     more than one, with a link of any kind or not, the names of the cell
-#     that goes with it have to be in one of those headers, in the namespace
-#     Aleph or in the global one. Of a name, only its class or its function
-#     is checked: arguments, as in `Thing<T>` or `twice (1)`, and members,
-#     as in `Thing::get()`, are text. A line with a bar out of a table is
-#     text, as are a row in a block of code or in a comment of HTML and the
-#     cells of a row beyond those of its table;
-#   - the files that a guide names, as `Dijkstra.H`, `dijkstra_example.cc`
-#     or `Examples/dijkstra_example.cc`: they have to be in the root, in
-#     Examples or in Tests, with the folders of their names, which may have
-#     dots, as Examples/v2.1/x.cc. A name may have the ++ of C++ after a
-#     letter, as ah_stdc++_utils.H, and a -, so that p.H-q.H is one. One
-#     with a folder . or .. is not checked, nor one with a blank, with a
-#     letter out of ASCII, or with a dot that begins it or that follows
-#     another.
+#     wants: ``a`` is `a`. In a row that names a header, as `Dijkstra.H` or
+#     `ca-c-api.h`, or more than one, with a link of any kind or not, the
+#     names of the cell that goes with it have to be in one of those
+#     headers, in the namespace Aleph or in the global one. Of a name, only
+#     its class or its function is checked: arguments, as in `Thing<T>` or
+#     `twice (1)`, and members, as in `Thing::get()`, are text. A line with
+#     a bar out of a table is text, as are a row in a block of code or in a
+#     comment of HTML and the cells of a row beyond those of its table;
+#   - the files that a guide names, as `Dijkstra.H`, `ca-c-api.h`,
+#     `dijkstra_example.cc` or `Examples/dijkstra_example.cc`: they have to
+#     be in the root, in Examples or in Tests, with the folders of their
+#     names, which may have dots, as Examples/v2.1/x.cc, or two bars in a
+#     row, as Examples//x.cc. A name may have the ++ of C++ after a letter,
+#     as ah_stdc++_utils.H, and a -, so that p.H-q.H is one, as is i++/q.H,
+#     which may be an expression. One with a folder . or .. is not checked,
+#     nor one with a blank, with a letter out of ASCII, or with a dot that
+#     begins it or that follows another, nor a header of the system in its
+#     brackets, as `<gmp.h>`.
 #
 # An error of a file, as a block that does not end, fails the gate with its
 # place; its examples and its tables are not checked then, but the names of
 # files in it and the other files are. A file that the gate cannot read,
-# that is not UTF-8, or that has a CR without a LF after it or a NUL, which
-# GitHub and the compilers read in other ways, fails it too, and the other
-# files are checked. A mark of the order of the bytes (BOM) at the
-# beginning of a file goes, as on GitHub. The files, and what the compiler
-# says, are read as bytes: no encoding that Ruby is given, as with
+# that is not UTF-8, or that has a CR without a LF after it, a NUL, a VT or
+# a FF, which GitHub and the compilers read in other ways, fails it too,
+# and the other files are checked. A mark of the order of the bytes (BOM)
+# at the beginning of a file goes, as on GitHub. The files, and what the
+# compiler says, are read as bytes: no encoding that Ruby is given, as with
 # RUBYOPT=-EUTF-8:US-ASCII, converts them. Its arguments and its
 # environment are not: with an internal encoding other than the external
 # one, as with RUBYOPT=-EISO-8859-1:UTF-8, Ruby may convert the arguments
@@ -120,19 +128,18 @@
 # in a comment without a * in the margin of its lines.
 #
 # In C++, a main that comes from a macro is not seen, and such a block is a
-# body; nor is the mark of a comment that a line that goes on parts, as /
-# and * in two lines. A ' in a hexadecimal number with a fraction, as
-# 0x1.A'Bp0, or after a line that goes on, and a // comment that goes on in
-# the next line through the last of two \, are read in another way than the
-# compiler reads them, and may hide a main or show one. An example that the
-# files have more than once is compiled once, in its first place, unless it
-# names __LINE__, __FILE__ or source_location, also in a comment or in a
-# literal, through which what it does may change with its place: one that
-# takes its place in another way is checked only in the first, as
-# one that takes it from a macro of a header, from a name that ## makes, as
-# with __LI and NE__, or from an argument by default of a function of a
-# header, or one whose lambda Clang names with its place; nor is a ??/ at
-# the end of a line a \, as it is for a compiler given -trigraphs.
+# body. A ' in a hexadecimal number with a fraction, as 0x1.A'Bp0, is read
+# in another way than the compiler reads it, and may hide a main or show
+# one. A directive with the digraph %:, as %:include, is code for the gate,
+# which puts it in main, where an include fails, and a ??/ at the end of a
+# line, which is a \ for a compiler given -trigraphs, is not one for the
+# gate. An example that the files have more than once is compiled once, in
+# its first place, unless it names __LINE__, __FILE__ or source_location,
+# also in a comment or in a literal, through which what it does may change
+# with its place: one that takes its place in another way is checked only
+# in the first, as one that takes it from a macro of a header, from a name
+# that ## makes, as with __LI and NE__, or from an argument by default of a
+# function of a header, or one whose lambda Clang names with its place.
 #
 # Without --run, an example is not linked: a program whose main is only
 # declared, or is not the function of the global namespace, as one in a
@@ -239,6 +246,8 @@ module GuideExamples
   # numbers of the lines in blocks and comments go to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
+    at = text =~ GOES_ON unless guide
+    raise Malformed, "#{file}:#{text[0, at].count("\n") + 1}: #{GOES_ON_FAULT}" if at
     lines = guide ? text.each_line.with_index(1).map { |line, n| [n, line.chomp] } : comment_lines(text)
     found = []
     open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
@@ -248,6 +257,8 @@ module GuideExamples
         if rest.match?(open[:last])
           open = nil
         elsif open[:margin]
+          raise Malformed, "#{file}:#{number}: #{GOES_ON_FAULT}" if rest.match?(GOES_ON)
+
           found.last.code << rest.sub(/\A[ \t]{0,#{open[:margin]}}/, '') << "\n"
         end
         next
@@ -324,21 +335,26 @@ module GuideExamples
     %(#line #{line} "#{file}"\n)
   end
 
-  # A backslash at the end of a line, which joins it to the next one, as GCC
-  # and Clang do also with blanks of any kind after it
-  SPLICE = /\\[ \t\v\f\r]*\n/
+  # A line that ends in a backslash, also with blanks after it, which GCC and
+  # Clang join to the next one out of a raw string. An example with one
+  # fails its file, also in a raw string, and so does a header of HEADERS
+  # with one: the gate does not read them as the compilers do, as a raw
+  # string whose R a \ parts from its quote, and Doxygen reads a comment ///
+  # that goes on in another way than the gate
+  GOES_ON = /\\[ \t]*\r?$/
+  # What the gate says of a file with such a line, after its place
+  GOES_ON_FAULT = 'a line that goes on in the next one, with a \\ at its end, which the gate does not read'
 
   # The comments and the literals of C++, in which a main() or a directive is
-  # text: a raw string up to its delimiter, and a comment or a string on
-  # through a line that goes on in the next one. And the numbers, as 1'000,
-  # whose ' begins no literal
-  TEXT = %r{//(?:[^\\\n]|#{SPLICE}|\\.)*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|
-            "(?:#{SPLICE}|\\.|[^"\\\n])*"|'(?:#{SPLICE}|\\.|[^'\\\n])*'|(?<!\w)\d(?:'?\w)*}mx
+  # text: a raw string up to its delimiter. And the numbers, as 1'000, whose
+  # ' begins no literal. What it reads has no line that goes on (GOES_ON)
+  TEXT = %r{//[^\n]*|/\*.*?\*/|\b(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(.*?\)\1"|
+            "(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<!\w)\d(?:'?\w)*}mx
 
   # The code with its comments, literals and numbers made blank, each of
   # their characters but the ends of lines a space: a comment still parts two
   # words, and each line stays where it was. And the lines that begin in a
-  # comment or a literal, or that go on with the line above
+  # comment or a literal
   def blank_text(code)
     inside = []
     blank = code.gsub(TEXT) do |text|
@@ -346,35 +362,29 @@ module GuideExamples
       text.count("\n").times { |n| inside << line + n + 1 }
       text.gsub(/[^\n]/, ' ')
     end
-    blank.lines.each_with_index { |line, i| inside << i + 1 if line.match?(/#{SPLICE}\z/) }
     [blank, inside]
   end
 
   # How many lines of a fragment stay above main, of its lines with their
   # comments and literals made blank: those up to its last #include, and on
   # to the #endif of each #if that is open there, whether its condition holds
-  # or not. The directives are read as the compiler reads them, with the
-  # lines that go on joined, as in #inc\ and lude <a.H>
+  # or not
   def prologue_size(lines)
-    parts = lines.slice_after { |line| not line.match?(/#{SPLICE}\z/) }.to_a
-    ends = parts.each_with_object([]) { |part, sums| sums << sums.last.to_i + part.size }  # of each joined line
-    lines = parts.map { |part| part.join.gsub(SPLICE, '') }
     last = lines.rindex { |line| line.match?(/\A\s*#\s*include\b/) } or return 0
     depth = 0
     lines.each_with_index do |line, i|
       depth += 1 if line.match?(/\A\s*#\s*if(?:n?def)?\b/)
       depth -= 1 if line.match?(/\A\s*#\s*endif\b/)
-      return ends[i] if i >= last and depth <= 0
+      return i + 1 if i >= last and depth <= 0
     end
-    ends[last]  # an #if that does not end: the compiler says it
+    last + 1  # an #if that does not end: the compiler says it
   end
 
   # The ways of an example, with the lines of its file: as a program, as it
   # is, with the main of the program (`entry`), and as the body of main().
   # First goes the way that it seems to be: a program if a line begins with
   # the definition of main(). One that does not name main, out of its
-  # comments and literals and with the lines that go on joined, is only a
-  # body, whose } goes below a line that goes on
+  # comments and literals, is only a body
   def ways(example)
     header = header_of(example)
     above = header ? "#include <iostream>\n#include <#{header}>\n#{USING}" : ''
@@ -382,12 +392,10 @@ module GuideExamples
     code, inside = blank_text(example.code)
     lines = example.code.lines
     body = prologue_size(code.lines)
-    body += 1 while inside.include?(body)  # main begins in no comment, literal or spliced line
+    body += 1 while inside.include?(body)  # main begins in no comment or literal
     rest = lines.drop(body).join
-    rest += "\n" if rest.match?(/#{SPLICE}\z/)
     ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}int main()\n{\n" \
                                                    "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
-    code = code.gsub(SPLICE, '')
     return ways if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
@@ -399,8 +407,8 @@ module GuideExamples
   # The name of its namespace is one of those that C++ keeps for compilers,
   # which no example may have: it takes no name from the example, nor joins
   # a namespace without a name of the example, which may have a main of its
-  # own. A macro main of the example goes before it. A line that goes on,
-  # or one with no end, ends above it
+  # own. A macro main of the example goes before it, and a line with no end
+  # ends above it
   def entry(example)
     "\n#undef main\n#{line_directive(example.file, example.line)}namespace __guide_entry { using ::main; }\n"
   end
@@ -412,11 +420,10 @@ module GuideExamples
 
   # The units of the examples: one for those with the same code and the same
   # header, as the blocks that the two guides share, but for one that names
-  # its place (PLACED), also through a line that goes on, which is a unit in
-  # each place
+  # its place (PLACED), which is a unit in each place
   def example_units(examples)
     same_ones = examples.group_by do |example|
-      placed = example.code.gsub(SPLICE, '').match?(PLACED)
+      placed = example.code.match?(PLACED)
       [example.code, header_of(example), ([example.file, example.line] if placed)]
     end
     same_ones.values.map do |same|
@@ -444,12 +451,12 @@ module GuideExamples
   # files
   LETTER = /[\w-]|(?<=[A-Za-z])\+\+/
 
-  # The headers of a cell of a table that has only headers, as `Dijkstra.H`
-  # or `ah_stdc++_utils.H`, each with a link of any kind or not, and apart
-  # by commas, slashes or words, as [`a.H`](a.H), [`b.H`][b], [`c.H`] or
-  # `d.H`; nil for any other cell
+  # The headers of a cell of a table that has only headers, as `Dijkstra.H`,
+  # `ca-c-api.h` or `ah_stdc++_utils.H`, each with a link of any kind or not,
+  # and apart by commas, slashes or words, as [`a.H`](a.H), [`b.H`][b],
+  # [`c.H`] or `d.H`; nil for any other cell
   def headers_of(cell)
-    header = /`(?:\.|#{LETTER})+\.H`/
+    header = /`(?:\.|#{LETTER})+\.[Hh]`/
     plain = cell.gsub(/\[(#{header})\](?:\([^)]*\)|\[[^\]]*\])?/, '\1')
     plain.match?(/\A#{header}(?:(?:\s*[,\/&]\s*|\s+(?:and|or|y|o)\s+|\s+)#{header})*\z/) or return nil
     plain.scan(header).map { |name| name.delete('`') }
@@ -569,13 +576,14 @@ module GuideExamples
 
   # The headers and the examples that a guide names and that are not in the
   # tree: the names in spans of code, with the folders that they have, as
-  # `Examples/x.cc` or `Examples/v2.1/x.cc`, and their dots and their ++, as
-  # `v2.x.H` or `ah_stdc++_utils.H`, read in each line as it is and as
+  # `Examples/x.cc`, `Examples/v2.1/x.cc` or `Examples//x.cc`, and their dots
+  # and their ++, as `v2.x.H` or `ah_stdc++_utils.H`, of a header of C++ or
+  # of C, as `ca-c-api.h`, or of a source, read in each line as it is and as
   # GitHub shows its spans, so that a span that goes on in the next line,
   # and pairs the backticks of the line in another way, hides none. A name
   # with a folder . or .. is not checked
   def missing_files(root, file, text)
-    code = %r{`((?:(?!\.\.?/)(?:\.|#{LETTER})+/)*(?:#{LETTER})+(?:\.(?:#{LETTER})+)*\.(?:H|cc|C))`}
+    code = %r{`((?:(?!\.\.?/)(?:\.|#{LETTER})+/+)*(?:#{LETTER})+(?:\.(?:#{LETTER})+)*\.(?:H|h|cc|C))`}
     text.each_line.with_index(1).flat_map do |line, number|
       (line.scan(code) | code_spans(line).scan(code)).flatten.filter_map do |name|
         next if %w[. Examples Tests].any? { |dir| File.file?(File.join(root, dir, name)) }
@@ -750,15 +758,17 @@ module GuideExamples
 
   # The text of a file that the gate reads, without the mark of the order of
   # its bytes (BOM) at its beginning, which GitHub drops; Malformed if it
-  # cannot be read, is not UTF-8, or has a CR without a LF after it or a
-  # NUL: GitHub ends a line with a CR, and GCC and Clang may join a line to
-  # the next one through a \ and a CR, a NUL or a LF and a CR. It is read
-  # as bytes: no encoding that Ruby is given, as with -E UTF-8:US-ASCII,
-  # converts it
+  # cannot be read, is not UTF-8, or has a CR without a LF after it, a NUL, a
+  # VT or a FF: GitHub ends a line with a CR, and does not end a block with a
+  # fence that a VT or a FF follows, which are blanks for Ruby; and GCC and
+  # Clang may join a line to the next one through a \ and a CR, a NUL or a
+  # LF and a CR. It is read as bytes: no encoding that Ruby is given, as
+  # with -E UTF-8:US-ASCII, converts it
   def text_of(root, file)
     text = File.binread(File.join(root, file)).force_encoding(Encoding::UTF_8)
     raise Malformed, "#{file}: it is not UTF-8" unless text.valid_encoding?
-    raise Malformed, "#{file}: it has a CR without a LF after it, or a NUL" if text.match?(/\r(?!\n)|\0/)
+    raise Malformed, "#{file}: it has a CR without a LF after it, a NUL, a VT or a FF" if
+      text.match?(/\r(?!\n)|[\0\v\f]/)
 
     text.delete_prefix("\uFEFF")
   rescue SystemCallError => e
