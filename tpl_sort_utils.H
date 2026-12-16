@@ -59,9 +59,40 @@
  *  | Sequential Search | O(n) | None |
  *  | Binary Search | O(log n) | Sorted container |
  *  | Random Search | O(n log n) | Partially sorts during search |
- *  | Random Select | O(n) expected | None (finds k-th element) |
- *
- *  ## Usage Examples
+*  | Random Select | O(n) expected | None (finds k-th element) |
+*
+*  ## Why the indexes are std::ptrdiff_t {#sort_utils_indexes}
+*
+*  Every index, limit and difference of indexes that these functions take
+*  or give is a `std::ptrdiff_t`: the signed type of the difference of
+*  two pointers, which has 64 bits on every 64-bit system. Up to 7.11
+*  they were `long`.
+*
+*  - Not `long`: its width depends on the system. It has 64 bits on Linux
+*    and on macOS, but 32 on 64-bit Windows, where an array may still
+*    hold 2^31 items or more. There a `long` cannot index such an array,
+*    and the conversion of a `size_t` to it drops the high bits without
+*    any error: with a `long` of 32 bits, a binary search over 2^32 + 5
+*    items gives 5 for the item at 4 294 967 298.
+*  - Not `int`: it has 32 bits everywhere.
+*  - Not `size_t`: an index needs a sign. An empty range has `r == l - 1`,
+*    which is -1 when `l` is 0, and `partition()` starts an index at
+*    `l - 1`.
+*  - Not `long long` or `std::int64_t`: `long long` is another type than
+*    `long` everywhere, and so is `std::int64_t` on macOS; either would
+*    change the signatures there for nothing. `std::ptrdiff_t` is `long`
+*    on Linux and on macOS alike.
+*
+*  | 64-bit system | `long` | `std::ptrdiff_t` |
+*  |---------------|--------|------------------|
+*  | Linux, macOS | 64 bits | 64 bits: it is `long` |
+*  | Windows | 32 bits | 64 bits: it is `long long` |
+*
+*  So on Linux and on macOS nothing changes, neither the code nor its
+*  speed. A call may pass an `int`, a `long` or a `size_t`, as before: it
+*  converts to `std::ptrdiff_t`.
+*
+*  ## Usage Examples
  *
  *  @code{.cpp}
  *  #include <tpl_sort_utils.H>
@@ -79,7 +110,7 @@
  *  mergesort(list);  // O(1) space for lists!
  *
  *  // Binary search on sorted array
- *  long idx = binary_search(arr, 5);  // Returns index of 5
+ *  std::ptrdiff_t idx = binary_search(arr, 5);  // Returns index of 5
  *
  *  // Find k-th smallest element
  *  const int& third_smallest = random_select(arr.data(), 2, arr.size());
@@ -108,6 +139,7 @@
 #include <type_traits>
 #include <utility>
 #include <cmath>
+#include <cstddef>
 #include <algorithm>
 #include <ah-iterator.H>
 
@@ -551,13 +583,17 @@ inline void selection_sort(Dnode<T> &list, Compare cmp)
  *  @return Index of the first occurrence of x, or `Not_Found` (-1) if not found.
  *
  *  @see binary_search() for sorted arrays
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, class Equal = Aleph::equal_to<T>>
-[[nodiscard]] inline long sequential_search(T *a, const T &x, const long l, const long r,
-                                            Equal eq = Equal())
+[[nodiscard]] inline std::ptrdiff_t sequential_search(T *a, const T &x, const std::ptrdiff_t l,
+                                                      const std::ptrdiff_t r, Equal eq = Equal())
 {
-  for (long i = l; i <= r; ++i)
+  for (std::ptrdiff_t i = l; i <= r; ++i)
     if (eq(a[i], x))
       return i;
 
@@ -580,12 +616,15 @@ template <typename T, class Equal = Aleph::equal_to<T>>
  *
  *  @return Index of the first occurrence of x, or `Not_Found` if not found.
  *  @note Only existing (mapped) entries in the DynArray are accessed.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Equal = Aleph::equal_to<T>>
-inline long sequential_search(const DynArray<T> &a, const T &x, const long l, const long r,
-                              Equal eq = Equal())
+inline std::ptrdiff_t sequential_search(const DynArray<T> &a, const T &x, const std::ptrdiff_t l,
+                                        const std::ptrdiff_t r, Equal eq = Equal())
 {
-  for (long i = l; i <= r; ++i)
+  for (std::ptrdiff_t i = l; i <= r; ++i)
     if (a.exist(i))
       if (eq(a(i), x))
         return i;
@@ -764,13 +803,18 @@ inline const T *sequential_search(const DynList<T> &list, const T &x, Equal eq =
     @param cmp comparison object.
     @return containing index of the endpoint.
     @note There is no checking if the stream is empty.
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long search_extreme(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t search_extreme(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                     const Compare &cmp = Compare())
 {
-  long extreme_index = l;
-  for (long i = l + 1; i <= r; ++i)
+  std::ptrdiff_t extreme_index = l;
+  for (std::ptrdiff_t i = l + 1; i <= r; ++i)
     if (cmp(a[i], a[extreme_index]))  // is there a new minimum?
       extreme_index = i;              // yes
 
@@ -779,20 +823,28 @@ inline long search_extreme(T *a, const long l, const long r, const Compare &cmp 
 
 /** Returns the smallest element of the array a between l and r.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long search_min(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t search_min(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                 const Compare &cmp = Compare())
 {
   return search_extreme<T, Compare>(a, l, r, cmp);
 }
 
 /** Returns the maximum element of the array a between l and r.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::greater<T>>
-inline long search_max(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t search_max(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                 const Compare &cmp = Compare())
 {
   return search_extreme<T, Compare>(a, l, r, cmp);
 }
@@ -932,16 +984,21 @@ inline const T *search_max(const DynDlist<T> &list, const Compare &cmp = Compare
  *  @param cmp Comparison functor; `cmp(x, y)` returns true if x < y.
  *
  *  @see selection_sort(), quicksort(), mergesort(), heapsort()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void insertion_sort(T *a, const long l, const long r, const Compare &cmp = Compare()) noexcept(
+inline void insertion_sort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                           const Compare &cmp = Compare()) noexcept(
   noexcept(static_cast<bool>(cmp(std::declval<T &>(), std::declval<T &>()))) and
   std::is_nothrow_move_constructible_v<T> and std::is_nothrow_move_assignable_v<T>)
 {
   if (l >= r)
     return;
-  for (long i = l + 1, j; i <= r; ++i)
+  for (std::ptrdiff_t i = l + 1, j; i <= r; ++i)
     {
       T tmp = std::move(a[i]);  // store a[i], since it will be overwritten
       for (j = i; j > l and static_cast<bool>(cmp(tmp, a[j - 1])); --j)
@@ -1144,13 +1201,17 @@ inline void insertion_sort(DynDlist<T> &list, const Compare &cmp = Compare())
  *  @post [l..r] is sorted.
  *
  *  @see mergesort()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void merge(T *a, const long l, const long m, const long r, Array<T> &buf,
-                  const Compare &cmp = Compare())
+inline void merge(T *a, const std::ptrdiff_t l, const std::ptrdiff_t m, const std::ptrdiff_t r,
+                  Array<T> &buf, const Compare &cmp = Compare())
 {
-  const long s = m - l + 1;  // the first partition
+  const std::ptrdiff_t s = m - l + 1;  // the first partition
 
   // Grow the buffer's logical size once instead of multiple push_back
   // calls. Array::putn() is additive (adds to the current logical size)
@@ -1165,15 +1226,15 @@ inline void merge(T *a, const long l, const long m, const long r, Array<T> &buf,
   // Move left partition [l..m] to buffer start; b reaches it without the
   // range checks of buf[], which could throw
   T *const b = &buf.base();
-  for (long i = 0; i < s; ++i)
+  for (std::ptrdiff_t i = 0; i < s; ++i)
     b[i] = std::move(a[l + i]);
 
   // Merge it with the right partition, which is in place: the next place
   // to write, k, is never past the next element of the right one, j. An
   // element of the right one goes first only if it is smaller.
-  long i = 0;
-  long j = m + 1;
-  long k = l;
+  std::ptrdiff_t i = 0;
+  std::ptrdiff_t j = m + 1;
+  std::ptrdiff_t k = l;
   if constexpr (noexcept(static_cast<bool>(cmp(a[l], a[l]))))
     while (i < s and j <= r)
       if (cmp(a[j], b[i]))
@@ -1213,10 +1274,14 @@ inline void merge(T *a, const long l, const long m, const long r, Array<T> &buf,
     @param[in] r right index of the array
     @param cmp comparison object.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void merge(T *a, const long l, const long m, const long r, const Compare &cmp = Compare())
+inline void merge(T *a, const std::ptrdiff_t l, const std::ptrdiff_t m, const std::ptrdiff_t r,
+                  const Compare &cmp = Compare())
 {
   auto buf = Array<T>::create_reserved(static_cast<size_t>(m - l + 1));
   merge(a, l, m, r, buf, cmp);
@@ -1228,14 +1293,17 @@ inline void merge(T *a, const long l, const long m, const long r, const Compare 
  *  @param r Right index (inclusive).
  *  @param buf Reusable buffer for merging.
  *  @param cmp Comparison functor.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-void mergesort(T *a, const long l, const long r, Array<T> &buf, Compare cmp)
+void mergesort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r, Array<T> &buf, Compare cmp)
 {
   if (l >= r)
     return;
 
-  const long m = l + (r - l) / 2;
+  const std::ptrdiff_t m = l + (r - l) / 2;
 
   mergesort<T, Compare>(a, l, m, buf, cmp);
   mergesort<T, Compare>(a, m + 1, r, buf, cmp);
@@ -1278,10 +1346,15 @@ void mergesort(T *a, const long l, const long r, Array<T> &buf, Compare cmp)
  *  @param cmp Comparison functor.
  *
  *  @see quicksort(), heapsort(), merge()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void mergesort(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void mergesort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                      const Compare &cmp = Compare())
 {
   if (l >= r)
     return;
@@ -1609,9 +1682,13 @@ inline DynList<T> mergesort(DynList<T> &&list, const Compare &cmp = Compare())
  *  @param r Right index.
  *  @param cmp Comparison functor.
  *  @return Index of the selected pivot.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long select_pivot(T *a, long l, long r, const Compare &cmp = Compare()) noexcept(
+inline std::ptrdiff_t select_pivot(T *a, std::ptrdiff_t l, std::ptrdiff_t r,
+                                   const Compare &cmp = Compare()) noexcept(
   noexcept(static_cast<bool>(cmp(a[0], a[0]))) and std::is_nothrow_swappable_v<T>);
 
 /** @brief Partition an array range [l, r] around a pivot.
@@ -1630,22 +1707,29 @@ inline long select_pivot(T *a, long l, long r, const Compare &cmp = Compare()) n
  *  @param[in] r Right index.
  *  @param[in] cmp Comparison functor.
  *  @return The final index of the pivot.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long partition(T *a, const long l, const long r, const Compare &cmp = Compare()) noexcept(
+inline std::ptrdiff_t partition(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                const Compare &cmp = Compare()) noexcept(
   noexcept(static_cast<bool>(cmp(a[0], a[0]))) and std::is_nothrow_swappable_v<T>)
 {
   if (l >= r)
     return l;
 
-  const long p = select_pivot<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t p = select_pivot<T, Compare>(a, l, r, cmp);
   /// Move the pivot to the end so the sweep below only handles [l, r-1].
   std::swap(a[p], a[r]);
 
   // Note: pivot stays at a[r] throughout the loop - no copy needed
   // This saves a potentially expensive copy for large T types
-  long i = l - 1;  // index first element to the left > pivot
-  long j = r;      // index first element to the right < pivot
+
+  // auto, the type of l: written as std::ptrdiff_t, which is long on Linux,
+  // GCC 14 makes other code than with long where it inlines this function.
+  auto i = l - 1;  // index first element to the left > pivot
+  auto j = r;      // index first element to the right < pivot
   while (true)
     {
       // advance while a[i] < pivot (pivot is at a[r])
@@ -1685,15 +1769,20 @@ inline long partition(T *a, const long l, const long r, const Compare &cmp = Com
  *
  *  @see selection_sort() insertion_sort() mergesort() heapsort()
  *  @see quicksort_rec_min() quicksort_insertion() quicksort()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort_rec(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void quicksort_rec(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                          const Compare &cmp = Compare())
 {
   if (l >= r)
     return;
 
-  const long pivot = partition<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp);
 
   quicksort_rec<T, Compare>(a, l, pivot - 1, cmp);
   quicksort_rec<T, Compare>(a, pivot + 1, r, cmp);
@@ -1711,15 +1800,19 @@ inline void quicksort_rec(T *a, const long l, const long r, const Compare &cmp =
  *  @param[in] l Left index.
  *  @param[in] r Right index.
  *  @param[in] cmp Comparison functor.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort_no_tail(T *a, long l, long r, const Compare &cmp = Compare())
+inline void quicksort_no_tail(T *a, std::ptrdiff_t l, std::ptrdiff_t r,
+                              const Compare &cmp = Compare())
 {
   while (l < r)
     {
-      const long pivot = partition<T, Compare>(a, l, r, cmp);
-      const long left_size = pivot - l;
-      const long right_size = r - pivot;
+      const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp);
+      const std::ptrdiff_t left_size = pivot - l;
+      const std::ptrdiff_t right_size = r - pivot;
 
       // Recurse on the smaller partition to ensure O(log n) stack depth.
       if (left_size < right_size)
@@ -1749,15 +1842,20 @@ inline void quicksort_no_tail(T *a, long l, long r, const Compare &cmp = Compare
     @param[in] r final index by which to sort.
     @param cmp comparison object.
     @see quicksort_rec() quicksort() quicksort_insertion()
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort_rec_min(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void quicksort_rec_min(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                              const Compare &cmp = Compare())
 {
   if (r <= l)
     return;
 
-  if (const long pivot = partition<T, Compare>(a, l, r, cmp); pivot - l < r - pivot)
+  if (const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp); pivot - l < r - pivot)
     // which partition is smaller?
     {  // left partition is smaller
       quicksort_rec_min<T, Compare>(a, l, pivot - 1, cmp);
@@ -1771,10 +1869,11 @@ inline void quicksort_rec_min(T *a, const long l, const long r, const Compare &c
 }
 
 template <typename T, StrictWeakOrder<T> Compare>
-inline long select_pivot(T *a, const long l, const long r, const Compare &cmp) noexcept(
+inline std::ptrdiff_t select_pivot(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                   const Compare &cmp) noexcept(
   noexcept(static_cast<bool>(cmp(a[0], a[0]))) and std::is_nothrow_swappable_v<T>)
 {
-  const long m = l + (r - l) / 2;
+  const std::ptrdiff_t m = l + (r - l) / 2;
 
   /// Median-of-three: sort a[l], a[m], a[r] in place, then use the
   /// middle value's index as the pivot.
@@ -1828,10 +1927,15 @@ inline size_t introsort_depth_limit(size_t n) noexcept;
  *  @param cmp Comparison functor.
  *
  *  @see quicksort_rec(), quicksort_insertion(), mergesort(), heapsort()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void quicksort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                      const Compare &cmp = Compare())
 {
   if (r - l < Quicksort_Threshold)
     {
@@ -1841,7 +1945,7 @@ inline void quicksort(T *a, const long l, const long r, const Compare &cmp = Com
 
   const auto n = static_cast<size_t>(r - l + 1);
 
-  typedef std::pair<long, long> Partition;
+  typedef std::pair<std::ptrdiff_t, std::ptrdiff_t> Partition;
   /// Explicit partition stack, sized to introsort's worst-case depth.
   FixedStack<Partition> stack(introsort_depth_limit(n) + 2);
   stack.push(Partition(l, r));
@@ -1849,7 +1953,7 @@ inline void quicksort(T *a, const long l, const long r, const Compare &cmp = Com
   while (stack.size() > 0)
     {
       auto [fst, snd] = stack.pop();
-      const long diff = snd - fst;
+      const std::ptrdiff_t diff = snd - fst;
 
       if (diff <= 0)
         continue;
@@ -1860,7 +1964,8 @@ inline void quicksort(T *a, const long l, const long r, const Compare &cmp = Com
           continue;
         }
 
-      if (const long pivot = partition<T, Compare>(a, fst, snd, cmp); pivot - fst < snd - pivot)
+      if (const std::ptrdiff_t pivot = partition<T, Compare>(a, fst, snd, cmp);
+          pivot - fst < snd - pivot)
         // which one is smaller?
         {  // the left partition is smaller
           stack.push(Partition(pivot + 1, snd));
@@ -1897,11 +2002,15 @@ inline size_t introsort_depth_limit(size_t n) noexcept
  *  the range: the loop of introsort() before pattern-defeating quicksort.
  *
  *  @internal
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-void introsort_loop(T *a, long l, long r, size_t depth_limit, const Compare &cmp)
+void introsort_loop(T *a, std::ptrdiff_t l, std::ptrdiff_t r, size_t depth_limit,
+                    const Compare &cmp)
 {
-  while (r - l >= static_cast<long>(Quicksort_Threshold))
+  while (r - l >= static_cast<std::ptrdiff_t>(Quicksort_Threshold))
     {
       if (depth_limit == 0) [[unlikely]]
         {
@@ -1914,7 +2023,7 @@ void introsort_loop(T *a, long l, long r, size_t depth_limit, const Compare &cmp
 
       // Median-of-three pivot selection
       // Recurse on smaller partition, iterate on larger (tail call elimination)
-      if (const long pivot = partition<T, Compare>(a, l, r, cmp); pivot - l < r - pivot)
+      if (const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp); pivot - l < r - pivot)
         {
           introsort_loop<T, Compare>(a, l, pivot - 1, depth_limit, cmp);
           l = pivot + 1;
@@ -1937,24 +2046,24 @@ void introsort_loop(T *a, long l, long r, size_t depth_limit, const Compare &cmp
  */
 namespace pdq_detail {
 /** @brief Ranges shorter than this one are sorted by insertion. */
-inline constexpr long Insertion_Threshold = 24;
+inline constexpr std::ptrdiff_t Insertion_Threshold = 24;
 
 /** @brief Ranges longer than this one take their pivot from nine items. */
-inline constexpr long Ninther_Threshold = 128;
+inline constexpr std::ptrdiff_t Ninther_Threshold = 128;
 
 /** @brief Moves after which the insertion sort of a range that a
  *  partition found in order gives up.
  */
-inline constexpr long Partial_Insertion_Limit = 8;
+inline constexpr std::ptrdiff_t Partial_Insertion_Limit = 8;
 
 /** @brief Items that a partition by blocks compares at a time. */
-inline constexpr long Block_Size = 64;
+inline constexpr std::ptrdiff_t Block_Size = 64;
 
 /** @brief A partition that swaps fewer than one item in this many of its
  *  range leaves its subranges to the partition with branches: they are
  *  nearly in order, and the processor predicts those branches.
  */
-inline constexpr long Few_Swaps_Ratio = 16;
+inline constexpr std::ptrdiff_t Few_Swaps_Ratio = 16;
 
 /** @brief The pivot as a partition reads it: a copy of a trivially
  *  copyable item, which the compiler can keep in a register, and else a
@@ -1971,7 +2080,7 @@ struct Partitioned
 {
   T *pivot_pos;
   bool already_partitioned;
-  long swapped;
+  std::ptrdiff_t swapped;
 };
 
 /** @brief Swap `*a` and `*b` if `*b` is less than `*a`. */
@@ -2048,7 +2157,7 @@ bool partial_insertion_sort_range(T *begin, T *end, const Compare &cmp)
 {
   if (begin == end)
     return true;
-  long moves = 0;
+  std::ptrdiff_t moves = 0;
   for (T *cur = begin + 1; cur != end; ++cur)
     {
       if (cmp(*cur, *(cur - 1)))
@@ -2066,12 +2175,12 @@ bool partial_insertion_sort_range(T *begin, T *end, const Compare &cmp)
  *  descending order linear; else it moves them along one cycle.
  */
 template <typename T>
-void swap_offsets(T *first, T *last, const unsigned char *offsets_l,
-                  const unsigned char *offsets_r, const long num, const bool use_swaps)
+void swap_offsets(T *first, T *last, const unsigned char *offsets_l, const unsigned char *offsets_r,
+                  const std::ptrdiff_t num, const bool use_swaps)
 {
   if (use_swaps)
     {
-      for (long i = 0; i < num; ++i)
+      for (std::ptrdiff_t i = 0; i < num; ++i)
         std::iter_swap(first + offsets_l[i], last - offsets_r[i]);
       return;
     }
@@ -2081,7 +2190,7 @@ void swap_offsets(T *first, T *last, const unsigned char *offsets_l,
   T *r = last - offsets_r[0];
   T tmp = std::move(*l);
   *l = std::move(*r);
-  for (long i = 1; i < num; ++i)
+  for (std::ptrdiff_t i = 1; i < num; ++i)
     {
       l = first + offsets_l[i];
       *r = std::move(*l);
@@ -2119,7 +2228,7 @@ Partitioned<T> partition_by_blocks(T *begin, T *end, const Compare &cmp)
       ;
 
   const bool already_partitioned = first >= last;
-  long swapped = 0;
+  std::ptrdiff_t swapped = 0;
   if (not already_partitioned)
     {
       std::iter_swap(first, last);
@@ -2132,26 +2241,26 @@ Partitioned<T> partition_by_blocks(T *begin, T *end, const Compare &cmp)
       alignas(64) unsigned char offsets_r[Block_Size];
       T *base_l = first;
       T *base_r = last;
-      long num_l = 0, num_r = 0, start_l = 0, start_r = 0;
+      std::ptrdiff_t num_l = 0, num_r = 0, start_l = 0, start_r = 0;
       while (first < last)
         {
           // An empty block takes up to Block_Size of the items not compared
           // yet; when both are empty, they share them
-          const long unknown = last - first;
-          const long left = num_l == 0 ? (num_r == 0 ? unknown / 2 : unknown) : 0;
-          const long right = num_r == 0 ? unknown - left : 0;
-          for (long i = 0, n = std::min(left, Block_Size); i < n; ++i)
+          const std::ptrdiff_t unknown = last - first;
+          const std::ptrdiff_t left = num_l == 0 ? (num_r == 0 ? unknown / 2 : unknown) : 0;
+          const std::ptrdiff_t right = num_r == 0 ? unknown - left : 0;
+          for (std::ptrdiff_t i = 0, n = std::min(left, Block_Size); i < n; ++i)
             {
               offsets_l[num_l] = static_cast<unsigned char>(i);
-              num_l += static_cast<long>(not cmp(*first++, pivot));
+              num_l += static_cast<std::ptrdiff_t>(not cmp(*first++, pivot));
             }
-          for (long i = 1, n = std::min(right, Block_Size); i <= n; ++i)
+          for (std::ptrdiff_t i = 1, n = std::min(right, Block_Size); i <= n; ++i)
             {
               offsets_r[num_r] = static_cast<unsigned char>(i);
-              num_r += static_cast<long>(cmp(*--last, pivot));
+              num_r += static_cast<std::ptrdiff_t>(cmp(*--last, pivot));
             }
 
-          const long num = std::min(num_l, num_r);
+          const std::ptrdiff_t num = std::min(num_l, num_r);
           pdq_detail::swap_offsets(base_l, base_r, offsets_l + start_l, offsets_r + start_r,
                                    num, num_l == num_r);
           swapped += num;
@@ -2212,7 +2321,7 @@ Partitioned<T> partition_by_branches(T *begin, T *end, const Compare &cmp)
       ;
 
   const bool already_partitioned = first >= last;
-  long swapped = 0;
+  std::ptrdiff_t swapped = 0;
   while (first < last)
     {
       std::iter_swap(first, last);
@@ -2282,7 +2391,7 @@ void sort_loop(T *begin, T *end, const Compare &cmp, int bad_allowed, bool leftm
 {
   while (true)
     {
-      const long size = end - begin;
+      const std::ptrdiff_t size = end - begin;
       if (size < Insertion_Threshold)
         {
           if (leftmost)
@@ -2293,7 +2402,7 @@ void sort_loop(T *begin, T *end, const Compare &cmp, int bad_allowed, bool leftm
         }
 
       // The pivot goes to begin: the median of three items, or of nine
-      if (const long s2 = size / 2; size > Ninther_Threshold)
+      if (const std::ptrdiff_t s2 = size / 2; size > Ninther_Threshold)
         {
           pdq_detail::sort3(begin, begin + s2, end - 1, cmp);
           pdq_detail::sort3(begin + 1, begin + (s2 - 1), end - 2, cmp);
@@ -2316,8 +2425,8 @@ void sort_loop(T *begin, T *end, const Compare &cmp, int bad_allowed, bool leftm
         by_blocks ? pdq_detail::partition_by_blocks(begin, end, cmp)
                   : pdq_detail::partition_by_branches(begin, end, cmp);
       by_blocks = swapped * Few_Swaps_Ratio > size;
-      const long l_size = pivot_pos - begin;
-      const long r_size = end - (pivot_pos + 1);
+      const std::ptrdiff_t l_size = pivot_pos - begin;
+      const std::ptrdiff_t r_size = end - (pivot_pos + 1);
       if (l_size < size / 8 or r_size < size / 8)
         {
           // A highly unbalanced partition: after too many of them, heapsort
@@ -2421,10 +2530,15 @@ void sort_loop(T *begin, T *end, const Compare &cmp, int bad_allowed, bool leftm
  *  @endcode
  *
  *  @see quicksort(), heapsort(), mergesort()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void introsort(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void introsort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                      const Compare &cmp = Compare())
 {
   if (r <= l)
     return;
@@ -2442,7 +2556,7 @@ inline void introsort(T *a, const long l, const long r, const Compare &cmp = Com
  *  @param[in] n Number of elements in the array.
  *  @param cmp Comparison functor.
  *
- *  @see introsort(T*, long, long, Compare)
+ *  @see introsort(T*, std::ptrdiff_t, std::ptrdiff_t, Compare)
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
@@ -2450,7 +2564,7 @@ inline void introsort(T *a, const size_t n, const Compare &cmp = Compare())
 {
   if (n <= 1)
     return;
-  introsort(a, 0L, static_cast<long>(n - 1), cmp);
+  introsort(a, 0L, static_cast<std::ptrdiff_t>(n - 1), cmp);
 }
 
 /** @brief Sort a range using introsort (STL-style iterator interface).
@@ -2477,7 +2591,7 @@ inline void introsort(T *a, const size_t n, const Compare &cmp = Compare())
  *  introsort(arr, arr + 6, std::greater<int>());
  *  @endcode
  *
- *  @see introsort(T*, long, long, Compare)
+ *  @see introsort(T*, std::ptrdiff_t, std::ptrdiff_t, Compare)
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
@@ -2643,18 +2757,22 @@ void quicksort(DynList<T> &list, const Compare &cmp = Compare())
     @see insertion_sort() mergesort() heapsort()
     @see quicksort_rec_min() quicksort_insertion() quicksort()
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort_insertion(T *a, const long l, const long r, const Compare &cmp = Compare())
+inline void quicksort_insertion(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                const Compare &cmp = Compare())
 {
   if (r <= l)
     return;
 
-  const long pivot = partition<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp);
 
-  const long l_size = pivot - l;  // left partition size
-  const long r_size = r - pivot;  // right partition size
+  const std::ptrdiff_t l_size = pivot - l;  // left partition size
+  const std::ptrdiff_t r_size = r - pivot;  // right partition size
   bool left_done = false;         // true if left partition is sorted
   bool right_done = false;        // true if der partition is sorted
 
@@ -2728,17 +2846,20 @@ inline void quicksort_insertion(T *a, const long l, const long r, const Compare 
     value x if it is within the array;
     Not_Found (usually -1) otherwise.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
     @see sequential_search() binary_search_rec()
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long random_search(T *a, const T &x, const long l, const long r,
-                          const Compare &cmp = Compare())
+inline std::ptrdiff_t random_search(T *a, const T &x, const std::ptrdiff_t l,
+                                    const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   if (l > r)
     return Not_Found;
 
-  const long pivot = partition<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t pivot = partition<T, Compare>(a, l, r, cmp);
 
   if (cmp(x, a[pivot]))
     return random_search<T, Compare>(a, x, l, pivot - 1, cmp);
@@ -2755,15 +2876,18 @@ inline long random_search(T *a, const T &x, const long l, const long r,
  *  @param r Right index (inclusive).
  *  @param cmp Comparison functor.
  *  @return Index of the element if found, Not_Found otherwise.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long random_search(DynArray<T> &a, const T &x, const long l, const long r,
-                          const Compare &cmp = Compare())
+inline std::ptrdiff_t random_search(DynArray<T> &a, const T &x, const std::ptrdiff_t l,
+                                    const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   if (l > r)
     return Not_Found;
 
-  const long pivot = partition(a, l, r, cmp);
+  const std::ptrdiff_t pivot = partition(a, l, r, cmp);
 
   if (cmp(x, a(pivot)))
     return random_search<T, Compare>(a, x, l, pivot - 1, cmp);
@@ -2911,15 +3035,17 @@ inline T *random_search(DynDlist<T> &list, const T &x, const Compare &cmp = Comp
 }
 
 template <typename T, class Compare>
-static inline std::pair<long, long> partition_three_way(T *a, long l, long r, const Compare &cmp)
+static inline std::pair<std::ptrdiff_t, std::ptrdiff_t> partition_three_way(T *a, std::ptrdiff_t l,
+                                                                            std::ptrdiff_t r,
+                                                                            const Compare &cmp)
 {
-  const long pivot_idx = select_pivot<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t pivot_idx = select_pivot<T, Compare>(a, l, r, cmp);
   /// Move the pivot to the end so the sweep below only handles [l, r-1].
   std::swap(a[pivot_idx], a[r]);
 
-  long lt = l;
-  long gt = r - 1;
-  long current = l;
+  std::ptrdiff_t lt = l;
+  std::ptrdiff_t gt = r - 1;
+  std::ptrdiff_t current = l;
 
   while (current <= gt)
     if (cmp(a[current], a[r]))
@@ -2942,16 +3068,18 @@ static inline std::pair<long, long> partition_three_way(T *a, long l, long r, co
 }
 
 template <class Container, typename T, class Compare>
-static inline std::pair<long, long> partition_three_way_op(Container &a, long l, long r,
-                                                           const Compare &cmp)
+static inline std::pair<std::ptrdiff_t, std::ptrdiff_t> partition_three_way_op(Container &a,
+                                                                               std::ptrdiff_t l,
+                                                                               std::ptrdiff_t r,
+                                                                               const Compare &cmp)
 {
-  const long pivot_idx = select_pivot_op<T, Compare>(a, l, r, cmp);
+  const std::ptrdiff_t pivot_idx = select_pivot_op<T, Compare>(a, l, r, cmp);
   /// Move the pivot to the end so the sweep below only handles [l, r-1].
   std::swap(a(pivot_idx), a(r));
 
-  long lt = l;
-  long gt = r - 1;
-  long current = l;
+  std::ptrdiff_t lt = l;
+  std::ptrdiff_t gt = r - 1;
+  std::ptrdiff_t current = l;
 
   while (current <= gt)
     if (cmp(a(current), a(r)))
@@ -2974,7 +3102,8 @@ static inline std::pair<long, long> partition_three_way_op(Container &a, long l,
 }
 
 template <typename T, class Compare>
-static inline const T &__random_select(T *a, const long i, long l, long r, const Compare &cmp)
+static inline const T &__random_select(T *a, const std::ptrdiff_t i, std::ptrdiff_t l,
+                                       std::ptrdiff_t r, const Compare &cmp)
 {
   while (l < r)
     {
@@ -3007,14 +3136,15 @@ static inline const T &__random_select(T *a, const long i, long l, long r, const
  *  @return Index of the selected pivot.
  */
 template <typename T, class Compare, typename Container>
-inline long select_pivot_op_impl(const Container &a, const long l, const long r, const Compare &cmp)
+inline std::ptrdiff_t select_pivot_op_impl(const Container &a, const std::ptrdiff_t l,
+                                           const std::ptrdiff_t r, const Compare &cmp)
 {
   assert(l <= r);
 
   if (r - l <= 5)
     return r;
 
-  const long m = l + (r - l) / 2;  // central element
+  const std::ptrdiff_t m = l + (r - l) / 2;  // central element
 
   // Access array entries only once
   const T &la = a(l);
@@ -3037,11 +3167,14 @@ inline long select_pivot_op_impl(const Container &a, const long l, const long r,
 /** Selects a pivot element as the median between
     the ends and the center.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     @ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long select_pivot_op(const DynArray<T> &a, const long l, const long r,
-                            const Compare &cmp = Compare())
+inline std::ptrdiff_t select_pivot_op(const DynArray<T> &a, const std::ptrdiff_t l,
+                                      const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   return select_pivot_op_impl<T, Compare>(a, l, r, cmp);
 }
@@ -3049,11 +3182,14 @@ inline long select_pivot_op(const DynArray<T> &a, const long l, const long r,
 /** Selects a pivot element as the median between
     the ends and the center.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     @ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long select_pivot_op(const Array<T> &a, const long l, const long r,
-                            const Compare &cmp = Compare())
+inline std::ptrdiff_t select_pivot_op(const Array<T> &a, const std::ptrdiff_t l,
+                                      const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   return select_pivot_op_impl<T, Compare>(a, l, r, cmp);
 }
@@ -3063,7 +3199,7 @@ namespace sort_utils_detail {
  *  the pivot of partition(): there the median of three costs more than
  *  what it saves.
  */
-inline constexpr long Median_Of_Three_Min_Size = 7;
+inline constexpr std::ptrdiff_t Median_Of_Three_Min_Size = 7;
 
 /** @brief Put in order `a(l)`, `a(m)` and `a(r)`, with `m` the middle of
  *  `[l, r]`, and move their median to `a(r)`, where partition() takes its
@@ -3082,11 +3218,12 @@ inline constexpr long Median_Of_Three_Min_Size = 7;
  *  @param cmp Comparison functor.
  */
 template <template <typename> class C, typename T, class Compare>
-inline void median_of_three_to_last(C<T> &a, const long l, const long r, const Compare &cmp)
+inline void median_of_three_to_last(C<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                    const Compare &cmp)
 {
   if (r - l + 1 < Median_Of_Three_Min_Size)
     return;
-  const long m = l + (r - l) / 2;
+  const std::ptrdiff_t m = l + (r - l) / 2;
   if (cmp(a(m), a(l)))
     std::swap(a(l), a(m));
   if (cmp(a(r), a(m)))
@@ -3106,13 +3243,16 @@ inline void median_of_three_to_last(C<T> &a, const long l, const long r, const C
  *  @return Index of the pivot in its final position.
  */
 template <typename T, class Compare, typename Container>
-inline long partition_op_impl(Container &a, const long l, const long r, const Compare &cmp)
+inline std::ptrdiff_t partition_op_impl(Container &a, const std::ptrdiff_t l,
+                                        const std::ptrdiff_t r, const Compare &cmp)
 {
   if (l == r)
     return l;
 
-  long i = l - 1;
-  long j = r;
+  // auto, the type of l: written as std::ptrdiff_t, which is long on Linux,
+  // GCC 14 makes other code than with long where it inlines this function.
+  auto i = l - 1;
+  auto j = r;
 
   // The median of three items to position r
   sort_utils_detail::median_of_three_to_last(a, l, r, cmp);
@@ -3145,9 +3285,13 @@ inline long partition_op_impl(Container &a, const long l, const long r, const Co
  *  @param r Right index.
  *  @param cmp Comparison functor.
  *  @return Index of the pivot in its final position.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long partition_op(DynArray<T> &a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t partition_op(DynArray<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                   const Compare &cmp = Compare())
 {
   return partition_op_impl<T, Compare>(a, l, r, cmp);
 }
@@ -3158,21 +3302,26 @@ inline long partition_op(DynArray<T> &a, const long l, const long r, const Compa
  *  @param r Right index.
  *  @param cmp Comparison functor.
  *  @return Index of the pivot in its final position.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long partition_op(Array<T> &a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t partition_op(Array<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                   const Compare &cmp = Compare())
 {
   return partition_op_impl<T, Compare>(a, l, r, cmp);
 }
 
 template <typename Container, class Compare>
-static inline void insertion_sort_range(Container &a, long l, long r, const Compare &cmp)
+static inline void insertion_sort_range(Container &a, std::ptrdiff_t l, std::ptrdiff_t r,
+                                        const Compare &cmp)
 {
   using T = typename Container::Item_Type;
-  for (long p = l + 1; p <= r; ++p)
+  for (std::ptrdiff_t p = l + 1; p <= r; ++p)
     {
       T key = std::move(a(p));
-      long j = p - 1;
+      std::ptrdiff_t j = p - 1;
       while (j >= l and cmp(key, a(j)))
         {
           a(j + 1) = std::move(a(j));
@@ -3183,8 +3332,8 @@ static inline void insertion_sort_range(Container &a, long l, long r, const Comp
 }
 
 template <typename T, class Compare>
-static inline const T &__random_select(DynArray<T> &a, const long i, long l, long r,
-                                       const Compare &cmp = Compare())
+static inline const T &__random_select(DynArray<T> &a, const std::ptrdiff_t i, std::ptrdiff_t l,
+                                       std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   assert(i >= l and i <= r);
 
@@ -3211,8 +3360,8 @@ static inline const T &__random_select(DynArray<T> &a, const long i, long l, lon
 }
 
 template <typename T, class Compare>
-static inline const T &__random_select(Array<T> &a, const long i, long l, long r,
-                                       const Compare &cmp = Compare())
+static inline const T &__random_select(Array<T> &a, const std::ptrdiff_t i, std::ptrdiff_t l,
+                                       std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   assert(i >= l and i <= r);
 
@@ -3244,14 +3393,17 @@ static inline const T &__random_select(Array<T> &a, const long i, long l, long r
  *  @param cmp Comparison functor.
  *  @return Reference to the selected element.
  *  @throw out_of_range if index is invalid.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-const T &random_select(DynArray<T> &a, const long i, const Compare &cmp = Compare())
+const T &random_select(DynArray<T> &a, const std::ptrdiff_t i, const Compare &cmp = Compare())
 {
   const auto n_sz = a.size();
   ah_out_of_range_error_if(n_sz == 0 or i < 0) << "index out of range";
 
-  const long n = static_cast<long>(n_sz) - 1;
+  const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(n_sz) - 1;
   ah_out_of_range_error_if(i > n) << "index out of range";
 
   return __random_select<T, Compare>(a, i, 0, n, cmp);
@@ -3263,14 +3415,17 @@ const T &random_select(DynArray<T> &a, const long i, const Compare &cmp = Compar
  *  @param cmp Comparison functor.
  *  @return Reference to the selected element.
  *  @throw out_of_range if index is invalid.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-const T &random_select(Array<T> &a, const long i, const Compare &cmp = Compare())
+const T &random_select(Array<T> &a, const std::ptrdiff_t i, const Compare &cmp = Compare())
 {
   const auto n_sz = a.size();
   ah_out_of_range_error_if(n_sz == 0 or i < 0) << "index out of range";
 
-  const long n = static_cast<long>(n_sz) - 1;
+  const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(n_sz) - 1;
   ah_out_of_range_error_if(i > n) << "index out of range";
 
   return __random_select<T, Compare>(a, i, 0, n, cmp);
@@ -3314,10 +3469,15 @@ const T &random_select(Array<T> &a, const long i, const Compare &cmp = Compare()
  *        but are all <= the returned element.
  *
  *  @see partition()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-const T &random_select(T *a, const long i, const long n, const Compare &cmp = Compare())
+const T &random_select(T *a, const std::ptrdiff_t i, const std::ptrdiff_t n,
+                       const Compare &cmp = Compare())
 {
   ah_invalid_argument_if(a == nullptr and n > 0) << "null pointer";
 
@@ -3332,9 +3492,13 @@ const T &random_select(T *a, const long i, const long n, const Compare &cmp = Co
  *  @param n Number of elements.
  *  @param cmp Comparison functor.
  *  @return Reference to the selected element.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-const T &random_select(T *a, const long i, const long n, Compare &&cmp = Compare())
+const T &random_select(T *a, const std::ptrdiff_t i, const std::ptrdiff_t n,
+                       Compare &&cmp = Compare())
 {
   return random_select<T, Compare>(a, i, n, cmp);
 }
@@ -3498,15 +3662,15 @@ T *random_select(DynDlist<T> &list, const size_t i, const Compare &cmp = Compare
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void selection_sort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  const long n = static_cast<long>(a.size());
+  const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(a.size());
   if (n < 2)
     return;
 
-  for (long i = 0; i < n - 1; ++i)
+  for (std::ptrdiff_t i = 0; i < n - 1; ++i)
     {
-      long min = i;
+      std::ptrdiff_t min = i;
 
-      for (long j = i + 1; j < n; ++j)
+      for (std::ptrdiff_t j = i + 1; j < n; ++j)
         if (cmp(a(j), a(min)))
           min = j;
 
@@ -3548,12 +3712,12 @@ inline void selection_sort(DynArray<T> &a, const Compare &cmp = Compare())
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void bubble_sort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  const long n = static_cast<long>(a.size());
+  const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(a.size());
   if (n < 2)
     return;
 
-  for (long i = 0; i < n - 1; ++i)
-    for (long j = n - 1; j > i; --j)
+  for (std::ptrdiff_t i = 0; i < n - 1; ++i)
+    for (std::ptrdiff_t j = n - 1; j > i; --j)
       if (cmp(a(j), a(j - 1)))
         /// Bubble the smaller element one position toward the front.
         std::swap(a(j - 1), a(j));
@@ -3583,15 +3747,20 @@ inline void bubble_sort(DynArray<T> &a, const Compare &cmp = Compare())
     order.
     @param cmp comparison object.
     @see selection_sort() quicksort_rec() mergesort() heapsort()
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void insertion_sort(C<T> &a, const long l, const long r, const Compare &cmp = Compare())
+inline void insertion_sort(C<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                           const Compare &cmp = Compare())
 {
-  for (long i = l + 1; i <= r; i++)
+  for (std::ptrdiff_t i = l + 1; i <= r; i++)
     {
       T tmp = std::move(a(i));
-      long j = i;
+      std::ptrdiff_t j = i;
       for (/* nothing */; j > l and cmp(tmp, a(j - 1)); --j)
         a(j) = std::move(a(j - 1));
 
@@ -3609,7 +3778,7 @@ inline void insertion_sort(C<T> &a, const Compare &cmp = Compare())
   const auto n = a.size();
   if (n <= 1)
     return;
-  insertion_sort(a, 0, static_cast<long>(n) - 1, cmp);
+  insertion_sort(a, 0, static_cast<std::ptrdiff_t>(n) - 1, cmp);
 }
 
 /** @brief Sort a dynamic array using Shell sort.
@@ -3649,15 +3818,15 @@ inline void insertion_sort(C<T> &a, const Compare &cmp = Compare())
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void shellsort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  const long n = a.size();
+  const std::ptrdiff_t n = a.size();
   if (n <= 1)
     return;
 
   // Ciura's gap sequence - empirically optimal for most data distributions
   // Extended with ~2.25x multiplier for larger arrays
-  static constexpr long ciura_gaps[] = {1,     4,      10,     23,     57,      132,
-                                        301,   701,    1750,   4024,   9233,    21223,
-                                        48805, 112217, 258100, 593630, 1365513, 3140680};
+  static constexpr std::ptrdiff_t ciura_gaps[] = {1,     4,      10,     23,     57,      132,
+                                                  301,   701,    1750,   4024,   9233,    21223,
+                                                  48805, 112217, 258100, 593630, 1365513, 3140680};
   static constexpr int num_gaps = std::size(ciura_gaps);
 
   // Find the first gap smaller than the array size
@@ -3668,11 +3837,11 @@ inline void shellsort(DynArray<T> &a, const Compare &cmp = Compare())
   // Sort with decreasing gaps
   for (; gap_idx >= 0; --gap_idx)
     {
-      const long h = ciura_gaps[gap_idx];
-      for (long i = h; i < n; i++)
+      const std::ptrdiff_t h = ciura_gaps[gap_idx];
+      for (std::ptrdiff_t i = h; i < n; i++)
         {
           T tmp = std::move(a(i));
-          long j = i;
+          std::ptrdiff_t j = i;
 
           while (j >= h and cmp(tmp, a(j - h)))
             {
@@ -3686,7 +3855,7 @@ inline void shellsort(DynArray<T> &a, const Compare &cmp = Compare())
 }
 
 /** @brief Convert a 1-based heap index to a 0-based array index. */
-inline static long back_index(const long i) noexcept
+inline static std::ptrdiff_t back_index(const std::ptrdiff_t i) noexcept
 {
   return i - 1;
 }
@@ -3696,12 +3865,15 @@ inline static long back_index(const long i) noexcept
  * @param table The dynamic array containing the heap.
  * @param n The index of the element to sift up (1-based).
  * @param cmp Comparison functor.
+ *
+ * @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *       Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-inline void sift_up(DynArray<T> &table, const long n, const Compare &cmp)
+inline void sift_up(DynArray<T> &table, const std::ptrdiff_t n, const Compare &cmp)
 {
-  long p;
-  for (long i = n; i > 1; i = p)
+  std::ptrdiff_t p;
+  for (std::ptrdiff_t i = n; i > 1; i = p)
     {
       p = i >> 1;  // c = i/2
 
@@ -3718,15 +3890,19 @@ inline void sift_up(DynArray<T> &table, const long n, const Compare &cmp)
  * @param start The index of the element to sift down (1-based).
  * @param n The current size of the heap.
  * @param cmp Comparison functor.
+ *
+ * @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *       Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-inline void sift_down(DynArray<T> &table, const long start, const long n, const Compare &cmp)
+inline void sift_down(DynArray<T> &table, const std::ptrdiff_t start, const std::ptrdiff_t n,
+                      const Compare &cmp)
 {
-  long i = start;
+  std::ptrdiff_t i = start;
 
   while (true)
     {
-      long c = i << 1;  // c = 2*i (left child)
+      std::ptrdiff_t c = i << 1;  // c = 2*i (left child)
 
       if (c > n)
         return;
@@ -3746,7 +3922,7 @@ inline void sift_down(DynArray<T> &table, const long start, const long n, const 
 
 /** @overload */
 template <typename T, class Compare>
-inline void sift_down(DynArray<T> &table, const long n, const Compare &cmp)
+inline void sift_down(DynArray<T> &table, const std::ptrdiff_t n, const Compare &cmp)
 {
   sift_down<T, Compare>(table, 1, n, cmp);
 }
@@ -3826,7 +4002,7 @@ public:
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void heapsort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  const long n = a.size();
+  const std::ptrdiff_t n = a.size();
   if (n <= 1)
     return;
 
@@ -3834,11 +4010,11 @@ inline void heapsort(DynArray<T> &a, const Compare &cmp = Compare())
 
   // Floyd's heap construction: O(n) instead of O(n log n)
   // Start from the last non-leaf node and sift down each node
-  for (long i = n / 2; i >= 1; --i)
+  for (std::ptrdiff_t i = n / 2; i >= 1; --i)
     sift_down<T, Negate_Compare<T, Compare>>(a, i, n, nc);
 
   // Extract elements from the heap one by one
-  for (long i = n; i >= 2; --i)
+  for (std::ptrdiff_t i = n; i >= 2; --i)
     {
       std::swap(a(0), a(i - 1));
       sift_down<T, Negate_Compare<T, Compare>>(a, 1, i - 1, nc);
@@ -3852,15 +4028,21 @@ inline void heapsort(DynArray<T> &a, const Compare &cmp = Compare())
  *  @param r Right index.
  *  @param cmp Comparison functor.
  *  @return Index of the pivot in its final position.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long partition(C<T> &a, const long l, const long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t partition(C<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                                const Compare &cmp = Compare())
 {
   if (l == r)
     return l;
 
-  long i = l - 1;
-  long j = r;
+  // auto, the type of l: written as std::ptrdiff_t, which is long on Linux,
+  // GCC 14 makes other code than with long where it inlines this function.
+  auto i = l - 1;
+  auto j = r;
   const T &pivot = a(r);
 
   while (true)
@@ -3892,15 +4074,19 @@ inline long partition(C<T> &a, const long l, const long r, const Compare &cmp = 
  *  @param l Left index.
  *  @param r Right index.
  *  @param cmp Comparison functor.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline void quicksort_rec(DynArray<T> &a, const long l, const long r, const Compare &cmp = Compare())
+inline void quicksort_rec(DynArray<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                          const Compare &cmp = Compare())
 {
   if (r <= l)
     return;
 
   sort_utils_detail::median_of_three_to_last(a, l, r, cmp);
-  if (const long i = partition(a, l, r, cmp); i - l < r - i)
+  if (const std::ptrdiff_t i = partition(a, l, r, cmp); i - l < r - i)
     {
       quicksort_rec<T, Compare>(a, l, i - 1, cmp);
       quicksort_rec<T, Compare>(a, i + 1, r, cmp);
@@ -3964,11 +4150,11 @@ inline void push2(Stack &stack, const A &a, const B &b)
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void quicksort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  long l = 0, r = a.size() - 1;
+  std::ptrdiff_t l = 0, r = a.size() - 1;
 
   const size_t n = a.size();
   /// Explicit partition stack, sized to introsort's worst-case depth.
-  FixedStack<long> stack((introsort_depth_limit(n) + 2) * 2);
+  FixedStack<std::ptrdiff_t> stack((introsort_depth_limit(n) + 2) * 2);
 
   push2(stack, l, r);
 
@@ -3981,7 +4167,7 @@ inline void quicksort(DynArray<T> &a, const Compare &cmp = Compare())
         continue;
 
       sort_utils_detail::median_of_three_to_last(a, l, r, cmp);
-      if (const long i = partition(a, l, r, cmp); i - l > r - i)
+      if (const std::ptrdiff_t i = partition(a, l, r, cmp); i - l > r - i)
         {
           push2(stack, l, i - 1);
           push2(stack, i + 1, r);
@@ -4002,14 +4188,17 @@ inline void quicksort(DynArray<T> &a, const Compare &cmp = Compare())
  *  @param n Heap size.
  *  @param offset Offset to the start of the subrange in the array.
  *  @param cmp Comparator.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-inline void sift_down_subrange(DynArray<T> &a, long start, const long n, const long offset,
-                               const Compare &cmp)
+inline void sift_down_subrange(DynArray<T> &a, std::ptrdiff_t start, const std::ptrdiff_t n,
+                               const std::ptrdiff_t offset, const Compare &cmp)
 {
   while (true)
     {
-      long c = start << 1;  // c = 2*start (left child)
+      std::ptrdiff_t c = start << 1;  // c = 2*start (left child)
       if (c > n)
         return;
 
@@ -4041,22 +4230,26 @@ inline void sift_down_subrange(DynArray<T> &a, long start, const long n, const l
  *  @param[in] r Right index (inclusive).
  *  @param[in] cmp Comparison functor.
  *  @internal
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-inline void heapsort_subrange(DynArray<T> &a, const long l, const long r, const Compare &cmp)
+inline void heapsort_subrange(DynArray<T> &a, const std::ptrdiff_t l, const std::ptrdiff_t r,
+                              const Compare &cmp)
 {
-  const long n = r - l + 1;
+  const std::ptrdiff_t n = r - l + 1;
   if (n <= 1)
     return;
 
   auto nc = Negate_Compare<T, Compare>(cmp);
 
   // Floyd's heap construction: O(n)
-  for (long i = n / 2; i >= 1; --i)
+  for (std::ptrdiff_t i = n / 2; i >= 1; --i)
     sift_down_subrange<T, Negate_Compare<T, Compare>>(a, i, n, l, nc);
 
   // Extract elements
-  for (long i = n; i >= 2; --i)
+  for (std::ptrdiff_t i = n; i >= 2; --i)
     {
       std::swap(a(l), a(l + i - 1));
       sift_down_subrange<T, Negate_Compare<T, Compare>>(a, 1, i - 1, l, nc);
@@ -4066,11 +4259,15 @@ inline void heapsort_subrange(DynArray<T> &a, const long l, const long r, const 
 /** @brief Internal recursive function for introsort on DynArray.
  *
  *  @internal
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, class Compare>
-void introsort_loop(DynArray<T> &a, long l, long r, size_t depth_limit, const Compare &cmp)
+void introsort_loop(DynArray<T> &a, std::ptrdiff_t l, std::ptrdiff_t r, size_t depth_limit,
+                    const Compare &cmp)
 {
-  while (r - l >= static_cast<long>(Quicksort_Threshold))
+  while (r - l >= static_cast<std::ptrdiff_t>(Quicksort_Threshold))
     {
       if (depth_limit == 0) [[unlikely]]
         {
@@ -4086,7 +4283,7 @@ void introsort_loop(DynArray<T> &a, long l, long r, size_t depth_limit, const Co
       sort_utils_detail::median_of_three_to_last(a, l, r, cmp);
 
       // Recurse on smaller partition, iterate on larger (tail call elimination)
-      if (const long pivot = partition(a, l, r, cmp); pivot - l < r - pivot)
+      if (const std::ptrdiff_t pivot = partition(a, l, r, cmp); pivot - l < r - pivot)
         {
           introsort_loop<T, Compare>(a, l, pivot - 1, depth_limit, cmp);
           l = pivot + 1;
@@ -4135,11 +4332,11 @@ void introsort_loop(DynArray<T> &a, long l, long r, size_t depth_limit, const Co
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline void introsort(DynArray<T> &a, const Compare &cmp = Compare())
 {
-  const long n = a.size();
+  const std::ptrdiff_t n = a.size();
   if (n <= 1)
     return;
 
-  if (n < static_cast<long>(Quicksort_Threshold))
+  if (n < static_cast<std::ptrdiff_t>(Quicksort_Threshold))
     {
       insertion_sort(a, 0, n - 1, cmp);
       return;
@@ -4164,15 +4361,19 @@ inline void introsort(DynArray<T> &a, const Compare &cmp = Compare())
     @param cmp comparison object.
     @return containing index of the endpoint.
     @note There is no checking if the stream is empty.
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long search_extreme(const DynArray<T> &a, const long l, const long r,
-                           const Compare &cmp = Compare())
+inline std::ptrdiff_t search_extreme(const DynArray<T> &a, const std::ptrdiff_t l,
+                                     const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
-  long extreme_index = l;
+  std::ptrdiff_t extreme_index = l;
 
-  for (long i = l + 1; i <= r; i++)
+  for (std::ptrdiff_t i = l + 1; i <= r; i++)
     if (cmp(a(i), a(extreme_index)))
       extreme_index = i;
 
@@ -4181,11 +4382,14 @@ inline long search_extreme(const DynArray<T> &a, const long l, const long r,
 
 /** Returns the maximum element of the array a between l and r.
 
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::greater<T>>
-inline long search_max(const DynArray<T> &a, const long l, const long r,
-                       const Compare &cmp = Compare())
+inline std::ptrdiff_t search_max(const DynArray<T> &a, const std::ptrdiff_t l,
+                                 const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   return search_extreme<T, Compare>(a, l, r, cmp);
 }
@@ -4210,7 +4414,7 @@ inline long search_max(const DynArray<T> &a, const long l, const long r,
  *
  *  To check if the element was actually found:
  *  @code
- *  long i = binary_search(a, x);
+ *  std::ptrdiff_t i = binary_search(a, x);
  *  if (i < a.size() && are_equals(a(i), x, cmp))
  *      // found at index i
  *  @endcode
@@ -4236,16 +4440,21 @@ inline long search_max(const DynArray<T> &a, const long l, const long r,
  *  @pre Container must be sorted according to cmp.
  *
  *  @see bsearch(), sequential_search()
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search(const C<T> &a, const T &x, long l, long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t binary_search(const C<T> &a, const T &x, std::ptrdiff_t l, std::ptrdiff_t r,
+                                    const Compare &cmp = Compare())
 {
   if (l > r)
     return l;
 
   while (l <= r)
-    if (long m = l + (r - l) / 2; cmp(x, a(m)))
+    if (std::ptrdiff_t m = l + (r - l) / 2; cmp(x, a(m)))
       r = m - 1;
     else if (cmp(a(m), x))
       l = m + 1;
@@ -4273,15 +4482,19 @@ inline long binary_search(const C<T> &a, const T &x, long l, long r, const Compa
  *  @return Index where element is found or should be inserted, from `l` to
  *          `r + 1`, and `r + 1` if `x` goes after every item from `l` to
  *          `r`: compare it with `r` before reading the item at it.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search(const C<T *> &a, const T &x, long l, long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t binary_search(const C<T *> &a, const T &x, std::ptrdiff_t l, std::ptrdiff_t r,
+                                    const Compare &cmp = Compare())
 {
   if (l > r)
     return l;
 
   while (l <= r)
-    if (long m = l + (r - l) / 2; cmp(x, *a(m)))
+    if (std::ptrdiff_t m = l + (r - l) / 2; cmp(x, *a(m)))
       r = m - 1;
     else if (cmp(*a(m), x))
       l = m + 1;
@@ -4303,15 +4516,18 @@ inline long binary_search(const C<T *> &a, const T &x, long l, long r, const Com
  *  @return Index where element is found or should be inserted, from 0 to
  *          `size()`, and `size()` if `x` goes after every item or `a` is
  *          empty: compare it with `size()` before reading the item at it.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search(const C<T *> &a, const T &x, Compare &&cmp = Compare())
+inline std::ptrdiff_t binary_search(const C<T *> &a, const T &x, Compare &&cmp = Compare())
 {
   const auto n = a.size();
   if (n == 0)
     return 0;
 
-  return binary_search(a, x, 0, static_cast<long>(n) - 1, cmp);
+  return binary_search(a, x, 0, static_cast<std::ptrdiff_t>(n) - 1, cmp);
 }
 
 /** Binary search on a dynamic ordered array.
@@ -4341,16 +4557,20 @@ inline long binary_search(const C<T *> &a, const T &x, Compare &&cmp = Compare()
     the position where x would be inserted, from 0 to
     <code>size()</code>.
     @see sequential_search()
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search(const C<T> &a, const T &x, const Compare &cmp = Compare())
+inline std::ptrdiff_t binary_search(const C<T> &a, const T &x, const Compare &cmp = Compare())
 {
   const auto n = a.size();
   if (n == 0)
     return 0;
 
-  return binary_search(a, x, 0, static_cast<long>(n) - 1, cmp);
+  return binary_search(a, x, 0, static_cast<std::ptrdiff_t>(n) - 1, cmp);
 }
 
 /** @brief Binary search for all occurrences of a value.
@@ -4374,7 +4594,7 @@ inline DynList<size_t> binary_search_dup(const C<T> &a, const T &x, const Compar
   if (n == 0)
     return ret;
 
-  long idx = binary_search(a, x, 0, static_cast<long>(n) - 1, cmp);
+  std::ptrdiff_t idx = binary_search(a, x, 0, static_cast<std::ptrdiff_t>(n) - 1, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= n) // x goes after every item
     return ret;
 
@@ -4382,14 +4602,14 @@ inline DynList<size_t> binary_search_dup(const C<T> &a, const T &x, const Compar
     return ret;
 
   ret.append(idx);
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       if (not are_equals(a(i), x, cmp))
         break;
       ret.insert(i);
     }
 
-  for (long i = idx + 1; i < static_cast<long>(n); ++i)
+  for (std::ptrdiff_t i = idx + 1; i < static_cast<std::ptrdiff_t>(n); ++i)
     {
       if (not are_equals(a(i), x, cmp))
         break;
@@ -4453,7 +4673,7 @@ template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = 
 inline DynList<const T *> bsearch_dup(const C<T> &a, const T &x, const Compare &cmp = Compare())
 {
   DynList<const T *> ret;
-  long idx = binary_search(a, x, cmp);
+  std::ptrdiff_t idx = binary_search(a, x, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= a.size()) // x goes after every item
     return ret;
 
@@ -4461,7 +4681,7 @@ inline DynList<const T *> bsearch_dup(const C<T> &a, const T &x, const Compare &
   if (not are_equals(*found_ptr, x, cmp))
     return ret;
 
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       const T *ptr = &a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4471,7 +4691,7 @@ inline DynList<const T *> bsearch_dup(const C<T> &a, const T &x, const Compare &
 
   ret.append(found_ptr);
 
-  for (long i = idx + 1, n = a.size(); i < n; ++i)
+  for (std::ptrdiff_t i = idx + 1, n = a.size(); i < n; ++i)
     {
       const T *ptr = &a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4496,7 +4716,7 @@ inline DynList<const T *> bsearch_dup(const C<T> &a, const T &x, const Compare &
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline T *bsearch(C<T> &a, const T &x, const Compare &cmp = Compare())
 {
-  long i = binary_search(a, x, cmp);
+  std::ptrdiff_t i = binary_search(a, x, cmp);
   if (i < 0 or static_cast<size_t>(i) >= a.size()) // x goes after every item
     return nullptr;
   T *ptr = &a(i);
@@ -4507,7 +4727,7 @@ inline T *bsearch(C<T> &a, const T &x, const Compare &cmp = Compare())
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline const T *bsearch(const C<T> &a, const T &x, const Compare &cmp = Compare())
 {
-  long i = binary_search(a, x, cmp);
+  std::ptrdiff_t i = binary_search(a, x, cmp);
   if (i < 0 or static_cast<size_t>(i) >= a.size()) // x goes after every item
     return nullptr;
   const T *ptr = &a(i);
@@ -4528,7 +4748,7 @@ inline const T *bsearch(const C<T> &a, const T &x, const Compare &cmp = Compare(
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline T *bsearch(const C<T *> &a, const T &x, const Compare &cmp = Compare())
 {
-  long i = binary_search(a, x, cmp);
+  std::ptrdiff_t i = binary_search(a, x, cmp);
   if (i < 0 or static_cast<size_t>(i) >= a.size()) // x goes after every item
     return nullptr;
   T *ptr = a(i);
@@ -4550,7 +4770,7 @@ template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = 
 inline DynList<T *> bsearch_dup(C<T> &a, const T &x, const Compare &cmp = Compare())
 {
   DynList<T *> ret;
-  long idx = binary_search(a, x, cmp);
+  std::ptrdiff_t idx = binary_search(a, x, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= a.size()) // x goes after every item
     return ret;
 
@@ -4558,7 +4778,7 @@ inline DynList<T *> bsearch_dup(C<T> &a, const T &x, const Compare &cmp = Compar
   if (not are_equals(*found_ptr, x, cmp))
     return ret;
 
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       T *ptr = &a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4568,7 +4788,7 @@ inline DynList<T *> bsearch_dup(C<T> &a, const T &x, const Compare &cmp = Compar
 
   ret.append(found_ptr);
 
-  for (long i = idx + 1, n = a.size(); i < n; ++i)
+  for (std::ptrdiff_t i = idx + 1, n = a.size(); i < n; ++i)
     {
       T *ptr = &a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4598,7 +4818,7 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
   if (n == 0)
     return ret;
 
-  long idx = binary_search(a, x, 0, static_cast<long>(n) - 1, cmp);
+  std::ptrdiff_t idx = binary_search(a, x, 0, static_cast<std::ptrdiff_t>(n) - 1, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= n) // x goes after every item
     return ret;
 
@@ -4606,7 +4826,7 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
   if (not are_equals(*found_ptr, x, cmp))
     return ret;
 
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       T *ptr = a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4616,7 +4836,7 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
 
   ret.append(found_ptr);
 
-  for (long i = idx + 1, n = a.size(); i < n; ++i)
+  for (std::ptrdiff_t i = idx + 1, n = a.size(); i < n; ++i)
     {
       T *ptr = a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4661,10 +4881,14 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
     to `size()`.
 
     @see binary_search()
+
+    @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+          Windows, where a `long` has 32: see @ref sort_utils_indexes.
+
     \ingroup Algorithms
 */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binindex(const C<T> &a, const T &x, const Compare &cmp = Compare())
+inline std::ptrdiff_t binindex(const C<T> &a, const T &x, const Compare &cmp = Compare())
 {
   return binary_search(a, x, cmp);
 }
@@ -4691,27 +4915,32 @@ inline long binindex(const C<T> &a, const T &x, const Compare &cmp = Compare())
  * @param[in] x  Value to search for.
  * @param cmp    Comparison functor that defines the ordering.
  *
- * @return A DynList<long> containing the indices of all elements equal to
+ * @return A DynList<std::ptrdiff_t> containing the indices of all elements equal to
  *         `x`. If `x` is not found, the returned list is empty.
  *
  * @see binary_search_dup()
  * @see binary_search()
+ *
+ * @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *       Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  * \ingroup Algorithms
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline DynList<long> binindex_dup(const C<T> &a, const T &x, const Compare &cmp = Compare())
+inline DynList<std::ptrdiff_t> binindex_dup(const C<T> &a, const T &x,
+                                            const Compare &cmp = Compare())
 {
-  DynList<long> ret;
-  long idx = binary_search(a, x, cmp);
+  DynList<std::ptrdiff_t> ret;
+  std::ptrdiff_t idx = binary_search(a, x, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= a.size()) // x goes after every item
     return ret;
 
   if (not are_equals(a(idx), x, cmp))
     return ret;
 
-  const long mid = idx;
+  const std::ptrdiff_t mid = idx;
 
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       if (not are_equals(a(i), x, cmp))
         break;
@@ -4720,7 +4949,7 @@ inline DynList<long> binindex_dup(const C<T> &a, const T &x, const Compare &cmp 
 
   ret.append(mid);
 
-  for (long i = idx + 1, n = a.size(); i < n; ++i)
+  for (std::ptrdiff_t i = idx + 1, n = a.size(); i < n; ++i)
     {
       if (not are_equals(a(i), x, cmp))
         break;
@@ -4740,12 +4969,16 @@ inline DynList<long> binindex_dup(const C<T> &a, const T &x, const Compare &cmp 
  *  @param x Value to search for.
  *  @param cmp Comparison functor.
  *  @return DynList of indices where pointers point to values equal to @p x.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline DynList<long> binindex_dup(const C<T *> &a, const T &x, const Compare &cmp = Compare())
+inline DynList<std::ptrdiff_t> binindex_dup(const C<T *> &a, const T &x,
+                                            const Compare &cmp = Compare())
 {
-  DynList<long> ret;
-  long idx = binary_search(a, x, cmp);
+  DynList<std::ptrdiff_t> ret;
+  std::ptrdiff_t idx = binary_search(a, x, cmp);
   if (idx < 0 or static_cast<size_t>(idx) >= a.size()) // x goes after every item
     return ret;
 
@@ -4753,7 +4986,7 @@ inline DynList<long> binindex_dup(const C<T *> &a, const T &x, const Compare &cm
   if (not are_equals(*ptr, x, cmp))
     return ret;
 
-  for (long i = idx - 1; i >= 0; --i)
+  for (std::ptrdiff_t i = idx - 1; i >= 0; --i)
     {
       ptr = a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -4763,7 +4996,7 @@ inline DynList<long> binindex_dup(const C<T *> &a, const T &x, const Compare &cm
 
   ret.append(idx);
 
-  for (long i = idx + 1, n = a.size(); i < n; ++i)
+  for (std::ptrdiff_t i = idx + 1, n = a.size(); i < n; ++i)
     {
       T *ptr = a(i);
       if (not are_equals(*ptr, x, cmp))
@@ -5157,8 +5390,8 @@ inline void quicksort_op(C<T> &a, const Compare &cmp = Compare(),
           continue;
         }
 
-      const auto i = static_cast<size_t>(
-        partition_op<T, Compare>(a, static_cast<long>(l), static_cast<long>(r), cmp));
+      const auto i = static_cast<size_t>(partition_op<T, Compare>(
+        a, static_cast<std::ptrdiff_t>(l), static_cast<std::ptrdiff_t>(r), cmp));
 
       const size_t left_size = i > l ? i - l : 0;
       const size_t right_size = r > i ? r - i : 0;
@@ -5189,15 +5422,18 @@ inline void quicksort_op(C<T> &a, const Compare &cmp = Compare(),
  *  @return Index of the element if found, or its insertion position, from
  *          `l` to `r + 1`, and `r + 1` if `x` goes after every item from `l`
  *          to `r`: compare it with `r` before reading the item at it.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search_rec(T *a, const T &x, const long l, const long r,
-                              const Compare &cmp = Compare())
+inline std::ptrdiff_t binary_search_rec(T *a, const T &x, const std::ptrdiff_t l,
+                                        const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   if (l > r)
     return l;
 
-  const long m = l + (r - l) / 2;
+  const std::ptrdiff_t m = l + (r - l) / 2;
 
   if (cmp(x, a[m]))
     return binary_search_rec<T, Compare>(a, x, l, m - 1, cmp);
@@ -5216,13 +5452,17 @@ inline long binary_search_rec(T *a, const T &x, const long l, const long r,
  *  @return Index of the element if found, or its insertion position, from
  *          `l` to `r + 1`, and `r + 1` if `x` goes after every item from `l`
  *          to `r`: compare it with `r` before reading the item at it.
+ *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-inline long binary_search(T *a, const T &x, long l, long r, const Compare &cmp = Compare())
+inline std::ptrdiff_t binary_search(T *a, const T &x, std::ptrdiff_t l, std::ptrdiff_t r,
+                                    const Compare &cmp = Compare())
 {
   while (l <= r)
     {
-      long m = l + (r - l) / 2;
+      std::ptrdiff_t m = l + (r - l) / 2;
       if (cmp(x, a[m]))
         r = m - 1;
       else if (cmp(a[m], x))
@@ -6858,7 +7098,7 @@ void merge_collapse(T *a, size_t *run_base, size_t *run_len, size_t &stack_size,
 {
   while (stack_size > 1)
     {
-      long n = static_cast<long>(stack_size) - 2;
+      std::ptrdiff_t n = static_cast<std::ptrdiff_t>(stack_size) - 2;
       if ((n > 0 and run_len[n - 1] <= run_len[n] + run_len[n + 1]) or
           (n > 1 and run_len[n - 2] <= run_len[n - 1] + run_len[n]))
         {
@@ -6880,7 +7120,7 @@ void merge_force_collapse(T *a, size_t *run_base, size_t *run_len, size_t &stack
 {
   while (stack_size > 1)
     {
-      long n = static_cast<long>(stack_size) - 2;
+      std::ptrdiff_t n = static_cast<std::ptrdiff_t>(stack_size) - 2;
       if (n > 0 and run_len[n - 1] < run_len[n + 1])
         --n;
       merge_at(a, run_base, run_len, stack_size, n, tmp, cmp);
@@ -7017,10 +7257,13 @@ void timsort(T *a, const size_t n, const Compare &cmp = Compare())
  *  @param[in] r Right index (inclusive).
  *  @param[in] cmp Comparison functor.
  *
+ *  @note The indexes are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32: see @ref sort_utils_indexes.
+ *
  *  @ingroup Algorithms
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
-void timsort(T *a, const long l, const long r, const Compare &cmp = Compare())
+void timsort(T *a, const std::ptrdiff_t l, const std::ptrdiff_t r, const Compare &cmp = Compare())
 {
   ah_range_error_if(l < 0 or r < 0)
     << "timsort(): negative bounds [" << l << ", " << r << "] are not allowed";
