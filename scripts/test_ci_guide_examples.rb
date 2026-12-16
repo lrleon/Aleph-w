@@ -50,12 +50,14 @@ class TestCiGuideExamples < Minitest::Test
 
   # A tree with what the gate reads: `files` go over the guides and the
   # headers that pass; one that is nil is not there, and one that is
-  # :folder is a folder
-  def tree(files = {})
+  # :folder is a folder. It is in a folder named `folder`, if it gives one
+  def tree(files = {}, folder: nil)
     defaults = { 'README.md' => "# Guide\n\n#{block(PROGRAM)}\n#{HEAD}#{ROW}", 'README.es.md' => block(PROGRAM),
                  'Thing.H' => THING, 'net_apps.H' => "/* Nothing */\n", 'tpl_netcapgraph.H' => "/* Nothing */\n",
                  'Examples/thing_example.cc' => "int main() {}\n" }
-    Dir.mktmpdir do |root|
+    Dir.mktmpdir do |base|
+      root = folder ? File.join(base, folder) : base
+      FileUtils.mkdir_p(root)
       defaults.merge(files).each do |path, text|
         next if text.nil?
 
@@ -70,8 +72,8 @@ class TestCiGuideExamples < Minitest::Test
   # The gate on a tree: its exit status and what it prints. One that does
   # not end in GATE_LIMIT seconds is stopped as with ^C, which ends what it
   # runs, and killed if it is still there 5 seconds later
-  def gate(files, *args, env: {})
-    tree(files) do |root|
+  def gate(files, *args, env: {}, folder: nil)
+    tree(files, folder: folder) do |root|
       Open3.popen2e(env, 'ruby', SCRIPT, '--root', root, '--cxx', CXX, '--jobs', '2', *args) do |input, output, waiter|
         input.close
         printed = Thread.new { output.binmode.read.force_encoding(Encoding::UTF_8) }
@@ -497,11 +499,14 @@ class TestCiGuideExamples < Minitest::Test
   # also through a line that goes on, with blanks of any kind, and not in a
   # longer name (Codex, round 7). One in a comment or in a literal counts
   # too: a string whose line goes on after a \\, an R parted from its string
-  # or a " that bounds a raw one would hide the next (Codex, round 8)
+  # or a " that bounds a raw one would hide the next (Codex, round 8). A name
+  # may go on through more than one line, and the examples of a header are
+  # units in each place too (Codex, round 9)
   def test_the_same_code_that_names_its_place_is_a_unit_in_each_place
     ['f(__LINE__);', 'f(__FILE__);', 'f(__FILE_NAME__);', 'f(__builtin_LINE());', 'f(__builtin_FILE());',
      'f(__builtin_FILE_NAME());', 'auto at = std::source_location::current();',
      'auto at = __builtin_source_location();', "f(__LI\\\nNE__);", "f(__FI\\ \nLE__);", "f(__LI\\\t\nNE__);",
+     "f(__F\\\nIL\\\nE__);",
      "f(__LI\\\v\nNE__);", "f(__LI\\\f\nNE__);", "f(__LI\\\r\nNE__);", 'f(1); // __LINE__', 'f("__FILE__");',
      "auto s = \"x\\\\\nn\"; f(__FILE__, \"a\");", "auto s = R\\\n\"(\")\"; f(__FILE__, \"a\");",
      "auto s = R\"\"( \" )\"\"; f(__FILE__, \"a\");", "auto d = 0x1.f'fp0; f(__LINE__, 'a');"].each do |code|
@@ -510,6 +515,8 @@ class TestCiGuideExamples < Minitest::Test
       units = GuideExamples.example_units(examples).map(&:places)
       assert_equal [%w[README.md:3], %w[README.es.md:3], %w[README.md:9]], units, code
     end
+    examples = [['a.H', 5], ['a.H', 9]].map { |file, line| GuideExamples::Example.new(file, line, "f(__LINE__);\n") }
+    assert_equal [%w[a.H:5], %w[a.H:9]], GuideExamples.example_units(examples).map(&:places)
     ["int source_location_count = 1;\n", "int my__LINE__ = 1;\n", "f(__builtin_LINE_x());\n"].each do |code|
       examples = [['README.md', 3], ['README.es.md', 3]]
                  .map { |file, line| GuideExamples::Example.new(file, line, code) }
@@ -851,19 +858,21 @@ class TestCiGuideExamples < Minitest::Test
   # In both guides; a name with folders is looked for with them, and one with
   # dots or a ++ in it or in its folders is a name too (Codex, round 7). What
   # is not a path of the tree, as a URL or a path with a folder . or .., is
-  # not checked, nor is a sum (Codex, round 8)
+  # not checked, nor is a sum (Codex, round 8), nor a ++ after a digit or a
+  # _, as i2++/q.H (Codex, round 9)
   def test_a_file_that_is_not_in_the_tree_fails
     there = { 'Tests/thing_test.cc' => "\n", 'Examples/Other.H' => "\n", 'Examples/v2.1/here.cc' => "\n",
-              'Examples/c++/v2.1/here++.cc' => "\n" }
+              'Examples/c++/v2.1/here++.cc' => "\n", 'Examples/C++/Y++.H' => "\n" }
     names = "`Thing.H`, `thing_example.cc`,\n`thing_test.cc` and `Other.H`"
     paths = "`Examples/thing_example.cc`, `Tests/thing_test.cc`, `Examples/Other.H`,\n" \
             "`Examples/v2.1/here.cc`, `https://example.com/x/Gone.H`, `./Gone.H`, `Examples/../Gone.H`, " \
-            "`Examples/./Gone.H`, `../Gone.H` and `Examples/c++/v2.1/here++.cc`\n"
-    sums = "`p.H+q.H`, `++p.H`, `p+q.H`, `p/+q.H`\n\n| E | N |\n|---|---|\n| `p.H+q.H` | `p()` |\n| `++p.H` | `p()` |\n"
+            "`Examples/./Gone.H`, `../Gone.H`, `Examples/c++/v2.1/here++.cc` and `Examples/C++/Y++.H`\n"
+    sums = "`p.H+q.H`, `++p.H`, `p+q.H`, `p/+q.H`, `i2++/q.H`, `p2++.H`, `p_++.H`\n\n| E | N |\n|---|---|\n" \
+           "| `p.H+q.H` | `p()` |\n| `++p.H` | `p()` |\n| `p2++.H` | `p()` |\n| `p_++.H` | `p()` |\n"
     assert_equal 0, gate(there.merge('README.md' => paths + sums, 'README.es.md' => names)).first
     status, out = gate(there.merge('README.md' => "#{paths}`Tests/Other.H`, `Examples/gone.cc`, " \
                                                    "`Examples/v2.1/gone.cc`, `Examples/v2.1/x/gone.cc`, " \
-                                                   "`Examples/c++/gone.cc`, `gone++.H`, `v2.Gone.H` and " \
+                                                   "`Examples/c++/gone.cc`, `gone++.H`, `GONE++.H`, `v2.Gone.H` and " \
                                                    "`v2.gone++.H`\n",
                                    'README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
                                                      "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
@@ -875,6 +884,7 @@ class TestCiGuideExamples < Minitest::Test
                   '[fail] README.md:3: there is no file Examples/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/x/gone.cc',
+                  '[fail] README.md:3: there is no file GONE++.H',
                   '[fail] README.md:3: there is no file Tests/Other.H', '[fail] README.md:3: there is no file gone++.H',
                   '[fail] README.md:3: there is no file v2.Gone.H', '[fail] README.md:3: there is no file v2.gone++.H'],
                  out.lines(chomp: true).grep(/fail/)
@@ -917,6 +927,27 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal [], out.lines(chomp: true).reject { |line| line.start_with?('guides: ', '[fail] ') }, out
   end
 
+  # A file with a CR without a LF after it, or with a NUL, fails it with
+  # its name: GitHub ends a line with a CR, as the fence of the first guide
+  # here, which the gate would not see, and GCC and Clang may join a line
+  # to the next one through a \ and a CR, a NUL or a LF and a CR, as in the
+  # second guide (Codex, round 9). A CR before a LF ends a line, as in the
+  # files of Windows, and passes
+  def test_a_file_with_a_cr_alone_or_a_nul_fails_with_its_name
+    status, out = gate({ 'README.md' => "# Guide\n\n```cpp\rint a = not_there;\r```\r\n",
+                         'README.es.md' => block("static_assert(sizeof(__FI\\\0\nLE__) == 13);\n"),
+                         'net_apps.H' => "/* a\n\r b */\n" })
+    assert_equal 1, status, out
+    assert_equal ['[fail] README.es.md: it has a CR without a LF after it, or a NUL',
+                  '[fail] README.md: it has a CR without a LF after it, or a NUL',
+                  '[fail] net_apps.H: it has a CR without a LF after it, or a NUL'],
+                 out.lines(chomp: true).grep(/fail/), out
+    windows = "# Guide\n\n#{block(PROGRAM)}\n#{HEAD}#{ROW}".gsub("\n", "\r\n")
+    status, out = gate({ 'README.md' => windows, 'net_apps.H' => "/* Nothing */\r\n" })
+    assert_equal 0, status, out
+    assert_match(/\Aguides: 2 examples, 1 different, compiled with \S+; 5 names of 1 headers$/, out)
+  end
+
   # The mark goes in each guide, not only in the first one (Codex, round 7)
   def test_a_mark_of_the_order_of_the_bytes_goes_in_each_guide
     status, out = gate({ 'README.es.md' => "\uFEFF```cpp\nint a = not_there;\n```\n" })
@@ -927,16 +958,20 @@ class TestCiGuideExamples < Minitest::Test
 
   # Whatever the encodings that Ruby is given, the gate reads the files and
   # what the compiler says as bytes, and what is not UTF-8 in what the
-  # compiler says is a ? (Codex, round 7). And it prints bytes (Codex, round 8)
+  # compiler says is a ? (Codex, round 7). And it prints bytes (Codex, round
+  # 8). Its tree and its compiler are in folders with a letter out of ASCII,
+  # as that of TMPDIR may be: these encodings convert no argument of the
+  # gate, as -EISO-8859-1:UTF-8 would (Codex, round 9)
   def test_no_encoding_of_ruby_converts_what_the_gate_reads
-    %w[-EUTF-8:US-ASCII -EUS-ASCII:UTF-8 -EISO-8859-1:UTF-8].map { |e| { 'RUBYOPT' => e } }.each do |env|
+    %w[-EUTF-8:US-ASCII -EUS-ASCII:UTF-8].map { |e| { 'RUBYOPT' => e } }.each do |env|
       status, out = gate({ 'README.md' => "# Gu\xC3\xADa\n\n#{block("int a = not_there; // \xC3\xA1\n")}",
-                           'net_apps.H' => "/* \xFF */\n".b }, env: env)
+                           'net_apps.H' => "/* \xFF */\n".b }, env: env, folder: "\xC3\xA1")
       assert_equal 1, status, out
       assert_match(/^\[fail\] README\.md:4: the example does not compile: README\.md:4:\d+: error: /, out)
       assert_match(/^\[fail\] net_apps\.H: it is not UTF-8$/, out)
       assert_equal 2, out.scan('[fail]').size, out
-      status, out = gate_with_compiler("printf 'a.H:1: error: \\303\\241 \\377\\n'; exit 1", env: env)
+      status, out = gate_with_compiler("printf 'a.H:1: error: \\303\\241 \\377\\n'; exit 1",
+                                       env: env, folder: "\xC3\xA1")
       assert_equal 1, status, out
       assert_equal ["\xC3\xA1 ?"], out.scan(/error: (.*)/).flatten.uniq, out
     end
@@ -948,13 +983,16 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 0, gate(guide, env: { 'CXXFLAGS' => '-DASKED=1 -O1' }).first
   end
 
-  # The gate with a compiler that reads its input and runs `command`, of sh
-  def gate_with_compiler(command, env: {})
-    Dir.mktmpdir do |dir|
+  # The gate with a compiler that reads its input and runs `command`, of sh,
+  # in a folder named `folder`, if it gives one, as the tree
+  def gate_with_compiler(command, env: {}, folder: nil)
+    Dir.mktmpdir do |base|
+      dir = folder ? File.join(base, folder) : base
+      FileUtils.mkdir_p(dir)
       compiler = File.join(dir, 'cxx')
       File.write(compiler, "#!/bin/sh\ncat > /dev/null\n#{command}\n")
       File.chmod(0o755, compiler)
-      return gate({}, '--cxx', compiler, env: env)
+      return gate({}, '--cxx', compiler, env: env, folder: folder)
     end
   end
 
@@ -1028,7 +1066,8 @@ class TestCiGuideExamples < Minitest::Test
 
   # Only the link sees a program whose main is only declared, or is not the
   # function of the global namespace: one in a namespace without a name, one
-  # that a using-directive brings, or a type, an enumerator or a concept. As
+  # that a using-directive or a using-declaration brings (Codex, round 9),
+  # or a type, an enumerator or a concept. As
   # the header of the script declares, it passes without --run, and fails
   # with it
   def test_with_run_a_program_without_the_main_of_the_program_fails
@@ -1036,6 +1075,7 @@ class TestCiGuideExamples < Minitest::Test
     { "int main();\ntemplate <class T> T id(T x) { return x; }\n" => no_main,
       "namespace {\nint main() { return 0; }\n}\n" => no_main,
       "namespace other {\nint main() { return 0; }\n}\nusing namespace other;\n" => no_main,
+      "namespace other {\nint main() { return 0; }\n}\nusing other::main;\n" => no_main,
       # One that does not seem to be a program fails by the error of its body
       "struct main {};\nint f() { return 0; }\n" => /does not compile: .*error: /,
       "enum Mode { main, other };\nint f() { return main; }\n" => /does not compile: .*error: /,

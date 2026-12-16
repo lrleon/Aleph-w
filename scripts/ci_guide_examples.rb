@@ -48,19 +48,26 @@
 #   - the files that a guide names, as `Dijkstra.H`, `dijkstra_example.cc`
 #     or `Examples/dijkstra_example.cc`: they have to be in the root, in
 #     Examples or in Tests, with the folders of their names, which may have
-#     dots, as Examples/v2.1/x.cc. A name may have the ++ of C++, as
-#     ah_stdc++_utils.H, and a -, so that p.H-q.H is one. One with a folder
-#     . or .. is not checked, nor one with a blank, with a letter out of
-#     ASCII, or with a dot that begins it or that follows another.
+#     dots, as Examples/v2.1/x.cc. A name may have the ++ of C++ after a
+#     letter, as ah_stdc++_utils.H, and a -, so that p.H-q.H is one. One
+#     with a folder . or .. is not checked, nor one with a blank, with a
+#     letter out of ASCII, or with a dot that begins it or that follows
+#     another.
 #
 # An error of a file, as a block that does not end, fails the gate with its
 # place; its examples and its tables are not checked then, but the names of
-# files in it and the other files are. A file that the gate cannot read, or
-# that is not UTF-8, fails it too, and the other files are checked. A mark
-# of the order of the bytes (BOM) at the beginning of a file goes, as on
-# GitHub. The files, and what the compiler says, are read as bytes: no
-# encoding that Ruby is given, as with RUBYOPT=-EUTF-8:US-ASCII, converts
-# them.
+# files in it and the other files are. A file that the gate cannot read,
+# that is not UTF-8, or that has a CR without a LF after it or a NUL, which
+# GitHub and the compilers read in other ways, fails it too, and the other
+# files are checked. A mark of the order of the bytes (BOM) at the
+# beginning of a file goes, as on GitHub. The files, and what the compiler
+# says, are read as bytes: no encoding that Ruby is given, as with
+# RUBYOPT=-EUTF-8:US-ASCII, converts them. Its arguments and its
+# environment are not: with an internal encoding other than the external
+# one, as with RUBYOPT=-EISO-8859-1:UTF-8, Ruby may convert the arguments
+# of the gate, and with one other than that of the system, as with
+# -EUTF-8:ISO-8859-1, its environment too, so that a folder, a compiler or
+# an option with a letter out of ASCII is not found.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
@@ -124,16 +131,21 @@
 # takes its place in another way is checked only in the first, as
 # one that takes it from a macro of a header, from a name that ## makes, as
 # with __LI and NE__, or from an argument by default of a function of a
-# header, or one whose lambda Clang names with its place.
+# header, or one whose lambda Clang names with its place; nor is a ??/ at
+# the end of a line a \, as it is for a compiler given -trigraphs.
 #
 # Without --run, an example is not linked: a program whose main is only
 # declared, or is not the function of the global namespace, as one in a
-# namespace without a name, one that a using-directive brings, or a type,
-# an enumerator or a concept, passes, and fails with --run. A header in a
-# folder, as `a/b.H`, is not one for the tables, and the names of its row
-# are not checked. A header of HEADERS, or of a table, that makes Aleph an
-# alias, as with `namespace Aleph = impl;`, does not compile with USING,
-# which declares the namespace Aleph.
+# namespace without a name, one that a using-directive or a
+# using-declaration brings, a type, an enumerator, a concept or, with
+# Clang, a variable template, passes, and fails with --run. A program that
+# has the main of the program and another main that the global namespace
+# shows, as one in an inline namespace, fails: the declaration that ends
+# its way of a program finds both. A header in a folder, as `a/b.H`, is
+# not one for the tables, and the names of its row are not checked. A
+# header of HEADERS, or of a table, that makes Aleph an alias, as with
+# `namespace Aleph = impl;`, does not compile with USING, which declares
+# the namespace Aleph.
 #
 #   ruby scripts/ci_guide_examples.rb [--jobs N] [--cxx g++] [--root DIR]
 #        [--run --library FILE] [--timeout SECONDS]
@@ -428,8 +440,9 @@ module GuideExamples
 
   # What the name of a file has, but for its dots: letters, digits, _, - and
   # the ++ of C++ after a letter, as in stdc++. In any other place, a + is
-  # an operator, as in p.H+q.H or ++p.H, which are no names of files
-  LETTER = /[\w-]|(?<=\w)\+\+/
+  # an operator, as in p.H+q.H, ++p.H or i2++/q.H, which are no names of
+  # files
+  LETTER = /[\w-]|(?<=[A-Za-z])\+\+/
 
   # The headers of a cell of a table that has only headers, as `Dijkstra.H`
   # or `ah_stdc++_utils.H`, each with a link of any kind or not, and apart
@@ -737,11 +750,15 @@ module GuideExamples
 
   # The text of a file that the gate reads, without the mark of the order of
   # its bytes (BOM) at its beginning, which GitHub drops; Malformed if it
-  # cannot be read or is not UTF-8. It is read as bytes: no encoding that
-  # Ruby is given, as with -E UTF-8:US-ASCII, converts it
+  # cannot be read, is not UTF-8, or has a CR without a LF after it or a
+  # NUL: GitHub ends a line with a CR, and GCC and Clang may join a line to
+  # the next one through a \ and a CR, a NUL or a LF and a CR. It is read
+  # as bytes: no encoding that Ruby is given, as with -E UTF-8:US-ASCII,
+  # converts it
   def text_of(root, file)
     text = File.binread(File.join(root, file)).force_encoding(Encoding::UTF_8)
     raise Malformed, "#{file}: it is not UTF-8" unless text.valid_encoding?
+    raise Malformed, "#{file}: it has a CR without a LF after it, or a NUL" if text.match?(/\r(?!\n)|\0/)
 
     text.delete_prefix("\uFEFF")
   rescue SystemCallError => e
