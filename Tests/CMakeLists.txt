@@ -892,6 +892,15 @@ if(TARGET cxx_standard_test)
         ALEPH_EXPECTED_CXX_STANDARD=${_ALEPH_LIBRARY_CXX_STANDARD})
 endif()
 
+# The keys of gigabytes of hash_key_length_test need a build without
+# sanitizers. Before GCC 14, which answers __has_feature, GCC gives no sign
+# of UndefinedBehaviorSanitizer alone, so the build tells the test of any
+# -fsanitize in its flags.
+if(TARGET hash_key_length_test AND (ALEPH_USE_SANITIZERS OR ALEPH_USE_MEMORY_SANITIZER
+   OR _ALEPH_ACTIVE_CXX_FLAGS MATCHES "-fsanitize"))
+    target_compile_definitions(hash_key_length_test PRIVATE HASH_TEST_SANITIZED=1)
+endif()
+
 # Enable generated-document smoke tests only when the complete local TikZ
 # toolchain used by them is available. The GoogleTest case remains present and
 # reports itself as skipped on hosts without these optional LaTeX components.

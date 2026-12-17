@@ -77,7 +77,11 @@
 #  define HASH_TEST_GUARD_PAGES 1
 #endif
 
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+// Before GCC 14, which answers __has_feature, GCC gives no sign of
+// UndefinedBehaviorSanitizer alone: the build defines HASH_TEST_SANITIZED
+// when its flags ask for a sanitizer
+#if defined(HASH_TEST_SANITIZED)
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #  define HASH_TEST_SANITIZED 1
 #elif defined(__has_feature)
 #  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
