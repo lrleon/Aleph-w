@@ -9,7 +9,10 @@ require_relative 'ci_guide_examples'
 
 # Tests of the gate of the examples of the guides: of its parts, on texts,
 # and of the whole of it, on small trees that the compiler of the machine
-# compiles, links and runs
+# compiles, links and runs. The trees go in TMPDIR, whose name has to be
+# valid UTF-8, as in the CI: the gate stops on an argument that is not
+# valid in its encoding, and some tests run it with UTF-8, also in a
+# locale of Latin-1 (Codex, round 11)
 class TestCiGuideExamples < Minitest::Test
   SCRIPT = File.join(__dir__, 'ci_guide_examples.rb')
   CXX = ENV.fetch('CXX', 'g++')
@@ -357,10 +360,31 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # In a header, only its comments: a fence in a literal or in code is text
-  def test_what_is_out_of_the_comments_of_a_header_is_not_read
-    text = "auto s = R\"(\n```cpp\nno;\n```\n)\";\n/** @code\n int a;\n @endcode */\n"
-    assert_equal [[7, "int a;\n"]], places(GuideExamples.examples('a.H', text))
+  # In a header, only its comments are read, and a @code, a \code or a fence
+  # out of them is an error: in code or in a literal, also in a line with a
+  # comment that the gate reads, or in a comment that the gate does not see
+  # as the compilers and Doxygen do, below a raw string whose delimiter has
+  # a " or an #include with a // in its brackets, where the gate passed a
+  # header whose example Doxygen shows, without checking it. A @endcode, a
+  # \\code, or a mark in a comment, is not one, and a literal is no comment,
+  # as one with a <!--, which would hide the example below it (Codex, round
+  # 11)
+  def test_a_mark_out_of_the_comments_of_a_header_is_an_error
+    fault = 'a @code or a fence out of the comments that the gate reads: in code or in a literal, or in a ' \
+            'comment that the gate does not see as the compilers do'
+    { "auto s = R\"(\n```cpp\nno;\n```\n)\";\n/** @code\n int a;\n @endcode */\n" => 2,
+      "/// A\nauto s = \"@code\"; // b\n" => 2, "#define D \\code\n" => 1, "/* a */ auto s = \"~~~\";\n" => 1,
+      "const char *s = R\"\"(R\"y()\"\";\n/** @code\nint bad(;\n@endcode */\nauto t = \")y\";\n" => 2,
+      "#include <sys//types.h> /**\n@code\nint bad(;\n@endcode */\n" => 2,
+      "const char *s = R\"\"(R\"y()\"\";\n/** @code \")y\"; // t\nint bad(;\n@endcode */\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/** @code\n int a;\n @endcode */\nauto s = \"@endcode \\\\code\";\n" => [[2, "int a;\n"]],
+      "/// ```cpp\n/// int b;\n/// ```\n" => [[2, "int b;\n"]],
+      "auto s = R\"(\n<!--\n)\";\n/** @code\n int c;\n @endcode */\n" => [[5, "int c;\n"]] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
   end
 
   # With a declaration that names the main of the program, in the line where
@@ -388,19 +412,25 @@ class TestCiGuideExamples < Minitest::Test
        # include B
       int main()
       {
+      struct __guide_body {};
       #line 11 "README.md"
       int domain(2);
       f();
+      static_assert(sizeof(__guide_body));
       }
     CPP
   end
+
+  # What the gate puts after the { of the main of a body, and before its }
+  OPENED = "struct __guide_body {};\n"
+  CLOSED = "static_assert(sizeof(__guide_body));\n"
 
   # That the first `above` lines of the fragment `code` stay above main, and
   # the others are its body, with the lines of the guide
   def assert_above(code, above)
     lines = code.lines
-    assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n" \
-                 "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n",
+    assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n#{OPENED}" \
+                 "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}#{CLOSED}}\n",
                  GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
   end
 
@@ -434,7 +464,7 @@ class TestCiGuideExamples < Minitest::Test
      "/*\nint main()\n*/\nreturn 0;\n", "auto s = R\"(\nint main()\n)\";\n",
      "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n",
      "auto a = uR\"(\nint main()\n)\";\nauto b = UR\"(\nint main()\n)\";\nauto c = LR\"(\nint main()\n)\";\n"].each do |code|
-      assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
+      assert_equal "#line 7 \"README.md\"\nint main()\n{\n#{OPENED}#line 7 \"README.md\"\n#{code}#{CLOSED}}\n",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
   end
@@ -444,8 +474,31 @@ class TestCiGuideExamples < Minitest::Test
   # (Codex, round 10)
   def test_a_directive_with_the_digraph_goes_in_main
     code = "%:include <a.H>\nf();\n"
-    assert_equal "#line 7 \"README.md\"\nint main()\n{\n#line 7 \"README.md\"\n#{code}}\n",
+    assert_equal "#line 7 \"README.md\"\nint main()\n{\n#{OPENED}#line 7 \"README.md\"\n#{code}#{CLOSED}}\n",
                  GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
+  end
+
+  # A program that lacks the } of its main does not pass with that of the
+  # main of the way of a body, which the gate puts in a comment, a literal
+  # or a branch of an #if that is not compiled, below a line that it reads
+  # in another way than the compilers: a raw string whose delimiter has a ",
+  # an #include with a // in its brackets, a comment of more than one line
+  # in a directive or, with Clang, a blank out of ASCII after a #, which GCC
+  # does not take. The same programs with their } pass (Codex, round 11)
+  def test_a_program_without_its_brace_does_not_pass_with_that_of_the_gate
+    above = ["#include <cstdio>\nconst char *s = R\"\"(\n#include <cstdlib>\n)\"\";\n",
+             "#include <cstdio>\n#include <sys//types.h> /* a note\nthat goes on */\n",
+             "#include <cstdio>\n# /* a note\n*/ if 0\n#include <cstdlib>\n#endif\n"]
+    broken = (above + ["#include <cstdio>\n##{[0xA0].pack('U')}if 0\n#include <cstdlib>\n#endif\n"])
+             .map { |lines| "#{lines}int main() { return 0;\n" }
+    starts = broken.each_index.map { |i| 4 + broken.take(i).sum { |code| code.lines.size + 3 } }
+    whole = above.map { |lines| block("#{lines}int main() { return 0; }\n") }
+    status, out = gate({ 'README.md' => "# Guide\n\n#{broken.map { |code| block(code) }.join("\n")}",
+                         'README.es.md' => whole.join("\n") })
+    assert_equal 1, status, out
+    fails = out.lines(chomp: true).grep(/\A\[fail\] /)
+    assert_equal starts.map { |line| "README.md:#{line}" }.sort,
+                 fails.map { |line| line[/\A\[fail\] (README\.md:\d+): the example does not compile: /, 1] }.sort, out
   end
 
   # A block may be a program if it names main, out of its comments and
@@ -544,10 +597,12 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   # A cell of headers may have links of every kind, and more than one
-  # header, apart by commas, slashes or words; a cell with other text is not
-  # one. Its spans of code, and those of the names, are as GitHub shows them.
-  # A header may have the ++ of C++ and dots in its name, and be one of C,
-  # as c-api.h (Codex, round 10)
+  # header, apart by commas, slashes or words, also by a comma and a word
+  # (Codex, round 11), with a blank after the word; a cell with other text
+  # is not one. Its spans of code,
+  # and those of the names, are as GitHub shows them. A header may have the
+  # ++ of C++ and dots in its name, and be one of C, as c-api.h (Codex,
+  # round 10)
   def test_a_cell_of_headers_may_have_links_and_more_than_one
     text = <<~MD
       | Headers | Names |
@@ -568,6 +623,11 @@ class TestCiGuideExamples < Minitest::Test
       | `a++.H` | `o()` |
       | `v2.a.H` | `p()` |
       | `c-api.h` | `q()` |
+      | `a.H`, and `b.H` | `r()` |
+      | `a.H`, `b.H`, or `c.H` | `s()` |
+      | `a.H` , y `b.H`, o [`c.H`](c.H) | `t()` |
+      | `a.H`, plus `b.H` | `no()` |
+      | `a.H` and`b.H` | `no()` |
 
       [a]: a.H
       [`a.H`]: a.H
@@ -575,7 +635,8 @@ class TestCiGuideExamples < Minitest::Test
     MD
     assert_equal [[3, %w[a.H], 'f'], [4, %w[a.H b.H], 'g'], [5, %w[a.H b.H c.H], 'h'], [6, %w[a.H b.H c.H d.H], 'i'],
                   [11, %w[a.H], 'j'], [12, %w[a.H b.H], 'k'], [14, %w[a.H], 'l'], [15, %w[a.H b.H], 'm'],
-                  [15, %w[a.H b.H], 'n'], [16, %w[a++.H], 'o'], [17, %w[v2.a.H], 'p'], [18, %w[c-api.h], 'q']],
+                  [15, %w[a.H b.H], 'n'], [16, %w[a++.H], 'o'], [17, %w[v2.a.H], 'p'], [18, %w[c-api.h], 'q'],
+                  [19, %w[a.H b.H], 'r'], [20, %w[a.H b.H c.H], 's'], [21, %w[a.H b.H c.H], 't']],
                  GuideExamples.table_names('README.md', text).map { |row| row.drop(1) }
     assert_equal "#include <a.H>\n#include <b.H>\nnamespace Aleph {}\nusing namespace Aleph;\nnamespace guide\n{\n" \
                  "#line 2 \"README.md\"\nusing ::g;\n}\n",
@@ -750,6 +811,25 @@ class TestCiGuideExamples < Minitest::Test
     assert_equal 1, out.scan('[fail]').size, out
   end
 
+  # The headers of a table are in the root of the tree, where the compiler
+  # looks for them: one that is only in Examples or in Tests fails its row,
+  # once, with its place, and the compiler does not look for its names in
+  # another header with its name, as math.h of the system (Codex, round 11),
+  # as does one that is not in the tree, which is also a file that is not
+  # there. One in the root and in Examples is that of the root
+  def test_the_header_of_a_table_has_to_be_in_the_root
+    rows = "| `math.h` | `sin()` | m |\n| `aux.h` | `aux()`, `aux2()` | a |\n| `Thing.H` | `twice()` | t |\n" \
+           "| `None.H` | `none()` | n |\n"
+    status, out = gate({ 'Tests/math.h' => "int not_sin();\n", 'Examples/aux.h' => "int aux();\n",
+                         'Examples/Thing.H' => "\n", 'README.md' => "# Guide\n\n#{HEAD}#{rows}" })
+    assert_equal 1, status, out
+    fault = 'of a table is not in the root of the tree, where the compiler looks for it'
+    assert_equal ["[fail] README.md:5: the header math.h #{fault}", "[fail] README.md:6: the header aux.h #{fault}",
+                  "[fail] README.md:8: the header None.H #{fault}", '[fail] README.md:8: there is no file None.H'],
+                 out.lines(chomp: true).grep(/fail/), out
+    assert_match(/; 1 names of 1 headers$/, out)
+  end
+
   # The tables are those of the guides: one in a comment of a header of
   # HEADERS is not checked, though the same one in a guide fails
   def test_a_table_of_a_header_is_not_checked
@@ -855,7 +935,8 @@ class TestCiGuideExamples < Minitest::Test
     status, out = gate(there.merge('README.md' => "#{paths}`Tests/Other.H`, `Examples/gone.cc`, " \
                                                    "`Examples/v2.1/gone.cc`, `Examples/v2.1/x/gone.cc`, " \
                                                    "`Examples/c++/gone.cc`, `Examples//gone.cc`, `gone++.H`, " \
-                                                   "`GONE++.H`, `gone.h`, `i++/q.H`, `v2.Gone.H` and `v2.gone++.H`\n",
+                                                   "`GONE++.H`, `gone.h`, `Examples/gone.h`, `i++/q.H`, " \
+                                                   "`v2.Gone.H` and `v2.gone++.H`\n",
                                    'README.es.md' => "#{names}\n| `None.H` | no names |\n| `none.cc`, `No-ne.C` |\n" \
                                                      "`` Gone.H `` and ``gone.cc``\nText a `b\nc` d `Lost.H` f\n"))
     assert_equal 1, status
@@ -865,6 +946,7 @@ class TestCiGuideExamples < Minitest::Test
                   '[fail] README.md:3: there is no file Examples//gone.cc',
                   '[fail] README.md:3: there is no file Examples/c++/gone.cc',
                   '[fail] README.md:3: there is no file Examples/gone.cc',
+                  '[fail] README.md:3: there is no file Examples/gone.h',
                   '[fail] README.md:3: there is no file Examples/v2.1/gone.cc',
                   '[fail] README.md:3: there is no file Examples/v2.1/x/gone.cc',
                   '[fail] README.md:3: there is no file GONE++.H',
@@ -943,8 +1025,9 @@ class TestCiGuideExamples < Minitest::Test
   # literal, also a raw string, in a directive, in a quote or at its end:
   # with a raw string whose R a \ parts from its quote, the gate took a line
   # of the string for a directive and passed an example that the compilers
-  # reject. And any of a header of HEADERS, as Doxygen reads in another way
-  # a comment /// that goes on, which may hide a @code (Codex, round 10). A \
+  # reject. And any of a header of HEADERS, also at its end without a LF
+  # (Codex, round 11), as Doxygen reads in another way a comment /// that
+  # goes on, which may hide a @code (Codex, round 10). A \
   # elsewhere in a line, or at the end of one out of a block of C++ of a
   # guide, is text, as is a ??/ at the end of a line, which is a \ only for
   # a compiler given -trigraphs
@@ -955,7 +1038,8 @@ class TestCiGuideExamples < Minitest::Test
       "# G\n\n```cpp\nauto s = R\"(a\\\n)\";\n```\n" => 4,
       "# G\n\n> ```cpp\n> #include \\\t\n> <a.H>\n> ```\n" => 4, "# G\r\n\r\n```cpp\r\nf(); \\\r\n```\r\n" => 4,
       "#ifndef A_H\n/// @code\n/// #if __LI\\\n/// NE__ > 12\n/// @endcode\n" => 3,
-      "/** @code\n f(); \\ \n @endcode */\n" => 2, "#define X 1 \\\r\n  + 2\r\n" => 1 }.each do |text, line|
+      "/** @code\n f(); \\ \n @endcode */\n" => 2, "#define X 1 \\\r\n  + 2\r\n" => 1,
+      "int a;\n#define X 1 \\" => 2 }.each do |text, line|
       file = text.start_with?('# G') ? 'README.md' : 'a.H'
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples(file, text) }
       assert_equal "#{file}:#{line}: #{fault}", error.message, text

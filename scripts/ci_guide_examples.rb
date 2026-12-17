@@ -38,29 +38,40 @@
 #     a comment or in its code: Doxygen reads a comment /// that goes on in
 #     the next line in another way than the gate. The list is to grow, but
 #     not with a header with such a line, as a macro of more than one line:
-#     the examples of the other headers are not checked;
+#     the examples of the other headers are not checked. A @code, a \code
+#     or a fence of ``` or ~~~ in none of the comments that the gate reads
+#     is an error too: one in code or in a literal, as "@code", or in a
+#     comment that the gate does not see as the compilers and Doxygen do,
+#     as one below a raw string whose delimiter has a " (see below);
 #   - the tables, as GitHub shows them, also in a quote or in an item of a
 #     list: a row, a row of dashes with a bar or a colon below it, as
 #     |---|---| or :--, and the rows up to a blank line or another block. A
 #     cell may be empty, and a span of code has as many backticks as it
 #     wants: ``a`` is `a`. In a row that names a header, as `Dijkstra.H` or
-#     `ca-c-api.h`, or more than one, with a link of any kind or not, the
-#     names of the cell that goes with it have to be in one of those
-#     headers, in the namespace Aleph or in the global one. Of a name, only
-#     its class or its function is checked: arguments, as in `Thing<T>` or
-#     `twice (1)`, and members, as in `Thing::get()`, are text. A line with
-#     a bar out of a table is text, as are a row in a block of code or in a
-#     comment of HTML and the cells of a row beyond those of its table;
+#     `ca-c-api.h`, or more than one, with a link of any kind or not, apart
+#     by commas, slashes or words, as `a.H`, `b.H` and `c.H`, or by a comma
+#     and a word, as `a.H`, or `b.H`, the names of the cell that goes with
+#     it have to be in one of those headers, in the namespace Aleph or in
+#     the global one, and the headers in the root of the tree, where the
+#     compiler looks for them. Of a name, only its class or its function is
+#     checked: arguments, as in `Thing<T>` or `twice (1)`, and members, as
+#     in `Thing::get()`, are text. A line with a bar out of a table is
+#     text, as are a row in a block of code or in a comment of HTML and the
+#     cells of a row beyond those of its table;
 #   - the files that a guide names, as `Dijkstra.H`, `ca-c-api.h`,
 #     `dijkstra_example.cc` or `Examples/dijkstra_example.cc`: they have to
 #     be in the root, in Examples or in Tests, with the folders of their
 #     names, which may have dots, as Examples/v2.1/x.cc, or two bars in a
 #     row, as Examples//x.cc. A name may have the ++ of C++ after a letter,
 #     as ah_stdc++_utils.H, and a -, so that p.H-q.H is one, as is i++/q.H,
-#     which may be an expression. One with a folder . or .. is not checked,
-#     nor one with a blank, with a letter out of ASCII, or with a dot that
-#     begins it or that follows another, nor a header of the system in its
-#     brackets, as `<gmp.h>`.
+#     which may be an expression, and as are rect.h and --rect.h, which may
+#     be the member h of an object: a guide says it in another way, as the
+#     member `h` of `rect`. One with a folder . or .. is not checked, nor
+#     one with another character than the letters and the digits of ASCII,
+#     _, -, a dot, a / and the ++ after a letter, as a blank, a letter out
+#     of ASCII or the @ of `api@2.h`, which is not a header for the tables
+#     either, nor one with a dot that begins it or that follows another,
+#     nor a header of the system in its brackets, as `<gmp.h>`.
 #
 # An error of a file, as a block that does not end, fails the gate with its
 # place; its examples and its tables are not checked then, but the names of
@@ -75,7 +86,10 @@
 # one, as with RUBYOPT=-EISO-8859-1:UTF-8, Ruby may convert the arguments
 # of the gate, and with one other than that of the system, as with
 # -EUTF-8:ISO-8859-1, its environment too, so that a folder, a compiler or
-# an option with a letter out of ASCII is not found.
+# an option with a letter out of ASCII is not found. An argument that is
+# not valid in the external encoding, as a folder whose name is in
+# Latin-1 in a locale of UTF-8, stops the gate with an error of Ruby,
+# before it reads a file.
 #
 # Some Markdown is read in another way than GitHub reads it: a quote, an
 # item of a list or the first row of a table in an item of a list, with four
@@ -133,7 +147,16 @@
 # one. A directive with the digraph %:, as %:include, is code for the gate,
 # which puts it in main, where an include fails, and a ??/ at the end of a
 # line, which is a \ for a compiler given -trigraphs, is not one for the
-# gate. An example that the files have more than once is compiled once, in
+# gate. Nor does the gate read as the compilers do a raw string whose
+# delimiter has a ", as R""(x)"", a // or a /* in the brackets of an
+# #include, as <a//b.H>, a comment of more than one line in a directive,
+# or, with Clang, a blank out of ASCII, as U+00A0, which GCC does not
+# take: below one of them, an example that the compilers take may fail,
+# as the gate may put its main in a comment, a literal or a branch of an
+# #if that is not compiled. A program that lacks the } of its main does
+# not pass with that of the main of the gate, though: the way of a body
+# asks at its } for a type that its { declares (OPENED and CLOSED). An
+# example that the files have more than once is compiled once, in
 # its first place, unless it names __LINE__, __FILE__ or source_location,
 # also in a comment or in a literal, through which what it does may change
 # with its place: one that takes its place in another way is checked only
@@ -242,13 +265,17 @@ module GuideExamples
   # in a comment of HTML, which ends in the first line with -->, and which
   # Doxygen skips too.
   # A block in a quote ends with it, in the first line without its marks, and
-  # a comment in a quote has to end in it. In a guide, @code is text. The
-  # numbers of the lines in blocks and comments go to `inside`
+  # a comment in a quote has to end in it. In a guide, @code is text; in a
+  # header, one out of the comments that the gate reads stops it, as does a
+  # fence (hidden_mark). The numbers of the lines in blocks and comments go
+  # to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
     at = text =~ GOES_ON unless guide
     raise Malformed, "#{file}:#{text[0, at].count("\n") + 1}: #{GOES_ON_FAULT}" if at
     lines = guide ? text.each_line.with_index(1).map { |line, n| [n, line.chomp] } : comment_lines(text)
+    hidden = hidden_mark(text) unless guide
+    raise Malformed, "#{file}:#{hidden}: #{HIDDEN_FAULT}" if hidden
     found = []
     open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
     lines.each do |number, line|
@@ -325,6 +352,27 @@ module GuideExamples
     end
   end
 
+  # What opens a block in a comment of a header: a @code, a \code or a fence
+  MARK = /#{COMMAND}|`{3}|~{3}/
+  # What the gate says of a header with such a mark out of its comments, after
+  # its place
+  HIDDEN_FAULT = 'a @code or a fence out of the comments that the gate reads: in code or in a literal, or in a ' \
+                 'comment that the gate does not see as the compilers do'
+
+  # The number of the line of the first MARK of a header that is in none of
+  # the comments that the gate reads, or nil: one in code or in a literal,
+  # or in a comment that the gate does not see as the compilers and Doxygen
+  # do, as below a raw string whose delimiter has a ", as R""(x)"", or an
+  # #include with a // in its brackets, as <a//b.H>. So the gate loses no
+  # example of a header that Doxygen shows (Codex, round 11)
+  def hidden_mark(text)
+    comments = text.to_enum(:scan, TEXT).map { Regexp.last_match }.select { |m| m[0].start_with?('/') }
+                   .map { |m| m.begin(0)...m.end(0) }
+    at = text.to_enum(:scan, MARK).map { Regexp.last_match.begin(0) }
+             .find { |place| comments.none? { |comment| comment.cover?(place) } }
+    text[0, at].count("\n") + 1 if at
+  end
+
   # The header that an example of its comments needs; nil for one of a guide
   def header_of(example)
     example.file if example.file.end_with?('.H')
@@ -365,6 +413,15 @@ module GuideExamples
     [blank, inside]
   end
 
+  # What the way of a body has after the { of its main, and before its }: a
+  # type that it declares, and then asks for, so that its } ends only its
+  # own {. Where the gate puts main in a comment, a literal or a branch of
+  # an #if that is not compiled, as below a line that it reads in another
+  # way than the compilers, that way does not compile, and its } does not
+  # end the main of a program that does not end it (Codex, round 11)
+  OPENED = "struct __guide_body {};\n"
+  CLOSED = "static_assert(sizeof(__guide_body));\n"
+
   # How many lines of a fragment stay above main, of its lines with their
   # comments and literals made blank: those up to its last #include, and on
   # to the #endif of each #if that is open there, whether its condition holds
@@ -381,10 +438,10 @@ module GuideExamples
   end
 
   # The ways of an example, with the lines of its file: as a program, as it
-  # is, with the main of the program (`entry`), and as the body of main().
-  # First goes the way that it seems to be: a program if a line begins with
-  # the definition of main(). One that does not name main, out of its
-  # comments and literals, is only a body
+  # is, with the main of the program (`entry`), and as the body of main(),
+  # between OPENED and CLOSED. First goes the way that it seems to be: a
+  # program if a line begins with the definition of main(). One that does
+  # not name main, out of its comments and literals, is only a body
   def ways(example)
     header = header_of(example)
     above = header ? "#include <iostream>\n#include <#{header}>\n#{USING}" : ''
@@ -394,8 +451,9 @@ module GuideExamples
     body = prologue_size(code.lines)
     body += 1 while inside.include?(body)  # main begins in no comment or literal
     rest = lines.drop(body).join
-    ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}int main()\n{\n" \
-                                                   "#{line_directive(example.file, example.line + body)}#{rest}}\n"]
+    ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}int main()\n{\n#{OPENED}" \
+                                                   "#{line_directive(example.file, example.line + body)}#{rest}" \
+                                                   "#{CLOSED}}\n"]
     return ways if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
@@ -453,12 +511,14 @@ module GuideExamples
 
   # The headers of a cell of a table that has only headers, as `Dijkstra.H`,
   # `ca-c-api.h` or `ah_stdc++_utils.H`, each with a link of any kind or not,
-  # and apart by commas, slashes or words, as [`a.H`](a.H), [`b.H`][b],
-  # [`c.H`] or `d.H`; nil for any other cell
+  # and apart by commas, slashes or words, also by a comma and a word, as
+  # [`a.H`](a.H), [`b.H`][b], [`c.H`], or `d.H` (Codex, round 11); nil for
+  # any other cell
   def headers_of(cell)
     header = /`(?:\.|#{LETTER})+\.[Hh]`/
+    word = /(?:and|or|y|o)\s+/
     plain = cell.gsub(/\[(#{header})\](?:\([^)]*\)|\[[^\]]*\])?/, '\1')
-    plain.match?(/\A#{header}(?:(?:\s*[,\/&]\s*|\s+(?:and|or|y|o)\s+|\s+)#{header})*\z/) or return nil
+    plain.match?(/\A#{header}(?:(?:\s*,\s*#{word}|\s*[,\/&]\s*|\s+#{word}|\s+)#{header})*\z/) or return nil
     plain.scan(header).map { |name| name.delete('`') }
   end
 
@@ -562,6 +622,21 @@ module GuideExamples
       names = cells[at.zero? ? 1 : 0].to_s.scan(/`([^`]+)`/).flatten.filter_map { |name| name_of(name) }
       names.map { |name| [file, number, headers_of(cells[at]), name] }
     end
+  end
+
+  # The names of the tables whose headers are in the root of the tree, where
+  # the compiler looks for them, and what is wrong with the others: a header
+  # of a row that is not in the root, as one that is only in Examples or in
+  # Tests, whose names the compiler would look for in another header with its
+  # name, as one of the system, or in none (Codex, round 11)
+  def in_root(root, names)
+    astray = names.flat_map { |_, _, headers, _| headers }.uniq.reject { |header| File.file?(File.join(root, header)) }
+    kept, out = names.partition { |_, _, headers, _| (headers & astray).empty? }
+    faults = out.flat_map do |file, line, headers, _|
+      (headers & astray).map { |header| "#{file}:#{line}: the header #{header} of a table is not in the root of " \
+                                        'the tree, where the compiler looks for it' }
+    end
+    [kept, faults.uniq]
   end
 
   # The units of the tables: one for each set of headers, which declare its
@@ -795,6 +870,8 @@ module GuideExamples
       faults << e.message
     end
     units = example_units(blocks)
+    names, astray = in_root(options[:root], names)
+    faults.concat(astray)
     tables = table_units(names)
 
     faults.concat(guides.flat_map { |file, text| missing_files(options[:root], file, text) })
