@@ -317,23 +317,66 @@ namespace Aleph
   */
   extern size_t jen_hash(const void *key, size_t len, unsigned initval) noexcept;
 
-  /* The following is just a exact copy of functions implemented by Peter
-     Scott. They are at:
+  /* The three functions that follow come from the port of Peter Scott,
 
      https://github.com/PeterScott/murmur3
 
-     They are a port of MurmurHash  by Austin Appleby. See
+     of MurmurHash3, by Austin Appleby. See
 
      http://en.wikipedia.org/wiki/MurmurHash
 
-     For more details
+     for more details. There the length of the key is an int; here it is
+     a size_t, so that a key may have 2^31 bytes or more.
   */
 
-  void MurmurHash3_x86_32 (const void *key, int len, uint32_t seed, void *out);
+  /** MurmurHash3 of 32 bits, the variant for the 32-bit platforms.
 
-  void MurmurHash3_x86_128(const void *key, int len, uint32_t seed, void *out);
+      @param[in] key the bytes to hash
+      @param[in] len how many bytes `key` has. It is a `size_t`, and not
+      the `int` of the reference implementation, which cannot hold the
+      length of a key of 2^31 bytes or more
+      @param[in] seed the seed of the hash
+      @param[out] out where the hash is written: 4 bytes, the least
+      significant one first
+      @note The hash of a key of fewer than 2^31 bytes is the one that
+      the reference implementation gives. Of the length, the hash takes
+      the 32 low bits.
+      @ingroup Hash
+  */
+  void MurmurHash3_x86_32 (const void *key, size_t len, uint32_t seed, void *out);
 
-  void MurmurHash3_x64_128(const void *key, int len, uint32_t seed, void *out);
+  /** MurmurHash3 of 128 bits, the variant for the 32-bit platforms.
+
+      @param[in] key the bytes to hash
+      @param[in] len how many bytes `key` has. It is a `size_t`, and not
+      the `int` of the reference implementation, which cannot hold the
+      length of a key of 2^31 bytes or more
+      @param[in] seed the seed of the hash
+      @param[out] out where the hash is written: 16 bytes, as four words
+      of 32 bits, each with its least significant byte first
+      @note The hash of a key of fewer than 2^31 bytes is the one that
+      the reference implementation gives. Of the length, the hash takes
+      the 32 low bits.
+      @ingroup Hash
+  */
+  void MurmurHash3_x86_128(const void *key, size_t len, uint32_t seed, void *out);
+
+  /** MurmurHash3 of 128 bits, the variant for the 64-bit platforms; it is
+      the one that `murmur3hash()` calls there.
+
+      @param[in] key the bytes to hash
+      @param[in] len how many bytes `key` has. It is a `size_t`, and not
+      the `int` of the reference implementation, which cannot hold the
+      length of a key of 2^31 bytes or more
+      @param[in] seed the seed of the hash
+      @param[out] out where the hash is written: 16 bytes, as two words
+      of 64 bits, each with its least significant byte first
+      @note The hash of a key of fewer than 2^31 bytes is the one that
+      the reference implementation gives. The hash takes the whole
+      length.
+      @ingroup Hash
+  */
+  void MurmurHash3_x64_128(const void *key, size_t len, uint32_t seed, void *out);
 
   struct Buf128Bits
   {
