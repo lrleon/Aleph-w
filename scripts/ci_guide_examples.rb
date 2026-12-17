@@ -28,7 +28,10 @@
 #     which GitHub reads as c++, and a line of a block with a \ at its end,
 #     also with blanks after it or in a raw string, which the gate does not
 #     join to the next one as the compilers do, and would read in another
-#     way, as a raw string whose R a \ parts from its quote;
+#     way, as a raw string whose R a \ parts from its quote, and a line of
+#     a block, also of a header, with a #line or a mark of a line, as # 1,
+#     also with %: for the #: the gate numbers the lines of each way with
+#     a #line of its own, which would override it;
 #   - the examples in the comments of the headers of HEADERS, as Doxygen
 #     reads them, with their header included: between @code or \code, of
 #     C++, as {.cpp} or {cpp}, or of no language, and its end, or in a ```cpp
@@ -39,10 +42,19 @@
 #     the next line in another way than the gate. The list is to grow, but
 #     not with a header with such a line, as a macro of more than one line:
 #     the examples of the other headers are not checked. A @code, a \code
-#     or a fence of ``` or ~~~ in none of the comments that the gate reads
-#     is an error too: one in code or in a literal, as "@code", or in a
-#     comment that the gate does not see as the compilers and Doxygen do,
-#     as one below a raw string whose delimiter has a " (see below);
+#     or a fence of ``` or ~~~ in none of the comments that the gate reads is
+#     an error too: one in code or in a literal, as "@code" or the three
+#     operators of ~~~x, or in a comment that the gate does not see as the
+#     compilers and Doxygen do, as one below a raw string whose delimiter has
+#     a " (see below). So are a block and a comment of HTML that do not end in
+#     the comment where they begin, which Doxygen reads in another way: a
+#     block that goes on past a line with code, also before a comment, as
+#     int x; /// y, past a // in a block of ///, or in another /* comment, as
+#     one that a // or a /* comment, which Doxygen does not read, opens above
+#     a comment of Doxygen, and a comment of HTML, which Doxygen ends with its
+#     comment. The lines /// and //! of a block, each alone in its line, are
+#     one comment, also with blank lines between them, and so are the // of
+#     one in // comments, which Doxygen does not show;
 #   - the tables, as GitHub shows them, also in a quote or in an item of a
 #     list: a row, a row of dashes with a bar or a colon below it, as
 #     |---|---| or :--, and the rows up to a blank line or another block. A
@@ -52,12 +64,18 @@
 #     by commas, slashes or words, as `a.H`, `b.H` and `c.H`, or by a comma
 #     and a word, as `a.H`, or `b.H`, the names of the cell that goes with
 #     it have to be in one of those headers, in the namespace Aleph or in
-#     the global one, and the headers in the root of the tree, where the
-#     compiler looks for them. Of a name, only its class or its function is
-#     checked: arguments, as in `Thing<T>` or `twice (1)`, and members, as
-#     in `Thing::get()`, are text. A line with a bar out of a table is
-#     text, as are a row in a block of code or in a comment of HTML and the
-#     cells of a row beyond those of its table;
+#     the global one, and the headers of each cell of headers of the row, with
+#     names in it or not, in the root of the tree, where the compiler looks
+#     for them. A cell with more than headers and what parts them is text,
+#     though GitHub may show only headers in it, as with an escape, an entity,
+#     HTML or emphasis, as `a.H`\, `b.H` or `a.H`&#44; `b.H`: the names of its
+#     row are not checked. A link that GitHub does not take, as
+#     [`a.H`](two words), or [`a.H`][none] with no [none]:, is one for the
+#     gate, which checks the names of its row. Of a name, only its class or
+#     its function is checked: arguments, as in `Thing<T>` or `twice (1)`, and
+#     members, as in `Thing::get()`, are text. A line with a bar out of a
+#     table is text, as are a row in a block of code or in a comment of HTML
+#     and the cells of a row beyond those of its table;
 #   - the files that a guide names, as `Dijkstra.H`, `ca-c-api.h`,
 #     `dijkstra_example.cc` or `Examples/dijkstra_example.cc`: they have to
 #     be in the root, in Examples or in Tests, with the folders of their
@@ -155,14 +173,15 @@
 # as the gate may put its main in a comment, a literal or a branch of an
 # #if that is not compiled. A program that lacks the } of its main does
 # not pass with that of the main of the gate, though: the way of a body
-# asks at its } for a type that its { declares (OPENED and CLOSED). An
-# example that the files have more than once is compiled once, in
-# its first place, unless it names __LINE__, __FILE__ or source_location,
-# also in a comment or in a literal, through which what it does may change
-# with its place: one that takes its place in another way is checked only
-# in the first, as one that takes it from a macro of a header, from a name
-# that ## makes, as with __LI and NE__, or from an argument by default of a
-# function of a header, or one whose lambda Clang names with its place.
+# declares a type above its main and asks for it below its } (OPENED and
+# CLOSED), a } that follows the last line of the block, as in the main of a
+# reader. An example that the files have more than once is compiled once, in
+# its first place, unless it names __LINE__, __FILE__ or source_location, also
+# in a comment or in a literal, through which what it does may change with its
+# place: one that takes its place in another way is checked only in the first,
+# as one that takes it from a macro of a header, from a name that ## makes, as
+# with __LI and NE__, or from an argument by default of a function of a
+# header, or one whose lambda Clang names with its place.
 #
 # Without --run, an example is not linked: a program whose main is only
 # declared, or is not the function of the global namespace, as one in a
@@ -267,8 +286,10 @@ module GuideExamples
   # A block in a quote ends with it, in the first line without its marks, and
   # a comment in a quote has to end in it. In a guide, @code is text; in a
   # header, one out of the comments that the gate reads stops it, as does a
-  # fence (hidden_mark). The numbers of the lines in blocks and comments go
-  # to `inside`
+  # fence (hidden_mark), and a block or a comment of HTML of a header has to
+  # end in the comment where it begins (comment_lines). A #line in a block
+  # stops it (LINE_MARK). The numbers of the lines in blocks and comments
+  # go to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
     at = text =~ GOES_ON unless guide
@@ -278,13 +299,16 @@ module GuideExamples
     raise Malformed, "#{file}:#{hidden}: #{HIDDEN_FAULT}" if hidden
     found = []
     open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
-    lines.each do |number, line|
+    lines.each do |number, line, comment|
       if open and (rest = unquote(line, open[:quotes]))
+        raise Malformed, "#{file}:#{number}: #{open[:what]} #{SPLIT_FAULT}" if open[:in] and comment != open[:in]
+
         inside << number
         if rest.match?(open[:last])
           open = nil
         elsif open[:margin]
           raise Malformed, "#{file}:#{number}: #{GOES_ON_FAULT}" if rest.match?(GOES_ON)
+          raise Malformed, "#{file}:#{number}: #{LINE_FAULT}" if rest.match?(LINE_MARK)
 
           found.last.code << rest.sub(/\A[ \t]{0,#{open[:margin]}}/, '') << "\n"
         end
@@ -301,8 +325,8 @@ module GuideExamples
         quotes += 1
       end
       if line.match?(COMMENT)
-        open = { quotes: quotes, line: number, last: /-->/, what: 'a comment of HTML', comment: true } unless
-          line.include?('-->')
+        open = { quotes: quotes, line: number, last: /-->/, what: 'a comment of HTML', comment: true,
+                 in: comment } unless line.include?('-->')
         next
       end
       mark = OPEN.match(line)
@@ -317,7 +341,7 @@ module GuideExamples
       message = 'the language of a fence has a \\ or an &, as GitHub reads an escape or an entity'
       raise Malformed, "#{file}:#{number}: #{message}" if kind.match?(/[\\&]/)
       last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{fence[0]}*/ : /[ \t]*[@\\]endcode/
-      open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/, what: 'a block of code' }
+      open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/, what: 'a block of code', in: comment }
       next unless kind.match?(CPP) or (fence.nil? and kind.empty?)
 
       open[:margin] = mark[1].size
@@ -336,21 +360,48 @@ module GuideExamples
   end
 
   # The lines of the comments of a header as Doxygen reads them, each with
-  # its number: without the mark that opens a comment, // or /*, nor the */
-  # that ends one, nor the *s that begin the other lines of a /* comment,
-  # unless a name or a ( follows them, as in *p = 1, which is code. In a //
-  # comment, a */ is text. What is out of a comment is not there, as a
-  # literal of C++
+  # its number and that of its comment: without the mark that opens a
+  # comment, // or /*, nor the */ that ends one, nor the *s that begin the
+  # other lines of a /* comment, unless a name or a ( follows them, as in
+  # *p = 1, which is code. In a // comment, a */ is text. What is out of a
+  # comment is not there, as a literal of C++. The // comments of lines
+  # that follow one another, each alone in its line, with only blank lines
+  # between them, and all of Doxygen (/// or //!) or none, are one comment:
+  # in a block of code of ///, Doxygen 1.9.8 shows a line of code, or a //
+  # with its slashes, as a line of the block, and the gate would not
   def comment_lines(text)
+    id = 0
+    run = nil # the kind and the end of the last comment, if a // alone in its line
     text.to_enum(:scan, TEXT).map { Regexp.last_match }.select { |m| m[0].start_with?('/') }.flat_map do |m|
       first = m.pre_match.count("\n") + 1
+      # What is before it in its line: a /[^\n]*\z/ would try each place of
+      # the text before it, which took minutes in the longest headers
+      kind = m[0][%r{\A//[/!]?}]&.size if m.pre_match.rpartition("\n").last.strip.empty?
+      id += 1 unless kind and run and run.first == kind and text[run.last...m.begin(0)].strip.empty?
+      run = kind && [kind, m.end(0)]
       m[0].lines.each_with_index.map do |line, i|
         line = line.chomp
         line = line.delete_suffix('*/') if m[0].start_with?('/*')  # only its last line ends so
-        [first + i, i.zero? ? line.sub(%r{\A/(?:/[/!]?|\*[*!]?)}, '') : line.sub(/\A[ \t]*\*++(?![\w(])/, '')]
+        [first + i, i.zero? ? line.sub(%r{\A/(?:/[/!]?|\*[*!]?)}, '') : line.sub(/\A[ \t]*\*++(?![\w(])/, ''), id]
       end
     end
   end
+
+  # What the gate says of a block of code or a comment of HTML of a header
+  # that goes on in another comment, after its place and what it is:
+  # Doxygen reads them in another way than the gate, as a block past a line
+  # of code, and ends a comment of HTML with its comment (Doxygen 1.9.8)
+  SPLIT_FAULT = 'that does not end in the comment where it begins, which Doxygen reads in another way'
+
+  # A line of a block with a #line, or with a mark of a line, as # 1, also
+  # with %: for the #. The gate numbers the lines of the ways of a block
+  # with a #line of its own, and in the way of a body, the one below the
+  # lines that stay above main overrides that of the block, so that a
+  # branch of an #if on __LINE__ may change: such a program without the }
+  # of its main passed, and a body that compiles failed (Codex, round 12)
+  LINE_MARK = /\A[ \t]*(?:#|%:)[ \t]*(?:line\b|\d)/
+  # What the gate says of such a line, after its place
+  LINE_FAULT = 'a #line, or a mark of a line as # 1, which the #line of the gate would override'
 
   # What opens a block in a comment of a header: a @code, a \code or a fence
   MARK = /#{COMMAND}|`{3}|~{3}/
@@ -413,14 +464,19 @@ module GuideExamples
     [blank, inside]
   end
 
-  # What the way of a body has after the { of its main, and before its }: a
-  # type that it declares, and then asks for, so that its } ends only its
-  # own {. Where the gate puts main in a comment, a literal or a branch of
-  # an #if that is not compiled, as below a line that it reads in another
-  # way than the compilers, that way does not compile, and its } does not
-  # end the main of a program that does not end it (Codex, round 11)
+  # What the way of a body has above its main, and below its }: a type that
+  # it declares, and then asks for. Where the gate puts main in a comment,
+  # a literal or a branch of an #if that is not compiled, as below a line
+  # that it reads in another way than the compilers, the type is there
+  # too, that way does not compile, and its } does not end the main of a
+  # program that does not end it (Codex, round 11). The } follows the last
+  # line of the block, as in the main of a reader: what the gate asked for
+  # before it was the statement of an if, an else or a for that the block
+  # does not end, and the #pragma GCC poison of a block could take a name
+  # of it, which now has only names that C++ keeps for compilers (Codex,
+  # round 12)
   OPENED = "struct __guide_body {};\n"
-  CLOSED = "static_assert(sizeof(__guide_body));\n"
+  CLOSED = "__guide_body __guide_check;\n"
 
   # How many lines of a fragment stay above main, of its lines with their
   # comments and literals made blank: those up to its last #include, and on
@@ -439,7 +495,8 @@ module GuideExamples
 
   # The ways of an example, with the lines of its file: as a program, as it
   # is, with the main of the program (`entry`), and as the body of main(),
-  # between OPENED and CLOSED. First goes the way that it seems to be: a
+  # with OPENED above it and CLOSED below it. First goes the way that it
+  # seems to be: a
   # program if a line begins with the definition of main(). One that does
   # not name main, out of its comments and literals, is only a body
   def ways(example)
@@ -451,9 +508,9 @@ module GuideExamples
     body = prologue_size(code.lines)
     body += 1 while inside.include?(body)  # main begins in no comment or literal
     rest = lines.drop(body).join
-    ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}int main()\n{\n#{OPENED}" \
+    ways = [above + example.code + entry(example), "#{above}#{lines.take(body).join}#{OPENED}int main()\n{\n" \
                                                    "#{line_directive(example.file, example.line + body)}#{rest}" \
-                                                   "#{CLOSED}}\n"]
+                                                   "}\n#{CLOSED}"]
     return ways if code.match?(/^\s*(?:int|auto)\s+main\s*\(/)
 
     code.match?(/\bmain\b/) ? ways.reverse : ways.drop(1)
@@ -624,15 +681,26 @@ module GuideExamples
     end
   end
 
+  # The headers of the rows of the tables, those of each cell of headers
+  # with its file and its line, whether its row has names or not
+  def table_headers(file, text)
+    table_rows(file, text).flat_map do |number, row, columns|
+      cells_of(row).first(columns).filter_map { |cell| headers_of(code_spans(cell)) }
+                   .map { |headers| [file, number, headers] }
+    end
+  end
+
   # The names of the tables whose headers are in the root of the tree, where
   # the compiler looks for them, and what is wrong with the others: a header
   # of a row that is not in the root, as one that is only in Examples or in
   # Tests, whose names the compiler would look for in another header with its
-  # name, as one of the system, or in none (Codex, round 11)
-  def in_root(root, names)
-    astray = names.flat_map { |_, _, headers, _| headers }.uniq.reject { |header| File.file?(File.join(root, header)) }
-    kept, out = names.partition { |_, _, headers, _| (headers & astray).empty? }
-    faults = out.flat_map do |file, line, headers, _|
+  # name, as one of the system, or in none (Codex, round 11). Each header of
+  # each cell of headers of a row (`cells`) is looked for, whether the row
+  # has names or not (Codex, round 12)
+  def in_root(root, names, cells)
+    astray = cells.flat_map { |_, _, headers| headers }.uniq.reject { |header| File.file?(File.join(root, header)) }
+    kept = names.select { |_, _, headers, _| (headers & astray).empty? }
+    faults = cells.flat_map do |file, line, headers|
       (headers & astray).map { |header| "#{file}:#{line}: the header #{header} of a table is not in the root of " \
                                         'the tree, where the compiler looks for it' }
     end
@@ -863,14 +931,16 @@ module GuideExamples
     guides = texts.slice(*GUIDES)
     blocks = []
     names = []
+    cells = []
     texts.each do |file, text|
       blocks.concat(examples(file, text))
       names.concat(table_names(file, text)) if guides.key?(file)
+      cells.concat(table_headers(file, text)) if guides.key?(file)
     rescue Malformed => e
       faults << e.message
     end
     units = example_units(blocks)
-    names, astray = in_root(options[:root], names)
+    names, astray = in_root(options[:root], names, cells)
     faults.concat(astray)
     tables = table_units(names)
 
@@ -884,7 +954,7 @@ module GuideExamples
 
     done = options[:run] ? 'compiled and run' : 'compiled'
     puts "guides: #{blocks.size} examples, #{units.size} different, #{done} with #{options[:cxx]}; " \
-         "#{names.size} names of #{tables.size} headers"
+         "#{names.size} names of #{names.flat_map { |_, _, headers, _| headers }.uniq.size} headers"
     faults.sort.each { |text| puts "[fail] #{text}" }
     puts '[ok] the examples of the guides compile, and the names of their tables exist' if faults.empty?
     faults.empty?

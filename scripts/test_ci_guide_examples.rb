@@ -368,7 +368,7 @@ class TestCiGuideExamples < Minitest::Test
   # header whose example Doxygen shows, without checking it. A @endcode, a
   # \\code, or a mark in a comment, is not one, and a literal is no comment,
   # as one with a <!--, which would hide the example below it (Codex, round
-  # 11)
+  # 11). One out of them below another in them is one too (Codex, round 12)
   def test_a_mark_out_of_the_comments_of_a_header_is_an_error
     fault = 'a @code or a fence out of the comments that the gate reads: in code or in a literal, or in a ' \
             'comment that the gate does not see as the compilers do'
@@ -376,7 +376,8 @@ class TestCiGuideExamples < Minitest::Test
       "/// A\nauto s = \"@code\"; // b\n" => 2, "#define D \\code\n" => 1, "/* a */ auto s = \"~~~\";\n" => 1,
       "const char *s = R\"\"(R\"y()\"\";\n/** @code\nint bad(;\n@endcode */\nauto t = \")y\";\n" => 2,
       "#include <sys//types.h> /**\n@code\nint bad(;\n@endcode */\n" => 2,
-      "const char *s = R\"\"(R\"y()\"\";\n/** @code \")y\"; // t\nint bad(;\n@endcode */\n" => 2 }.each do |text, line|
+      "const char *s = R\"\"(R\"y()\"\";\n/** @code \")y\"; // t\nint bad(;\n@endcode */\n" => 2,
+      "/** @code\n int a;\n @endcode */\nauto s = \"@code\";\n" => 4 }.each do |text, line|
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
       assert_equal "a.H:#{line}: #{fault}", error.message, text
     end
@@ -385,6 +386,86 @@ class TestCiGuideExamples < Minitest::Test
       "auto s = R\"(\n<!--\n)\";\n/** @code\n int c;\n @endcode */\n" => [[5, "int c;\n"]] }.each do |text, found|
       assert_equal found, places(GuideExamples.examples('a.H', text)), text
     end
+  end
+
+  # A block of code of a header has to end in the comment where it begins:
+  # Doxygen 1.9.8 shows in another way one that goes on past a line with
+  # code, also before a comment, past a // in a block of ///, or in another
+  # /* comment, where the gate read it without those lines, and one that a
+  # // or a /* comment, which Doxygen does not read, opens above a comment
+  # of Doxygen, whose example the gate did not read (Codex, round 12). The
+  # lines /// and //! of a block, each alone in its line, are one comment,
+  # also with blank lines between them, as a //// is a ///, and so are the
+  # // of a block in // comments, which Doxygen does not show. Each case
+  # with /// or /* is as Doxygen shows it
+  def test_a_block_of_a_header_ends_in_the_comment_where_it_begins
+    fault = 'a block of code that does not end in the comment where it begins, which Doxygen reads in another way'
+    doc = "/** @file\n * @code\n * int f() { return nope; }\n * @endcode\n */\n"
+    { "/// @file\n/// @code\n/// int f() {\nint x;\n/// }\n/// @endcode\nint y;\n" => 5,
+      "/// @file\n/// @code\n/// int f() {\nint x; /// int y;\n/// }\n/// @endcode\nint z;\n" => 4,
+      "/// @file\n/// @code\n/// int f() {\n// int x;\n/// }\n/// @endcode\nint y;\n" => 4,
+      "/** @file\n @code\n int f() {\n */\nint x;\n/** }\n @endcode */\nint z;\n" => 6,
+      "/** @file\n @code\n int f() {\n */\n\n/** }\n @endcode */\nint z;\n" => 6,
+      "/// @file\n/// @code\n/// int f() {\n/** }\n @endcode */\nint z;\n" => 4,
+      "// ~~~~~~~~\nint before;\n#{doc}// ~~~~~~~~\n" => 3,
+      "/* ~~~text */\nint before;\n#{doc}/* ~~~ */\n" => 3 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/// @file\n/// @code\n/// int f() {\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n}\n"]],
+      "/// @file\n/// @code\n/// int f() {\n\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n}\n"]],
+      "/// @file\n/// @code\n/// int f() {\n//! int x;\n/// }\n/// @endcode\nint y;\n" =>
+        [[3, "int f() {\nint x;\n}\n"]],
+      "/// @file\n/// @code\n/// int f() {\n//// int x;\n/// }\n/// @endcode\nint y;\n" =>
+        [[3, "int f() {\n/ int x;\n}\n"]],
+      "/// @file\n/// @code\n/// int f() {\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n}\n"]],
+      "/** @file\n @code\n int f() {\n }\n @endcode */\nint y;\n" => [[3, "int f() {\n}\n"]],
+      "/// @file\n  /// @code\n  /// int f() {\n  /// }\n  /// @endcode\nint y;\n" => [[3, "int f() {\n}\n"]],
+      "// @code\n// int f() {\n\n// }\n// @endcode\nint y;\n" => [[2, "int f() {\n}\n"]] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
+  end
+
+  # So does a comment of HTML of a header, which Doxygen 1.9.8 ends with its
+  # comment: one that a // or a /* comment, which Doxygen does not read,
+  # opens above a comment of Doxygen, or that a comment of Doxygen opens
+  # above another one, hid the example of the comment between them, which
+  # Doxygen shows. One in the lines /// of a comment ends in any of them,
+  # also past a blank line (Codex, round 12), but one that a /// after code
+  # opens ends in its line, and Doxygen shows the example below it
+  def test_a_comment_of_html_of_a_header_ends_in_the_comment_where_it_begins
+    fault = 'a comment of HTML that does not end in the comment where it begins, which Doxygen reads in another way'
+    doc = "/** @file\n * @code\n * int f() { return nope; }\n * @endcode\n */\n"
+    { "// <!--\nint before;\n#{doc}// -->\n" => 3, "/* <!-- */\nint before;\n#{doc}/* --> */\n" => 3,
+      "/// <!--\nint before;\n#{doc}/// -->\nint after;\n" => 3,
+      "/** <!-- */\nint before;\n/** --> */\n" => 3,
+      "int a; /// <!--\n/// @code\n/// no(\n/// @endcode\n/// -->\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    text = "/// <!--\n/// @code\n/// no(\n/// @endcode\n\n/// -->\n/// @code\n/// int b;\n/// @endcode\n"
+    assert_equal [[8, "int b;\n"]], places(GuideExamples.examples('a.H', text))
+  end
+
+  # A line of a block with a #line, or with a mark of a line, as # 1, also
+  # with %: for the #, is an error, also in a header: the gate numbers the
+  # lines of the ways of a block with a #line of its own, which overrode
+  # it, so that a branch of an #if on __LINE__ changed, and a program
+  # without the } of its main passed (Codex, round 12). One in a block of
+  # another language, or with more before its #, is not one
+  def test_a_line_directive_in_a_block_is_an_error
+    fault = 'a #line, or a mark of a line as # 1, which the #line of the gate would override'
+    { "```cpp\n#line 100\nint a;\n```\n" => 'README.md:2',
+      "```cpp\nint a;\n #  line 7 \"x.cc\"\n```\n" => 'README.md:3',
+      "```cpp\n# 100 \"x.cc\"\n```\n" => 'README.md:2', "```cpp\n%:line 5\n```\n" => 'README.md:2',
+      "```cpp\n#1\n```\n" => 'README.md:2', "/** @code\n #line 3\n @endcode */\n" => 'a.H:2' }.each do |text, place|
+      file = place[/\A[^:]+/]
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples(file, text) }
+      assert_equal "#{place}: #{fault}", error.message, text
+    end
+    text = "```text\n#line 1\n```\n```cpp\n#include <a.H>\nint line = 1; // #line 2\n#define LINE\n#linex\n```\n"
+    assert_equal [[5, "#include <a.H>\nint line = 1; // #line 2\n#define LINE\n#linex\n"]],
+                 places(GuideExamples.examples('README.md', text))
   end
 
   # With a declaration that names the main of the program, in the line where
@@ -410,27 +491,27 @@ class TestCiGuideExamples < Minitest::Test
       #include <a.H>
 
        # include B
+      struct __guide_body {};
       int main()
       {
-      struct __guide_body {};
       #line 11 "README.md"
       int domain(2);
       f();
-      static_assert(sizeof(__guide_body));
       }
+      __guide_body __guide_check;
     CPP
   end
 
-  # What the gate puts after the { of the main of a body, and before its }
+  # What the gate puts above the main of a body, and below its }
   OPENED = "struct __guide_body {};\n"
-  CLOSED = "static_assert(sizeof(__guide_body));\n"
+  CLOSED = "__guide_body __guide_check;\n"
 
   # That the first `above` lines of the fragment `code` stay above main, and
   # the others are its body, with the lines of the guide
   def assert_above(code, above)
     lines = code.lines
-    assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}int main()\n{\n#{OPENED}" \
-                 "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}#{CLOSED}}\n",
+    assert_equal "#line 7 \"README.md\"\n#{lines.take(above).join}#{OPENED}int main()\n{\n" \
+                 "#line #{7 + above} \"README.md\"\n#{lines.drop(above).join}}\n#{CLOSED}",
                  GuideExamples.program(GuideExamples::Example.new('README.md', 7, code)), code
   end
 
@@ -464,7 +545,7 @@ class TestCiGuideExamples < Minitest::Test
      "/*\nint main()\n*/\nreturn 0;\n", "auto s = R\"(\nint main()\n)\";\n",
      "auto s = u8R\"x(\n)\"\nint main()\n)x\";\n",
      "auto a = uR\"(\nint main()\n)\";\nauto b = UR\"(\nint main()\n)\";\nauto c = LR\"(\nint main()\n)\";\n"].each do |code|
-      assert_equal "#line 7 \"README.md\"\nint main()\n{\n#{OPENED}#line 7 \"README.md\"\n#{code}#{CLOSED}}\n",
+      assert_equal "#line 7 \"README.md\"\n#{OPENED}int main()\n{\n#line 7 \"README.md\"\n#{code}}\n#{CLOSED}",
                    GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
     end
   end
@@ -474,7 +555,7 @@ class TestCiGuideExamples < Minitest::Test
   # (Codex, round 10)
   def test_a_directive_with_the_digraph_goes_in_main
     code = "%:include <a.H>\nf();\n"
-    assert_equal "#line 7 \"README.md\"\nint main()\n{\n#{OPENED}#line 7 \"README.md\"\n#{code}#{CLOSED}}\n",
+    assert_equal "#line 7 \"README.md\"\n#{OPENED}int main()\n{\n#line 7 \"README.md\"\n#{code}}\n#{CLOSED}",
                  GuideExamples.program(GuideExamples::Example.new('README.md', 7, code))
   end
 
@@ -495,6 +576,27 @@ class TestCiGuideExamples < Minitest::Test
     whole = above.map { |lines| block("#{lines}int main() { return 0; }\n") }
     status, out = gate({ 'README.md' => "# Guide\n\n#{broken.map { |code| block(code) }.join("\n")}",
                          'README.es.md' => whole.join("\n") })
+    assert_equal 1, status, out
+    fails = out.lines(chomp: true).grep(/\A\[fail\] /)
+    assert_equal starts.map { |line| "README.md:#{line}" }.sort,
+                 fails.map { |line| line[/\A\[fail\] (README\.md:\d+): the example does not compile: /, 1] }.sort, out
+  end
+
+  # The } of the main of a body follows the last line of the block, as in
+  # the main of a reader: an if, an else, a for, a while or a switch that
+  # the block does not end does not take what the gate asks for as its
+  # statement, and a #pragma GCC poison of the block takes no name of the
+  # gate, as with static_assert, which the gate asked for there. A block
+  # that ends main and leaves another function open passes, as it compiles
+  # in the main of a reader (Codex, round 12)
+  def test_the_brace_of_a_body_follows_its_last_line
+    broken = ["int n = 1;\nif (n > 0)\n", "int n = 1;\nif (n > 0) n = 2;\nelse\n", "for (int i = 0; i < 2; ++i)\n",
+              "int n = 0;\nwhile (n)\n", "int n = 0;\nswitch (n)\n"]
+    starts = broken.each_index.map { |i| 4 + broken.take(i).sum { |code| code.lines.size + 3 } }
+    good = ["#pragma GCC poison static_assert\nint n = 0;\nreturn n;\n",
+            "int a = 0;\n(void)a;\n}\nint g() {\nreturn 1;\n"]
+    status, out = gate({ 'README.md' => "# Guide\n\n#{broken.map { |code| block(code) }.join("\n")}",
+                         'README.es.md' => good.map { |code| block(code) }.join("\n") })
     assert_equal 1, status, out
     fails = out.lines(chomp: true).grep(/\A\[fail\] /)
     assert_equal starts.map { |line| "README.md:#{line}" }.sort,
@@ -628,6 +730,7 @@ class TestCiGuideExamples < Minitest::Test
       | `a.H` , y `b.H`, o [`c.H`](c.H) | `t()` |
       | `a.H`, plus `b.H` | `no()` |
       | `a.H` and`b.H` | `no()` |
+      | `a.H`, and`b.H` | `no()` |
 
       [a]: a.H
       [`a.H`]: a.H
@@ -816,25 +919,48 @@ class TestCiGuideExamples < Minitest::Test
   # once, with its place, and the compiler does not look for its names in
   # another header with its name, as math.h of the system (Codex, round 11),
   # as does one that is not in the tree, which is also a file that is not
-  # there. One in the root and in Examples is that of the root
+  # there, and one of a row without names, also in a span of code of two
+  # backticks, of a cell of headers after the first one or after the first
+  # header of its cell (Codex, round 12), but not one of a cell beyond those
+  # of its table, and two cells of a row with the same one fail it once. One
+  # in the root and in Examples is that of the root
   def test_the_header_of_a_table_has_to_be_in_the_root
     rows = "| `math.h` | `sin()` | m |\n| `aux.h` | `aux()`, `aux2()` | a |\n| `Thing.H` | `twice()` | t |\n" \
-           "| `None.H` | `none()` | n |\n"
-    status, out = gate({ 'Tests/math.h' => "int not_sin();\n", 'Examples/aux.h' => "int aux();\n",
-                         'Examples/Thing.H' => "\n", 'README.md' => "# Guide\n\n#{HEAD}#{rows}" })
+           "| `None.H` | `none()` | n |\n| `math.h` | Helpers | h |\n| `Thing.H` | `twice()` | `aux.h` |\n" \
+           "| `Thing.H`, `helpers.h` | `twice()` | b |\n| ``aux.h`` | | c |\n" \
+           "| `Thing.H` | `twice()` | t | `aux.h` |\n| `aux.h` | `aux()` | `aux.h` |\n"
+    status, out = gate({ 'Tests/math.h' => "int not_sin();\n", 'Tests/helpers.h' => "int helper();\n",
+                         'Examples/aux.h' => "int aux();\n", 'Examples/Thing.H' => "\n",
+                         'README.md' => "# Guide\n\n#{HEAD}#{rows}" })
     assert_equal 1, status, out
     fault = 'of a table is not in the root of the tree, where the compiler looks for it'
     assert_equal ["[fail] README.md:5: the header math.h #{fault}", "[fail] README.md:6: the header aux.h #{fault}",
-                  "[fail] README.md:8: the header None.H #{fault}", '[fail] README.md:8: there is no file None.H'],
+                  "[fail] README.md:8: the header None.H #{fault}", '[fail] README.md:8: there is no file None.H',
+                  "[fail] README.md:9: the header math.h #{fault}", "[fail] README.md:10: the header aux.h #{fault}",
+                  "[fail] README.md:11: the header helpers.h #{fault}",
+                  "[fail] README.md:12: the header aux.h #{fault}",
+                  "[fail] README.md:14: the header aux.h #{fault}"].sort,
                  out.lines(chomp: true).grep(/fail/), out
-    assert_match(/; 1 names of 1 headers$/, out)
+    assert_match(/; 3 names of 1 headers$/, out)
+  end
+
+  # The summary counts each header once, also one of more than one row or
+  # with another one in its cell (Codex, round 12)
+  def test_the_summary_counts_each_header_once
+    rows = "| `Thing.H` and `Other.H` | `twice()`, `Other` | |\n| `Thing.H` | `twice()` | |\n" \
+           "| `Other.H` | `Other` | |\n"
+    status, out = gate({ 'README.md' => "# Guide\n\n#{block(PROGRAM)}", 'README.es.md' => HEAD + rows,
+                         'Other.H' => "struct Other {};\n" })
+    assert_equal 0, status, out
+    assert_match(/; 4 names of 2 headers$/, out)
   end
 
   # The tables are those of the guides: one in a comment of a header of
-  # HEADERS is not checked, though the same one in a guide fails
+  # HEADERS is not checked, neither its names nor its headers, though the
+  # same one in a guide fails
   def test_a_table_of_a_header_is_not_checked
     table = "| Header | Names |\n|---|---|\n| `Thing.H` | `ghost()` |\n"
-    assert_equal 0, gate({ 'net_apps.H' => "/**\n#{table}*/\n" }).first
+    assert_equal 0, gate({ 'net_apps.H' => "/**\n#{table}| `None.H` | |\n*/\n" }).first
     status, out = gate({ 'README.md' => table })
     assert_equal 1, status, out
     assert_match(/^\[fail\] a table names what its header does not have \(README\.md:3\): /, out)
