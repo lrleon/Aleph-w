@@ -30,8 +30,11 @@
 #     join to the next one as the compilers do, and would read in another
 #     way, as a raw string whose R a \ parts from its quote, and a line of
 #     a block, also of a header, with a #line or a mark of a line, as # 1,
-#     also with %: for the #: the gate numbers the lines of each way with
-#     a #line of its own, which would override it;
+#     also with %: for the #, or with comments as blanks, as #/**/line 1
+#     or the end of one that begins above it, as */ #line 1, and a # that
+#     a comment that goes on in the next line follows, which may hide one:
+#     the gate numbers the lines of each way with a #line of its own, which
+#     would override it;
 #   - the examples in the comments of the headers of HEADERS, as Doxygen
 #     reads them, with their header included: between @code or \code, of
 #     C++, as {.cpp} or {cpp}, or of no language, and its end, or in a ```cpp
@@ -52,9 +55,12 @@
 #     int x; /// y, past a // in a block of ///, or in another /* comment, as
 #     one that a // or a /* comment, which Doxygen does not read, opens above
 #     a comment of Doxygen, and a comment of HTML, which Doxygen ends with its
-#     comment. The lines /// and //! of a block, each alone in its line, are
-#     one comment, also with blank lines between them, and so are the // of
-#     one in // comments, which Doxygen does not show;
+#     comment; and a block in a quote that does not end in it, as one whose
+#     quote ends with its comment, which Doxygen does not end with its quote.
+#     The lines /// and //! of a block, each alone in its line, are one
+#     comment, also with blank lines between them, which are lines of its
+#     blocks, as Doxygen shows them, and so are the // of one in // comments,
+#     which Doxygen does not show;
 #   - the tables, as GitHub shows them, also in a quote or in an item of a
 #     list: a row, a row of dashes with a bar or a colon below it, as
 #     |---|---| or :--, and the rows up to a blank line or another block. A
@@ -117,8 +123,10 @@
 # shows as code of no language; the end of a block whose fence has one to
 # three spaces more than that column, which the gate takes with up to three
 # spaces more than the fence, and GitHub with up to three more than the
-# column; a row of a table that begins with a tag of HTML, which ends the
-# table; a block of HTML that is not a comment, as a <details> with no
+# column; a line below a row of a table that begins a block of HTML that
+# goes on up to a blank line, as <div> or a tag alone in its line, which
+# ends the table on GitHub, and not for the gate, which checks the rows
+# below it; a block of HTML that is not a comment, as a <details> with no
 # blank line below it, in which a fence and a table are Markdown for the
 # gate; and a comment of HTML that the item of a list that holds it ends
 # before its -->, which the gate ends in the next line with -->, and which
@@ -168,20 +176,26 @@
 # gate. Nor does the gate read as the compilers do a raw string whose
 # delimiter has a ", as R""(x)"", a // or a /* in the brackets of an
 # #include, as <a//b.H>, a comment of more than one line in a directive,
-# or, with Clang, a blank out of ASCII, as U+00A0, which GCC does not
-# take: below one of them, an example that the compilers take may fail,
+# but for one between its # and its name, which stops the gate, or, with
+# Clang, a blank out of ASCII, as U+00A0, which GCC does not take: below
+# one of them, an example that the compilers take may fail,
 # as the gate may put its main in a comment, a literal or a branch of an
 # #if that is not compiled. A program that lacks the } of its main does
 # not pass with that of the main of the gate, though: the way of a body
 # declares a type above its main and asks for it below its } (OPENED and
 # CLOSED), a } that follows the last line of the block, as in the main of a
-# reader. An example that the files have more than once is compiled once, in
-# its first place, unless it names __LINE__, __FILE__ or source_location, also
-# in a comment or in a literal, through which what it does may change with its
-# place: one that takes its place in another way is checked only in the first,
-# as one that takes it from a macro of a header, from a name that ## makes, as
-# with __LI and NE__, or from an argument by default of a function of a
-# header, or one whose lambda Clang names with its place.
+# reader. A block that makes an error of a warning with a #pragma may fail
+# by what the gate puts around it: with Clang, by
+# -Wmissing-variable-declarations, as CLOSED defines a variable, or by
+# -Wreserved-identifier, as the names of the gate are those that C++ keeps
+# for compilers. An example that the files have more than once is compiled
+# once, in its first place, unless it names __LINE__, __FILE__ or
+# source_location, also in a comment or in a literal, through which what it
+# does may change with its place: one that takes its place in another way
+# is checked only in the first, as one that takes it from a macro of a
+# header, from a name that ## makes, as with __LI and NE__, or from an
+# argument by default of a function of a header, or one whose lambda Clang
+# names with its place.
 #
 # Without --run, an example is not linked: a program whose main is only
 # declared, or is not the function of the global namespace, as one in a
@@ -287,9 +301,9 @@ module GuideExamples
   # a comment in a quote has to end in it. In a guide, @code is text; in a
   # header, one out of the comments that the gate reads stops it, as does a
   # fence (hidden_mark), and a block or a comment of HTML of a header has to
-  # end in the comment where it begins (comment_lines). A #line in a block
-  # stops it (LINE_MARK). The numbers of the lines in blocks and comments
-  # go to `inside`
+  # end in the comment where it begins (comment_lines), and one in a quote
+  # in it. A #line in a block stops it (LINE_MARK). The numbers of the lines
+  # in blocks and comments go to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
     at = text =~ GOES_ON unless guide
@@ -300,9 +314,12 @@ module GuideExamples
     found = []
     open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
     lines.each do |number, line, comment|
-      if open and (rest = unquote(line, open[:quotes]))
-        raise Malformed, "#{file}:#{number}: #{open[:what]} #{SPLIT_FAULT}" if open[:in] and comment != open[:in]
+      # Before its quote, which may end with the comment, and the block of a
+      # guide with it: Doxygen goes on with that of a header in the next
+      # comment, with the code between them (Codex, round 13)
+      raise Malformed, "#{file}:#{number}: #{open[:what]} #{SPLIT_FAULT}" if open&.dig(:in) and comment != open[:in]
 
+      if open and (rest = unquote(line, open[:quotes]))
         inside << number
         if rest.match?(open[:last])
           open = nil
@@ -314,9 +331,12 @@ module GuideExamples
         end
         next
       end
-      # if one was, its quote ends, and a block with it; a comment does not,
-      # and GitHub hides all that follows it
+      # if one was, its quote ends, and a block of a guide with it; a comment
+      # does not, and GitHub hides all that follows it. Doxygen does not end
+      # a block of a header with its quote, and shows in another way one
+      # whose quote ends before it, as with its comment (Codex, round 13)
       raise Malformed, "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open and open[:comment]
+      raise Malformed, "#{file}:#{number}: #{open[:what]} #{QUOTE_FAULT}" if open and not guide
 
       open = nil
       quotes = 0
@@ -368,7 +388,9 @@ module GuideExamples
   # that follow one another, each alone in its line, with only blank lines
   # between them, and all of Doxygen (/// or //!) or none, are one comment:
   # in a block of code of ///, Doxygen 1.9.8 shows a line of code, or a //
-  # with its slashes, as a line of the block, and the gate would not
+  # with its slashes, as a line of the block, and the gate would not. Their
+  # blank lines are lines of it, empty, as Doxygen shows them in a block: a
+  # raw string over one of them compiled without it (Codex, round 13)
   def comment_lines(text)
     id = 0
     run = nil # the kind and the end of the last comment, if a // alone in its line
@@ -377,13 +399,17 @@ module GuideExamples
       # What is before it in its line: a /[^\n]*\z/ would try each place of
       # the text before it, which took minutes in the longest headers
       kind = m[0][%r{\A//[/!]?}]&.size if m.pre_match.rpartition("\n").last.strip.empty?
-      id += 1 unless kind and run and run.first == kind and text[run.last...m.begin(0)].strip.empty?
+      between = text[run.last...m.begin(0)] if kind and run and run.first == kind
+      joined = (between and between.strip.empty?)
+      id += 1 unless joined
       run = kind && [kind, m.end(0)]
-      m[0].lines.each_with_index.map do |line, i|
+      blank = joined ? (first - between.count("\n") + 1...first).map { |number| [number, '', id] } : []
+      lines = m[0].lines.each_with_index.map do |line, i|
         line = line.chomp
         line = line.delete_suffix('*/') if m[0].start_with?('/*')  # only its last line ends so
         [first + i, i.zero? ? line.sub(%r{\A/(?:/[/!]?|\*[*!]?)}, '') : line.sub(/\A[ \t]*\*++(?![\w(])/, ''), id]
       end
+      blank + lines
     end
   end
 
@@ -392,16 +418,30 @@ module GuideExamples
   # Doxygen reads them in another way than the gate, as a block past a line
   # of code, and ends a comment of HTML with its comment (Doxygen 1.9.8)
   SPLIT_FAULT = 'that does not end in the comment where it begins, which Doxygen reads in another way'
+  # What the gate says of a block of code of a header in a quote that ends
+  # before it, after its place and what it is: Doxygen does not end a block
+  # with its quote, and shows it in another way (Doxygen 1.9.8)
+  QUOTE_FAULT = 'that does not end in its quote, which Doxygen reads in another way'
 
+  # Blanks and comments of one line, which are blanks in a directive: a
+  # comment ends at its first */, as in C++
+  BLANKS = %r{(?>[ \t]|/\*(?:[^*]|\*(?!/))*\*/)*}
   # A line of a block with a #line, or with a mark of a line, as # 1, also
   # with %: for the #. The gate numbers the lines of the ways of a block
   # with a #line of its own, and in the way of a body, the one below the
   # lines that stay above main overrides that of the block, so that a
   # branch of an #if on __LINE__ may change: such a program without the }
-  # of its main passed, and a body that compiles failed (Codex, round 12)
-  LINE_MARK = /\A[ \t]*(?:#|%:)[ \t]*(?:line\b|\d)/
+  # of its main passed, and a body that compiles failed (Codex, round 12).
+  # Its blanks may be comments, which the compilers take as blanks too
+  # (Codex, round 13): of one line, as in #/**/line 1, or one that begins
+  # above it and ends before its #, as in */ #line 1, where all before the
+  # first */ is a comment, and a # that a comment that goes on in the next
+  # line follows, as #/*, may hide one. A line that goes on with a \ stops
+  # the gate by itself (GOES_ON)
+  LINE_MARK = %r{\A(?:(?:[^*/]|\*(?!/)|/(?!\*))*\*/)?#{BLANKS}(?:#|%:)#{BLANKS}(?:line\b|\d|/\*(?!.*\*/))}
   # What the gate says of such a line, after its place
-  LINE_FAULT = 'a #line, or a mark of a line as # 1, which the #line of the gate would override'
+  LINE_FAULT = 'a #line, or a mark of a line as # 1, which the #line of the gate would override, ' \
+               'or a # whose comment may hide one'
 
   # What opens a block in a comment of a header: a @code, a \code or a fence
   MARK = /#{COMMAND}|`{3}|~{3}/
@@ -583,10 +623,20 @@ module GuideExamples
   # Without a bar or a colon, as ---, it is the line below a heading
   DELIMITER = /\A\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\z/
   # A line that begins another block of Markdown, which is not a row of a
-  # table and ends one: a heading, a fence, a rule, an item of a list, HTML
-  # or, with four spaces before it, code
+  # table and ends one: a heading, a fence, a rule, an item of a list, a
+  # block of HTML that may end in its line, below which GitHub may begin
+  # another table (<!--, <?, <! and a capital, <![CDATA[, or <script, <pre,
+  # <style or <textarea, of any case, before a blank, a > or the end of the
+  # line), or, with four spaces before it, code. Other HTML is a row for
+  # the gate: GitHub shows as one a line that begins with a tag that is not
+  # of a block, as <b>x</b> | y, which ended the table and hid the rows
+  # below it (Codex, round 13), and ends the table with one of a block, as
+  # <div> or a tag alone in its line, which goes on up to a blank line, as
+  # the rows of the gate: they are rows that GitHub does not show, which
+  # can only fail
   BLOCK = %r{\A(?:[ ]{4}|[ ]{0,3}(?:\t|\#{1,6}(?:[ \t]|\z)|`{3,}|~{3,}|([*_-])(?:[ \t]*\1){2,}[ \t]*\z|
-             [*+-](?:[ \t]|\z)|\d{1,9}[.)](?:[ \t]|\z)|<[A-Za-z/!?]))}x
+             [*+-](?:[ \t]|\z)|\d{1,9}[.)](?:[ \t]|\z)|
+             <(?:!--|\?|![A-Z]|!\[CDATA\[|(?i:script|pre|style|textarea)(?:[ \t>]|\z))))}x
   # The marks of the items of lists that begin a line, with their spaces
   ITEMS = /\A(?:[ ]{0,3}(?:[*+-]|\d{1,9}[.)])[ \t]+)+/
 
