@@ -4228,7 +4228,10 @@ inline long search_max(const DynArray<T> &a, const long l, const long r,
  *  @param r Right index (inclusive) of the search range.
  *  @param cmp Comparison functor.
  *
- *  @return Index where element is found, or where it should be inserted.
+ *  @return Index where element is found, or where it should be inserted,
+ *          from `l` to `r + 1`, and `r + 1` if `x` goes after every item
+ *          from `l` to `r`: compare it with `r` before reading the item at
+ *          it.
  *
  *  @pre Container must be sorted according to cmp.
  *
@@ -4267,7 +4270,9 @@ inline long binary_search(const C<T> &a, const T &x, long l, long r, const Compa
  *  @param l Left index (inclusive).
  *  @param r Right index (inclusive).
  *  @param cmp Comparison functor.
- *  @return Index where element is found or should be inserted.
+ *  @return Index where element is found or should be inserted, from `l` to
+ *          `r + 1`, and `r + 1` if `x` goes after every item from `l` to
+ *          `r`: compare it with `r` before reading the item at it.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline long binary_search(const C<T *> &a, const T &x, long l, long r, const Compare &cmp = Compare())
@@ -4295,7 +4300,9 @@ inline long binary_search(const C<T *> &a, const T &x, long l, long r, const Com
  *  @param a Sorted container of pointers.
  *  @param x Element to search for.
  *  @param cmp Comparison functor.
- *  @return Index where element is found or should be inserted.
+ *  @return Index where element is found or should be inserted, from 0 to
+ *          `size()`, and `size()` if `x` goes after every item or `a` is
+ *          empty: compare it with `size()` before reading the item at it.
  */
 template <template <typename> class C, typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline long binary_search(const C<T *> &a, const T &x, Compare &&cmp = Compare())
@@ -4633,7 +4640,9 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
     - If `x` is found, the returned value is the index at which it is
       located.
     - If `x` is not found, the returned value is the index at which
-      `x` should be inserted to keep the container ordered.
+      `x` should be inserted to keep the container ordered, which is
+      `size()` if `x` goes after every item or `a` is empty: compare it
+      with `size()` before reading the item at it.
 
     The function does not check that `a` is actually sorted.
 
@@ -4648,7 +4657,8 @@ inline DynList<T *> bsearch_dup(const C<T *> &a, const T &x, const Compare &cmp 
     @param[in] x  Value to search for.
     @param cmp    Comparison functor that defines the ordering.
 
-    @return Index of the found element or the insertion position.
+    @return Index of the found element or the insertion position, from 0
+    to `size()`.
 
     @see binary_search()
     \ingroup Algorithms
@@ -5176,7 +5186,9 @@ inline void quicksort_op(C<T> &a, const Compare &cmp = Compare(),
  *  @param l Left index.
  *  @param r Right index.
  *  @param cmp Comparison functor.
- *  @return Index of the element if found, or its insertion position.
+ *  @return Index of the element if found, or its insertion position, from
+ *          `l` to `r + 1`, and `r + 1` if `x` goes after every item from `l`
+ *          to `r`: compare it with `r` before reading the item at it.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline long binary_search_rec(T *a, const T &x, const long l, const long r,
@@ -5201,7 +5213,9 @@ inline long binary_search_rec(T *a, const T &x, const long l, const long r,
  *  @param l Left index.
  *  @param r Right index.
  *  @param cmp Comparison functor.
- *  @return Index of the element if found, or its insertion position.
+ *  @return Index of the element if found, or its insertion position, from
+ *          `l` to `r + 1`, and `r + 1` if `x` goes after every item from `l`
+ *          to `r`: compare it with `r` before reading the item at it.
  */
 template <typename T, StrictWeakOrder<T> Compare = Aleph::less<T>>
 inline long binary_search(T *a, const T &x, long l, long r, const Compare &cmp = Compare())
