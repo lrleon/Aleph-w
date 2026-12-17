@@ -329,7 +329,10 @@ namespace Aleph
      a size_t, so that a key may have 2^31 bytes or more.
   */
 
-  /** MurmurHash3 of 32 bits, the variant for the 32-bit platforms.
+  /** MurmurHash3 of 32 bits, of the variants that the reference made for
+      32-bit machines. `murmur3hash()` calls it where
+      `ALEPH_HASH_USE_MURMUR3_64` is 0: on every architecture but x86-64
+      and AArch64.
 
       @param[in] key the bytes to hash
       @param[in] len how many bytes `key` has. It is a `size_t`, and not
@@ -338,14 +341,21 @@ namespace Aleph
       @param[in] seed the seed of the hash
       @param[out] out where the hash is written: 4 bytes, the least
       significant one first
-      @note The hash of a key of fewer than 2^31 bytes is the one that
-      the reference implementation gives. Of the length, the hash takes
-      the 32 low bits.
+      @note On a little-endian machine, the hash of a key of fewer than
+      2^31 bytes is the one that the reference implementation gives. On a
+      big-endian one it is not: the reference reads the blocks of the key
+      and writes the hash in the order of the bytes of the machine, and
+      this function, least significant byte first everywhere.
+      @note Of the length, the hash takes the 32 low bits.
+      @par Complexity
+      O(len) time, and O(1) memory besides the key: it reads each byte
+      of the key once.
       @ingroup Hash
   */
   void MurmurHash3_x86_32 (const void *key, size_t len, uint32_t seed, void *out);
 
-  /** MurmurHash3 of 128 bits, the variant for the 32-bit platforms.
+  /** MurmurHash3 of 128 bits, of the variants that the reference made for
+      32-bit machines. `murmur3hash()` does not call it.
 
       @param[in] key the bytes to hash
       @param[in] len how many bytes `key` has. It is a `size_t`, and not
@@ -354,15 +364,23 @@ namespace Aleph
       @param[in] seed the seed of the hash
       @param[out] out where the hash is written: 16 bytes, as four words
       of 32 bits, each with its least significant byte first
-      @note The hash of a key of fewer than 2^31 bytes is the one that
-      the reference implementation gives. Of the length, the hash takes
-      the 32 low bits.
+      @note On a little-endian machine, the hash of a key of fewer than
+      2^31 bytes is the one that the reference implementation gives. On a
+      big-endian one it is not: the reference reads the blocks of the key
+      and writes the hash in the order of the bytes of the machine, and
+      this function, least significant byte first everywhere.
+      @note Of the length, the hash takes the 32 low bits.
+      @par Complexity
+      O(len) time, and O(1) memory besides the key: it reads each byte
+      of the key once.
       @ingroup Hash
   */
   void MurmurHash3_x86_128(const void *key, size_t len, uint32_t seed, void *out);
 
-  /** MurmurHash3 of 128 bits, the variant for the 64-bit platforms; it is
-      the one that `murmur3hash()` calls there.
+  /** MurmurHash3 of 128 bits, of the variant that the reference made for
+      64-bit machines. `murmur3hash()` calls it where
+      `ALEPH_HASH_USE_MURMUR3_64` is 1: on x86-64 and on AArch64, Windows
+      included.
 
       @param[in] key the bytes to hash
       @param[in] len how many bytes `key` has. It is a `size_t`, and not
@@ -371,9 +389,15 @@ namespace Aleph
       @param[in] seed the seed of the hash
       @param[out] out where the hash is written: 16 bytes, as two words
       of 64 bits, each with its least significant byte first
-      @note The hash of a key of fewer than 2^31 bytes is the one that
-      the reference implementation gives. The hash takes the whole
-      length.
+      @note On a little-endian machine, the hash of a key of fewer than
+      2^31 bytes is the one that the reference implementation gives. On a
+      big-endian one it is not: the reference reads the blocks of the key
+      and writes the hash in the order of the bytes of the machine, and
+      this function, least significant byte first everywhere.
+      @note The hash takes the whole length.
+      @par Complexity
+      O(len) time, and O(1) memory besides the key: it reads each byte
+      of the key once.
       @ingroup Hash
   */
   void MurmurHash3_x64_128(const void *key, size_t len, uint32_t seed, void *out);
@@ -383,8 +407,9 @@ namespace Aleph
     std::uint32_t a[4];
   };
 
-  // Pick the 128-bit MurmurHash3 mixer on every 64-bit architecture, not
-  // just x86-64. The earlier `# ifdef __x86_64__` was misnamed: the
+  // Pick the 128-bit MurmurHash3 mixer on x86-64 and on AArch64, not just
+  // on x86-64; the other architectures, 64-bit ones included, take
+  // `MurmurHash3_x86_32`. The earlier `# ifdef __x86_64__` was misnamed: the
   // implementation `MurmurHash3_x64_128` is plain C using `uint64_t`
   // arithmetic with no x86 intrinsics, so it runs identically on AArch64
   // and Windows ARM64. Routing those targets through `MurmurHash3_x86_32`
