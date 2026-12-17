@@ -39,12 +39,16 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <tpl_binNodeXt.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_binTreeOps.H>
 
 using namespace Aleph;
 using namespace testing;
@@ -427,7 +431,440 @@ TEST(BinNodeXt, FindPositionContract)
   EXPECT_EQ(p, Node::NullPtr);
 }
 
+// Every tree of a few nodes. What a function that finds a position in a
+// ranked tree gives depends on the shape of the tree, on which keys repeat
+// and on where the key falls among them, and on nothing else, since it only
+// compares keys: the tests below try every combination of the three, up to a
+// size, against the inorder of the tree.
+namespace
+{
+  /// Every tree of up to this many nodes, with keys that are all different
+  constexpr size_t Max_Nodes = 8;
+
+  /// And every one of up to this many with every way of repeating keys
+  constexpr size_t Max_Nodes_With_Ties = 6;
+
+  /// The number of binary trees of 0, 1, ... nodes: the Catalan numbers
+  constexpr size_t Shapes[Max_Nodes + 1] = {1, 1, 2, 5, 14, 42, 132, 429, 1430};
+
+  /// The trees that for_every_shape() visits: 1 + 1 + 2 * 2 + 5 * 4 +
+  /// 14 * 8 + 42 * 16 + 132 * 32 up to 6 nodes, with every way of repeating
+  /// keys, and 429 + 1430 of 7 and 8 nodes
+  constexpr size_t Every_Shape_Trees = 5034 + 429 + 1430;
+
+  /// The tree number `shape_number` of those of `n` nodes, on the nodes of
+  /// the case: the node i is the i-th in inorder. The keys are 10, 20, ...
+  /// times `sign`, which is -1 for a tree that Greater orders; the node i has
+  /// the key of the one before it if the bit i - 1 of `tie_bits` is set
+  struct Shape_Case
+  {
+    Node nodes[Max_Nodes];  ///< the node i is the i-th in inorder
+    Node * parent[Max_Nodes] = {};  ///< of each node; Node::NullPtr at the root
+    Node * root = Node::NullPtr;  ///< the root of the tree
+    size_t n = 0;  ///< the number of nodes
+    size_t shape_number = 0;  ///< the shape among those of n nodes
+    size_t tie_bits = 0;  ///< which nodes repeat the key of the one before
+    int distinct = 0;  ///< the number of different keys
+
+    /// Builds the tree number `number` of those of `count` nodes, with the
+    /// keys that `ties` repeats, times `sign`
+    Shape_Case(const size_t count, const size_t number, const size_t ties, const int sign)
+      : n(count), shape_number(number), tie_bits(ties)
+    {
+      for (size_t i = 0; i < n; ++i)
+        {
+          if (i == 0 or (tie_bits >> (i - 1) & 1) == 0)
+            ++distinct;
+          KEY(&nodes[i]) = sign * 10 * distinct;
+        }
+      root = build(0, n, shape_number, Node::NullPtr);
+    }
+
+    Shape_Case(const Shape_Case &) = delete;
+    Shape_Case & operator = (const Shape_Case &) = delete;
+
+    /// Builds on the nodes first, ..., first + count - 1 the tree number
+    /// `number` of those of `count` nodes, as a subtree of `up`: those whose
+    /// root has no node at its left go first, each with every right subtree,
+    /// and so on
+    Node * build(const size_t first, const size_t count, size_t number, Node * up)
+    {
+      if (count == 0)
+        return Node::NullPtr;
+
+      size_t at_left = 0;
+      for (; number >= Shapes[at_left] * Shapes[count - 1 - at_left]; ++at_left)
+        number -= Shapes[at_left] * Shapes[count - 1 - at_left];
+      const size_t at_right = count - 1 - at_left;
+
+      Node * p = &nodes[first + at_left];
+      parent[first + at_left] = up;
+      LLINK(p) = build(first, at_left, number / Shapes[at_right], p);
+      RLINK(p) = build(first + at_left + 1, at_right, number % Shapes[at_right], p);
+      COUNT(p) = count;
+      return p;
+    }
+
+    /// The number of keys that `cmp` puts before `key`
+    template <class Compare>
+    long before(const int key, Compare & cmp)
+    {
+      long count = 0;
+      for (size_t i = 0; i < n; ++i)
+        if (cmp(KEY(&nodes[i]), key))
+          ++count;
+      return count;
+    }
+
+    /// The number of keys that `cmp` does not put after `key`
+    template <class Compare>
+    long not_after(const int key, Compare & cmp)
+    {
+      long count = 0;
+      for (size_t i = 0; i < n; ++i)
+        if (not cmp(key, KEY(&nodes[i])))
+          ++count;
+      return count;
+    }
+
+    /// The node at the position `pos`, or Node::NullPtr if there is none
+    Node * at(const long pos) noexcept
+    {
+      return pos >= 0 and pos < static_cast<long>(n) ? &nodes[pos] : Node::NullPtr;
+    }
+
+    /// What the case is, for a failure
+    std::string text(const int key) const
+    {
+      return std::to_string(n) + " nodes, shape " + std::to_string(shape_number)
+        + ", ties " + std::to_string(tie_bits) + ", key " + std::to_string(key);
+    }
+
+    /// What `p` is, for a failure
+    std::string text_of(const Node * p) const
+    {
+      if (p == nullptr)
+        return "nullptr";
+      if (p == Node::NullPtr)
+        return "Node::NullPtr";
+      for (size_t i = 0; i < n; ++i)
+        if (p == &nodes[i])
+          return "the node " + std::to_string(i);
+      return "a node outside the tree";
+    }
+  };
+
+  /// The checks that fail, and the first of them, so that a defect does not
+  /// print a line for each of thousands of trees
+  struct Failures
+  {
+    size_t count = 0;  ///< the checks that failed
+    std::string first;  ///< what the first of them was
+
+    /// Counts a check that fails; `what` makes the text of the failure,
+    /// only if it is the first
+    template <class What>
+    void check(const bool ok, What what)
+    {
+      if (not ok and count++ == 0)
+        first = what();
+    }
+  };
+
+  /// Calls visit(count, shape, ties) for every tree of up to Max_Nodes
+  /// nodes, with every way of repeating keys up to Max_Nodes_With_Ties
+  /// nodes; gives the number of trees
+  template <class Visit>
+  size_t for_every_shape(Visit visit)
+  {
+    size_t trees = 0;
+    for (size_t n = 0; n <= Max_Nodes; ++n)
+      {
+        const size_t tie_sets = n >= 2 and n <= Max_Nodes_With_Ties ? size_t(1) << (n - 1) : 1;
+        for (size_t shape = 0; shape < Shapes[n]; ++shape)
+          for (size_t ties = 0; ties < tie_sets; ++ties, ++trees)
+            visit(n, shape, ties);
+      }
+    return trees;
+  }
+
+  /// Whether `call` throws std::out_of_range
+  template <class Call>
+  bool throws_out_of_range(Call call)
+  {
+    try
+      {
+        call();
+      }
+    catch (const std::out_of_range &)
+      {
+        return true;
+      }
+    return false;
+  }
+
+  /// The sign of the keys of a case for a comparison: -1 for Greater
+  template <class Compare>
+  constexpr int Sign = std::is_same_v<Compare, Greater> ? -1 : 1;
+
+  /// What Throwing_Less throws
+  struct Comparison_Thrown
+  {
+  };
+
+  /// Less, but its comparison number `throw_at` throws
+  struct Throwing_Less
+  {
+    size_t * calls = nullptr;  ///< the comparisons made
+    size_t throw_at = 0;  ///< the number of the one that throws
+
+    /// Whether `a` goes before `b`; throws Comparison_Thrown if it is the
+    /// comparison number `throw_at`
+    bool operator()(const int a, const int b) const
+    {
+      if (++*calls == throw_at)
+        throw Comparison_Thrown();
+      return a < b;
+    }
+  };
+}
+
+/// The tests on every tree of a few nodes, with each order of the keys.
+template <class Compare>
+class BinNodeXtShapes : public Test
+{
+};
+
+using Shape_Comparisons = Types<Aleph::less<int>, Greater>;
+TYPED_TEST_SUITE(BinNodeXtShapes, Shape_Comparisons);
+
+// find_position() of tpl_binNodeXt.H, with the comparison as an lvalue and
+// as an rvalue. For a key in the tree, the position of one of its nodes and
+// that node; for a key that is not, the number of keys before it minus one,
+// with the node of the first key after it, or Node::NullPtr after the
+// greatest key. It counted the left subtree of that node twice: with the
+// node 100 over a chain of 10, 20, 30 and 40, the key 45 gave 7
+TYPED_TEST(BinNodeXtShapes, FindPositionOnEveryTree)
+{
+  using Compare = TypeParam;
+  constexpr int sign = Sign<Compare>;
+  Failures failures;
+  Node outside;  // what p holds if find_position() does not write it
+
+  const size_t trees = for_every_shape([&] (const size_t n, const size_t shape, const size_t ties)
+    {
+      Shape_Case c(n, shape, ties, sign);
+      Compare cmp;
+      for (int step = 1; step <= 2 * c.distinct + 1; ++step)
+        {
+          const int key = sign * 5 * step;  // between two keys if step is odd
+          const long before = c.before(key, cmp);
+          const long not_after = c.not_after(key, cmp);
+
+          Node * p = &outside;
+          const long pos = find_position(c.root, key, p, cmp);
+          Node * q = &outside;
+          long pos_by_rvalue = 0;
+          if constexpr (sign > 0)
+            pos_by_rvalue = find_position(c.root, key, q);
+          else
+            pos_by_rvalue = find_position(c.root, key, q, Greater());
+
+          const bool ok = before < not_after
+            ? pos >= before and pos < not_after and p == c.at(pos)
+            : pos == before - 1 and p == c.at(before);
+          failures.check(ok and pos_by_rvalue == pos and q == p, [&]
+            {
+              return c.text(key) + ": " + std::to_string(pos) + " with " + c.text_of(p)
+                + ", and with an rvalue " + std::to_string(pos_by_rvalue) + " with "
+                + c.text_of(q) + "; keys before it: " + std::to_string(before);
+            });
+        }
+    });
+
+  EXPECT_EQ(trees, Every_Shape_Trees);
+  EXPECT_EQ(failures.count, 0u) << "the first: " << failures.first;
+}
+
+// The other functions that find a position or a node by descending with the
+// counts of the nodes, where the same mistake could be: select() and its
+// variants, inorder_position() and inorder_position_of_node() of
+// tpl_binNodeXt.H, and inorder_position() and find_position() of
+// BinTreeXt_Operation, which the ranked trees call
+TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
+{
+  using Compare = TypeParam;
+  constexpr int sign = Sign<Compare>;
+  Failures failures;
+  Node outside;  // what an output parameter holds if it is not written
+
+  const size_t trees = for_every_shape([&] (const size_t n, const size_t shape, const size_t ties)
+    {
+      Shape_Case c(n, shape, ties, sign);
+      Compare cmp;
+      BinTreeXt_Operation<Node, Compare> ops(cmp);
+
+      for (size_t i = 0; i < n; ++i)
+        {
+          Node * parent = &outside;
+          Node * const selected = select(c.root, i, parent);
+          failures.check(select(c.root, i) == &c.nodes[i] and select_rec(c.root, i) == &c.nodes[i]
+                         and select_ne(c.root, i) == &c.nodes[i] and selected == &c.nodes[i]
+                         and parent == c.parent[i]
+                         and inorder_position_of_node(c.root, &c.nodes[i], cmp)
+                               == static_cast<long>(i), [&]
+            {
+              return c.text(KEY(&c.nodes[i])) + ": the position " + std::to_string(i)
+                + " gave " + c.text_of(select(c.root, i)) + ", with the parent "
+                + c.text_of(parent) + ", and the node gave the position "
+                + std::to_string(inorder_position_of_node(c.root, &c.nodes[i], cmp));
+            });
+        }
+
+      Node * parent = &outside;
+      failures.check(throws_out_of_range([&] { (void) select(c.root, n); })
+                     and throws_out_of_range([&] { (void) select_rec(c.root, n); })
+                     and throws_out_of_range([&] { (void) select(c.root, n, parent); }), [&]
+        {
+          return c.text(0) + ": a select() of the position " + std::to_string(n)
+            + " did not throw out_of_range";
+        });
+
+      for (int step = 1; step <= 2 * c.distinct + 1; ++step)
+        {
+          const int key = sign * 5 * step;  // between two keys if step is odd
+          const long before = c.before(key, cmp);
+          const long not_after = c.not_after(key, cmp);
+          const bool in_tree = before < not_after;
+
+          // A position of the key, with its node if `p` is not null; -1 if
+          // the key is not in the tree
+          const auto right = [&] (const long pos, Node * const * p)
+            {
+              if (not in_tree)
+                return pos == -1;
+              return pos >= before and pos < not_after and (p == nullptr or *p == c.at(pos));
+            };
+
+          Node * p1 = &outside;
+          Node * p2 = &outside;
+          Node * p3 = &outside;
+          const long by_lvalue = inorder_position(c.root, key, p1, cmp);
+          const long without_node = inorder_position(c.root, key, cmp);
+          long by_rvalue = 0;
+          long without_node_by_rvalue = 0;
+          if constexpr (sign > 0)
+            {
+              by_rvalue = inorder_position(c.root, key, p2);
+              without_node_by_rvalue = inorder_position(c.root, key);
+            }
+          else
+            {
+              by_rvalue = inorder_position(c.root, key, p2, Greater());
+              without_node_by_rvalue = inorder_position(c.root, key, Greater());
+            }
+          const long by_ops = ops.inorder_position(c.root, key, p3);
+
+          // For a key that is not in the tree, the shape of the tree decides
+          // what the find_position() of BinTreeXt_Operation gives: the
+          // position before the key, with the node after it, or the position
+          // after, with the node before. Both must count right
+          Node * p4 = &outside;
+          const long found = ops.find_position(c.root, key, p4);
+          const auto is = [&] (Node * p, Node * expected)
+            {
+              return expected == Node::NullPtr ? p == nullptr or p == Node::NullPtr : p == expected;
+            };
+          const bool found_right = in_tree
+            ? found >= before and found < not_after and p4 == c.at(found)
+            : (found == before - 1 and is(p4, c.at(before)))
+              or (found == before and is(p4, c.at(before - 1)));
+
+          Node stranger(key);  // the key, in a node outside the tree
+          const long of_stranger = inorder_position_of_node(c.root, &stranger, cmp);
+
+          failures.check(right(by_lvalue, &p1) and right(by_rvalue, &p2)
+                         and right(without_node, nullptr) and right(without_node_by_rvalue, nullptr)
+                         and right(by_ops, &p3) and found_right and of_stranger == -1, [&]
+            {
+              return c.text(key) + ": inorder_position() gave " + std::to_string(by_lvalue)
+                + " with " + c.text_of(p1) + ", " + std::to_string(by_rvalue) + " with "
+                + c.text_of(p2) + ", " + std::to_string(without_node) + " and "
+                + std::to_string(without_node_by_rvalue) + "; that of BinTreeXt_Operation "
+                + std::to_string(by_ops) + " with " + c.text_of(p3) + "; its find_position() "
+                + std::to_string(found) + " with " + c.text_of(p4)
+                + "; inorder_position_of_node() of a node outside the tree "
+                + std::to_string(of_stranger) + "; keys before it: " + std::to_string(before);
+            });
+        }
+    });
+
+  EXPECT_EQ(trees, Every_Shape_Trees);
+  EXPECT_EQ(failures.count, 0u) << "the first: " << failures.first;
+}
+
+// find_position() lets what any of its comparisons throws reach the caller,
+// and then it has not written p
+TEST(BinNodeXt, FindPositionWhenTheComparisonThrows)
+{
+  static_assert(noexcept(find_position(std::declval<Node *>(), 0, std::declval<Node *&>(),
+                                       std::declval<Aleph::less<int> &>())));
+  static_assert(not noexcept(find_position(std::declval<Node *>(), 0, std::declval<Node *&>(),
+                                           std::declval<Throwing_Less &>())));
+
+  constexpr size_t Max_Nodes_Throwing = 4;
+  Failures failures;
+  size_t thrown = 0;
+  Node outside;  // what p holds if find_position() does not write it
+
+  for_every_shape([&] (const size_t n, const size_t shape, const size_t ties)
+    {
+      if (n > Max_Nodes_Throwing)
+        return;
+
+      Shape_Case c(n, shape, ties, 1);
+      for (int step = 1; step <= 2 * c.distinct + 1; ++step)
+        {
+          const int key = 5 * step;  // between two keys if step is odd
+          Aleph::less<int> less;
+          Node * expected_node = &outside;
+          const long expected = find_position(c.root, key, expected_node, less);
+
+          for (size_t throw_at = 1; ; ++throw_at)
+            {
+              size_t calls = 0;
+              Throwing_Less cmp{&calls, throw_at};
+              Node * p = &outside;
+              try
+                {
+                  const long pos = find_position(c.root, key, p, cmp);
+                  failures.check(pos == expected and p == expected_node, [&]
+                    {
+                      return c.text(key) + ": " + std::to_string(pos) + " with "
+                        + c.text_of(p) + " with Throwing_Less, " + std::to_string(expected)
+                        + " with " + c.text_of(expected_node) + " with less";
+                    });
+                  break;
+                }
+              catch (const Comparison_Thrown &)
+                {
+                  ++thrown;
+                  failures.check(p == &outside and calls == throw_at, [&]
+                    {
+                      return c.text(key) + ": when the comparison " + std::to_string(throw_at)
+                        + " threw, p was " + c.text_of(p);
+                    });
+                }
+            }
+        }
+    });
+
+  EXPECT_GT(thrown, 0u);
+  EXPECT_EQ(failures.count, 0u) << "the first: " << failures.first;
+}
+
 TEST(BinNodeXt, SplitPosRecAndJoinExclusiveRoundtrip)
+
 {
   NodePool pool;
   Node * root = Node::NullPtr;

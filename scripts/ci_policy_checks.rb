@@ -41,6 +41,14 @@ STD_INTEROP_TEST_FILES = %w[
   Tests/ah-zip.cc Tests/ah-zip-utils_test.cc
 ].freeze
 
+# What marks a line whose long is the type that an interface from outside
+# the library takes or gives (CONTRIBUTING.md, "Coding conventions")
+LONG_INTEROP_MARKER = 'long-interop:'.freeze
+
+# The files of the library whose purpose is such an interface: the C++
+# classes of GMP and MPFR, which take and give long
+LONG_INTEROP_FILES = %w[gmpfrxx.h].freeze
+
 
 def vendored_path?(path)
   VENDORED_PATH_PREFIXES.any? { |prefix| path.start_with?(prefix) }
@@ -103,40 +111,91 @@ def git_show_optional(spec)
 end
 
 
-# The tokens of the code of content, one per line: identifiers, numbers,
-# literals (raw strings included) and single characters, without the
-# whitespace and the comments. A scanner takes each token whole: walking the
-# text one character at a time took minutes on the largest headers.
-def cpp_token_stream(content)
-  s = StringScanner.new(content)
+# An identifier: a letter of any script, `_`, `$` (which GCC, Clang and
+# MSVC take) or a universal character name (\u00E9, \U000000E9), and
+# then those, digits and marks. A word glued to one of them is another
+# name: `long\u00E9`, and `long` with the letter that it stands for,
+# before or after it, are not the type; and the R at the end of such a
+# name does not start a raw literal. The compilers take a few signs more
+# into a name (U+203F, U+00B7): after one, a `long` counts once too many
+CPP_IDENTIFIER = /(?:[[:alpha:]_$]|\\u\h{4}|\\U\h{8})(?:[[:alnum:]_$\p{M}]|\\u\h{4}|\\U\h{8})*/.freeze
+
+# The code of content, read once: its tokens (identifiers, numbers,
+# literals, raw strings included, and single characters, without the
+# whitespace and the comments), the line where each one starts, from 0,
+# and the comments that // starts, by their line. A line ends at a line
+# feed, at a carriage return or at the two together, as GCC and Clang
+# read it. A literal is one token, with the line breaks that it has, each
+# of them a line feed. The counts take from here what is
+# code, what is in the same line and what a comment says, and leave the
+# text as it is: a change in a line reaches its literals too, and with
+# the delimiter of a raw one changed the lines after it are read as
+# another literal. A scanner takes each token whole: walking the text one
+# character at a time took minutes on the largest headers.
+def cpp_scan(content)
+  s = StringScanner.new(content.gsub(/\r\n?/, "\n"))
   tokens = []
+  lines = []
+  comments = {}
+  line = 0
   until s.eos?
-    next if s.skip(/\s+/)
-    next if s.skip(%r{//[^\n]*})
+    if (blank = s.scan(/\s+/))
+      line += blank.count("\n")
+      next
+    end
+
+    if (comment = s.scan(%r{//[^\n]*}))
+      comments[line] = comment
+      next
+    end
 
     if s.skip(%r{/\*})
-      s.skip_until(%r{\*/}) or s.terminate
+      line += (s.scan_until(%r{\*/}) || s.scan(/.*/m)).count("\n")
       next
     end
 
     # R"delimiter( ... )delimiter", with its prefix (u8, u, U, L), which
     # is not an identifier: else the literal inside would end at a quote
-    if (literal = s.scan(/(?:u8|[uUL])?R"([^\s\\)(]*)\(.*?\)\1"/m))
-      tokens << literal
-      next
+    token = s.scan(/(?:u8|[uUL])?R"([^\s\\)(]*)\(.*?\)\1"/m)
+    # A quoted literal ends at its unescaped quote, with its line, unless
+    # a backslash continues it, or with the text. A quote that opens no
+    # literal, as the apostrophe in the text of an #error, takes the rest
+    # of its line and no more
+    if token.nil? && (quote = s.scan(/["']/))
+      body = s.scan(quote == '"' ? /(?:[^\\"\n]|\\\n|\\.|\\\z)*/ : /(?:[^\\'\n]|\\\n|\\.|\\\z)*/)
+      token = "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
     end
-
-    # A quoted literal ends at its unescaped quote, or at the end of the text
-    if (quote = s.scan(/["']/))
-      body = quote == '"' ? s.scan(/(?:[^\\"]|\\.|\\\z)*/m) : s.scan(/(?:[^\\']|\\.|\\\z)*/m)
-      tokens << "#{quote}#{body}#{s.scan(quote == '"' ? /"/ : /'/)}"
-      next
-    end
-
-    tokens << (s.scan(/[A-Za-z_][A-Za-z0-9_]*/) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch)
+    token ||= s.scan(CPP_IDENTIFIER) || s.scan(/\d[A-Za-z0-9_'.]*/) || s.getch
+    tokens << token
+    lines << line
+    line += token.count("\n")
   end
 
-  tokens.join("\n")
+  [tokens, lines, comments]
+end
+
+
+# The tokens of the code of content, as cpp_scan() reads them
+def cpp_tokens(content)
+  cpp_scan(content).first
+end
+
+
+# Those tokens, one per line: the same text for two files with the same
+# code. Not to be split again into tokens, as a literal may have line breaks
+def cpp_token_stream(content)
+  cpp_tokens(content).join("\n")
+end
+
+
+# The lines that a count leaves out: those whose comment has marker and,
+# after it, a reason, which has a letter or a digit of any script, as in
+# `// std-interop: <why>`. comments are those that // starts in the code,
+# by their line, as cpp_scan() gives them: the marker without a reason,
+# in a block comment or in a literal leaves nothing out, and neither does
+# a literal or a block comment that holds the whole comment
+def interop_lines(comments, marker)
+  comments.select { |_, comment| comment.match?(/#{Regexp.escape(marker)}.*[[:alnum:]]/) }
 end
 
 
@@ -166,14 +225,16 @@ end
 
 # How many times the code of content names each of
 # STD_NAMES_WITH_ALEPH_EQUIVALENT, without its comments and literals, nor
-# the lines that STD_INTEROP_MARKER marks
+# the uses whose `std` is in a line that STD_INTEROP_MARKER marks
+# (interop_lines())
 def std_uses(content)
-  code = content.lines.map do |line|
-    line.include?(STD_INTEROP_MARKER) ? line.gsub(/\bstd(\s*::)/, 'std_interop\1') : line
-  end.join
+  tokens, lines, comments = cpp_scan(content)
+  marked = interop_lines(comments, STD_INTEROP_MARKER)
   counts = Hash.new(0)
-  cpp_token_stream(code).split("\n").each_cons(4) do |a, b, c, name|
-    counts[name] += 1 if a == 'std' && b == ':' && c == ':' && STD_NAMES_WITH_ALEPH_EQUIVALENT.include?(name)
+  tokens.each_cons(4).with_index do |(a, b, c, name), i|
+    next unless a == 'std' && b == ':' && c == ':' && STD_NAMES_WITH_ALEPH_EQUIVALENT.include?(name)
+
+    counts[name] += 1 unless marked.key?(lines[i])
   end
   counts
 end
@@ -188,6 +249,70 @@ def added_std_uses(before, path, old_path = nil)
   previous = std_uses(git_show_optional("#{before}:#{old_path || path}") || '')
   current.each_with_object({}) do |(name, n), added|
     added[name] = n - previous[name] if n > previous[name]
+  end
+end
+
+
+# Whether path is a file of the library, in the root of the repository,
+# that must not name the type long more times than it does
+def long_checked_library_file?(path)
+  !path.include?('/') && (HEADER_EXTS + ['.C']).include?(File.extname(path)) &&
+    !LONG_INTEROP_FILES.include?(path)
+end
+
+
+# How many times the code of content names the type long, without its
+# comments and literals, nor the lines that LONG_INTEROP_MARKER marks
+# (interop_lines()). A long beside another long, as in
+# `unsigned long long`, or before double, names another type and does not
+# count; that of `unsigned long` and of `long int` does. Only the tokens
+# beside each long, and in its line, are looked at, so that the rule can
+# only count too many: `long unsigned long`, `double long` and a
+# `long long` with a line break between its two words, which nobody writes,
+# count as two, one and two. Taking the specifiers of a type together,
+# whatever their order and their lines, would join the long that ends a
+# `#define` with the type that starts the next line, and count neither
+def long_uses(content)
+  tokens, lines, comments = cpp_scan(content)
+  marked = interop_lines(comments, LONG_INTEROP_MARKER)
+  # The token at j, if it is in the line of that at i: the last token of
+  # a line and the first one of the next are not beside each other
+  beside = ->(i, j) { tokens[j] if j >= 0 && lines[j] == lines[i] }
+  tokens.each_index.count do |i|
+    tokens[i] == 'long' && !marked.key?(lines[i]) && beside.(i, i + 1) != 'long' &&
+      beside.(i, i + 1) != 'double' && beside.(i, i - 1) != 'long'
+  end
+end
+
+
+# How many more times than before the code of a file names the type long:
+# against the revision that the changes start from (merge_base()), and zero
+# if it does not name it more. Counting by file, moving code adds none
+def added_long_uses(before, path, old_path = nil)
+  current = long_uses(File.read(path))
+  previous = long_uses(git_show_optional("#{before}:#{old_path || path}") || '')
+  [current - previous, 0].max
+end
+
+
+# A failure for each file of the library among files_details that names
+# the type long more times than before. A long has 32 bits on 64-bit
+# Windows, where a size_t has 64: a position, an index or a count kept in
+# one is wrong there from 2^31 items on
+def long_failures(before, files_details)
+  files_details.filter_map do |detail|
+    path = detail[:path]
+    next unless long_checked_library_file?(path) && File.exist?(path)
+
+    added = added_long_uses(before, path, detail[:old_path])
+    next if added.zero?
+
+    "#{path} names the type long #{added} more #{added == 1 ? 'time' : 'times'} than before: a long " \
+      'has 32 bits on 64-bit Windows, where a container may hold 2^31 items or more; use ' \
+      'std::ptrdiff_t for a position or a difference, size_t for a count, and long long or a ' \
+      'type of <cstdint> for a number of a given width; or end each line where long is the ' \
+      'type that an interface from outside the library takes or gives with ' \
+      "`// #{LONG_INTEROP_MARKER} <why>`"
   end
 end
 
@@ -321,6 +446,7 @@ def main
                 "independent oracle, with `// #{STD_INTEROP_MARKER} <why>`"
   end
 
+  failures.concat(long_failures(before, files_details))
   failures.concat(moved_from_failures(before, files_details)) unless files_details.empty?
 
   unless failures.empty?

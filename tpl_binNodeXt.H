@@ -276,31 +276,34 @@ inline long inorder_position(Node * r, const typename Node::key_type & key,
 }
 
      /** Find the inorder position of a key in an extended binary search
-	 tree.
+	 tree, or the gap where it would go.
 
         `find_position(r, key, p, cmp)` searches `key` in the tree with root
         `r`. If `key` is found then its inorder position is returned and
         a pointer to the node containing the key is written in output
-        parameter `p`. Otherwise, the function returns the position
-        that would have `key` if this was in the tree. At this regard,
-        there are three cases:
-        -# if `key` is lesser than the minimum key of tree, then -1 is
-        returned and `p` is the node with the smallest key.
+        parameter `p`; if several keys are equivalent to `key`, it may be
+        any of them. Otherwise, the function returns the number of keys
+        less than `key` minus one, which is the position of the greatest
+        of them, and `p` is the node at the next position, the first one
+        whose key is greater than `key`. There are three cases:
+        -# if `key` is less than the minimum key of the tree, then -1 is
+        returned and `p` is the first node with the minimum key.
         -# If `key` is greater than the maximum key in the tree, then
-        the number of keys is returned and `p` is the node with the
-        maximum key in the tree.
-        -# For any other case, the returned value is the position that
-        would have `key` if this was in the tree and `p` is the node
-        whose key is immediately greater than `key`.
+        the number of keys minus one is returned and `p` is
+        `Node::NullPtr`; on an empty tree, -1 and `Node::NullPtr`.
+        -# For any other case, `key` falls between the key at the
+        returned position and that of `p`.
 
         @param[in] r root of tree
         @param[in] key to be searched
         @param[out] p reference to pointer to node
         @param[in] cmp comparison criteria
-        @return the positions of `key` in the tree
+        @return the position of `key` in the tree or, if it is not there,
+        that of the greatest key less than `key`, or -1 if there is none
         @throws anything that `cmp` throws; the search does not modify the
-        tree. It is `noexcept` only if `cmp` cannot throw, so that what a
-        comparison throws reaches the caller.
+        tree, and `p` is written only at the end. It is `noexcept` only if
+        `cmp` cannot throw, so that what a comparison throws reaches the
+        caller.
 
         @ingroup Trees
      */
@@ -332,13 +335,10 @@ long find_position(Node * r, const typename Node::key_type & key,
           return offset + static_cast<long>(COUNT(LLINK(r)));
         }
 
-  if (candidate != Node::NullPtr)
-    {
-      p = candidate;
-      return offset + static_cast<long>(COUNT(LLINK(candidate))) - 1;
-    }
-
-  p = Node::NullPtr;
+  // key is not in the tree: offset counts the keys less than it, those of
+  // the left subtree of the candidate among them, and the candidate is the
+  // node that follows them in inorder, or Node::NullPtr if there is none
+  p = candidate;
   return offset - 1;
 }
 

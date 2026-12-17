@@ -132,33 +132,101 @@ namespace Aleph
      *  std::optional or a std::variant calls `swap(a, b)` for each of its
      *  members, after `using std::swap`: a swap of the member's own, if
      *  argument-dependent lookup finds one, and std::swap() if not.
+     *
+     *  A stand-in of std::swap() that is as general as it and deleted
+     *  tells whether lookup finds one, as the test of std::ranges::swap()
+     *  does: a call is ill-formed unless argument-dependent lookup finds a
+     *  swap that wins over the stand-in. Where std::swap() is
+     *  constrained, as in libstdc++ 16 in C++20, it wins over the
+     *  stand-in too, as a swap of the member's own would; a second
+     *  stand-in, which is constrained, tells them apart there: no swap of
+     *  the standard wins over it.
      */
     namespace own_swap
     {
-      /** @brief What ordinary lookup finds, in place of std::swap().
+      /// The stand-in that is not constrained, as that of the test of
+      /// std::ranges::swap().
+      namespace loose
+      {
+        /** @brief What ordinary lookup finds, in place of std::swap().
+         *
+         *  As general as std::swap() and deleted: a call is ill-formed
+         *  unless argument-dependent lookup finds a swap that wins over
+         *  it: one of the type's own, a template more specialized, as that
+         *  of a class of the standard (a std::pair), or one as general
+         *  that is constrained, which the exchange of a class of the
+         *  standard prefers as well to a std::swap() that is not. Where
+         *  std::swap() is constrained, it wins too.
+         */
+        template <class T>
+        void swap(T &, T &) = delete;
+
+        /** @brief Whether lookup finds, for an item of type T, a swap that
+         *         wins over the stand-in.
+         *
+         *  @tparam T the type of the item.
+         */
+        template <class T>
+        concept Wins = requires (T & a, T & b) { swap(a, b); };
+
+        /** @brief A class whose associated namespaces are this one and
+         *         that of its argument.
+         *
+         *  For a Probe of a std::byte, argument-dependent lookup finds no
+         *  swap but those of the standard, of which only the generic one,
+         *  std::swap() itself, takes it.
+         */
+        template <class>
+        struct Probe {};
+      }
+
+      /// The stand-in that is constrained.
+      namespace tight
+      {
+        /** @brief What ordinary lookup finds, in place of std::swap(),
+         *         constrained.
+         *
+         *  As general as std::swap() and deleted. A swap of the type's own
+         *  or a template more specialized wins over it, but not a swap as
+         *  general that is constrained, as the std::swap() of libstdc++ 16
+         *  or one of the user: neither wins over the other, and the call is
+         *  ambiguous.
+         */
+        template <class T> requires true
+        void swap(T &, T &) = delete;
+
+        /** @brief Whether lookup finds, for an item of type T, a swap that
+         *         wins over the stand-in.
+         *
+         *  @tparam T the type of the item.
+         */
+        template <class T>
+        concept Wins = requires (T & a, T & b) { swap(a, b); };
+      }
+
+      /** @brief Whether std::swap() wins over the stand-in that is not
+       *         constrained.
        *
-       *  The test of std::ranges::swap(): it is as general as std::swap()
-       *  and deleted, so that a call is ill-formed unless argument-dependent
-       *  lookup finds a swap that wins over it: one of the type's own, a
-       *  template more specialized, as that of a class of the standard (a
-       *  std::pair), or one as general that is constrained, which the
-       *  exchange of a class of the standard prefers as well to a
-       *  std::swap() that is not.
-       *
-       *  @note libstdc++ 16 constrains std::swap() in C++20, which then wins
-       *  over this one too: an item of the standard, as a std::byte or a
-       *  std::reference_wrapper, is taken to have a swap of its own, and a
-       *  class of the standard that holds one is exchanged, as it was.
+       *  It does where it is constrained, as in libstdc++ 16 in C++20;
+       *  not with the libstdc++ up to 15, with libc++, nor with the
+       *  library of MSVC.
        */
-      template <class T>
-      void swap(T &, T &) = delete;
+      inline constexpr bool std_swap_wins = loose::Wins<loose::Probe<std::byte>>;
 
       /** @brief Whether an item of type T has a swap of its own.
+       *
+       *  Whether a swap wins over the stand-in that is not constrained
+       *  and, where std::swap() wins over it too (std_swap_wins), over the
+       *  constrained one as well, which no swap of the standard does. A
+       *  swap of the user that is as general as std::swap() and
+       *  constrained is then not found either, but with such a library the
+       *  exchange of a class of the standard that holds a member with one
+       *  is ambiguous, and does not compile: no exchange calls it.
        *
        *  @tparam T the type of the item.
        */
       template <class T>
-      concept Found = requires (T & a, T & b) { swap(a, b); };
+      concept Found = loose::Wins<T> and (not std_swap_wins or tight::Wins<T>);
     }
 
     /** @brief Whether the assignment of an item writes through a reference.
@@ -298,6 +366,51 @@ namespace Aleph
       return p;
     }
 
+    /** @brief Whether a direct initialization moves an item with no throw,
+     *         and a copy initialization may throw or cannot be made.
+     *
+     *  So it is when the move constructor of the item is explicit and does
+     *  not throw, and its copy constructor may throw or is deleted: a
+     *  direct initialization, `T x(std::move(y))`, takes the move
+     *  constructor, and a copy initialization, `T x = std::move(y)`, takes
+     *  no constructor that is explicit.
+     *
+     *  @tparam T the type of the item.
+     */
+    template <class T>
+    inline constexpr bool moves_only_directly =
+      std::is_nothrow_constructible_v<T, T &&> and not std::is_nothrow_convertible_v<T &&, T>;
+
+    /** @brief Exchange two items.
+     *
+     *  By std::swap(), but for an item that moves_only_directly says, which
+     *  is exchanged by three moves, with a direct initialization. The
+     *  generic std::swap() of libstdc++ and that of the library of MSVC
+     *  initialize their temporary by copy: they would copy such an item,
+     *  or could not be instantiated, and they say that they do not throw,
+     *  so that a copy that throws would end the program. That of libc++
+     *  initializes it directly, as this one does.
+     *
+     *  @tparam T the type of the items.
+     *  @param[in,out] a an item.
+     *  @param[in,out] b another item.
+     *  @throws what the moves of the items throw, if std::swap() says that
+     *          they may: for such an item, what its move assignment throws.
+     */
+    template <class T>
+    inline constexpr
+    void swap_items(T & a, T & b) noexcept(noexcept(std::swap(a, b)))
+    {
+      if constexpr (moves_only_directly<T>)
+        {
+          T tmp(std::move(a));
+          a = std::move(b);
+          b = std::move(tmp);
+        }
+      else
+        std::swap(a, b);
+    }
+
     /** @brief Take back down an item that sift_up() took up.
      *
      *  The item is exchanged with each item of its way, which the indexes
@@ -316,7 +429,7 @@ namespace Aleph
       for (auto levels = std::bit_width(r) - std::bit_width(i); levels != 0; )
         {
           const size_t c = r >> --levels; // the child of i on the way to r
-          std::swap(ptr[i], ptr[c]);
+          arrayheap_detail::swap_items(ptr[i], ptr[c]);
           i = c;
         }
     }
@@ -334,7 +447,7 @@ namespace Aleph
     void undo_sift_down(A ptr, size_t i, const size_t l)
     {
       for (; i != l; i = u_index(i))
-        std::swap(ptr[i], ptr[u_index(i)]);
+        arrayheap_detail::swap_items(ptr[i], ptr[u_index(i)]);
     }
 
     /** @brief Move the element at position `l` downwards to its place, by
@@ -377,7 +490,7 @@ namespace Aleph
               if (cmp(ptr[i], ptr[c])) [[likely]] // does the heap property hold?
                 return i; // yes ==> stop
 
-              std::swap(ptr[c], ptr[i]);
+              arrayheap_detail::swap_items(ptr[c], ptr[i]);
               i = c;
             }
         }
@@ -422,7 +535,7 @@ namespace Aleph
               if (cmp(ptr[p], ptr[i])) [[likely]] // does the heap property hold?
                 return ptr[i]; // yes, the entire range is already a heap
 
-              std::swap(ptr[p], ptr[i]); // swap nodes and restore level p
+              arrayheap_detail::swap_items(ptr[p], ptr[i]); // swap nodes and restore level p
             }
         }
       catch (...)
@@ -711,7 +824,7 @@ namespace Aleph
       arrayheap_detail::sift_up(items, 1, i, inv_cmp);
     for (size_t i = n; i > 1; --i)
       {
-        std::swap(items[1], items[i]); // place the i-th item at the root
+        arrayheap_detail::swap_items(items[1], items[i]); // place the i-th item at the root
         arrayheap_detail::sift_down(items, 1, i - 1, inv_cmp);
       }
   }
@@ -747,7 +860,7 @@ namespace Aleph
       arrayheap_detail::sift_down(items, i, n, inv_cmp);
     for (size_t i = n; i > 1; --i)
       {
-        std::swap(items[1], items[i]); // place the i-th item at the root
+        arrayheap_detail::swap_items(items[1], items[i]); // place the i-th item at the root
         arrayheap_detail::sift_down(items, 1, i - 1, inv_cmp);
       }
   }
@@ -1108,7 +1221,7 @@ namespace Aleph
       // If the comparison throws, sift_down() takes it back to the root,
       // and the two go back to their entries
       const size_t n = num_items - 1; // the items that stay
-      T ret_val = std::move(array[1]);
+      T ret_val(std::move(array[1])); // by the move constructor, explicit or not
       if (n > 0)
         {
           T & last = array[n + 1];
@@ -1224,14 +1337,14 @@ namespace Aleph
           // entry with the last one, which goes to its place from there. If
           // the comparison throws, sift_down_up() takes it back there, and
           // the two exchange their entries again
-          std::swap(item, last);
+          arrayheap_detail::swap_items(item, last);
           try
             {
               sift_down_up(array, 1, idx, n, cmp);
             }
           catch (...)
             {
-              std::swap(item, last);
+              arrayheap_detail::swap_items(item, last);
               throw;
             }
           num_items = n;

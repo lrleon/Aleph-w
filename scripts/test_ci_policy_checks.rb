@@ -324,6 +324,301 @@ class TestCiPolicyChecks < Minitest::Test
     end
   end
 
+  def test_long_uses_counts_the_long_of_the_code_only
+    code = <<~CPP
+      // long in a comment
+      /* long in a block */
+      const char * s = "long in a literal";
+      long a;  unsigned long b;  long int c;  long unsigned d;
+      long long e;  unsigned long long f;  long long int g;  long double h;
+      const long & i = a;  auto j = static_cast<long>(e);  Array<long> k;
+      long n = mpz_get_si(z);  // long-interop: what GMP gives
+      int longer;  int to_long;  auto x = 5l;  auto y = 5L;
+    CPP
+    assert_equal 7, long_uses(code)
+  end
+
+  def test_long_uses_tells_long_from_long_long_and_from_long_double
+    assert_equal 0, long_uses('')
+    assert_equal 1, long_uses('long')
+    assert_equal 0, long_uses('long long')
+    assert_equal 0, long_uses('long double')
+    assert_equal 0, long_uses('long /* a comment between the two */ long m; long /* and here */ double q;')
+    assert_equal 2, long_uses('void f(long, long);')
+    assert_equal 2, long_uses('long a; long b;')
+    assert_equal 1, long_uses('long long a; long b;')
+    assert_equal 1, long_uses('long a; long long b;')
+    assert_equal 1, long_uses('unsigned long long a; unsigned long b;')
+    assert_equal 1, long_uses('long double a; long b; double c;')
+  end
+
+  def test_long_uses_counts_a_type_with_its_specifiers_in_another_order_or_in_two_lines
+    assert_equal 0, long_uses('unsigned long long a; long long unsigned b; long long int c;')
+    assert_equal 2, long_uses('long unsigned long a;')
+    assert_equal 2, long_uses('long int long a;')
+    assert_equal 2, long_uses('long const long a;')
+    assert_equal 1, long_uses('double long a;')
+    assert_equal 2, long_uses("long\nlong a;")
+    assert_equal 2, long_uses("unsigned long // a comment and a line break between the two\n  long a;")
+    assert_equal 1, long_uses("long\ndouble a;")
+    # A comment of two lines between the two words is a line break too
+    assert_equal 2, long_uses("long /* a comment\n   of two lines */ long a;")
+    assert_equal 1, long_uses("long /* a comment\n   of two lines */ double a;")
+  end
+  
+  def test_long_uses_counts_the_long_that_ends_a_directive
+    assert_equal 1, long_uses("#define ALEPH_INDEX long\nlong long wide = 0;\n")
+    assert_equal 2, long_uses("#define ALEPH_INDEX long\nlong narrow = 0;\n")
+    assert_equal 1, long_uses("#define ALEPH_COUNT unsigned long\n\n// The mean of them\ndouble mean = 0;\n")
+    assert_equal 2, long_uses("#define ALEPH_INDEX long\nconst long limit = 0;\n")
+    assert_equal 0, long_uses("#define ALEPH_WIDE long long\nlong double x = 0;\n")
+  end
+  
+  def test_the_counts_take_a_literal_with_line_breaks_as_one_token
+    literal = "R\"(\nlong\nstd\n:\n:\nvector\n)\""
+    assert_equal 0, long_uses("const char * s = #{literal};")
+    assert_empty std_uses("const char * s = #{literal};")
+    assert_equal [literal], cpp_tokens(literal)
+    assert_equal 1, long_uses("long n = sizeof(#{literal});")
+    assert_equal({ 'vector' => 1 }, std_uses("std::vector<char> v(sizeof(#{literal}));"))
+    assert_equal 0, long_uses("const char * s = \"a \\\nlong\\\nb\";")
+  end
+  
+  def test_cpp_scan_gives_the_line_of_each_token_and_of_each_line_comment
+    code = "a /* x\n y */ b // one\n\nR\"(\n// in it\n)\" c // two\n\"p\\\nq\" d /* // none */\n"
+    tokens, lines, comments = cpp_scan(code)
+    assert_equal ['a', 'b', "R\"(\n// in it\n)\"", 'c', "\"p\\\nq\"", 'd'], tokens
+    assert_equal [0, 1, 3, 5, 6, 7], lines
+    assert_equal({ 1 => '// one', 5 => '// two' }, comments)
+    assert_equal tokens, cpp_tokens(code)
+    assert_equal [[], [], {}], cpp_scan('')
+    assert_equal [[], [], { 0 => '// only a comment' }], cpp_scan('// only a comment')
+    assert_equal [['a'], [0], {}], cpp_scan("a /* a block comment\nthat does not end")
+  end
+  
+  def test_the_counts_leave_the_delimiter_of_a_raw_literal_in_a_marked_line_as_it_is
+    # The case of the review of #275: the literal closes in a line with the marker, and has a quote
+    literal = "R\"long(\n\"\n)long\""
+    code = "const char * s = #{literal}; long exempt; // long-interop: an outside API\nlong counted;\n"
+    assert_equal 1, long_uses(code)
+    assert_includes cpp_tokens(code), literal
+    assert_equal 1, long_uses(code.sub("\n\"\n", "\n"))
+    literal = "R\"std::(\n\"\n)std::\""
+    code = "const char * s = #{literal}; std::vector<int> exempt; // std-interop: an outside API\n" \
+           "std::list<int> counted;\n"
+    assert_equal({ 'list' => 1 }, std_uses(code))
+    # and it opens in a line that reads as one with the marker
+    assert_equal 2, long_uses("const char * s = R\"long( // long-interop: why\n\" )long\"; long a;\nlong b;\n")
+    assert_equal({ 'vector' => 1, 'list' => 1 },
+                 std_uses("const char * s = R\"std::( // std-interop: why\n\" )std::\"; std::vector<int> a;\n" \
+                          "std::list<int> b;\n"))
+  end
+  
+  def test_a_quoted_literal_ends_with_its_line
+    # A quote that opens no literal takes the rest of its line, and no more
+    assert_equal ['#', 'error', 'can', "'t be alone", 'long', 'a', ';'], cpp_tokens("#error can't be alone\nlong a;\n")
+    assert_equal 2, long_uses("#error can't be alone\nlong a;\nchar c = 'x';\nlong b;\n")
+    assert_equal 1, long_uses("#if 0\nit doesn't matter\n#endif\nlong a;\n")
+    assert_equal({ 'vector' => 2 },
+                 std_uses("#error can't be alone\nstd::vector<int> a;\nchar c = 'x';\nstd::vector<int> b;\n"))
+    assert_equal ['s', '=', '"it has no end', 'long', 'a', ';'], cpp_tokens("s = \"it has no end\nlong a;\n")
+    assert_equal 1, long_uses("const char * s = \"it has no end\nlong a;\n")
+    # A backslash before the line break continues the literal, whatever ends the line
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\nb\" c")
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\r\nb\" c")
+    assert_equal ["\"a\\\nb\"", 'c'], cpp_tokens("\"a\\\rb\" c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\n' c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\r\n' c")
+    assert_equal ["'\\\n'", 'c'], cpp_tokens("'\\\r' c")
+    # An escaped quote does not end it, and an escaped backslash does not escape the quote
+    assert_equal ["'\\''", "\"a\\\"b\"", "\"c\\\\\"", 'd'], cpp_tokens("'\\'' \"a\\\"b\" \"c\\\\\" d")
+    # The literal that the text cuts is one token
+    assert_equal ["\"abc\\"], cpp_tokens("\"abc\\")
+    assert_equal ["'a\\"], cpp_tokens("'a\\")
+    assert_equal ['"abc'], cpp_tokens('"abc')
+  end
+  
+  def test_a_carriage_return_ends_a_line_alone_and_before_a_line_feed
+    # As GCC and Clang read it: a comment, a directive and the line of a marker end there
+    assert_equal 2, long_uses("long a; // a note\rlong b;\n")
+    assert_equal 2, long_uses("// a comment\rlong a;\rlong b;\r")
+    assert_equal 1, long_uses("#define ALEPH_INDEX long\rdouble mean = 0;\n")
+    assert_equal 1, long_uses("long a;\rlong b; // long-interop: why\n")
+    assert_equal 0, long_uses("long a; // long-interop: why\r")
+    assert_equal({ 'vector' => 1 }, std_uses("int x; // a note\rstd::vector<int> v;\n"))
+    assert_empty std_uses("std::vector<int> v; // std-interop: why\r")
+    # and with a line feed after it, it is one line end, as before
+    assert_equal 2, long_uses("long a; // a note\r\nlong b;\r\n")
+    assert_equal 1, long_uses("long a;\r\nlong b; // long-interop: why\r\n")
+    # The lines of the tokens and of the comments count each line end once
+    assert_equal [%w[a b c], [0, 1, 4], { 2 => '// x' }], cpp_scan("a\rb\r\n// x\r\rc")
+    assert_equal [["R\"(\n\n)\"", 'd'], [0, 2], {}], cpp_scan("R\"(\r\r\n)\" d")
+  end
+  
+  def test_an_identifier_is_one_token_whatever_its_letters
+    # The case of the review of #275: a letter that is not ASCII, or a universal character name, glued to
+    # the word makes another name
+    assert_equal 0, long_uses("int long\u00E9 = 0;")
+    assert_equal 0, long_uses("int \u00E9long = 0;")
+    assert_equal 0, long_uses("int long\\u00E9 = 0; int \\u00E9long = 0;")
+    assert_equal 0, long_uses("int long\\U000000E9 = 0;")
+    assert_equal ['int', "long\u00E9", '=', '0', ';'], cpp_tokens("int long\u00E9 = 0;")
+    assert_equal 1, long_uses('long n;')
+    # A digit of another script and a mark go on with a name, and do not start one
+    assert_equal 0, long_uses("int long\u0663 = 0; int long\u0301 = 0;")
+    assert_equal 2, long_uses("\u0663long a; \u0301long b;")
+    # A letter of ASCII of either case and `_` start a name and go on with it
+    assert_equal 0, long_uses('int Along = 0; int _long = 0; int long_min = 0;')
+    # A universal character name starts a name too: no count sees it, the tokens do
+    assert_equal ['\u00E9long', '\U000000E9long'], cpp_tokens('\u00E9long \U000000E9long')
+    # GCC, Clang and MSVC take a $ in a name
+    assert_equal 0, long_uses('int $long = 0; int long$ = 0;')
+    # A blank that does not show and a byte order mark are not letters
+    assert_equal 2, long_uses("long\u00A0a; \uFEFFlong b;")
+    # The R at the end of a name does not start a raw literal
+    assert_equal 1, long_uses("#define $R\nconst char * a = $R\"(\"; long x = 0; const char * b = \")\";\n")
+    assert_equal 1, long_uses("#define \u00F1R\nconst char * a = \u00F1R\"(\"; long x = 0; const char * b = \")\";\n")
+    # The same for the standard names
+    assert_empty std_uses("\u00F1std::vector<int> v; std::vector\u00E9<int> w;")
+    assert_equal({ 'vector' => 1 }, std_uses('std::vector<int> v;'))
+  end
+  
+  def test_long_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
+    assert_equal 0, long_uses("long n = strtol(s, nullptr, 10); // long-interop: what strtol gives\n")
+    assert_equal 0, long_uses("long n = f(\"http://x\"); // of GMP (long-interop: what it gives)\n")
+    assert_equal 0, long_uses('long n = strtol(s, nullptr, 10); // long-interop: without a line break')
+    assert_equal 1, long_uses("long n; const char * s = \"long-interop:\";\n")
+    assert_equal 1, long_uses("const char * marker = \"long-interop: why\"; long value;\n")
+    assert_equal 1, long_uses("long n; // long-interop:\n")
+    assert_equal 1, long_uses("long n; // long-interop: \t \n")
+    assert_equal 1, long_uses('long n; // long-interop:')
+    assert_equal 1, long_uses("long n; /* long-interop: why */\n")
+    assert_equal 2, long_uses("long a; // long-interop:\nlong b; // the reason, a line below\n")
+    assert_equal 1, long_uses("long a; // long-interop: why\nlong b;\n")
+    # Only a comment of the code marks: not one that a literal or a block comment holds
+    assert_equal 1, long_uses("long n; const char * s = \"// long-interop: why\";\n")
+    assert_equal 1, long_uses("/* // long-interop: why */ long n;\n")
+    assert_equal 1, long_uses("const char * s = R\"(\n// long-interop: why )\"; long n;\n")
+    assert_equal 0, long_uses("/* a note */ long n; // long-interop: why\n")
+    assert_equal 0, long_uses("const char * s = \"// a literal\"; long n; // long-interop: why\n")
+    # and it marks its line alone, whatever the lines of what is before it
+    assert_equal 1, long_uses("// long-interop: why\nlong n;\n")
+    assert_equal 1, long_uses("long m;\n\nlong n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; /* a comment\n   of two lines */ long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; f(R\"(\n)\"); long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long m; f(\"a\\\nb\"); long n; // long-interop: why\n")
+    assert_equal 1, long_uses("long n; // long-interop: why\n\n/* a comment\n   of two lines */ f(R\"(\n)\"); long m;\n")
+    # The reason has a letter or a digit, of any script: not only blanks that do not show, nor a sign
+    assert_equal 1, long_uses("long n; // long-interop: \u00A0\n")
+    assert_equal 1, long_uses("long n; // long-interop: \u200B\u2003\uFEFF\n")
+    assert_equal 1, long_uses("long n; // long-interop: -\n")
+    assert_equal 1, long_uses("long n; // the reason before it, long-interop:\n")
+    assert_equal 0, long_uses("long n; // long-interop: \u00A0what GMP gives\n")
+    assert_equal 0, long_uses("long n; // long-interop: \u03BB\n")
+    assert_equal 0, long_uses("long n; // long-interop: 64\n")
+  end
+  
+  def test_std_uses_leaves_a_line_out_only_for_the_marker_in_a_comment_with_a_reason
+    one = { 'vector' => 1 }
+    assert_empty std_uses("std::vector<int> v; // std-interop: what the other library takes\n")
+    assert_empty std_uses('std::vector<int> v; // std-interop: without a line break')
+    assert_equal one, std_uses("std::vector<int> v; const char * s = \"std-interop: why\";\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop:\n")
+    assert_equal one, std_uses('std::vector<int> v; // std-interop:')
+    assert_equal one, std_uses("std::vector<int> v; /* std-interop: why */\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: why\nstd::vector<int> w;\n")
+    # Only a comment of the code marks: not one that a literal or a block comment holds
+    assert_equal one, std_uses("std::vector<int> v; const char * s = \"// std-interop: why\";\n")
+    assert_equal one, std_uses("/* // std-interop: why */ std::vector<int> v;\n")
+    assert_equal one, std_uses("const char * s = R\"(\n// std-interop: why )\"; std::vector<int> v;\n")
+    assert_empty std_uses("/* a note */ std::vector<int> v; // std-interop: why\n")
+    # and it marks its line alone, whatever the lines of what is before it
+    assert_equal one, std_uses("// std-interop: why\nstd::vector<int> v;\n")
+    assert_equal one, std_uses("std::vector<int> w;\n\nstd::vector<int> v; // std-interop: why\n")
+    assert_equal one, std_uses("std::vector<int> w; /* a comment\n   of two lines */ std::vector<int> v; // std-interop: why\n")
+    assert_equal one, std_uses("std::vector<int> w; f(R\"(\n)\"); std::vector<int> v; // std-interop: why\n")
+    # The line of a use is that of its std
+    assert_equal one, std_uses("std::\n  vector<int> v; // std-interop: why\n")
+    assert_empty std_uses("std:: // std-interop: why\n  vector<int> v;\n")
+    assert_equal({ 'list' => 1 }, std_uses("std::vector<int> v; std::list<int> // std-interop: why\n  l; std::list<int> m;\n"))
+    # The reason has a letter or a digit
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: \u00A0\n")
+    assert_equal one, std_uses("std::vector<int> v; // std-interop: -\n")
+    assert_empty std_uses("std::vector<int> v; // std-interop: \u03BB\n")
+  end
+  
+  def test_added_long_uses_counts_what_a_file_adds
+    path = 'tpl_x.H'
+    before = 'origin/main'
+    old_content = "long a;\nlong long w;\nlong b;\n"
+    cases = {
+      old_content => 0,
+      "long b;\nlong a;\nlong long w;\n" => 0, # moved
+      "long a;\nlong long w;\n" => 0, # one less
+      "long a;\nlong long w;\nstd::ptrdiff_t b;\nlong c;\n" => 0, # one for another
+      "#{old_content}long c;\n" => 1,
+      "#{old_content}long c;\nunsigned long d;\n" => 2,
+      "#{old_content}long long c;\nlong double d;\n" => 0,
+      "#{old_content}long c = strtol(s, nullptr, 10); // long-interop: what strtol gives\n" => 0
+    }
+    def_mock_git_show({ "#{before}:#{path}" => old_content }) do
+      cases.each do |new_content, added|
+        def_mock_file_read({ path => new_content }) do
+          assert_equal added, added_long_uses(before, path), new_content
+        end
+      end
+    end
+  end
+
+  def test_added_long_uses_of_a_new_and_of_a_renamed_file
+    before = 'origin/main'
+    code = "long a;\nunsigned long b;\n"
+    def_mock_git_show({ "#{before}:old.H" => code }) do
+      def_mock_file_read({ 'new.H' => code, 'fresh.H' => code }) do
+        assert_equal 0, added_long_uses(before, 'new.H', 'old.H')
+        assert_equal 2, added_long_uses(before, 'fresh.H')
+      end
+    end
+  end
+
+  def test_long_checked_library_files
+    assert long_checked_library_file?('tpl_dynArray.H')
+    assert long_checked_library_file?('ah-convert.H')
+    assert long_checked_library_file?('hash-fct.C')
+    refute long_checked_library_file?('gmpfrxx.h')
+    refute long_checked_library_file?('Tests/dynarray.cc')
+    refute long_checked_library_file?('Tests/graph_harness.H')
+    refute long_checked_library_file?('Examples/dijkstra_example.cc')
+    refute long_checked_library_file?('scripts/ci_policy_checks.rb')
+    refute long_checked_library_file?('CMakeLists.txt')
+  end
+
+  # One failure for each file of the library that names long more times
+  # than before: not for the files of GMP, the tests, a file that is gone,
+  # one that names it fewer times, nor one renamed with what it had
+  def test_long_failures_names_each_file_of_the_library_that_adds_a_long
+    before = 'origin/main'
+    olds = { 'tpl_x.H' => "long a;\n", 'tpl_y.H' => "long a;\nlong b;\n", 'tpl_old.H' => "long a;\n" }
+    news = { 'tpl_x.H' => "long a;\nlong b;\nunsigned long c;\n", 'tpl_y.H' => "long long a;\nlong b;\n",
+             'gmpfrxx.h' => "long a;\n", 'Tests/x_test.cc' => "long a;\n", 'tpl_new.H' => "unsigned long n;\n",
+             'tpl_renamed.H' => "long a;\n", 'tpl_marked.H' => "long a; // long-interop: what GSL takes\n" }
+    details = (news.keys + ['tpl_gone.H']).map { |p| { status: 'M', path: p, old_path: p } }
+    details.find { |d| d[:path] == 'tpl_renamed.H' }.merge!(status: 'R', old_path: 'tpl_old.H')
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p('Tests')
+        news.each { |path, text| File.write(path, text) }
+        def_mock_git_show(olds.transform_keys { |path| "#{before}:#{path}" }) do
+          failures = long_failures(before, details)
+          assert_equal 2, failures.size, failures.inspect
+          assert_match(/\Atpl_x\.H names the type long 2 more times than before: /, failures[0])
+          assert_match(/\Atpl_new\.H names the type long 1 more time than before: /, failures[1])
+          failures.each { |f| assert_includes f, '`// long-interop: <why>`' }
+        end
+      end
+    end
+  end
+
   private
 
   # A test with two std::vector, a and b, apart from the assertion that a

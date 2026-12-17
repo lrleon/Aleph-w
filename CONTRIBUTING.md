@@ -94,6 +94,14 @@ These are enforced in review; please follow them to keep diffs small.
   through GCC with `-Wstrict-aliasing=1` and fails on a cast that it warns of,
   unless it is one of those of `scripts/strict_aliasing_allowed.list`, a list
   that only shrinks.
+- **Integer types**: a `long` has 32 bits on 64-bit Windows, where a container
+  may hold 2^31 items or more. Use `std::ptrdiff_t` for a position or a
+  difference, `size_t` for a count, and `long long` or a type of `<cstdint>`
+  for a number of a given width. `policy-checks` fails if a file of the
+  library names the type `long` more times than before
+  (`scripts/ci_policy_checks.rb`). Where `long` is the type that an interface
+  from outside the library takes or gives, end the line with
+  `// long-interop: <why>`.
 
 ## Documentation
 
