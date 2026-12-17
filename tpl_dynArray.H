@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 #include <string>
@@ -1453,19 +1454,19 @@ public:
         }
 
     // segment and block first indexes
-    const long idx_first_seg = index_in_dir(old_dim - 1);
-    const long idx_first_block = index_in_seg(old_dim - 1);
+    const std::ptrdiff_t idx_first_seg = index_in_dir(old_dim - 1);
+    const std::ptrdiff_t idx_first_block = index_in_seg(old_dim - 1);
 
     // segment and block last indexes
-    const long idx_last_seg = index_in_dir(new_dim - 1);
-    const long idx_last_block = index_in_seg(new_dim - 1);
-    for (long idx_seg = index_in_dir(old_dim - 1); idx_seg >= idx_last_seg;
+    const std::ptrdiff_t idx_last_seg = index_in_dir(new_dim - 1);
+    const std::ptrdiff_t idx_last_block = index_in_seg(new_dim - 1);
+    for (std::ptrdiff_t idx_seg = index_in_dir(old_dim - 1); idx_seg >= idx_last_seg;
          --idx_seg)  // recorre descendentemente los segmentos
       {
         if (dir[idx_seg] == nullptr)  // ¿hay un segmento?
           continue;                   // no ==> Advance to the next
 
-        long idx_block =  // First block to be released
+        std::ptrdiff_t idx_block =  // First block to be released
           idx_seg == idx_first_seg ? idx_first_block : seg_size - 1;
 
         // Libera descendentemente los bloques reservados del segmento
