@@ -1289,7 +1289,10 @@ class TestCiGuideExamples < Minitest::Test
       "#include <Thing.H>\nnamespace Aleph { int none(); }\nint main() { return Aleph::none(); }\n" =>
         /does not compile: .*undefined reference/ }.each do |code, reason|
       assert_equal 0, gate({ 'README.es.md' => block(code) }).first, 'it compiles'
-      status, out = run_gate({ 'README.es.md' => block(code) }, '--timeout', '2')
+      # Only those that do not end have 2 s: one that aborts may take more,
+      # as its core goes to a program such as apport, more with a load
+      time = reason.source.start_with?('does not end') ? %w[--timeout 2] : []
+      status, out = run_gate({ 'README.es.md' => block(code) }, *time)
       assert_equal 1, status, code
       assert_match(reason, out)
       assert_equal 1, out.scan('[fail]').size, out
@@ -1585,10 +1588,12 @@ class TestCiGuideExamples < Minitest::Test
     Process.define_singleton_method(:detach, real) if real
   end
 
-  # Whether a process runs: not if it is gone, nor if it is a zombie, which
-  # waits for its parent
+  # Whether a process runs: not if it is gone, nor if it has ended, as a
+  # zombie (Z), which waits for its parent, or a dead one (X), which its
+  # parent is taking: that is a moment, but a test that looks just when the
+  # parent takes it sees it, more with a load
   def running?(pid)
-    File.read("/proc/#{pid}/stat").rpartition(')').last.lstrip[0] != 'Z'
+    not %w[Z X].include?(File.read("/proc/#{pid}/stat").rpartition(')').last.lstrip[0])
   rescue Errno::ENOENT, Errno::ESRCH
     false
   end
