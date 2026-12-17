@@ -52,13 +52,13 @@
  *  int* p1 = new int(42);
  *  int* p2 = new int(100);
  *
- *  long idx1 = table.insert_pointer(p1);  // Returns 0
- *  long idx2 = table.insert_pointer(p2);  // Returns 1
+ *  std::ptrdiff_t idx1 = table.insert_pointer(p1);  // Returns 0
+ *  std::ptrdiff_t idx2 = table.insert_pointer(p2);  // Returns 1
  *
  *  table.remove_pointer(idx1);  // Index 0 now available for reuse
  *
  *  int* p3 = new int(200);
- *  long idx3 = table.insert_pointer(p3);  // Returns 0 (reused)
+ *  std::ptrdiff_t idx3 = table.insert_pointer(p3);  // Returns 0 (reused)
  *
  *  // Verify a pointer matches its index
  *  void* verified = table.verify_pointer(idx2, p2);  // Returns p2
@@ -73,12 +73,21 @@
  *  have been used at some point. When removing the top pointer, the
  *  heap contracts automatically, releasing memory.
  *
+ *  @section pt_index_type Why the indexes are std::ptrdiff_t
+ *  An index, and every count that the table gives, is a `std::ptrdiff_t`:
+ *  signed, for `Null_Index`, which is -1, and of 64 bits on every 64-bit
+ *  system. Up to 7.11 they were `long`, which has 32 bits on 64-bit
+ *  Windows, where a table may hold 2^31 pointers or more. On Linux and on
+ *  macOS `std::ptrdiff_t` is `long` itself, so nothing changes there.
+ *
  *  @ingroup Utilities
  *  @author Leandro Rabindranath Leon
  */
 
 # ifndef POINTER_TABLE_H
 # define POINTER_TABLE_H
+
+# include <cstddef>
 
 # include <tpl_dynArray.H>
 # include <ah-errors.H>
@@ -115,15 +124,17 @@ public:
    *
    *  This constant is used internally to indicate that no valid
    *  index is available (e.g., when the free table is empty).
+   *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
    */
-  static constexpr long Null_Index = -1;
+  static constexpr std::ptrdiff_t Null_Index = -1;
 
 private:
   DynArray<void *> pointer_table;  ///< Array mapping indices to pointers
-  DynArray<long> free_table;       ///< Stack of available indices for reuse
-  long num_pointers;               ///< Count of currently stored pointers
-  long heap_index;                 ///< Next available index at the heap top
-  long threshold_size;             ///< Minimum size to maintain (prevents excessive shrinking)
+  DynArray<std::ptrdiff_t> free_table; ///< Stack of available indices for reuse
+  std::ptrdiff_t num_pointers;         ///< Count of currently stored pointers
+  std::ptrdiff_t heap_index;           ///< Next available index at the heap top
+  std::ptrdiff_t threshold_size;       ///< Minimum size to maintain (prevents excessive shrinking)
 
   /** @brief Allocates an index from the free table.
    *
@@ -135,12 +146,12 @@ private:
    *  @par Complexity
    *  O(1) amortized.
    */
-  long allocate_above_heap()
+  std::ptrdiff_t allocate_above_heap()
   {
     if (free_table.size() == 0)
       return Null_Index;
 
-    long ret_val = free_table[free_table.size() - 1];
+    std::ptrdiff_t ret_val = free_table[free_table.size() - 1];
 
     assert(ret_val >= 0 and ret_val < heap_index);
     assert(pointer_table[ret_val] == nullptr);
@@ -163,7 +174,7 @@ private:
    *  @par Complexity
    *  O(1) amortized.
    */
-  void insert_in_free_table(long i)
+  void insert_in_free_table(std::ptrdiff_t i)
   {
     assert(i >= 0 and i < heap_index);
 
@@ -182,15 +193,15 @@ private:
    *  @par Complexity
    *  O(n) where n is the size of free_table.
    */
-  void cleanup_free_table(long new_heap_index)
+  void cleanup_free_table(std::ptrdiff_t new_heap_index)
   {
     if (free_table.size() == 0)
       return;
 
     // Remove all indices >= new_heap_index from free_table
     // We need to compact the free_table, keeping only valid indices
-    long write_pos = 0;
-    for (long read_pos = 0; read_pos < static_cast<long>(free_table.size()); ++read_pos)
+    std::ptrdiff_t write_pos = 0;
+    for (std::ptrdiff_t read_pos = 0; read_pos < static_cast<std::ptrdiff_t>(free_table.size()); ++read_pos)
       {
         if (free_table[read_pos] < new_heap_index)
           {
@@ -200,7 +211,7 @@ private:
           }
       }
 
-    if (write_pos < static_cast<long>(free_table.size()))
+    if (write_pos < static_cast<std::ptrdiff_t>(free_table.size()))
       free_table.cut(write_pos);
   }
 
@@ -215,7 +226,7 @@ private:
    *  @par Complexity
    *  O(1).
    */
-  bool is_valid_index(long i) const noexcept
+  bool is_valid_index(std::ptrdiff_t i) const noexcept
   {
     return i >= 0 and i < heap_index;
   }
@@ -231,7 +242,7 @@ private:
    *  @par Complexity
    *  O(1).
    */
-  bool pointer_matches_with_index(long i, const void *ptr) const noexcept
+  bool pointer_matches_with_index(std::ptrdiff_t i, const void *ptr) const noexcept
   {
     assert(is_valid_index(i));
     return pointer_table(i) == ptr;
@@ -265,13 +276,13 @@ private:
       return false;
 
     // Verify count consistency
-    if (num_pointers != heap_index - static_cast<long>(free_table.size()))
+    if (num_pointers != heap_index - static_cast<std::ptrdiff_t>(free_table.size()))
       return false;
 
     // Verify all free_table indices are valid and point to nullptr
     for (size_t j = 0; j < free_table.size(); ++j)
       {
-        long idx = free_table(j);
+        std::ptrdiff_t idx = free_table(j);
         if (idx < 0 or idx >= heap_index)
           return false;
         if (pointer_table(idx) != nullptr)
@@ -303,7 +314,7 @@ public:
    */
   Pointer_Table(size_t initial_size = 0)
     : pointer_table(initial_size), free_table(0),
-      num_pointers(0), heap_index(0), threshold_size(static_cast<long>(initial_size))
+      num_pointers(0), heap_index(0), threshold_size(static_cast<std::ptrdiff_t>(initial_size))
   {
     // DynArray initializes to default (nullptr for pointers)
     // No explicit initialization loop needed
@@ -389,19 +400,26 @@ public:
    *
    *  @see busies() for the number of stored pointers.
    *
+   *  @note The count is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  long size() const noexcept { return pointer_table.size(); }
+  std::ptrdiff_t size() const noexcept
+  {
+    return static_cast<std::ptrdiff_t>(pointer_table.size());
+  }
 
   /** @brief Returns the number of pointers currently stored.
    *
    *  @return The count of non-null pointer entries.
    *
+   *  @note The count is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  long busies() const noexcept { return num_pointers; }
+  std::ptrdiff_t busies() const noexcept { return num_pointers; }
 
   /** @brief Returns the number of recyclable indices.
    *
@@ -410,10 +428,15 @@ public:
    *
    *  @return The count of free (recyclable) indices.
    *
+   *  @note The count is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  long frees() const noexcept { return free_table.size(); }
+  std::ptrdiff_t frees() const noexcept
+  {
+    return static_cast<std::ptrdiff_t>(free_table.size());
+  }
 
   /** @brief Returns the current heap index (high water mark).
    *
@@ -422,10 +445,12 @@ public:
    *
    *  @return The current heap index.
    *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  long get_heap_index() const noexcept { return heap_index; }
+  std::ptrdiff_t get_heap_index() const noexcept { return heap_index; }
 
   /** @brief Returns the threshold size.
    *
@@ -434,10 +459,12 @@ public:
    *
    *  @return The threshold size.
    *
+   *  @note The count is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  long get_threshold() const noexcept { return threshold_size; }
+  std::ptrdiff_t get_threshold() const noexcept { return threshold_size; }
 
   /** @brief Checks if the table is empty.
    *
@@ -463,6 +490,8 @@ public:
    *           it impossible to distinguish between a free slot and
    *           an intentionally stored nullptr.
    *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1) amortized.
    *
@@ -470,15 +499,15 @@ public:
    *  @code
    *  Pointer_Table table;
    *  int* p = new int(42);
-   *  long idx = table.insert_pointer(p);
+   *  std::ptrdiff_t idx = table.insert_pointer(p);
    *  // idx can now be used to retrieve or remove p
    *  @endcode
    */
-  long insert_pointer(void *ptr)
+  std::ptrdiff_t insert_pointer(void *ptr)
   {
     assert(invariant());
 
-    long ret_val = allocate_above_heap();
+    std::ptrdiff_t ret_val = allocate_above_heap();
 
     if (ret_val == Null_Index)
       ret_val = heap_index++;
@@ -504,6 +533,8 @@ public:
    *  @throws std::range_error If `i` is out of valid range.
    *  @throws std::domain_error If index `i` is already free (nullptr).
    *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1) amortized for typical removals. O(n) worst case when
    *  removing from heap top triggers cleanup of free_table.
@@ -512,13 +543,13 @@ public:
    *  @code
    *  Pointer_Table table;
    *  int* p = new int(42);
-   *  long idx = table.insert_pointer(p);
+   *  std::ptrdiff_t idx = table.insert_pointer(p);
    *
    *  delete p;
    *  table.remove_pointer(idx);  // Index now available for reuse
    *  @endcode
    */
-  void remove_pointer(long i)
+  void remove_pointer(std::ptrdiff_t i)
   {
     assert(invariant());
 
@@ -569,10 +600,12 @@ public:
    *
    *  @throws std::range_error If `i` is out of valid range.
    *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    */
-  void * get_pointer(long i) const
+  void * get_pointer(std::ptrdiff_t i) const
   {
     if (not is_valid_index(i))
       {
@@ -596,6 +629,8 @@ public:
    *  @throws std::range_error If `i` is out of valid range.
    *  @throws std::domain_error If the stored pointer doesn't match `ptr`.
    *
+   *  @note The index is a `std::ptrdiff_t`: see @ref pt_index_type.
+   *
    *  @par Complexity
    *  O(1).
    *
@@ -603,7 +638,7 @@ public:
    *  @code
    *  Pointer_Table table;
    *  int* p = new int(42);
-   *  long idx = table.insert_pointer(p);
+   *  std::ptrdiff_t idx = table.insert_pointer(p);
    *
    *  // Later, verify the pointer is still valid
    *  try {
@@ -614,7 +649,7 @@ public:
    *  }
    *  @endcode
    */
-  void * verify_pointer(long i, void *ptr) const
+  void * verify_pointer(std::ptrdiff_t i, void *ptr) const
   {
     if (not is_valid_index(i))
       {

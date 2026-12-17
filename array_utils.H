@@ -91,18 +91,23 @@ namespace Aleph
  * @throw std::out_of_range if pos >= n or num_entries > available space
  *
  * @note Uses move semantics for efficiency
+ * @note Every count and index is a `size_t`, as `n` is. They were
+ *       `long`, which has 32 bits on 64-bit Windows: there an array of
+ *       2^31 items or more threw for no reason or lost items.
  */
 template <class Tarray> inline
 void open_gap(Tarray & ptr, size_t n, size_t pos = 0, size_t num_entries = 1)
 {
   ah_out_of_range_error_if(pos >= n) << "pos is greater than n";
 
-  const long navail = long(n) - pos;
-  ah_out_of_range_error_if(long(num_entries) > navail)
+  // pos < n, so n - pos entries are available
+  ah_out_of_range_error_if(num_entries > n - pos)
       << "num_entries is greater than number of available entries";
 
-  for (long k = n - num_entries - 1, i = n - 1; k >= long(pos); --i, --k)
-    ptr[i] = std::move(ptr[k]);
+  // From the last one down, each of the n - pos - num_entries entries of
+  // [pos, n - num_entries) moves num_entries places up
+  for (size_t m = n - pos - num_entries, i = n - 1; m > 0; --m, --i)
+    ptr[i] = std::move(ptr[i - num_entries]);
 }
 
 /**
@@ -120,6 +125,9 @@ void open_gap(Tarray & ptr, size_t n, size_t pos = 0, size_t num_entries = 1)
  * @throw std::out_of_range if pos >= n or num_entries > remaining elements
  *
  * @note Uses move semantics for efficiency
+ * @note Every count and index is a `size_t`, as `n` is. They were
+ *       `long`, which has 32 bits on 64-bit Windows: there an array of
+ *       2^31 items or more threw for no reason.
  */
 template <typename T> inline
 void close_gap(T * ptr, size_t n, size_t pos, size_t num_entries = 1)
@@ -128,9 +136,9 @@ void close_gap(T * ptr, size_t n, size_t pos, size_t num_entries = 1)
 
   ah_out_of_range_error_if(pos >= n) << "pos is greater than n";
 
-  const long navail = n - pos;
-  ah_out_of_range_error_if(long(num_entries) > navail)
-      << "num_entries is greater than pos";
+  // pos < n, so n - pos entries remain from pos on
+  ah_out_of_range_error_if(num_entries > n - pos)
+      << "num_entries is greater than the number of entries from pos";
 
   for (size_t i = pos; i < n - num_entries; ++i)
     ptr[i] = std::move(ptr[i + num_entries]);

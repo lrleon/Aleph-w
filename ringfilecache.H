@@ -88,6 +88,7 @@
 # include <string>
 # include <sstream>
 # include <type_traits>
+# include <cstddef>
 
 # include <ah-errors.H>
 # include <tpl_array.H>
@@ -419,31 +420,40 @@ public:
       ah_out_of_range_error_if(pos >= cache_ptr->dim) << s.str();
     }
 
-    void increase_pos(const long delta = 1) noexcept
+    // delta is at most 2^63, the magnitude of the least std::ptrdiff_t,
+    // and pos is less than dim, which is less than 2^63, as the file has
+    // dim entries: their sum fits in a size_t
+    void move_up(const size_t delta) noexcept
     {
-      if (delta < 0)
-        {
-          decrease_pos(-delta);
-          return;
-        }
-
       const size_t dim = cache_ptr->dim;
-      pos = (pos + static_cast<size_t>(delta)) % dim;
+      pos = (pos + delta) % dim;
     }
 
-    void decrease_pos(const long delta = 1) noexcept
+    void move_down(const size_t delta) noexcept
     {
-      if (delta < 0)
-        {
-          increase_pos(-delta);
-          return;
-        }
-
       const size_t dim = cache_ptr->dim;
-      if (const size_t decr = static_cast<size_t>(delta) % dim; pos >= decr)
+      if (const size_t decr = delta % dim; pos >= decr)
         pos -= decr;
       else
         pos = dim - (decr - pos);
+    }
+
+    // -delta overflows for the least std::ptrdiff_t: the magnitude of a
+    // negative delta is taken as a size_t
+    void increase_pos(const std::ptrdiff_t delta = 1) noexcept
+    {
+      if (delta < 0)
+        move_down(size_t(0) - static_cast<size_t>(delta));
+      else
+        move_up(static_cast<size_t>(delta));
+    }
+
+    void decrease_pos(const std::ptrdiff_t delta = 1) noexcept
+    {
+      if (delta < 0)
+        move_up(size_t(0) - static_cast<size_t>(delta));
+      else
+        move_down(static_cast<size_t>(delta));
     }
 
   public:
@@ -488,30 +498,46 @@ public:
       return ret;
     }
 
-    /// Advance by `val` positions (with wraparound)
-    Pointer &operator +=(const long val) noexcept
+    /** Advance by `val` positions (with wraparound).
+
+        @note `val` is a `std::ptrdiff_t`, of 64 bits on every 64-bit
+        system. It was a `long`, which has 32 bits on 64-bit Windows,
+        where a cache may hold 2^31 entries or more; on Linux and on
+        macOS `std::ptrdiff_t` is `long` itself, so nothing changes
+        there.
+    */
+    Pointer &operator +=(const std::ptrdiff_t val) noexcept
     {
       increase_pos(val);
       return *this;
     }
 
-    /// Move back by `val` positions (with wraparound)
-    Pointer &operator -=(const long val) noexcept
+    /** Move back by `val` positions (with wraparound).
+
+        @note `val` is a `std::ptrdiff_t`: see `operator+=()`.
+    */
+    Pointer &operator -=(const std::ptrdiff_t val) noexcept
     {
       decrease_pos(val);
       return *this;
     }
 
-    /// Return a new Pointer advanced by `val` positions
-    Pointer operator +(const long val) const noexcept
+    /** Return a new Pointer advanced by `val` positions.
+
+        @note `val` is a `std::ptrdiff_t`: see `operator+=()`.
+    */
+    Pointer operator +(const std::ptrdiff_t val) const noexcept
     {
       Pointer ret = *this;
       ret += val;
       return ret;
     }
 
-    /// Return a new Pointer moved back by `val` positions
-    Pointer operator -(const long val) const noexcept
+    /** Return a new Pointer moved back by `val` positions.
+
+        @note `val` is a `std::ptrdiff_t`: see `operator+=()`.
+    */
+    Pointer operator -(const std::ptrdiff_t val) const noexcept
     {
       Pointer ret = *this;
       ret -= val;
