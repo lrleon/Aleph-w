@@ -867,8 +867,8 @@ namespace Aleph
       };
 
     if (stable)
-      Aleph::mergesort(indices.data(), 0L,
-                       static_cast<long>(indices.size() - 1), index_cmp_stable);
+      Aleph::mergesort(indices.data(), 0,
+                       static_cast<std::ptrdiff_t>(indices.size()) - 1, index_cmp_stable);
     else
       Aleph::introsort(indices.data(), indices.size(), index_cmp_unstable);
 
