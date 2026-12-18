@@ -439,6 +439,7 @@ set(TEST_PROGRAMS
     tdrbtreerk_test
     htdrbtreerk_test
     hash_fct_test
+    hash_key_length_test
     jsw_init_test
     hash_restriction_test
     hash_statistical_test
@@ -889,6 +890,32 @@ if(TARGET cxx_standard_test)
     get_target_property(_ALEPH_LIBRARY_CXX_STANDARD Aleph CXX_STANDARD)
     target_compile_definitions(cxx_standard_test PRIVATE
         ALEPH_EXPECTED_CXX_STANDARD=${_ALEPH_LIBRARY_CXX_STANDARD})
+endif()
+
+# The keys of gigabytes of hash_key_length_test need a build without
+# sanitizers. Before GCC 14, which answers __has_feature, GCC gives no sign
+# of UndefinedBehaviorSanitizer alone, so the build tells the test of any
+# -fsanitize in the flags of the configuration that it compiles: with a
+# generator of several configurations, such as Ninja Multi-Config,
+# CMAKE_BUILD_TYPE is empty and each configuration has its own flags.
+if(TARGET hash_key_length_test)
+    if(ALEPH_USE_SANITIZERS OR ALEPH_USE_MEMORY_SANITIZER
+       OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_definitions(hash_key_length_test PRIVATE HASH_TEST_SANITIZED=1)
+    endif()
+    get_property(_ALEPH_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(_ALEPH_MULTI_CONFIG)
+        set(_ALEPH_HASH_TEST_CONFIGS ${CMAKE_CONFIGURATION_TYPES})
+    else()
+        set(_ALEPH_HASH_TEST_CONFIGS ${CMAKE_BUILD_TYPE})
+    endif()
+    foreach(_ALEPH_HASH_TEST_CONFIG IN LISTS _ALEPH_HASH_TEST_CONFIGS)
+        string(TOUPPER "${_ALEPH_HASH_TEST_CONFIG}" _ALEPH_HASH_TEST_CONFIG_UPPER)
+        if("${CMAKE_CXX_FLAGS_${_ALEPH_HASH_TEST_CONFIG_UPPER}}" MATCHES "-fsanitize")
+            target_compile_definitions(hash_key_length_test PRIVATE
+                "$<$<CONFIG:${_ALEPH_HASH_TEST_CONFIG}>:HASH_TEST_SANITIZED=1>")
+        endif()
+    endforeach()
 endif()
 
 # Enable generated-document smoke tests only when the complete local TikZ
