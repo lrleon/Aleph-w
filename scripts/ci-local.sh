@@ -517,6 +517,8 @@ policy_job() {
     ruby scripts/test_cppcheck_report.rb || status=1
     ruby scripts/test_ci_strict_aliasing_warnings.rb || status=1
     ruby scripts/ci_strict_aliasing_warnings.rb --jobs "${NCPU}" || status=1
+    ruby scripts/test_ci_guide_examples.rb || status=1
+    ruby scripts/ci_guide_examples.rb --jobs "${NCPU}" || status=1
     exit ${status}
   )
 }
