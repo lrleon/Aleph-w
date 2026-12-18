@@ -38,9 +38,10 @@
  * After every operation the tree must pass its own `verify()` (the order of
  * the keys and the invariant of its type: AVL balance, red-black colors,
  * heap of priorities, subtree counters) and its keys in order must be the
- * ones of the multiset. Where it applies, `size()`, `search()`, `select()`
- * and `position()` are compared too, and the height is bounded by what the
- * invariant guarantees, which does not depend on `verify()` being right.
+ * ones of the multiset. Where it applies, `size()`, `search()`, `select()`,
+ * `position()` and `find_position()` are compared too, and the height is
+ * bounded by what the invariant guarantees, which does not depend on
+ * `verify()` being right.
  *
  * The sequences of operations are:
  *
@@ -59,7 +60,10 @@
 
 #include "search_trees_test_common.H"
 
+#include <tpl_array.H>
+
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <numeric>
 #include <optional>
@@ -67,6 +71,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 using namespace Aleph;
@@ -86,6 +91,7 @@ namespace
     {
       tree.select(i);
       tree.position(key);
+      tree.find_position(key);
     };
 
   template <class Tree>
@@ -129,6 +135,7 @@ namespace
     std::vector<std::unique_ptr<Node>> nodes; // every node ever made
     std::vector<Node *> spare;                // the ones out of the tree
     std::vector<int> keys;                    // the last traversal
+    Array<Node *> in_order;                   // and its nodes
     int height = 0;                           // and the height it saw
 
     Node * take_node(const int key)
@@ -154,6 +161,7 @@ namespace
         height = depth;
       walk(LLINK(p), depth + 1);
       keys.push_back(KEY(p));
+      in_order.append(p);
       walk(RLINK(p), depth + 1);
     }
 
@@ -179,8 +187,78 @@ namespace
           const int absent = model.empty() ? 0 : *model.rbegin() + 1;
           if (tree->position(absent).first != -1)
             return AssertionFailure() << "position() of the absent key " << absent << " is not -1";
+
+          // find_position() of each key, of each gap between two keys and
+          // of the two ends. Over a splay tree each one splays, so that the
+          // next one runs on another shape: with a key at the root, the
+          // search of the gap before it ends on the node before the gap,
+          // and that of the gap after it on the node after the gap
+          if (model.empty())
+            return check_find_position(0);
+          for (auto it = model.begin(); it != model.end(); it = model.upper_bound(*it))
+            {
+              if (auto ok = check_find_position(*it); not ok)
+                return ok;
+              if (not has(*it - 1))
+                if (auto ok = check_find_position(*it - 1); not ok)
+                  return ok;
+              if (auto ok = check_find_position(*it); not ok)
+                return ok;
+              if (not has(*it + 1))
+                if (auto ok = check_find_position(*it + 1); not ok)
+                  return ok;
+            }
         }
 
+      return AssertionSuccess();
+    }
+
+    // Where the node `p` is in the last traversal.
+    std::string describe(Node * p) const
+    {
+      if (p == nullptr)
+        return "no node";
+      for (size_t i = 0; i < in_order.size(); ++i)
+        if (in_order(i) == p)
+          return "the node at " + std::to_string(i) + ", of key " + std::to_string(KEY(p));
+      return "a node out of the tree";
+    }
+
+    // find_position(key) gives the node of the key and its position. For
+    // a key that is not in the tree, the position that it would have, the
+    // number of keys less than it, and the node at that position, the
+    // first one after the key; before every key, -1 and the first node,
+    // and after every key, the number of keys and the last node. On an
+    // empty tree, no node, and 0, or -1 over a splay tree. Neither the
+    // shape of the tree nor the search that a splay tree did before
+    // change what it gives
+    AssertionResult check_find_position(const int key)
+    {
+      const auto [pos, p] = tree->find_position(key);
+      const auto n = static_cast<std::ptrdiff_t>(in_order.size());
+
+      std::ptrdiff_t want = 0;
+      Node * want_node = nullptr;
+      if (n == 0)
+        want = std::is_same_v<Tree, Splay_Tree_Rk<int>> ? -1 : 0;
+      else if (has(key))
+        {
+          if (pos < 0 or pos >= n or in_order(static_cast<size_t>(pos)) != p or KEY(p) != key)
+            return AssertionFailure() << "find_position(" << key << ") gave " << pos << " and "
+                                      << describe(p);
+          return AssertionSuccess();
+        }
+      else
+        {
+          const auto less = std::distance(model.begin(), model.lower_bound(key));
+          want = less == 0 ? -1 : less;
+          want_node = in_order(static_cast<size_t>(less < n ? less : n - 1));
+        }
+
+      if (pos != want or p != want_node)
+        return AssertionFailure() << "find_position(" << key << ") of an absent key gave " << pos
+                                  << " and " << describe(p) << "; it must give " << want << " and "
+                                  << describe(want_node);
       return AssertionSuccess();
     }
 
@@ -338,6 +416,7 @@ namespace
         return AssertionFailure() << "verify() is false";
 
       keys.clear();
+      in_order.empty();
       height = 0;
       walk(root, 1);
       if (keys.size() != model.size() or not std::equal(keys.begin(), keys.end(), model.begin()))
@@ -543,6 +622,8 @@ namespace
 // Every sequence, in small
 // ---------------------------------------------------------------------------
 
+// The keys are 2, 4, ..., 2n, so that each gap between two of them has a
+// key that is not in the tree, whose find_position() deep_check() checks.
 TYPED_TEST(SearchTreeBattery, EveryInsertionOrderOfUpToEightKeys)
 {
   auto & tree = this->tree;
@@ -551,7 +632,8 @@ TYPED_TEST(SearchTreeBattery, EveryInsertionOrderOfUpToEightKeys)
   for (int n = 1; n <= 8; ++n)
     {
       std::vector<int> order(n);
-      std::iota(order.begin(), order.end(), 1);
+      for (int i = 0; i < n; ++i)
+        order[i] = 2 * (i + 1);
 
       do
         {

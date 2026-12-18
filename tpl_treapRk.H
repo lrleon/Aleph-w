@@ -753,9 +753,9 @@ public:
       If `key` is found then its inorder position is returned along with
       a pointer to the node containing it.
 
-      Otherwise, the the tuple returns the position that would have `key`
-      if this was in the tree and the parent node that the key would
-      had. At this regard, there are three cases:
+      Otherwise, the tuple returns the position that would have `key`
+      if this was in the tree and a node next to that position. At this
+      regard, there are three cases:
       1. if `key` is lesser than the minimum key of tree, then first is
          -1 and the node is one with the smallest key.
 
@@ -764,8 +764,11 @@ public:
          maximum key in the tree.
 
       3. For any other case, first is the inorder position that would
-         have `key` if this was in the tree and second is the node
-         whose key is inmediataly greater than `key`.
+         have `key` if this was in the tree, the number of keys less
+         than it, and second is the node at that position, whose key is
+         immediately greater than `key`.
+
+      On an empty tree, first is 0 and second is `nullptr`.
 
       @param[in] key to be searched
       @return a pair with the inorder position and and related node

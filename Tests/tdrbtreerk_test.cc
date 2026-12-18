@@ -282,9 +282,11 @@ TEST_F(TdRbTreeRkTest, FindPositionNotExisting)
   for (auto *node : nodes)
     tree.insert(node);
   
-  // 25 would be at position 2 if it existed
+  // 25 would be at position 2 if it existed, where the node of 30 is
   auto [pos, node] = tree.find_position(25);
-  EXPECT_GE(pos, 0);  // Should give a valid position
+  EXPECT_EQ(pos, 2);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(KEY(node), 30);
 }
 
 // ============================================================================
