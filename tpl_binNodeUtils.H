@@ -54,6 +54,7 @@
 #include <tpl_binNode.H>
 #include <ah-errors.H>
 # include <cassert>
+# include <cstddef>
 # include <type_traits>
 # include <utility>
 
@@ -1052,11 +1053,16 @@ inline bool level_traverse(Node *root, Operation &&operation)
     @param[in] r_i last index in `inorder`
     @return the root of built tree
     \throw bad_alloc if there is no enough memory
+    @note The indexes are `std::ptrdiff_t`: signed, since an empty range
+    has its last index before its first, and of 64 bits also on 64-bit
+    Windows, where a `long` has 32.
     @ingroup Trees
  */
 template <template <class> class Node, typename Key>
-inline Node<Key> *build_tree(const DynArray<Key> &preorder, long l_p, long r_p,
-                             const DynArray<Key> &inorder, long l_i, long r_i)
+inline Node<Key> *build_tree(const DynArray<Key> &preorder,
+                             std::ptrdiff_t l_p, std::ptrdiff_t r_p,
+                             const DynArray<Key> &inorder,
+                             std::ptrdiff_t l_i, std::ptrdiff_t r_i)
 {
   if (l_p > r_p)
     {
@@ -1073,8 +1079,8 @@ inline Node<Key> *build_tree(const DynArray<Key> &preorder, long l_p, long r_p,
   assert(l_i <= r_i);
 
   // Find root key position in inorder array
-  int i = -1;
-  for (int j = l_i; j <= r_i; ++j)
+  std::ptrdiff_t i = -1;
+  for (std::ptrdiff_t j = l_i; j <= r_i; ++j)
     if (inorder[j] == preorder[l_p])
       {
         i = j - l_i;
@@ -1091,9 +1097,31 @@ inline Node<Key> *build_tree(const DynArray<Key> &preorder, long l_p, long r_p,
   return root;
 }
 
+/** Build a binary tree from its postorder and inorder traversals
+
+    `build_postorder()` takes two dynamic arrays with the postorder and
+    inorder traversal of keys and builds the correspondent tree.
+
+    @param[in] post array with the postorder traversal
+    @param[in] lp first index in `post`
+    @param[in] rp last index in `post`
+    @param[in] in array with the inorder traversal
+    @param[in] li first index in `in`
+    @param[in] ri last index in `in`
+    @return the root of built tree
+    @throws std::bad_alloc if there is not enough memory
+    @throws std::domain_error if the key of a root is not in its range of
+    `in`
+    @note The indexes are `std::ptrdiff_t`: signed, since an empty range
+    has its last index before its first, and of 64 bits also on 64-bit
+    Windows, where a `long` has 32.
+    @ingroup Trees
+ */
 template <template <class> class Node, typename Key>
-inline Node<Key> *build_postorder(const DynArray<Key> &post, long lp, long rp,
-                                  const DynArray<Key> &in, long li, long ri)
+inline Node<Key> *build_postorder(const DynArray<Key> &post,
+                                  std::ptrdiff_t lp, std::ptrdiff_t rp,
+                                  const DynArray<Key> &in,
+                                  std::ptrdiff_t li, std::ptrdiff_t ri)
 {
   assert(rp - lp == ri - li);
   if (lp > rp)
@@ -1102,7 +1130,7 @@ inline Node<Key> *build_postorder(const DynArray<Key> &post, long lp, long rp,
   auto *root = new Node<Key>(post[rp]);
 
   // Search in inorder array the index of root
-  int i = li;
+  std::ptrdiff_t i = li;
   for (; i <= ri; ++i)
     if (in[i] == post[rp])
       break;
@@ -2978,7 +3006,7 @@ class BinNodeInfixIterator
 {
   mutable Node *root = Node::NullPtr;
   Node *curr = Node::NullPtr;
-  mutable long pos = 0;
+  mutable std::ptrdiff_t pos = 0;
 
   // Pending nodes. Up to Inline_Depth of them live inside the iterator, so
   // iterating a tree that is not deeper never allocates; a deeper tree moves
@@ -3031,7 +3059,7 @@ class BinNodeInfixIterator
       return;
 
     const size_t n = count_nodes(root);
-    pos = static_cast<long>(pos == Pos_On_Last ? n - 1 : n);
+    pos = static_cast<std::ptrdiff_t>(pos == Pos_On_Last ? n - 1 : n);
   }
 
   static Node *advance_to_max(Node *r) noexcept

@@ -129,7 +129,7 @@ int main(int argc, char *argv[])
 
   for (i = 0; i < n; ++i)
     {
-      std::pair<int,Treap_Rk<int>::Node*> pos = tree.position(keys[i]);
+      const auto pos = tree.position(keys[i]);
       cout << keys[i] << "<-->" << pos.first << endl;
     }
 

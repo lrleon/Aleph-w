@@ -50,6 +50,7 @@
 # ifndef TPL_RBRK_H
 # define TPL_RBRK_H
 
+# include <cstddef>
 # include <ahFunction.H>
 # include <tpl_arrayStack.H>
 # include <tpl_binNodeUtils.H>
@@ -726,11 +727,14 @@ public:
       does not modify the tree, so it is left as it was.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
   */
-  std::pair<long, Node*> position(const Key & key) const
+  std::pair<std::ptrdiff_t, Node*> position(const Key & key) const
     noexcept(nothrow_compare_copy_v<Compare, Key>)
   {
-    std::pair<long, Node*> ret_val;
+    std::pair<std::ptrdiff_t, Node*> ret_val;
 
     ret_val.first = BinTreeXt_Operation<Node, Compare>(cmp).
       inorder_position(root, key, ret_val.second);
@@ -759,11 +763,14 @@ public:
       does not modify the tree, so it is left as it was.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
   */
-  std::pair<long, Node*> find_position(const Key & key) const
+  std::pair<std::ptrdiff_t, Node*> find_position(const Key & key) const
     noexcept(nothrow_compare_copy_v<Compare, Key>)
   {
-    std::pair<long, Node*> r(-2, nullptr);
+    std::pair<std::ptrdiff_t, Node*> r(-2, nullptr);
 
     r.first = BinTreeXt_Operation<Node, Compare>(cmp).
       find_position(root, key, r.second);
