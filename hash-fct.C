@@ -396,12 +396,11 @@ size_t jen_hash(const void *key, size_t length, unsigned initval) noexcept
 // Modern hashes
 // ============================================================================
 
-void MurmurHash3_x86_32 ( const void * key, int len,
+void MurmurHash3_x86_32 ( const void * key, size_t len,
                           uint32_t seed, void * out )
 {
   const uint8_t * data = (const uint8_t*)key;
-  const int nblocks = len / 4;
-  int i;
+  const size_t nblocks = len / 4;
 
   uint32_t h1 = seed;
 
@@ -411,7 +410,7 @@ void MurmurHash3_x86_32 ( const void * key, int len,
   //----------
   // body
 
-  for(i = 0; i < nblocks; i++)
+  for(size_t i = 0; i < nblocks; i++)
   {
     uint32_t k1 = read_le32(data + i*4);
 
@@ -442,19 +441,20 @@ void MurmurHash3_x86_32 ( const void * key, int len,
   //----------
   // finalization
 
-  h1 ^= len;
+  // The 32 low bits of the length: what the reference, whose length is
+  // an int, takes of a key that it can hash
+  h1 ^= static_cast<uint32_t>(len);
 
   h1 = fmix32(h1);
 
   write_le32(static_cast<std::uint8_t *>(out), h1);
 } 
 
-void MurmurHash3_x86_128 ( const void * key, const int len,
+void MurmurHash3_x86_128 ( const void * key, const size_t len,
                            uint32_t seed, void * out )
 {
   const uint8_t * data = (const uint8_t*)key;
-  const int nblocks = len / 16;
-  int i;
+  const size_t nblocks = len / 16;
 
   uint32_t h1 = seed;
   uint32_t h2 = seed;
@@ -469,7 +469,7 @@ void MurmurHash3_x86_128 ( const void * key, const int len,
   //----------
   // body
 
-  for(i = 0; i < nblocks; i++)
+  for(size_t i = 0; i < nblocks; i++)
   {
     const uint8_t * block = data + i*16;
     uint32_t k1 = read_le32(block);
@@ -533,7 +533,9 @@ void MurmurHash3_x86_128 ( const void * key, const int len,
   //----------
   // finalization
 
-  h1 ^= len; h2 ^= len; h3 ^= len; h4 ^= len;
+  // The 32 low bits of the length, as MurmurHash3_x86_32()
+  const uint32_t len32 = static_cast<uint32_t>(len);
+  h1 ^= len32; h2 ^= len32; h3 ^= len32; h4 ^= len32;
 
   h1 += h2; h1 += h3; h1 += h4;
   h2 += h1; h3 += h1; h4 += h1;
@@ -553,12 +555,11 @@ void MurmurHash3_x86_128 ( const void * key, const int len,
   write_le32(out_bytes + 12, h4);
 }
 
-void MurmurHash3_x64_128 ( const void * key, const int len,
+void MurmurHash3_x64_128 ( const void * key, const size_t len,
                            const uint32_t seed, void * out )
 {
   const uint8_t * data = (const uint8_t*)key;
-  const int nblocks = len / 16;
-  int i;
+  const size_t nblocks = len / 16;
 
   uint64_t h1 = seed;
   uint64_t h2 = seed;
@@ -569,7 +570,7 @@ void MurmurHash3_x64_128 ( const void * key, const int len,
   //----------
   // body
 
-  for(i = 0; i < nblocks; i++)
+  for(size_t i = 0; i < nblocks; i++)
   {
     const uint8_t * block = data + i*16;
     uint64_t k1 = read_le64(block);
@@ -617,7 +618,9 @@ void MurmurHash3_x64_128 ( const void * key, const int len,
   //----------
   // finalization
 
-  h1 ^= len; h2 ^= len;
+  // The whole length: for a key that the reference can hash, whose
+  // length is an int, it is the same number
+  h1 ^= static_cast<uint64_t>(len); h2 ^= static_cast<uint64_t>(len);
 
   h1 += h2;
   h2 += h1;
