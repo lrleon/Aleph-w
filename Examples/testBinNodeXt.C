@@ -150,7 +150,7 @@ int main(int argc, char *argv[])
     Node * q = NULL;
 
     Node * p = select(root, 0);
-    int pos = find_position(root, p->get_key() - 1, q);
+    auto pos = find_position(root, p->get_key() - 1, q);
     cout << endl << endl 
 	 <<"Pos of " << q->get_key() - 1 << " is " << pos << endl
 	 << "Next key is " << q->get_key() << endl;

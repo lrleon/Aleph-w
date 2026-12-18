@@ -35,6 +35,39 @@
  *
  *  Binary node augmented with subtree size for order statistics.
  *
+ *  @anchor ranked_tree_positions
+ *  @par Why the positions are std::ptrdiff_t
+ *
+ *  Every inorder position that the trees with rank give, and that their
+ *  iterators keep, is a `std::ptrdiff_t`: the signed type of the
+ *  difference of two pointers, which has 64 bits on every 64-bit system.
+ *  Up to 7.11 they were `long`, and those of `Treap_Rk` and of the
+ *  iterators of `Avl_Tree_Rk`, `Rb_Tree_Rk` and `Treap_Rk` were `int`.
+ *
+ *  - Not `long`: its width depends on the system. It has 64 bits on Linux
+ *    and on macOS, but 32 on 64-bit Windows, where a tree may still hold
+ *    2^31 nodes or more. There a `long` cannot hold their positions, and
+ *    the conversion of a count to it drops the high bits without any
+ *    error: with a `long` of 32 bits, the position of a node with
+ *    2^31 + 6 nodes before it is -2 147 483 642.
+ *  - Not `int`: it has 32 bits everywhere.
+ *  - Not `size_t`: a position needs a sign. find_position() gives -1 for
+ *    a key less than every key of the tree, and an iterator moved back
+ *    from the first node is at -1.
+ *  - Not `long long` or `std::int64_t`: `long long` is another type than
+ *    `long` everywhere, and so is `std::int64_t` on macOS; either would
+ *    change the signatures there for nothing. `std::ptrdiff_t` is `long`
+ *    on Linux and on macOS alike.
+ *
+ *  | 64-bit system | `long` | `std::ptrdiff_t` |
+ *  |---------------|--------|------------------|
+ *  | Linux, macOS | 64 bits | 64 bits: it is `long` |
+ *  | Windows | 32 bits | 64 bits: it is `long long` |
+ *
+ *  So on Linux and on macOS the positions that were `long` keep their
+ *  type. A caller may keep a position in an `int`, a `long` or a
+ *  `std::ptrdiff_t`, as before; the first two narrow it.
+ *
  *  @see tpl_binNodeAux.H Base node
  *  @ingroup Trees
  *  @author Leandro Rabindranath León
@@ -43,6 +76,7 @@
 # ifndef TPL_BINNODEXT_H
 # define TPL_BINNODEXT_H
 
+# include <cstddef>
 # include <limits>
 
 # include <ah-concepts.H>
@@ -215,17 +249,20 @@ Node * select(Node * root, const size_t pos, Node *& parent)
     @param[in] key to be searched
     @param[out] p pointer to the node containing `key`
     @param[in] cmp comparison criteria
-    @return inorder position of `key`
+    @return inorder position of `key`, or -1 if it is not in the tree
     @throws anything that `cmp` throws; the search does not modify the
     tree. It is `noexcept` only if `cmp` cannot throw, so that what a
     comparison throws reaches the caller.
+    @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+    Windows, where a `long` has 32: see
+    @ref ranked_tree_positions "the type of the positions".
 
     @ingroup Trees
 */
     template <RankedBinNodeLike Node, class Compare> inline
-long inorder_position(Node * r,
-                      const typename Node::key_type & key,
-                      Node *& p, Compare & cmp)
+std::ptrdiff_t inorder_position(Node * r,
+                                const typename Node::key_type & key,
+                                Node *& p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   assert(COUNT(Node::NullPtr) == 0);
@@ -237,7 +274,7 @@ long inorder_position(Node * r,
     return inorder_position(LLINK(r), key, p, cmp);
   if (cmp(KEY(r), key))
     {
-      long ret = inorder_position(RLINK(r), key, p, cmp);
+      const std::ptrdiff_t ret = inorder_position(RLINK(r), key, p, cmp);
       if (ret != -1)
         return ret + COUNT(LLINK(r)) + 1;
       return ret;
@@ -248,9 +285,9 @@ long inorder_position(Node * r,
 
 /// @brief See `inorder_position()`.
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
-      inline long inorder_position(Node * r,
-                                   const typename Node::key_type & key,
-                                   Node *& p, Compare && cmp = Compare())
+      inline std::ptrdiff_t inorder_position(Node * r,
+                                             const typename Node::key_type & key,
+                                             Node *& p, Compare && cmp = Compare())
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   return inorder_position(r, key, p, cmp);
@@ -258,8 +295,8 @@ template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>
 
 /// @brief See `inorder_position()`.
     template <BinNodeLike Node, class Compare> inline
-long inorder_position(Node * r, const typename Node::key_type & key,
-                      Compare & cmp)
+std::ptrdiff_t inorder_position(Node * r, const typename Node::key_type & key,
+                                Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   Node * p = nullptr;
@@ -268,8 +305,8 @@ long inorder_position(Node * r, const typename Node::key_type & key,
 
 /// @brief See `inorder_position()`.
     template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
-inline long inorder_position(Node * r, const typename Node::key_type & key,
-			     Compare && cmp = Compare())
+inline std::ptrdiff_t inorder_position(Node * r, const typename Node::key_type & key,
+                                       Compare && cmp = Compare())
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   return inorder_position(r, key, cmp);
@@ -304,18 +341,21 @@ inline long inorder_position(Node * r, const typename Node::key_type & key,
         tree, and `p` is written only at the end. It is `noexcept` only if
         `cmp` cannot throw, so that what a comparison throws reaches the
         caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
 
         @ingroup Trees
      */
     template <RankedBinNodeLike Node,
               class Compare = Aleph::less<typename Node::key_type>> inline
-long find_position(Node * r, const typename Node::key_type & key,
-                   Node *& p, Compare & cmp)
+std::ptrdiff_t find_position(Node * r, const typename Node::key_type & key,
+                             Node *& p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  long offset = 0;
+  std::ptrdiff_t offset = 0;
   Node * candidate = Node::NullPtr;
 
   while (r != Node::NullPtr)
@@ -326,13 +366,13 @@ long find_position(Node * r, const typename Node::key_type & key,
         }
       else if (cmp(KEY(r), key))
         {
-          offset += static_cast<long>(COUNT(LLINK(r)) + 1);
+          offset += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
           r = RLINK(r);
         }
       else
         {
           p = r;
-          return offset + static_cast<long>(COUNT(LLINK(r)));
+          return offset + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
         }
 
   // key is not in the tree: offset counts the keys less than it, those of
@@ -345,8 +385,8 @@ long find_position(Node * r, const typename Node::key_type & key,
 /// @brief See `find_position()`.
 template <BinNodeLike Node,
 	  class Compare = Aleph::less<typename Node::key_type>> inline
-long find_position(Node * r, const typename Node::key_type & key,
-                   Node *& p, Compare && cmp = Compare())
+std::ptrdiff_t find_position(Node * r, const typename Node::key_type & key,
+                             Node *& p, Compare && cmp = Compare())
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   return find_position(r, key, p, cmp);
@@ -367,31 +407,34 @@ long find_position(Node * r, const typename Node::key_type & key,
     @throws anything that `cmp` throws; the search does not modify the
     tree. It is `noexcept` only if `cmp` cannot throw, so that what a
     comparison throws reaches the caller.
+    @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+    Windows, where a `long` has 32: see
+    @ref ranked_tree_positions "the type of the positions".
 
     @ingroup Trees
 */
 template <RankedBinNodeLike Node, class Compare> inline
-long inorder_position_of_node(Node * r, Node * p, Compare & cmp)
+std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   const typename Node::key_type & key = KEY(p);
-  long offset = 0;
+  std::ptrdiff_t offset = 0;
   while (r != Node::NullPtr)
     if (r == p)
-      return offset + static_cast<long>(COUNT(LLINK(r)));
+      return offset + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
     else if (cmp(key, KEY(r)))
       r = LLINK(r);
     else if (cmp(KEY(r), key))
       {
-        offset += static_cast<long>(COUNT(LLINK(r)) + 1);
+        offset += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
         r = RLINK(r);
       }
     else // an equivalent key: p is on one of its sides
       {
-        const long pos = inorder_position_of_node(LLINK(r), p, cmp);
+        const std::ptrdiff_t pos = inorder_position_of_node(LLINK(r), p, cmp);
         if (pos >= 0)
           return offset + pos;
-        offset += static_cast<long>(COUNT(LLINK(r)) + 1);
+        offset += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
         r = RLINK(r);
       }
   return -1;
@@ -1166,13 +1209,14 @@ protected:
 
   mutable TreeType * tree_ptr;
   mutable Node * curr;
-  mutable int curr_pos;
+  mutable std::ptrdiff_t curr_pos;
 
-  static constexpr int Pos_Not_Current = -1;
-  static constexpr int Pos_Before_First = -1;
-  static constexpr int Pos_Empty_Container = -2;
-  static constexpr int Pos_Not_Updated = -3;
-  static constexpr int Pos_Out_Of_Range = std::numeric_limits<int>::min();
+  static constexpr std::ptrdiff_t Pos_Not_Current = -1;
+  static constexpr std::ptrdiff_t Pos_Before_First = -1;
+  static constexpr std::ptrdiff_t Pos_Empty_Container = -2;
+  static constexpr std::ptrdiff_t Pos_Not_Updated = -3;
+  static constexpr std::ptrdiff_t Pos_Out_Of_Range =
+    std::numeric_limits<std::ptrdiff_t>::min();
 
 private:
 
@@ -1203,17 +1247,18 @@ private:
                                                tree_ptr->key_comp());
   }
 
-  // A position that an int cannot hold is past the end of every tree whose
-  // positions it holds: it is kept as Pos_Out_Of_Range, the least int, a
+  // A position that a std::ptrdiff_t cannot hold is past the end of every
+  // tree: it is kept as Pos_Out_Of_Range, the least std::ptrdiff_t, a
   // negative position, which has no node either, and from which next_ne()
-  // would take some 2^31 steps to leave the negative ones, as next_ne()
-  // goes to it from the greatest int. Converting it would drop its high
-  // bits and could give a position with a node
-  static int saturated_pos(const size_t pos) noexcept
+  // would take some 2^63 steps to leave the negative ones, as next_ne()
+  // goes to it from the greatest std::ptrdiff_t. Converting it would give
+  // a negative position, or with a size_t wider than it a position with a
+  // node
+  static std::ptrdiff_t saturated_pos(const size_t pos) noexcept
   {
     constexpr auto max_pos =
-      static_cast<size_t>(std::numeric_limits<int>::max());
-    return pos < max_pos ? static_cast<int>(pos) : Pos_Out_Of_Range;
+      static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+    return pos < max_pos ? static_cast<std::ptrdiff_t>(pos) : Pos_Out_Of_Range;
   }
 
   // A position outside [0, size()) has no node: past the end it comes
@@ -1262,7 +1307,8 @@ public:
 
       @param[in] __tree the tree to iterate
       @param[in] pos inorder position; at size() or past it, the iterator
-      is at the end, without current node, even if an int cannot hold it.
+      is at the end, without current node, even if a std::ptrdiff_t
+      cannot hold it.
   */
   BinTreeXt_Iterator(const TreeType & __tree, const size_t pos) noexcept
     : tree_ptr(&const_cast<TreeType&>(__tree)),
@@ -1295,7 +1341,7 @@ public:
   {
     curr = nullptr;
     curr_pos = is_container_empty() ? Pos_Empty_Container :
-      static_cast<int>(COUNT(tree_ptr->getRoot())) - 1;
+      static_cast<std::ptrdiff_t>(COUNT(tree_ptr->getRoot())) - 1;
   }
 
   void end() noexcept
@@ -1317,7 +1363,7 @@ public:
   void reset_to_key(const Key & key)
     noexcept(noexcept(tree_ptr->find_position(key)))
   {
-    std::pair<long, Node*> p = tree_ptr->find_position(key);
+    const auto p = tree_ptr->find_position(key);
     curr = nullptr;
     curr_pos = p.first;
   }
@@ -1331,7 +1377,8 @@ public:
   /** Put the iterator on the inorder position `pos`.
 
       @param[in] pos inorder position; at size() or past it, the iterator
-      is at the end, without current node, even if an int cannot hold it.
+      is at the end, without current node, even if a std::ptrdiff_t
+      cannot hold it.
   */
   void reset_to_pos(const size_t pos) noexcept
   {
@@ -1397,7 +1444,7 @@ public:
     ah_underflow_error_if(curr_pos == Pos_Before_First)
       << "Iterator is before the first key";
     ah_range_error_if(curr_pos < 0 or
-                      curr_pos > static_cast<int>(COUNT(tree_ptr->getRoot())))
+                      curr_pos > static_cast<std::ptrdiff_t>(COUNT(tree_ptr->getRoot())))
       << "Iterator is past the end";
 
     return curr_pos;
@@ -1420,7 +1467,7 @@ public:
       update_pos();
 
     return curr_pos >= 0 and
-      curr_pos < static_cast<int>(COUNT(tree_ptr->getRoot()));
+      curr_pos < static_cast<std::ptrdiff_t>(COUNT(tree_ptr->getRoot()));
   }
 
   void prev()
@@ -1435,13 +1482,14 @@ public:
 
       Past the end it goes on to positions without node; from the end of
       an empty tree, to 1. It adds 1 as an unsigned: from the greatest
-      int, which a position given near it reaches past the end, it goes
-      to Pos_Out_Of_Range, the least int, instead of overflowing.
+      std::ptrdiff_t, which a position given near it reaches past the end,
+      it goes to Pos_Out_Of_Range, the least std::ptrdiff_t, instead of
+      overflowing.
   */
   void next_ne() noexcept
   {
     curr_pos = curr_pos == Pos_Empty_Container ? 1 :
-      static_cast<int>(static_cast<unsigned>(curr_pos) + 1u);
+      static_cast<std::ptrdiff_t>(static_cast<size_t>(curr_pos) + 1u);
     curr = nullptr;
   }
 

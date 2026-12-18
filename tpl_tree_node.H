@@ -44,6 +44,7 @@
 #define TPL_TREE_H
 
 #include <cassert>
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
 #include <dlink.H>
@@ -860,7 +861,7 @@ public:
   {
     Tree_Node *root = nullptr;
     Tree_Node *curr = nullptr;
-    long pos = 0;
+    std::ptrdiff_t pos = 0;
     DynListStack<Tree_Node *> s;
 
   public:

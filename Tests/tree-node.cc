@@ -972,12 +972,14 @@ namespace
         }
   }
 
-  long visit_sum = 0;
-  long visit_count = 0;
+  // the sums of a million nodes pass 2^31, and a long has 32 bits on
+  // 64-bit Windows
+  long long visit_sum = 0;
+  long long visit_count = 0;
 
   void sum_visit(Tree_Node<int> *p, int level, int pos)
   {
-    visit_sum += long(p->get_key()) + level + pos;
+    visit_sum += static_cast<long long>(p->get_key()) + level + pos;
     ++visit_count;
   }
 }
@@ -994,7 +996,8 @@ TEST(Tree_Node, the_functions_on_a_deep_chain_need_no_recursion)
   EXPECT_TRUE(root->traverse([&count](Tree_Node<int> *) { ++count; return true; }));
   EXPECT_EQ(count, n);
 
-  const long sum = 2 * (long(n) * (n - 1) / 2); // keys and levels; positions are 0
+  // keys and levels; positions are 0
+  const long long sum = 2 * (static_cast<long long>(n) * (n - 1) / 2);
   visit_sum = visit_count = 0;
   tree_preorder_traversal(root, sum_visit);
   EXPECT_EQ(visit_count, n);
@@ -1047,7 +1050,7 @@ TEST(Tree_Node, the_conversions_of_a_wide_tree_need_no_recursion)
   visit_sum = visit_count = 0;
   tree_preorder_traversal(back, sum_visit);
   EXPECT_EQ(visit_count, n);
-  EXPECT_EQ(visit_sum, long(n) * (n - 1)); // keys, levels and positions
+  EXPECT_EQ(visit_sum, static_cast<long long>(n) * (n - 1)); // keys, levels and positions
 
   destroy_tree(back);
   free_binary(bin);
