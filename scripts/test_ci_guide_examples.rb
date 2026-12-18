@@ -161,7 +161,8 @@ class TestCiGuideExamples < Minitest::Test
   end
 
   # A block of another language is skipped whole: a fence of C++ in it is
-  # text, as where a guide shows how a block is written
+  # text, as where a guide shows how a block is written. In a header, a
+  # fence in a block stops the gate
   def test_a_block_of_another_language_is_text_with_its_fences
     { "~~~text\n```cpp\nno\n```\n~~~\n" => [], "````markdown\n```cpp\nno\n```\n````\n" => [],
       "```\n~~~cpp\nno\n~~~\n```\n" => [], "~~~\n```cpp\nno\n```\n~~~\n```cpp\nint a;\n```\n" => ["int a;\n"],
@@ -169,7 +170,7 @@ class TestCiGuideExamples < Minitest::Test
       "``` a`b\n```cpp\nint a;\n```\n" => ["int a;\n"], "~~~ a`b\n```cpp\nno\n```\n~~~\n" => [] }.each do |text, code|
       assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
     end
-    header = "/**\n *  @code{.sh}\n *  ```cpp\n *  no\n *  ```\n *  @endcode\n *  @code{.cpp}\n *  int a;\n *  @endcode\n */\n"
+    header = "/**\n *  @code{.sh}\n *  echo no(\n *  @endcode\n *  @code{.cpp}\n *  int a;\n *  @endcode\n */\n"
     assert_equal ["int a;\n"], GuideExamples.examples('a.H', header).map(&:code)
     error = assert_raises(RuntimeError) { GuideExamples.examples('README.md', "text\n~~~text\n```cpp\nint a;\n```\n") }
     assert_match(/README\.md:2: /, error.message)
@@ -329,7 +330,8 @@ class TestCiGuideExamples < Minitest::Test
 
   # A comment of HTML is not Markdown, in a guide, nor text of Doxygen, in a
   # header: what it has is skipped, as a block of another language, up to
-  # the first line with -->. One in a quote has to end in it, also in a
+  # the first line with -->, but for a @code or a fence in one of a header,
+  # which stops the gate. One in a quote has to end in it, also in a
   # header: GitHub hides all that follows one that does not. A <!-- after
   # the mark of a list with no space after it is text
   def test_a_comment_of_html_is_skipped
@@ -344,8 +346,8 @@ class TestCiGuideExamples < Minitest::Test
     }.each do |text, code|
       assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
     end
-    ["/** <!--\n @code\n int a;\n @endcode\n -->\n @code\n int b;\n @endcode */\n",
-     "/** <!-- @code -->\n @code\n int b;\n @endcode */\n"].each do |text|
+    ["/** <!--\n int a(;\n -->\n @code\n int b;\n @endcode */\n",
+     "/** <!-- int a(; -->\n @code\n int b;\n @endcode */\n"].each do |text|
       assert_equal ["int b;\n"], GuideExamples.examples('a.H', text).map(&:code), text
     end
     assert_equal [[8, 'g']], GuideExamples.table_names('README.md', "<!--\n#{HEAD}| `a.H` | `f()` | A |\n-->\n#{HEAD}" \
@@ -402,9 +404,10 @@ class TestCiGuideExamples < Minitest::Test
   # gate (Codex, round 13). The lines /// and //! of a block, each alone in
   # its line, are one comment, also with blank lines between them, which
   # are empty lines of the block, as Doxygen shows them: a raw string over
-  # one of them compiled without it (Codex, round 13); a //// is a ///, and
-  # so are the // of a block in // comments, which Doxygen does not show.
-  # Each case with /// or /* is as Doxygen shows it
+  # one of them compiled without it (Codex, round 13), and stops the gate
+  # now, as a raw string of more than one line (Codex, round 14); a //// is
+  # a ///, and so are the // of a block in // comments, which Doxygen does
+  # not show. Each case with /// or /* is as Doxygen shows it
   def test_a_block_of_a_header_ends_in_the_comment_where_it_begins
     fault = 'a block of code that does not end in the comment where it begins, which Doxygen reads in another way'
     doc = "/** @file\n * @code\n * int f() { return nope; }\n * @endcode\n */\n"
@@ -423,7 +426,7 @@ class TestCiGuideExamples < Minitest::Test
     end
     { "/// @file\n/// @code\n/// int f() {\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n\n}\n"]],
       "/// @file\n/// @code\n/// int f() {\n\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n\n\n}\n"]],
-      "/// @code\n/// auto s = R\"(a\n  \t\n/// b)\";\n/// @endcode\n" => [[2, "auto s = R\"(a\n\nb)\";\n"]],
+      "/// @code\n/// int a;\n  \t\n/// int b;\n/// @endcode\n" => [[2, "int a;\n\nint b;\n"]],
       "/// > @code\n/// > int a;\n/// > @endcode\nint b;\n/// c\n" => [[2, "int a;\n"]],
       "/// @file\n/// @code\n/// int f() {\n//! int x;\n/// }\n/// @endcode\nint y;\n" =>
         [[3, "int f() {\nint x;\n}\n"]],
@@ -474,8 +477,103 @@ class TestCiGuideExamples < Minitest::Test
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
       assert_equal "a.H:#{line}: #{fault}", error.message, text
     end
-    text = "/// <!--\n/// @code\n/// no(\n/// @endcode\n\n/// -->\n/// @code\n/// int b;\n/// @endcode\n"
-    assert_equal [[8, "int b;\n"]], places(GuideExamples.examples('a.H', text))
+    text = "/// <!--\n/// int a(;\n\n/// -->\n/// @code\n/// int b;\n/// @endcode\n"
+    assert_equal [[6, "int b;\n"]], places(GuideExamples.examples('a.H', text))
+  end
+
+  # Doxygen 1.9.8 reads no Markdown in a <pre> of a header, nor Markdown or
+  # HTML in a @verbatim, a \verbatim, a @latexonly or a @dot: a fence with a
+  # /* or a <!-- there opened, for the gate only, a block or a comment that
+  # hid a @code below it, which Doxygen shows (round 15). A @code, a \code or
+  # a fence of a header in a comment of HTML, also in the line that begins
+  # it or in the one that ends it, or in a line of a block but for the one
+  # that ends it, also a longer fence, a ~~~ of code or a @code after code,
+  # in a quote or in a /** comment, is an error. The line that ends a block,
+  # also with \endcode for a @code, and a <!-- in a block, are not, as a
+  # fence or a @code in a block or in a comment of a guide, which GitHub
+  # reads as the gate
+  def test_a_mark_in_a_block_or_in_a_comment_of_html_of_a_header_is_an_error
+    fault = 'a @code, a \\code or a fence in a block or in a comment of HTML, which Doxygen may read as one, as in a ' \
+            '<pre> or a @verbatim'
+    { "/// <pre>\n/// ```cpp\n/// /*\n/// @code\n/// int broken(;\n/// @endcode\n/// */\n/// ```\n/// </pre>\n" => 4,
+      "/// @verbatim\n/// <!--\n/// @endverbatim\n/// @code\n/// int broken(;\n/// @endcode\n/// -->\n" => 4,
+      "/// \\verbatim\n/// <!--\n/// \\endverbatim\n/// \\code\n/// int broken(;\n/// \\endcode\n/// -->\n" => 4,
+      "/// @code{.sh}\n/// ```cpp\n/// ```\n/// @endcode\n" => 2, "/// ```cpp\n/// int a = ~~~0;\n/// ```\n" => 2,
+      "/// @code\n/// int a; // @code\n/// @endcode\n" => 2, "/// ```cpp\n/// \\code\n/// ```\n" => 2,
+      "/// ````cpp\n/// ```\n/// ````\n" => 2, "/// > @code\n/// > ```\n/// > @endcode\n" => 2,
+      "/** <!--\n @code\n int a;\n @endcode\n -->\n @code\n int b;\n @endcode */\n" => 2,
+      "/** <!-- @code -->\n @code\n int b;\n @endcode */\n" => 1, "/// <!-- ~~~\n/// -->\n" => 1,
+      "/// <!--\n/// a @code -->\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/// text\n/// ```cpp\n/// int a;\n/// ```\n" => [[3, "int a;\n"]],
+      "/// @code\n/// int a;\n/// \\endcode\n" => [[2, "int a;\n"]],
+      "/// @code{.sh}\n/// <!--\n/// @endcode\n/// @code\n/// int b;\n/// @endcode\n/// -->\n" => [[5, "int b;\n"]],
+      "/// <!--\n/// int a(;\n/// -->\n/// @code\n/// int b;\n/// @endcode\n" => [[5, "int b;\n"]] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
+    { "~~~text\n```cpp\n@code\n```\n~~~\n```cpp\n// @code\nint a;\n```\n" => ["// @code\nint a;\n"],
+      "<!-- ``` -->\n```cpp\nint a;\n```\n" => ["int a;\n"], "<!--\n``` -->\n```cpp\nint a;\n```\n" => ["int a;\n"] }
+      .each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+  end
+
+  # A comment of HTML of a header has to be alone in its lines: Doxygen
+  # 1.9.8 shows a @code after the --> that ends one, in its line, which the
+  # gate skipped with the line, and hides up to the next --> what follows a
+  # <!-- after text, and <!--> or <!--->, which the gate read (Codex, round
+  # 14). One that begins after text, or whose first --> has more after it,
+  # in its first line or in its last one, is an error, as are <!--> and
+  # <!--->, also in a quote, out of a block. One with blanks after its -->,
+  # <!---->, and one after the mark of an item of a list, are not, as a <!--
+  # in a block, or in a guide, where GitHub ends one in another way
+  def test_a_comment_of_html_of_a_header_is_alone_in_its_lines
+    fault = 'a comment of HTML that is not alone in its lines, or that begins with <!--> or <!--->, which Doxygen ' \
+            'reads in another way'
+    { "/// <!-- a --> @code\n/// int b;\n/// @endcode\n" => 1, "/// <!--\n/// a --> \\code\n/// int b;\n/// \\endcode\n" => 2,
+      "/** <!--\n * a --> @code\n * int b;\n * @endcode */\n" => 2, "/// text <!--\n/// @code\n/// no(\n/// @endcode\n" => 1,
+      "/// <!-->\n/// @code\n/// int a;\n/// @endcode\n/// -->\n" => 1, "/// <!--->\n/// -->\n" => 1,
+      "/// <!-- a --> b <!-- c\n" => 1, "/// > <!-- a --> @code\n/// > int b;\n/// > @endcode\n" => 1,
+      "/// - text <!-- a -->\n" => 1, "/** <!-- a --> x */\n" => 1, "/// <!--\n/// a --> b\n/// -->\n" => 2,
+      "/// <!-- a --> b -->\n" => 1, "/// <!--\n/// a --> b -->\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/// <!-- a -->  \t\n/// @code\n/// int b;\n/// @endcode\n" => [[3, "int b;\n"]],
+      "/// <!--\n/// a -->  \n/// @code\n/// int b;\n/// @endcode\n" => [[4, "int b;\n"]],
+      "/// <!---->\n/// @code\n/// int b;\n/// @endcode\n" => [[3, "int b;\n"]],
+      "/// - <!-- a -->\n/// @code\n/// int b;\n/// @endcode\n" => [[3, "int b;\n"]],
+      "/// @code\n/// auto s = \"a <!-- b --> c\";\n/// @endcode\n" => [[2, "auto s = \"a <!-- b --> c\";\n"]],
+      "/// <!--\n/// a <!-- b\n/// -->\n/// @code\n/// int b;\n/// @endcode\n" => [[5, "int b;\n"]] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('README.md', "Text <!-- a --> b\n<!-- c --> d\n```cpp\nint a;\n```\n")
+                                            .map(&:code)
+  end
+
+  # A line of a block of a header in a quote with a > more after its marks
+  # is an error: Doxygen 1.9.8 reads a deeper quote, and shows tags of HTML
+  # in the code, where the gate compiled the line with its > (Codex, round
+  # 14), also with blanks or a tab before it, in a quote of more than one
+  # mark, in a /** comment, and as the end of the block. Out of a quote, it
+  # is code, as in a guide, where GitHub shows it in the code
+  def test_a_deeper_quote_in_a_block_of_a_header_is_an_error
+    fault = 'a line of a block in a quote with a > more, which Doxygen reads as a deeper quote'
+    { "/// > @code\n/// > int a = 8\n/// > >> 1;\n/// > @endcode\n" => 3, "/// > @code\n/// >> b;\n/// > @endcode\n" => 2,
+      "/** > @code\n * >\t> b;\n * > @endcode */\n" => 2, "/// > > @code\n/// > > > b;\n/// > > @endcode\n" => 2,
+      "/// > @code\n/// >    > b;\n/// > @endcode\n" => 2, "/// > @code\n/// > \t> b;\n/// > @endcode\n" => 2,
+      "/// > @code\n/// > > @endcode\n/// > @endcode\n" => 2,
+      "/// > ```cpp\n/// > > b;\n/// > ```\n" => 2, "/// > <!--\n/// > > b\n/// > -->\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/// @code\n/// > b;\n/// @endcode\n" => [[2, "> b;\n"]], "/// > @code\n/// > a > b;\n/// > @endcode\n" =>
+      [[2, "a > b;\n"]] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
+    assert_equal ["int a;\n> b;\n"], GuideExamples.examples('README.md', "> ```cpp\n> int a;\n> > b;\n> ```\n").map(&:code)
   end
 
   # A line of a block with a #line, or with a mark of a line, as # 1, also
@@ -486,9 +584,13 @@ class TestCiGuideExamples < Minitest::Test
   # comments as blanks, which the compilers take as a #line, and the gate
   # did not (Codex, round 13): of one line, as #/**/line 1, or the end of
   # one that begins above it, as */ #line 1, and so is a # that a comment
-  # that goes on in the next line follows, which may hide one. One in a
-  # block of another language, in a comment, or with more before its #, or
-  # before the comment that ends before it, is not one
+  # that goes on in the next line follows, which may hide one. All before a
+  # */ may be a comment that begins above it, as the text before a /* that
+  # ends there, which the compilers take then as a #line (Codex, round 14):
+  # a #line after a */ is one, also in a literal or after a //, where it is
+  # text. A comment after the # ends at its first */, also with another
+  # after the line, as # /* a */ line 7 /* b */. One in a block of another
+  # language, in a comment, or with code before its # and no */, is not one
   def test_a_line_directive_in_a_block_is_an_error
     fault = 'a #line, or a mark of a line as # 1, which the #line of the gate would override, ' \
             'or a # whose comment may hide one'
@@ -502,15 +604,55 @@ class TestCiGuideExamples < Minitest::Test
       "```cpp\n/* a\nb*/%:line 700\n```\n" => 'README.md:3', "```cpp\n#/*\n*/line 700\n```\n" => 'README.md:2',
       "```cpp\n# /* a */ /* b\nc */ 700\n```\n" => 'README.md:2', "```cpp\n%: /*\n*/ define X\n```\n" => 'README.md:2',
       "```cpp\n# /* a note\n*/ if 0\n```\n" => 'README.md:2',
-      "/// @code\n/// /* a\n///  */ # 7\n/// @endcode\n" => 'a.H:3' }.each do |text, place|
+      "/// @code\n/// /* a\n///  */ # 7\n/// @endcode\n" => 'a.H:3',
+      "```cpp\n/* a\nb /* c */ #line 700\n```\n" => 'README.md:3', "/// @code\n/// /* a\n/// b /* c */ %: 7\n" \
+                                                                    "/// @endcode\n" => 'a.H:3',
+      "```cpp\nint b; /**/ #line 5\n```\n" => 'README.md:2', "```cpp\n/*/ #line 4 */\n```\n" => 'README.md:2',
+      "```cpp\nint c; /* d\n*/ int e; /* f */ #line 7\n```\n" => 'README.md:3',
+      "```cpp\nauto s = \"*/ #line 7\";\n```\n" => 'README.md:2',
+      "```cpp\nint a; // b */ #line 100\n```\n" => 'README.md:2',
+      "```cpp\n# /* a */ line 7 /* b */\n```\n" => 'README.md:2',
+      "/// @code\n/// %:/**/7/**/\n/// @endcode\n" => 'a.H:2' }.each do |text, place|
       file = place[/\A[^:]+/]
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples(file, text) }
       assert_equal "#{place}: #{fault}", error.message, text
     end
-    code = "#include <a.H>\nint line = 1; // #line 2\n#define LINE\n#linex\n/* #line 3 */\n/*/ #line 4 */\n" \
-           "int b; /**/ #line 5\n/* a\n * #line 6\n */\nint c; /* d\n*/ int e; /* f */ #line 7\n# /**/ define F\n" \
-           "#define G /*\n*/ 1\n/* a */ int x; /* b */ #line 8\n"
+    code = "#include <a.H>\nint line = 1; // #line 2\n#define LINE\n#linex\n/* #line 3 */\nint b; #line 5\n" \
+           "/* a\n * #line 6\n */\nint c; /* d\n*/ int e;\n# /**/ define F\n#define G /*\n*/ 1\n"
     assert_equal [[5, code]], places(GuideExamples.examples('README.md', "```text\n#line 1\n```\n```cpp\n#{code}```\n"))
+  end
+
+  # A reader may have the lines of a block with other blanks before them than
+  # the gate: GitHub takes a tab before a line as up to four spaces, and
+  # Doxygen 1.9.8 keeps the blanks of a line of a block past those of the
+  # line with the fewest, which changed what a raw string over two lines of
+  # a header has (Codex, round 14). A line of a block with a raw string that
+  # does not end in it is an error, in a guide and in a header, also over a
+  # blank line, with each prefix, with a delimiter of 16 characters or with
+  # a " in it, with its ) and its delimiter in it but no " after them,
+  # after one that ends, and in a comment. One that ends in its line is
+  # not, nor an R" that begins none, nor one in a block of another language
+  # or out of a block
+  def test_a_raw_string_that_does_not_end_in_its_line_is_an_error
+    fault = 'a raw string that does not end in its line, whose lines a reader may have with other blanks'
+    { "```cpp\nauto s = R\"(a\nb)\";\n```\n" => 'README.md:2', "  ```cpp\n  auto s = R\"(a\n\tb)\";\n  ```\n" => 'README.md:2',
+      "/// @code\n/// auto s = R\"(a\n///     b)\";\n/// @endcode\n" => 'a.H:2',
+      "/// @code\n/// auto s = R\"(a\n  \t\n/// b)\";\n/// @endcode\n" => 'a.H:2',
+      "```cpp\nint a;\nauto s = u8R\"x(a)x\" LR\"y(b\n)y\";\n```\n" => 'README.md:3',
+      "```cpp\nauto s = UR\"0123456789abcdef(a\n)0123456789abcdef\";\n```\n" => 'README.md:2',
+      "```cpp\nauto s = uR\"\"(a\n)\"\";\n```\n" => 'README.md:2', "```cpp\n// R\"(\n```\n" => 'README.md:2',
+      "```cpp\nauto s = R\"x(a)\";\n)x\";\n```\n" => 'README.md:2', "```cpp\nauto s = u8R\"(a\n)\";\n```\n" => 'README.md:2',
+      "```cpp\nauto s = R\"x(a)xb\n)x\";\n```\n" => 'README.md:2' }.each do |text, place|
+      file = place[/\A[^:]+/]
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples(file, text) }
+      assert_equal "#{place}: #{fault}", error.message, text
+    end
+    { "```cpp\nauto s = R\"(a)\" R\"x(b)x\" u8R\"(c)\";\n```\n" => ["auto s = R\"(a)\" R\"x(b)x\" u8R\"(c)\";\n"],
+      "```cpp\nauto s = FOOR\"(\";\n```\n" => ["auto s = FOOR\"(\";\n"], "```text\nR\"(a\n```\n" => [],
+      "```cpp\nauto s = R\"x(a)x\" \")x\";\n```\n" => ["auto s = R\"x(a)x\" \")x\";\n"] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('a.H', "/// R\"(a\n/// @code\n/// int a;\n/// @endcode\n").map(&:code)
   end
 
   # With a declaration that names the main of the program, in the line where
@@ -607,14 +749,16 @@ class TestCiGuideExamples < Minitest::Test
   # A program that lacks the } of its main does not pass with that of the
   # main of the way of a body, which the gate puts in a comment, a literal
   # or a branch of an #if that is not compiled, below a line that it reads
-  # in another way than the compilers: a raw string whose delimiter has a ",
-  # an #include with a // in its brackets, an #if with the digraph %: or,
-  # with Clang, a blank out of ASCII after a #, which GCC does not take. The
-  # same programs with their } pass (Codex, round 11). A comment of more
-  # than one line between the # and the name of a directive, which was one
-  # of them, stops the gate (Codex, round 13)
+  # in another way than the compilers: a ' in a hexadecimal number with a
+  # fraction, an #include with a // in its brackets, an #if with the digraph
+  # %: or, with Clang, a blank out of ASCII after a #, which GCC does not
+  # take. The same programs with their } pass (Codex, round 11). A comment
+  # of more than one line between the # and the name of a directive, which
+  # was one of them, stops the gate (Codex, round 13), as does a raw string
+  # of more than one line, as one whose delimiter has a ", which was another
+  # (Codex, round 14)
   def test_a_program_without_its_brace_does_not_pass_with_that_of_the_gate
-    above = ["#include <cstdio>\nconst char *s = R\"\"(\n#include <cstdlib>\n)\"\";\n",
+    above = ["#include <cstdio>\ndouble d = 0x1.A'Bp0; /* a '\n#include <cstdlib>\n*/\n",
              "#include <cstdio>\n#include <sys//types.h> /* a note\nthat goes on */\n",
              "#include <cstdio>\n%:if 0\n#include <cstdlib>\n#endif\n"]
     broken = (above + ["#include <cstdio>\n##{[0xA0].pack('U')}if 0\n#include <cstdlib>\n#endif\n"])
@@ -806,12 +950,13 @@ class TestCiGuideExamples < Minitest::Test
   # The rows of a table are as GitHub shows them: a row with a bar, a row of
   # dashes below it with as many cells, and the rows up to a blank line, or
   # to one that begins another block. A line with a bar out of one is text.
-  # A line of HTML is a row, but for one that begins a block of HTML that
-  # may end in its line, as <?x?>, below which GitHub may begin another
-  # table: GitHub shows as one a line that begins with a tag that is not of
-  # a block, as <b>, which hid the rows below it (Codex, round 13), and ends
-  # the table with one of a block, as <p> or </div>, which goes on up to a
-  # blank line, as the rows of the gate, which can only fail by them
+  # A line of HTML is a row, but for one that begins a comment, below which
+  # GitHub may begin another table, or a block of HTML that goes on up to
+  # its end, as <?x?>, which stops the gate: GitHub shows as one a line that
+  # begins with a tag that is not of a block, as <b>, which hid the rows
+  # below it (Codex, round 13), and ends the table with one of a block, as
+  # <p> or </div>, which goes on up to a blank line, as the rows of the
+  # gate, which can only fail by them
   def test_a_line_with_a_bar_out_of_a_table_is_text
     head = "| Header | Names |\n|:--|--:|\n"
     { "Use `thrice()` | `a.H`\n" => [], "| `a.H` | `f()` |\n" => [], "| `a.H` | `f()` |\n| --- |\n" => [],
@@ -851,13 +996,74 @@ class TestCiGuideExamples < Minitest::Test
       assert_equal names, GuideExamples.table_names('README.md', text).map { |_, line, _, name| [line, name] }, text
     end
     wide = "| Header | Names |\n|---|---|\n| `b.H` | `g()` |\n"
-    { '<!-- x -->' => [[6, 'g']], '<?x?>' => [[6, 'g']], '<!DOCTYPE x>' => [[6, 'g']], '<![CDATA[x]]>' => [[6, 'g']],
-      '<script>x</script>' => [[6, 'g']], '<SCRIPT>x</SCRIPT>' => [[6, 'g']], '<pre>x</pre>' => [[6, 'g']],
-      '<style x>x</style>' => [[6, 'g']], '<textarea>x</textarea>' => [[6, 'g']], '<div>x</div>' => [], '<x>' => [],
-      '<pre/>' => [], '<!x>' => [], '<scriptx>x' => [], "<textarea\n</textarea>" => [[7, 'g']] }.each do |html, names|
+    { '<!-- x -->' => [[6, 'g']], "<!--\nx -->" => [[7, 'g']], '<div>x</div>' => [], '<x>' => [], '<pre/>' => [],
+      '<!x>' => [], '<scriptx>x' => [] }.each do |html, names|
       text = "| Names |\n|---|\n#{html}\n#{wide}"
       assert_equal names, GuideExamples.table_names('README.md', text).map { |_, line, _, name| [line, name] }, text
     end
+  end
+
+  # GitHub reads no Markdown in a block of HTML that goes on past blank
+  # lines up to its end, as <pre> or <?x: a fence in it hid the block of C++
+  # below it, and a table in it, the names of the one below it (Codex,
+  # round 14). A line of a guide that begins one is an error, also in a
+  # quote or in an item of a list, and below a row of a table, but for
+  # <pre/>, <prex>, <scriptx>, <!x> and a <pre> after text, which begin
+  # none. In a header, Doxygen shows a @code below a <pre>, and the gate
+  # reads it
+  def test_a_block_of_html_that_goes_on_to_its_end_is_an_error
+    fault = 'a block of HTML that goes on past blank lines up to its end, as <pre> or <?, in which GitHub reads no ' \
+            'Markdown'
+    ['<pre>', '<PRE>x', '<script', "<style\tx>", '<textarea>', '<?x?>', '<!DOCTYPE x>', '<![CDATA[x]]>', '   <pre>',
+     '> <script>', '- <style>', '1. > <?x', '- > - <textarea>'].each do |html|
+      text = "text\n\n#{html}\n```cpp\n/*\n```\n\n```cpp\n*/ int x = 1;\n```\n"
+      error = assert_raises(GuideExamples::Malformed, html) { GuideExamples.examples('README.md', text) }
+      assert_equal "README.md:3: #{fault}", error.message, html
+    end
+    wide = "| Header | Names |\n|---|---|\n| `b.H` | `g()` |\n"
+    ['<pre>x</pre>', '<SCRIPT>x</SCRIPT>', '<style x>x</style>', '<?x?>', '<!DOCTYPE x>', '<![CDATA[x]]>',
+     "<textarea\n</textarea>"].each do |html|
+      text = "| Names |\n|---|\n#{html}\n#{wide}"
+      error = assert_raises(GuideExamples::Malformed, html) { GuideExamples.table_names('README.md', text) }
+      assert_equal "README.md:3: #{fault}", error.message, html
+    end
+    ['<pre/>', '<!x>', '<scriptx>', 'text <pre>', '<prex>'].each do |html|
+      assert_equal ["int a;\n"], GuideExamples.examples('README.md', "#{html}\n\n```cpp\nint a;\n```\n").map(&:code), html
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('a.H', "/// <pre>\n/// @code\n/// int a;\n/// @endcode\n/// </pre>\n")
+                                            .map(&:code)
+  end
+
+  # GitHub may read as HTML a fence or a comment of HTML below a line that
+  # begins a block of HTML that goes on up to a blank line, as <div>,
+  # <details> or a tag alone in its line: a fence there hid the block of C++
+  # below it (Codex, round 14), and a comment, the block of C++ below its
+  # -->, which GitHub shows. One below a line of a guide that begins with a
+  # <, with no blank line between them, is an error, also in a quote or in
+  # an item of a list, with text between them, or below a line that begins
+  # no block, as <5: the rule is coarse. A blank line, also of blanks, ends
+  # it, but not a line with only the mark of a quote. A line of a block or
+  # of a comment, a line with a < after text, a line of backticks with one
+  # in its language and a @code are not one, and a header is not read so
+  def test_a_fence_or_a_comment_below_a_line_of_html_is_an_error
+    fault = 'a fence or a comment of HTML below a line that begins with a <, with no blank line between them, which ' \
+            'GitHub may read as HTML'
+    { "<div>\n```cpp\n/*\n```\n\n```cpp\n*/ int x = 1;\n```\n" => 2, "<details>\ntext\n~~~text\nx\n~~~\n" => 3,
+      "<div>\n<!--\n\n```text\n-->\n```\n<!-- y -->\n\n```cpp\nbroken(;\n```\n" => 2, "<x>\n<!-- a -->\n" => 2,
+      "</div>\n<b>\n```cpp\nint a;\n```\n" => 3, "> <div>\n> ```cpp\n> int a;\n> ```\n" => 2,
+      "- <div>\n  ```cpp\n  int a;\n  ```\n" => 2, "<div>\n> ```cpp\n> int a;\n> ```\n" => 2,
+      "<div>\n>\n```cpp\nint a;\n```\n" => 3, "  <5\n```cpp\nint a;\n```\n" => 2,
+      "1. <a>\n   - ```cpp\n     int a;\n     ```\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('README.md', text) }
+      assert_equal "README.md:#{line}: #{fault}", error.message, text
+    end
+    { "<div>\n\n```cpp\nint a;\n```\n" => ["int a;\n"], "<div>\n \t\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "text <b>\n```cpp\nint a;\n```\n" => ["int a;\n"], "```text\n<div>\n```\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "<!--\n<div>\n-->\n```cpp\nint a;\n```\n" => ["int a;\n"],
+      "<div>\n``` a`b\n\n```cpp\nint a;\n```\n" => ["int a;\n"], "<div>\n@code\n" => [] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+    assert_equal ["int a;\n"], GuideExamples.examples('a.H', "/// <div>\n/// ```cpp\n/// int a;\n/// ```\n").map(&:code)
   end
 
   # A cell may be empty, also the last one, as in | a | |: it counts
