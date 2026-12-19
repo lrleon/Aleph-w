@@ -356,11 +356,17 @@ namespace
     expect_the_hash_of_the_object<F>(std::array<unsigned char, 3>{1, 0, 200});
   }
 
+  // A pointer or an array, and a number: SuperFastHash() hashes a buffer, and
+  // the other three do not compile (hash_call_forms_test)
+  template <class F>
+  constexpr bool Is_Not_For_A_Pointer =
+    std::is_same_v<F, Super_Fast> or std::is_same_v<F, Xxhash64>
+    or std::is_same_v<F, Wyhash> or std::is_same_v<F, Siphash24>;
+
   TYPED_TEST(Hash_Of_A_Key, OfAnotherKeyIsThatOfItsBytes)
   {
     expect_objects_hashed_by_their_bytes<TypeParam>();
-    // SuperFastHash() of a pointer and a number is that of a buffer
-    if constexpr (not std::is_same_v<TypeParam, Super_Fast>)
+    if constexpr (not Is_Not_For_A_Pointer<TypeParam>)
       {
         const int array[3] = {1, -1, 7};
         expect_the_hash_of_the_object<TypeParam>(array);
