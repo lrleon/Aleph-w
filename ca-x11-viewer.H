@@ -44,6 +44,7 @@
 
 #include <chrono>
 #include <concepts>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <thread>
@@ -162,11 +163,11 @@ class X11_Frame_Sink
     ready_ = true;
   }
 
-  [[nodiscard]] unsigned long pixel(const RGB8 c) const noexcept
+  [[nodiscard]] unsigned long pixel(const RGB8 c) const noexcept // long-interop: the type of a pixel in Xlib
   {
-    return (static_cast<unsigned long>(c.r) << 16)
-           | (static_cast<unsigned long>(c.g) << 8)
-           | static_cast<unsigned long>(c.b);
+    return (static_cast<std::uint32_t>(c.r) << 16)
+           | (static_cast<std::uint32_t>(c.g) << 8)
+           | static_cast<std::uint32_t>(c.b);
   }
 #else
   void ensure_window(ca_size_t, ca_size_t)

@@ -210,12 +210,12 @@ namespace Aleph
     // uniform_int_ne() from its second number on, or from the first one
     // when the words must be generated: out of line, so that the usual
     // draw, of a number alone, calls nothing
-    [[gnu::noinline]] unsigned long uniform_int_again(const unsigned long n,
-                                                      const unsigned long scale) noexcept
+    [[gnu::noinline]] unsigned long uniform_int_again(const unsigned long n, // long-interop: as in GSL
+                                                      const unsigned long scale) noexcept // long-interop: as in GSL
     {
-      unsigned long k;
+      unsigned long k; // long-interop: as in GSL
       do
-        k = static_cast<unsigned long>(next()) / scale;
+        k = static_cast<unsigned long>(next()) / scale; // long-interop: as in GSL
       while (k >= n);
 
       return k;
@@ -223,14 +223,14 @@ namespace Aleph
 
     // The seed of the Mersenne Twister for a seed of GSL: 4357 for 0, and
     // else its low 32 bits, which may be 0
-    static std::uint32_t engine_seed(const unsigned long s) noexcept
+    static std::uint32_t engine_seed(const unsigned long s) noexcept // long-interop: as in GSL
     {
       return s == 0 ? default_seed : static_cast<std::uint32_t>(s & 0xffffffffUL);
     }
 
     // The error of uniform_int(), out of line, so that a draw does not pay
     // for the frame of its message
-    [[noreturn, gnu::noinline, gnu::cold]] static void throw_bad_range(const unsigned long n)
+    [[noreturn, gnu::noinline, gnu::cold]] static void throw_bad_range(const unsigned long n) // long-interop: as in GSL
     {
       ah_domain_error() << "Gsl_Compatible_Rng::uniform_int(): n is " << n
                         << ", outside [1, " << max() << "]";
@@ -267,14 +267,14 @@ namespace Aleph
      *  @param[in] s The seed: 0 is taken as 4357, and else its low 32 bits
      *               count.
      */
-    explicit Gsl_Compatible_Rng(const unsigned long s) noexcept { init(engine_seed(s)); }
+    explicit Gsl_Compatible_Rng(const unsigned long s) noexcept { init(engine_seed(s)); } // long-interop: as in GSL
 
     /** @brief Seeds again, as `gsl_rng_set(r, s)`.
      *
      *  @param[in] s The seed: 0 is taken as 4357, and else its low 32 bits
      *               count.
      */
-    void seed(const unsigned long s) noexcept { init(engine_seed(s)); }
+    void seed(const unsigned long s) noexcept { init(engine_seed(s)); } // long-interop: as in GSL
 
     /** @brief The next number, in [min(), max()], as `gsl_rng_get(r)`.
      *
@@ -286,7 +286,7 @@ namespace Aleph
      *
      *  @return The number, in [min(), max()].
      */
-    unsigned long get() noexcept { return next(); }
+    unsigned long get() noexcept { return next(); } // long-interop: as in GSL
 
     /** @brief An integer in [0, n), each with the same probability, as
      *  `gsl_rng_uniform_int(r, n)`.
@@ -299,7 +299,7 @@ namespace Aleph
      *  @throw std::domain_error If n is 0 or greater than max(). GSL calls
      *         its error handler, which ends the program by default.
      */
-    unsigned long uniform_int(const unsigned long n)
+    unsigned long uniform_int(const unsigned long n) // long-interop: as in GSL
     {
       if (n == 0 or n > max()) [[unlikely]]
         throw_bad_range(n);
@@ -316,11 +316,11 @@ namespace Aleph
      *  @return The integer, in [0, n).
      *  @pre `n` is in [1, max()]: with 0 it divides by zero.
      */
-    unsigned long uniform_int_ne(const unsigned long n) noexcept
+    unsigned long uniform_int_ne(const unsigned long n) noexcept // long-interop: as in GSL
     {
-      const unsigned long scale = static_cast<unsigned long>(max()) / n;
+      const unsigned long scale = static_cast<unsigned long>(max()) / n; // long-interop: as in GSL
       if (mti < state_size) [[likely]]
-        if (const unsigned long k = static_cast<unsigned long>(tempered(mt[mti++])) / scale;
+        if (const unsigned long k = static_cast<unsigned long>(tempered(mt[mti++])) / scale; // long-interop: as in GSL
             k < n) [[likely]]
           return k;
 
@@ -417,16 +417,29 @@ namespace Aleph
     // The functions of the gsl_rng_type of a gsl_rng whose state is a
     // Gsl_Compatible_Rng
 
-    inline void aleph_gsl_compatible_rng_set(void * state, unsigned long s)
+    /** @brief Seeds the generator: the `set` of its `gsl_rng_type`.
+        @param[in,out] state the state of the `gsl_rng`, a `Gsl_Compatible_Rng`.
+        @param[in] s the seed.
+    */
+    inline void aleph_gsl_compatible_rng_set(void * state, unsigned long s) // long-interop: as in GSL
     {
       static_cast<Gsl_Compatible_Rng *>(state)->seed(s);
     }
 
-    inline unsigned long aleph_gsl_compatible_rng_get(void * state)
+    /** @brief Gives the next number: the `get` of its `gsl_rng_type`.
+        @param[in,out] state the state of the `gsl_rng`, a `Gsl_Compatible_Rng`.
+        @return the next number of the generator, of 32 bits.
+    */
+    inline unsigned long aleph_gsl_compatible_rng_get(void * state) // long-interop: as in GSL
     {
       return static_cast<Gsl_Compatible_Rng *>(state)->get();
     }
 
+    /** @brief Gives the next number of the interval [0, 1): the `get_double`
+        of its `gsl_rng_type`.
+        @param[in,out] state the state of the `gsl_rng`, a `Gsl_Compatible_Rng`.
+        @return the next number of the generator, in [0, 1).
+    */
     inline double aleph_gsl_compatible_rng_get_double(void * state)
     {
       return static_cast<Gsl_Compatible_Rng *>(state)->uniform();
@@ -504,7 +517,7 @@ namespace Aleph
       std::atomic<void *> adapter{nullptr};
       std::atomic<Free> free_adapter{nullptr};
 
-      explicit Block(const unsigned long s) noexcept : rng(s) {}
+      explicit Block(const unsigned long s) noexcept : rng(s) {} // long-interop: as in GSL
 
       ~Block()
       {
@@ -540,7 +553,7 @@ namespace Aleph
      *  @throw std::bad_alloc If there is not enough memory: the generator
      *         is in memory of `malloc()`, as the `gsl_rng` of GSL was.
      */
-    explicit Gsl_Compatible_Rng_Owner(const unsigned long s)
+    explicit Gsl_Compatible_Rng_Owner(const unsigned long s) // long-interop: as in GSL
     {
       void * mem = std::malloc(sizeof(Block));
       if (mem == nullptr)
@@ -923,7 +936,7 @@ namespace Aleph
     // A Mersenne Twister seeded with the word w
     static Gsl_Compatible_Rng_Owner mersenne_twister_of(const std::uint32_t w)
     {
-      Gsl_Compatible_Rng_Owner made(static_cast<unsigned long>(w)); // 0 would be 4357
+      Gsl_Compatible_Rng_Owner made(static_cast<unsigned long>(w)); // 0 would be 4357 // long-interop: as in GSL
       if (w == 0)
         made->init(0);
       return made;
@@ -1087,7 +1100,7 @@ namespace Aleph
     [[nodiscard]] Gsl_Compatible_Rng & mersenne_twister()
     {
       if (big.get() == nullptr)
-        big = Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(SplitMix64_Rng(small)() >> 32));
+        big = Gsl_Compatible_Rng_Owner(static_cast<unsigned long>(SplitMix64_Rng(small)() >> 32)); // long-interop: as in GSL
 
       return *big;
     }
@@ -1125,7 +1138,7 @@ namespace Aleph
      *
      *  @return The number, in [min(), max()].
      */
-    unsigned long get() noexcept { return (*this)(); }
+    unsigned long get() noexcept { return (*this)(); } // long-interop: as in GSL
 
     /** @brief An integer in [0, n), each with the same probability,
      *  without checking `n`.
@@ -1150,7 +1163,7 @@ namespace Aleph
         return wide_uniform_int(n);
 
       if (Gsl_Compatible_Rng * const g = big.get(); g != nullptr)
-        return g->uniform_int_ne(static_cast<unsigned long>(n));
+        return g->uniform_int_ne(static_cast<unsigned long>(n)); // long-interop: as in GSL
 
       return random_detail::bounded<std::uint32_t, std::uint64_t>
         ([this] () noexcept { return static_cast<std::uint32_t>(small() >> 32); },

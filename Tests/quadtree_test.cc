@@ -45,6 +45,8 @@
 #include <algorithm>
 #include <unordered_set>
 #include <sstream>
+#include <type_traits>
+#include <utility>
 
 // ============================================================================
 // Basic Functionality Tests
@@ -286,6 +288,36 @@ TEST(QuadTreeSubdivision, MultiLevelSplit)
     has_deep_child = true;
   
   EXPECT_TRUE(has_deep_child);
+}
+
+// The level of a node is a size_t, the type of the levels that the tree
+// computes, and grows by one from a node to its children
+TEST(QuadTreeSubdivision, TheLevelOfANodeIsASize)
+{
+  EXPECT_TRUE((std::is_same_v<decltype(std::declval<QuadNode &>().get_level()), size_t &>));
+
+  QuadTree tree(0, 128, 0, 128, 1);
+  tree.insert(Point(1, 1));
+  tree.insert(Point(2, 2)); // they part at the cell of two units
+
+  size_t level = 0;
+  QuadNode * node = tree.get_root();
+  for (; not node->is_leaf(); ++level)
+    {
+      ASSERT_EQ(LEVEL(node), level);
+      QuadNode * next = nullptr;
+      for (QuadNode * child : {NW_CHILD(node), NE_CHILD(node), SW_CHILD(node), SE_CHILD(node)})
+        {
+          ASSERT_NE(child, nullptr);
+          EXPECT_EQ(LEVEL(child), level + 1);
+          if (not child->is_leaf())
+            next = child;
+        }
+      if (next == nullptr)
+        break;
+      node = next;
+    }
+  EXPECT_EQ(level, 5u);
 }
 
 TEST(QuadTreeSubdivision, AllQuadrantsPopulated)
