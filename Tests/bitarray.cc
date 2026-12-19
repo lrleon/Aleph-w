@@ -538,6 +538,75 @@ TEST(BitArraySizing, shrink_then_write_bit_growth_keeps_new_bits_zeroed)
     EXPECT_EQ(a.read_bit(i), 0);
 }
 
+namespace
+{
+  // An array of `size` bits, made in each way that leaves its bytes in
+  // another state: without memory (0), written with 0 (1), with 1 (2), with
+  // a 1 for each three bits (3), with a 1 in the last one and no memory
+  // before it (4), and cut from a longer one of 1 (5)
+  constexpr int Ways = 6;
+
+  BitArray bits_made(const size_t size, const int way)
+  {
+    if (way == 5)
+      {
+        BitArray longer(size + 20, 1);
+        longer.set_size(size);
+        return longer;
+      }
+    BitArray a(size);
+    if (way == 4 and size > 0)
+      a.write_bit(size - 1, 1);
+    for (size_t i = 0; i < size and way >= 1 and way <= 3; ++i)
+      a.write_bit(i, way == 1 ? 0 : way == 2 ? 1 : i % 3 == 0);
+    return a;
+  }
+
+  // a |= b has the bits of both, and b is as it was
+  void expect_the_union(const size_t size_a, const int way_a, const size_t size_b, const int way_b)
+  {
+    BitArray a = bits_made(size_a, way_a);
+    const BitArray was = bits_made(size_a, way_a), b = bits_made(size_b, way_b);
+    EXPECT_EQ(&(a |= b), &a);
+
+    ASSERT_EQ(a.size(), max(size_a, size_b));
+    for (size_t i = 0; i < a.size(); ++i)
+      ASSERT_EQ(a.read_bit(i), (i < size_a ? was.read_bit(i) : 0) | (i < size_b ? b.read_bit(i) : 0))
+        << "bit " << i << " of " << size_a << " bits made in the way " << way_a << " with " << size_b
+        << " made in the way " << way_b;
+    ASSERT_TRUE(b == bits_made(size_b, way_b));
+    ASSERT_TRUE(BitArray(a) == a) << "a copy of the union";
+  }
+}
+
+// Both sides of a byte, with every pair of sizes; and of a block of the
+// bytes, which are in blocks of 4096
+TEST(BitArrayUnion, has_the_bits_of_both_and_the_size_of_the_longer_one)
+{
+  for (int way_a = 0; way_a < Ways; ++way_a)
+    for (int way_b = 0; way_b < Ways; ++way_b)
+      {
+        for (const size_t size_a : {0, 1, 7, 8, 9, 16, 17})
+          for (const size_t size_b : {0, 1, 7, 8, 9, 16, 17})
+            expect_the_union(size_a, way_a, size_b, way_b);
+        for (const size_t size_a : {1, 32767, 32768, 32769, 70000})
+          for (const size_t size_b : {1, 32767, 32768, 32769, 70000})
+            if (size_a + size_b > 40000)
+              expect_the_union(size_a, way_a, size_b, way_b);
+      }
+}
+
+TEST(BitArrayUnion, with_itself_is_itself)
+{
+  for (int way = 0; way < Ways; ++way)
+    for (const size_t size : {0, 1, 8, 9, 32769})
+      {
+        BitArray a = bits_made(size, way);
+        a |= a;
+        EXPECT_TRUE(a == bits_made(size, way)) << size << " bits made in the way " << way;
+      }
+}
+
 TEST(BitArrayFunctional, iterator_and_traverse)
 {
   BitArray a;
