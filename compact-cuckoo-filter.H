@@ -33,8 +33,9 @@
  *
  *  This is a space-optimized variant of \ref Aleph::Cuckoo_Filter that uses
  *  bit-packing to store fingerprints compactly. Instead of storing each
- *  fingerprint in a full `uint32_t`, fingerprints are packed into a
- *  `BitArray` using exactly `FingerprintBits` bits per entry.
+ *  fingerprint in a full `uint32_t`, the fingerprints of all the buckets are
+ *  packed, one after the other, into one array of 64-bit words, using
+ *  exactly `FingerprintBits` bits per entry.
  *
  *  ## Space Savings
  *
@@ -43,11 +44,16 @@
  *  - `Compact_Cuckoo_Filter`: 4 bytes/bucket (4 × 8 bits)
  *  - **75% memory reduction**
  *
- *  ## Performance Trade-off
+ *  ## Speed
  *
- *  Bit-packing requires shift/mask operations on every fingerprint access,
- *  which can be 10-30% slower than direct array indexing. Use this variant
- *  when memory is constrained and the performance cost is acceptable.
+ *  A search compares the fingerprint with all the slots of a bucket at
+ *  once when they fit in a 64-bit word, as they do with 8-, 12- and 16-bit
+ *  fingerprints and four slots. With those, and the filter 90% full, an
+ *  insertion, a search or a removal took from 0.75 to 1.15 times what it
+ *  takes in `Cuckoo_Filter` with up to 100,000 items, and from 0.3 to 0.65
+ *  times with a million, where only the compact filter fits in the cache;
+ *  with ten million, where neither does, from 0.85 to 1.6 times (GCC 14
+ *  and Clang 18, on one machine).
  *
  *  @tparam T Item type.
  *  @tparam FingerprintBits Number of bits per fingerprint (e.g., 8, 12, 16).
@@ -63,7 +69,7 @@
  *  present.  Callers that need set semantics should guard with
  *  `contains()` before inserting.
  *
- *  @see Cuckoo_Filter for the standard (faster) variant.
+ *  @see Cuckoo_Filter for the variant with a 32-bit word for each slot.
  *
  *  @ingroup Hash
  *  @author Leandro Rabindranath León
@@ -74,15 +80,19 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <random>
 #include <algorithm>
+#include <bit>
 #include <utility>
 #include <hash-fct.H>
 #include <ah-errors.H>
 #include <ahUtils.H>
+// Not used here since 7.11.1; for the programs that take them from this header
 #include <tpl_array.H>
 #include <bitArray.H>
 
@@ -99,71 +109,102 @@ template <typename T, size_t FingerprintBits = 8, size_t EntriesPerBucket = 4> c
   static_assert(EntriesPerBucket > 0, "Entries per bucket must be > 0");
 
   using Fingerprint = uint32_t;
+  using Word = std::uint64_t;
 
+  static constexpr size_t bits_per_word = std::numeric_limits<Word>::digits;
+  static constexpr size_t bits_per_bucket = EntriesPerBucket * FingerprintBits;
+
+  // Mask to keep only the desired number of bits for fingerprint
+  static constexpr Fingerprint fp_mask = (FingerprintBits == 32) ? 0xFFFFFFFF : (1U << FingerprintBits) - 1;
+
+  /// The lowest bit of each slot of a bucket, if a word holds them all.
+  static constexpr Word lowest_bits = []
+  {
+    Word bits = 0;
+    if constexpr (bits_per_bucket <= bits_per_word)
+      for (size_t i = 0; i < EntriesPerBucket; ++i)
+        bits |= Word{1} << i * FingerprintBits;
+    return bits;
+  }();
+
+  /// A bucket: its place in the words that hold the fingerprints of all of
+  /// them. Its slots are the next EntriesPerBucket * FingerprintBits bits.
   struct Bucket
   {
-    BitArray bits;
+    Word *words;       ///< The words of the filter
+    size_t first_bit;  ///< Where the first slot of the bucket begins in them
 
-    Bucket() : bits(EntriesPerBucket * FingerprintBits)
+    /// The `Bits` bits that begin at `bit`, which is a multiple of them, in
+    /// the lowest bits of a word. Those above them are not theirs.
+    template <size_t Bits> [[nodiscard]] Word read(const size_t bit) const noexcept
     {
+      const size_t shift = bit % bits_per_word;
+      const Word *word = words + bit / bits_per_word;
+      if constexpr (bits_per_word % Bits == 0)  // they never go on in the next word
+        return word[0] >> shift;
+      else  // in two steps: to shift a word by all its bits is undefined
+        return word[0] >> shift | word[1] << 1 << (bits_per_word - 1 - shift);
     }
 
-    void clear()
+    [[nodiscard]] Fingerprint get_slot(const size_t idx) const noexcept
     {
-      for (size_t i = 0; i < EntriesPerBucket * FingerprintBits; ++i)
-        bits.write_bit(i, 0);
+      return static_cast<Fingerprint>(read<FingerprintBits>(first_bit + idx * FingerprintBits)) & fp_mask;
     }
 
-    [[nodiscard]] Fingerprint get_slot(const size_t idx) const
+    void set_slot(const size_t idx, const Fingerprint fp) noexcept
     {
-      const size_t bit_offset = idx * FingerprintBits;
-      Fingerprint fp = 0;
-      for (size_t i = 0; i < FingerprintBits; ++i)
-        if (bits.read_bit(bit_offset + i))
-          fp |= (1U << i);
-      return fp;
+      const size_t bit = first_bit + idx * FingerprintBits;
+      const size_t shift = bit % bits_per_word;
+      Word *word = words + bit / bits_per_word;
+      const Word change = get_slot(idx) ^ fp;
+      word[0] ^= change << shift;
+      if constexpr (bits_per_word % FingerprintBits != 0)
+        word[1] ^= change >> 1 >> (bits_per_word - 1 - shift);
     }
 
-    void set_slot(size_t idx, Fingerprint fp)
+    /// The first slot that holds `fp`, or EntriesPerBucket if none does.
+    [[nodiscard]] size_t find(const Fingerprint fp) const noexcept
     {
-      const size_t bit_offset = idx * FingerprintBits;
-      for (size_t i = 0; i < FingerprintBits; ++i)
+      if constexpr (bits_per_bucket <= bits_per_word)  // all of them at once
         {
-          if (fp & (1U << i))
-            bits.write_bit(bit_offset + i, 1);
-          else
-            bits.write_bit(bit_offset + i, 0);
+          // The slots that hold fp are zero in diff. A zero slot borrows from
+          // the next one, which may then look like a zero too, but none
+          // before the first zero does: the lowest bit of found is the
+          // highest one of that first zero
+          const Word diff = read<bits_per_bucket>(first_bit) ^ lowest_bits * fp;
+          const Word found = (diff - lowest_bits) & ~diff & lowest_bits << (FingerprintBits - 1);
+          return found == 0 ? EntriesPerBucket : static_cast<size_t>(std::countr_zero(found)) / FingerprintBits;
+        }
+      else
+        {
+          size_t i = 0;
+          while (i < EntriesPerBucket and get_slot(i) != fp)
+            ++i;
+          return i;
         }
     }
 
-    bool insert(Fingerprint fp)
+    bool insert(const Fingerprint fp) noexcept
     {
-      for (size_t i = 0; i < EntriesPerBucket; ++i)
-        if (get_slot(i) == 0)
-          {
-            set_slot(i, fp);
-            return true;
-          }
-      return false;
+      const size_t i = find(0);
+      if (i == EntriesPerBucket)
+        return false;
+      set_slot(i, fp);
+      return true;
     }
 
-    [[nodiscard]] bool contains(const Fingerprint fp) const
+    [[nodiscard]] bool contains(const Fingerprint fp) const noexcept
     {
-      for (size_t i = 0; i < EntriesPerBucket; ++i)
-        if (get_slot(i) == fp)
-          return true;
-      return false;
+      return find(fp) != EntriesPerBucket;
     }
 
-    bool remove(Fingerprint fp)
+    bool remove(const Fingerprint fp) noexcept
     {
-      for (size_t i = 0; i < EntriesPerBucket; ++i)
-        if (get_slot(i) == fp)
-          {
-            set_slot(i, 0);
-            return true;
-          }
-      return false;
+      const size_t i = find(fp);
+      if (i == EntriesPerBucket)
+        return false;
+      set_slot(i, 0);
+      return true;
     }
 
     void restore(Fingerprint fp, size_t idx)
@@ -189,7 +230,10 @@ template <typename T, size_t FingerprintBits = 8, size_t EntriesPerBucket = 4> c
     Fingerprint fp = 0;
   };
 
-  Aleph::Array<Bucket> buckets;
+  // The slots of all the buckets, in one array: an array in each bucket,
+  // with a directory and blocks of its own, took hundreds of times the bits
+  // that it held. Null in a moved-from filter, until it inserts.
+  std::unique_ptr<Word[]> words;
   size_t num_items = 0;
   size_t num_buckets = 0;
   size_t bucket_mask = 0;
@@ -201,8 +245,19 @@ template <typename T, size_t FingerprintBits = 8, size_t EntriesPerBucket = 4> c
   Victim stash_[stash_size] = {};
   size_t stash_count_ = 0;
 
-  // Mask to keep only the desired number of bits for fingerprint
-  static constexpr Fingerprint fp_mask = (FingerprintBits == 32) ? 0xFFFFFFFF : (1U << FingerprintBits) - 1;
+  /// The words that hold the slots of all the buckets, and one more: a
+  /// slot is read together with the word after that where it begins.
+  [[nodiscard]] size_t num_words() const noexcept
+  {
+    const size_t bits = num_buckets * bits_per_bucket;  // it fits: the constructor checks it
+    return (bits - 1) / bits_per_word + 2;
+  }
+
+  /// The bucket `i`. The filter must have its words.
+  [[nodiscard]] Bucket bucket(const size_t i) const noexcept
+  {
+    return {words.get(), i * bits_per_bucket};
+  }
 
   [[nodiscard]] Fingerprint get_fingerprint(const T &item) const
   {
@@ -233,8 +288,8 @@ public:
    *             Pass a fixed value in tests to eliminate flakiness.
    *             Defaults to a non-deterministic device seed.
    * @throws std::bad_alloc if memory allocation fails.
-   * @throws std::overflow_error if the capacity asks for more buckets than
-   *         a size_t counts, or than their array holds.
+   * @throws std::overflow_error if the capacity asks for more buckets, or
+   *         for more bits in them, than a size_t counts.
    * @note O(capacity / EntriesPerBucket).
    */
   explicit Compact_Cuckoo_Filter(size_t capacity, const std::optional<std::uint32_t> seed = std::nullopt)
@@ -256,14 +311,24 @@ public:
     if (num_buckets == 0)
       num_buckets = 1;
     bucket_mask = num_buckets - 1;
-    buckets.putn(num_buckets);
+    ah_overflow_error_if(num_buckets > std::numeric_limits<size_t>::max() / bits_per_bucket)
+      << "Compact_Cuckoo_Filter: " << capacity << " items ask for more bits than a size_t counts";
+    words = std::make_unique<Word[]>(num_words());
   }
 
   /** @brief Copy the buckets, the stash and the generator of another filter.
    *  @param[in] other filter to copy.
    *  @throws std::bad_alloc if the buckets cannot be allocated.
    */
-  Compact_Cuckoo_Filter(const Compact_Cuckoo_Filter & other) = default;
+  Compact_Cuckoo_Filter(const Compact_Cuckoo_Filter & other)
+    : words(other.words == nullptr ? nullptr : new Word[other.num_words()]),
+      num_items(other.num_items), num_buckets(other.num_buckets), bucket_mask(other.bucket_mask),
+      rng_(other.rng_), stash_count_(other.stash_count_)
+  {
+    if (words != nullptr)
+      std::copy_n(other.words.get(), num_words(), words.get());
+    std::copy(other.stash_, other.stash_ + stash_size, stash_);
+  }
 
   /** @brief Take the items of another filter, which is left as an empty
    *         filter of the same capacity, with no buckets until it inserts.
@@ -277,7 +342,7 @@ public:
    *  @note O(1).
    */
   Compact_Cuckoo_Filter(Compact_Cuckoo_Filter && other) noexcept
-    : buckets(std::move(other.buckets)), num_items(std::exchange(other.num_items, 0)),
+    : words(std::move(other.words)), num_items(std::exchange(other.num_items, 0)),
       num_buckets(other.num_buckets), bucket_mask(other.bucket_mask), rng_(other.rng_),
       stash_count_(std::exchange(other.stash_count_, 0))
   {
@@ -287,9 +352,15 @@ public:
   /** @brief Copy the buckets, the stash and the generator of another filter.
    *  @param[in] other filter to copy.
    *  @return this filter.
-   *  @throws std::bad_alloc if the buckets cannot be allocated.
+   *  @throws std::bad_alloc if the buckets cannot be allocated. Then this
+   *          filter is as it was.
    */
-  Compact_Cuckoo_Filter & operator = (const Compact_Cuckoo_Filter & other) = default;
+  Compact_Cuckoo_Filter & operator = (const Compact_Cuckoo_Filter & other)
+  {
+    Compact_Cuckoo_Filter copy(other);
+    swap(copy);
+    return *this;
+  }
 
   /** @brief Exchange this filter with another, which is left with the
    *         previous state of this one.
@@ -308,7 +379,7 @@ public:
    */
   void swap(Compact_Cuckoo_Filter & other) noexcept
   {
-    buckets.swap(other.buckets);
+    words.swap(other.words);
     std::swap(num_items, other.num_items);
     std::swap(num_buckets, other.num_buckets);
     std::swap(bucket_mask, other.bucket_mask);
@@ -362,17 +433,15 @@ public:
     return 1.0 * num_items / capacity();
   }
 
-  /** @brief Return approximate memory usage in bytes.
-   *  @return Byte count used by the bucket array; 0 in a moved-from
-   *          filter, until it inserts.
+  /** @brief Return the memory that the filter has allocated, in bytes.
+   *  @return Byte count of the array of the buckets, which is all that the
+   *          filter allocates; 0 in a moved-from filter, until it inserts.
+   *          It does not include `sizeof(*this)`.
    *  @throws none.
    */
   [[nodiscard]] size_t memory_usage() const noexcept
   {
-    // Each bucket uses FingerprintBits * EntriesPerBucket bits
-    const size_t bits_per_bucket = FingerprintBits * EntriesPerBucket;
-    const size_t bytes_per_bucket = (bits_per_bucket + 7) / 8;
-    return buckets.size() * bytes_per_bucket;
+    return words == nullptr ? 0 : num_words() * sizeof(Word);
   }
 
   /**
@@ -386,20 +455,20 @@ public:
    */
   bool insert(const T &item)
   {
-    if (buckets.is_empty())  // moved from
-      buckets.putn(num_buckets);
+    if (words == nullptr)  // moved from
+      words = std::make_unique<Word[]>(num_words());
 
     const Fingerprint fp = get_fingerprint(item);
     size_t i1 = index_hash(item);
     size_t i2 = alt_index(i1, fp);
 
-    if (buckets(i1).insert(fp))
+    if (bucket(i1).insert(fp))
       {
         ++num_items;
         return true;
       }
 
-    if (buckets(i2).insert(fp))
+    if (bucket(i2).insert(fp))
       {
         ++num_items;
         return true;
@@ -420,10 +489,10 @@ public:
 
     for (size_t kick = 0; kick < max_kicks; ++kick)
       {
-        const size_t slot_idx = buckets(curr_idx).swap_random_slot(curr_fp, rng_);
+        const size_t slot_idx = bucket(curr_idx).swap_random_slot(curr_fp, rng_);
         history[history_size++] = {curr_idx, slot_idx, curr_fp};
         curr_idx = alt_index(curr_idx, curr_fp);
-        if (buckets(curr_idx).insert(curr_fp))
+        if (bucket(curr_idx).insert(curr_fp))
           {
             ++num_items;
             return true;
@@ -441,7 +510,7 @@ public:
     while (history_size > 0)
       {
         const Kick_Record & rec = history[--history_size];
-        buckets(rec.bucket_idx).restore(rec.original_fp, rec.slot_idx);
+        bucket(rec.bucket_idx).restore(rec.original_fp, rec.slot_idx);
       }
 
     return false;  // Filter and stash both full
@@ -473,7 +542,7 @@ public:
     const size_t i1 = index_hash(item);
     const size_t i2 = alt_index(i1, fp);
 
-    if (buckets(i1).contains(fp) or buckets(i2).contains(fp))
+    if (bucket(i1).contains(fp) or bucket(i2).contains(fp))
       return true;
 
     for (size_t i = 0; i < stash_count_; ++i)
@@ -499,7 +568,7 @@ public:
     const size_t i1 = index_hash(item);
     const size_t i2 = alt_index(i1, fp);
 
-    if (buckets(i1).remove(fp) or buckets(i2).remove(fp))
+    if (bucket(i1).remove(fp) or bucket(i2).remove(fp))
       {
         --num_items;
         return true;
@@ -523,8 +592,8 @@ public:
    */
   void clear()
   {
-    for (size_t i = 0; i < buckets.size(); ++i)
-      buckets(i).clear();
+    if (words != nullptr)  // a moved-from filter has none
+      std::fill_n(words.get(), num_words(), Word{0});
     num_items = 0;
     stash_count_ = 0;
   }

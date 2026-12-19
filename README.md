@@ -5122,7 +5122,9 @@ Aleph-w provides two Cuckoo filter variants with different memory/performance tr
 | Variant | Memory per bucket | Speed | Use when |
 |---------|-------------------|-------|----------|
 | `Cuckoo_Filter` | 16 bytes (4 × 32-bit slots) | Fast | Performance matters, memory is not constrained |
-| `Compact_Cuckoo_Filter` | 4 bytes (bit-packed) | 10-30% slower | Memory is limited (embedded systems, large filters) |
+| `Compact_Cuckoo_Filter` | 4 bytes (bit-packed) | Similar (see below) | Memory is limited (embedded systems, large filters) |
+
+With 8-, 12- and 16-bit fingerprints and the filters 90% full, an operation of `Compact_Cuckoo_Filter` takes from 0.75 to 1.15 times what it takes in `Cuckoo_Filter` with up to 100,000 items, from 0.3 to 0.65 times with a million, where only the compact one fits in the cache, and from 0.85 to 1.6 times with ten million.
 
 **Example:**
 
@@ -5139,11 +5141,11 @@ int main() {
         fast_filter.remove(42);  // Deletion supported
     }
     
-    // Compact variant: 75% less memory, slightly slower
+    // Compact variant: 75% less memory, about as fast
     Compact_Cuckoo_Filter<std::string> compact_filter(1000000);
     compact_filter.insert("user_12345");
     std::cout << "Memory: " << compact_filter.memory_usage() 
-              << " bytes\n";  // ~1 MB vs ~4 MB for standard
+              << " bytes\n";  // ~2 MB, against ~8 MB for the standard one
     
     // Both have ~3.1% false positive rate with defaults
     // (8-bit fingerprints, 4 entries per bucket)

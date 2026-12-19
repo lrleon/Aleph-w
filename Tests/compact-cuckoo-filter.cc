@@ -44,6 +44,7 @@
 #include <random>
 #include <vector>
 #include <algorithm>
+#include <utility>
 
 using namespace Aleph;
 using namespace std;
@@ -586,6 +587,118 @@ TEST(CompactCuckooFilterComparison, same_behavior_as_standard)
 
   // Both should have same size
   EXPECT_EQ(standard.size(), compact.size());
+}
+
+namespace
+{
+  // Both filters give the same answer about each key, and hold as many items
+  template <class Standard, class Compact>
+  void expect_the_same(const Standard & standard, const Compact & compact, const int keys)
+  {
+    ASSERT_EQ(compact.size(), standard.size());
+    ASSERT_EQ(compact.is_empty(), standard.is_empty());
+    ASSERT_EQ(compact.capacity(), standard.capacity());
+    for (int key = -keys; key < 3 * keys; ++key)
+      ASSERT_EQ(compact.contains(key), standard.contains(key)) << "key " << key;
+  }
+
+  // The two filters run the same algorithm: with the same seed they draw the
+  // same kicks and give the same answers, also the false positives, the
+  // insertions that a full filter refuses and the fingerprint that a removal
+  // takes when two items share it. The standard one keeps each fingerprint
+  // in an integer of its own, so it is the oracle of how the compact one
+  // packs them: to read or to write a slot out of its bits, or over those of
+  // its neighbors, changes an answer
+  template <size_t Bits, size_t Entries> void expect_the_answers_of_the_standard()
+  {
+    // From one bucket to enough of them for a slot to begin at every bit of a
+    // word that one can begin at: they repeat every 64 slots
+    for (const size_t capacity : {0, 1, 30, 200})
+      {
+        SCOPED_TRACE(testing::Message() << Bits << " bits, " << Entries << " entries, capacity " << capacity);
+        Cuckoo_Filter<int, Bits, Entries> standard(capacity, 7);
+        Compact_Cuckoo_Filter<int, Bits, Entries> compact(capacity, 7);
+        const int keys = static_cast<int>(compact.capacity()) + 10;
+        expect_the_same(standard, compact, keys);
+
+        bool refused = false;  // more keys than slots
+        for (int key = 0; key < keys; ++key)
+          {
+            const bool inserted = standard.insert(key);
+            ASSERT_EQ(compact.insert(key), inserted) << "key " << key;
+            refused = refused or not inserted;
+          }
+        EXPECT_TRUE(refused);
+        expect_the_same(standard, compact, keys);
+
+        const auto full = compact;  // which must not change with compact
+        const auto standard_full = standard;
+        for (int key = keys - 1; key >= 0; key -= 2)
+          ASSERT_EQ(compact.remove(key), standard.remove(key)) << "key " << key;
+        for (int key = keys; key < keys + keys / 4; ++key)
+          ASSERT_EQ(compact.insert(key), standard.insert(key)) << "key " << key;
+        expect_the_same(standard, compact, keys);
+        expect_the_same(standard_full, full, keys);
+
+        for (int key = 0; key < 3 * keys; ++key)  // until it is empty, or almost
+          ASSERT_EQ(compact.remove(key), standard.remove(key)) << "key " << key;
+        expect_the_same(standard, compact, keys);
+
+        // A copy and a move take the generator too: the next kicks say it
+        compact = full;
+        standard = standard_full;
+        auto taken = std::move(compact);
+        {
+          // What is left is a new filter: without the items of the stash
+          Compact_Cuckoo_Filter<int, Bits, Entries> fresh(capacity, 7);
+          ASSERT_EQ(compact.insert(5), fresh.insert(5));
+          expect_the_same(fresh, compact, keys);
+        }
+        compact = std::move(taken);
+        expect_the_same(standard, compact, keys);
+        for (int key = 0; key < keys; key += 3)
+          ASSERT_EQ(compact.remove(key), standard.remove(key)) << "key " << key;
+        for (int key = 2 * keys; key < 2 * keys + keys / 3; ++key)
+          ASSERT_EQ(compact.insert(key), standard.insert(key)) << "key " << key;
+        expect_the_same(standard, compact, keys);
+
+        standard.clear();
+        compact.clear();
+        expect_the_same(standard, compact, keys);
+        ASSERT_EQ(compact.insert(1), standard.insert(1));
+        expect_the_same(standard, compact, keys);
+        expect_the_same(standard_full, full, keys);
+      }
+  }
+
+  template <size_t... Bits> void expect_it_with_each_size(std::index_sequence<Bits...>)
+  {
+    (expect_the_answers_of_the_standard<Bits + 1, 4>(), ...);
+  }
+}  // namespace
+
+TEST(CompactCuckooFilterComparison, the_answers_of_the_standard_with_each_size_of_fingerprint)
+{
+  expect_it_with_each_size(std::make_index_sequence<32>{});
+}
+
+// The buckets of one slot; and those of 63, 64 and 65 bits, around the 64
+// that are read at once, and far from them
+TEST(CompactCuckooFilterComparison, the_answers_of_the_standard_with_other_sizes_of_bucket)
+{
+  expect_the_answers_of_the_standard<1, 1>();
+  expect_the_answers_of_the_standard<8, 1>();
+  expect_the_answers_of_the_standard<13, 1>();
+  expect_the_answers_of_the_standard<32, 1>();
+  expect_the_answers_of_the_standard<8, 3>();
+  expect_the_answers_of_the_standard<21, 3>();   // 63
+  expect_the_answers_of_the_standard<9, 7>();    // 63
+  expect_the_answers_of_the_standard<32, 2>();   // 64
+  expect_the_answers_of_the_standard<8, 8>();    // 64
+  expect_the_answers_of_the_standard<1, 64>();   // 64
+  expect_the_answers_of_the_standard<13, 5>();   // 65
+  expect_the_answers_of_the_standard<5, 13>();   // 65
+  expect_the_answers_of_the_standard<12, 16>();  // 192
 }
 
 TEST(CompactCuckooFilterComparison, memory_savings_verified)
