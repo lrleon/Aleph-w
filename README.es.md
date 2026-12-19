@@ -144,7 +144,7 @@ El sufijo **“-w”** significa **“with”** (con) — enfatizando que esta b
    - Rendimiento competitivo
 
 5. **Estilo funcional**
-   - Todos los contenedores soportan `map`, `filter`, `fold`
+   - Listas, arreglos, montículos, conjuntos y mapas soportan `map`, `filter`, `foldl`
    - Operaciones composables
    - Inmutabilidad cuando es práctico
 
@@ -306,7 +306,6 @@ Esta rama construye una biblioteca estática (`libAleph.a`) más los headers.
 ### Herramientas de build
 
 - **CMake** 3.18+
-- **CMake presets**: `CMakePresets.json` requiere CMake 3.21+ (opcional)
 - **Ninja** (recomendado) o **Make**
 
 ### Instalación rápida (Ubuntu/Debian)
@@ -446,7 +445,7 @@ int main() {
     // Output: 20 30 40 50 70
 
     // Functional operations
-    auto doubled = numbers.map<DynList>([](int x) { return x * 2; });
+    auto doubled = numbers.map([](int x) { return x * 2; });
     auto big = numbers.filter([](int x) { return x > 35; });
 
     return 0;
@@ -480,16 +479,18 @@ int main() {
 
     // Find shortest path NY → LA
     Path<Graph> path(city_map);
-    double distance = dijkstra_min_path(city_map, ny, la, path);
+    Dijkstra_Min_Paths<Graph> dijkstra;
+    double distance = dijkstra.find_min_path(city_map, ny, la, path);
 
-    std::cout << "Shortest distance: " << distance << "\n";
+    std::cout << "Shortest distance: " << distance << "\n";  // 2790
 
     // Print path
     std::cout << "Path: ";
     path.for_each_node([](auto* node) {
         std::cout << node->get_info() << " → ";
     });
-    // Output: New York → Chicago → Los Angeles
+    // Output: New York → Los Angeles →  (2790 < 790 + 2015)
+
     return 0;
 }
 ```
@@ -506,16 +507,16 @@ int main() {
     // Tree uses arena for all node allocations
     DynSetTree<int> tree(buffer, sizeof(buffer));
 
-    // Insert until arena is exhausted
+    // Insert until arena is exhausted: insert() throws std::bad_alloc,
+    // and the tree keeps the elements that it has
     int count = 0;
-    for (int i = 0; ; ++i) {
-        if (tree.insert(i) == nullptr) {
-            count = i;
-            break;
-        }
+    try {
+        for (;; ++count)
+            tree.insert(count);
+    } catch (const std::bad_alloc&) {
+        std::cout << "Inserted " << count << " elements\n";
     }
 
-    std::cout << "Inserted " << count << " elements\n";
     std::cout << "Arena used: " << tree.arena_allocated_size() << " bytes\n";
     std::cout << "Arena free: " << tree.arena_available_size() << " bytes\n";
 
@@ -578,9 +579,9 @@ DynSetTree<int, Treap> treap;
 DynSetTree<int, Rand_Tree> rand_tree;
 
 // With Rank support (order statistics)
-DynSetTree<int, Avl_Tree_Rk> avl_rank;
-int third = avl_rank.select(2);      // Get 3rd smallest (0-indexed)
-size_t pos = avl_rank.position(42);  // Get rank of element 42
+DynSetTree<int, Avl_Tree_Rk> avl_rank = {7, 42, 10, 99};
+int third = avl_rank.select(2);      // Get 3rd smallest (0-indexed): 42
+size_t pos = avl_rank.position(42);  // Get rank of element 42: 2
 ```
 
 #### Estadísticas de orden con árboles Rank
@@ -605,10 +606,9 @@ int main() {
     // Find rank of element
     size_t rank_of_50 = set.position(50);  // 3 (4th smallest)
 
-    // Range iteration
-    set.for_each_in_range(25, 65, [](int x) {
-        std::cout << x << " ";  // Output: 30 40 50 60
-    });
+    // Iterate a range of positions: from the 2nd to the 5th smallest
+    for (size_t i = 1; i <= 4; ++i)
+        std::cout << set.select(i) << " ";  // Output: 30 40 50 60
 
     return 0;
 }
@@ -702,6 +702,8 @@ int main() {
 #### Aplicación en el mundo real: profundidad del libro de órdenes
 
 ```cpp
+#include <tpl_fenwick_tree.H>
+
 // Stock exchange: find worst price for market order of K shares
 Fenwick_Tree<int> ask_book(20);  // 20 price ticks
 ask_book.update(0, 120);         // 120 shares at tick 0
@@ -782,6 +784,8 @@ int main() {
 #### Aplicación en el mundo real: ajustes de salario (lazy propagation)
 
 ```cpp
+#include <tpl_segment_tree.H>
+
 // HR system: 8 departments, range salary raises
 Lazy_Sum_Segment_Tree<int> payroll = {50, 45, 60, 55, 70, 48, 52, 65};
 payroll.update(2, 5, 10);          // departments 2-5 get +$10K raise
@@ -886,6 +890,8 @@ Backend-specific constructors:
 #include <tpl_graph.H>
 
 using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+G g;
+auto * root_node = g.insert_node(0);  // ... and the rest of the tree
 Binary_Lifting_LCA<G> bl(g, root_node);
 Euler_RMQ_LCA<G> er(g, root_node);
 ```
@@ -895,6 +901,8 @@ Euler_RMQ_LCA<G> er(g, root_node);
 #include <tpl_sgraph.H>
 
 using G = List_SGraph<Graph_Snode<int>, Graph_Sarc<int>>;
+G g;
+auto * root_node = g.insert_node(0);  // ... and the rest of the tree
 Binary_Lifting_LCA<G> bl(g, root_node);
 Euler_RMQ_LCA<G> er(g, root_node);
 ```
@@ -904,6 +912,8 @@ Euler_RMQ_LCA<G> er(g, root_node);
 #include <tpl_agraph.H>
 
 using G = Array_Graph<Graph_Anode<int>, Graph_Aarc<int>>;
+G g;
+auto * root_node = g.insert_node(0);  // ... and the rest of the tree
 Binary_Lifting_LCA<G> bl(g, root_node);
 Euler_RMQ_LCA<G> er(g, root_node);
 ```
@@ -964,13 +974,23 @@ Muchas consultas online como “sum on path(u, v)” y cambios ocasionales de va
 
 using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
 
+// The network is a tree: sensor_a - city_u - root - city_v - sensor_b
+G g;
+auto * root = g.insert_node(1);
+auto * city_u = g.insert_node(2), * sensor_a = g.insert_node(3);
+auto * city_v = g.insert_node(4), * sensor_b = g.insert_node(5);
+g.insert_arc(root, city_u);
+g.insert_arc(city_u, sensor_a);
+g.insert_arc(root, city_v);
+g.insert_arc(city_v, sensor_b);
+
 // Build once.
 HLD_Path_Query<G, int, Aleph::plus<int>> q(g, root, 0); // identity for sum
 
 // Online operations.
 q.update_node(sensor_a, +3);            // value[a] += 3
 q.set_node(sensor_b, 42);               // value[b] = 42
-int risk = q.query_path(city_u, city_v); // sum on unique tree path
+int risk = q.query_path(city_u, city_v); // sum on unique tree path: 2 + 1 + 4
 ```
 
 Receta 2: Agregado por subárbol (área de servicio completa)
@@ -983,11 +1003,19 @@ Totales en jerarquías enraizadas donde cada update toca un solo nodo.
 
 using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
 
+// The organization is a tree: ceo - region_head - team_node
+G g;
+auto * ceo = g.insert_node(100);
+auto * region_head = g.insert_node(50);
+auto * team_node = g.insert_node(20);
+g.insert_arc(ceo, region_head);
+g.insert_arc(region_head, team_node);
+
 HLD_Path_Query<G, int, Aleph::plus<int>> q(g, ceo, 0);
 
-int area_cost = q.query_subtree(region_head); // sum over full rooted subtree
+int area_cost = q.query_subtree(region_head); // sum over full rooted subtree: 70
 q.update_node(team_node, -5);                 // adjust one team budget
-int updated = q.query_subtree(region_head);
+int updated = q.query_subtree(region_head);   // 65
 ```
 
 Receta 3: Nodo activo más cercano (centros dinámicos)
@@ -1001,6 +1029,14 @@ Activar/marcar nodos con el tiempo y consultar repetidamente la distancia al nod
 #include <limits>
 
 using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+
+// The tree depot - root - client
+G g;
+auto * root = g.insert_node(0);
+auto * depot = g.insert_node(1), * client = g.insert_node(2);
+g.insert_arc(root, depot);
+g.insert_arc(root, client);
+
 Centroid_Decomposition<G> cd(g, root);
 
 const size_t INF = std::numeric_limits<size_t>::max() / 4;
@@ -1020,6 +1056,9 @@ auto nearest = [&](G::Node * x) {
   });
   return ans; // #edges to nearest active node (or INF if none active)
 };
+
+activate(depot);
+size_t distance = nearest(client); // 2
 ```
 
 ```cpp
@@ -1028,12 +1067,19 @@ auto nearest = [&](G::Node * x) {
 
 using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
 
-// Assume g is a rooted tree and root is a node in g.
+// A rooted tree: root - u - v, and x, another child of root
+G g;
+auto * root = g.insert_node(1), * u = g.insert_node(2);
+auto * v = g.insert_node(3), * x = g.insert_node(4);
+g.insert_arc(root, u);
+g.insert_arc(u, v);
+g.insert_arc(root, x);
+
 Heavy_Light_Decomposition<G> hld(g, root);
 HLD_Path_Query<G, int, Aleph::plus<int>> q(g, root, 0); // identity = 0
 
-int path_sum = q.query_path(u, v);
-int subtree_sum = q.query_subtree(u);
+int path_sum = q.query_path(v, x);    // 3 + 2 + 1 + 4 = 10
+int subtree_sum = q.query_subtree(u); // 2 + 3 = 5
 q.update_node(u, +5);
 q.set_node(v, 42);
 
@@ -1117,6 +1163,8 @@ int main() {
 #### Policies personalizadas
 
 ```cpp
+#include <tpl_mo_algorithm.H>
+
 // Policy: sum of elements in the current window
 struct Sum_Policy {
     using answer_type = long long;
@@ -1169,6 +1217,8 @@ Ver `Examples/` para más de una docena de programas específicos de geometría,
 
 ```cpp
 #include <point.H>
+
+using namespace Aleph;
 
 // --- Orientation ---
 Point a(0, 0), b(4, 0), c(2, 3);
@@ -1319,8 +1369,13 @@ int main() {
     sales.set_entry("Laptop", "NYC", 25);
     sales.set_entry("Phone", "LA", 80);
 
-    // Matrix-vector multiplication
-    Vector<std::string, double> total_by_product = sales * inventory;
+    // Matrix-vector multiplication: the domain of the vector is the one of
+    // the columns, here the stores
+    Vector<std::string, double> weight(stores);
+    weight.set_entry("NYC", 1.0);
+    weight.set_entry("LA", 0.5);
+    Vector<std::string, double> total_by_product = sales * weight;
+    std::cout << "Phones: " << total_by_product["Phone"] << "\n";  // 40
 
     // Transpose
     auto sales_t = sales.transpose();
@@ -1332,6 +1387,9 @@ int main() {
 #### Aplicación en el mundo real: análisis de ventas
 
 ```cpp
+#include <al-vector.H>
+#include <al-matrix.H>
+
 // Track sales across products × stores (mostly zeros for sparse data)
 AlDomain<std::string> products = {"Laptop", "Phone", "Tablet", "Monitor"};
 AlDomain<std::string> stores = {"NYC", "LA", "CHI", "MIA", "SEA"};
@@ -1345,8 +1403,10 @@ sales.set_entry("Phone", "NYC", 28);
 // Other entries implicitly zero (not stored)
 
 // Query total sales for a product across all stores
-auto laptop_sales = sales.get_row("Laptop");  // Vector<string, int>
-int total_laptops = laptop_sales.sum();
+auto phone_sales = sales.get_row_vector("Phone");  // Vector<string, int>
+int total_phones = phone_sales.foldl<int>(0, [](int total, const auto& entry) {
+    return total + entry.second;
+});  // 35 + 28 = 63
 ```
 
 <a id="readme-es-tablas-hash"></a>
@@ -1388,6 +1448,7 @@ Aleph-w ofrece múltiples implementaciones de tablas hash optimizadas para disti
 
 ```cpp
 #include <tpl_hash.H>
+#include <iostream>
 
 int main() {
     // Hash set
@@ -1402,11 +1463,12 @@ int main() {
     // Hash map
     DynHashMap<std::string, int> ages;
     ages.insert("Alice", 30);
-    ages["Bob"] = 25;  // Alternative syntax
+    ages.insert("Bob", 25);
+    ages.find("Bob") = 26;  // find() returns a reference to the value
 
-    int* age = ages.search("Alice");
-    if (age)
-        std::cout << "Alice is " << *age << "\n";
+    auto* entry = ages.search("Alice");  // the pair, or nullptr
+    if (entry)
+        std::cout << "Alice is " << entry->second << "\n";
 
     return 0;
 }
@@ -1415,7 +1477,8 @@ int main() {
 #### Funciones hash personalizadas
 
 ```cpp
-#include <tpl_dynSetHash.H>
+#include <tpl_hash.H>
+#include <iostream>
 
 struct Point {
     int x, y;
@@ -1424,15 +1487,14 @@ struct Point {
     }
 };
 
-struct PointHash {
-    size_t operator()(const Point& p) const {
-        // Combine hashes using XOR and bit shifting
-        return std::hash<int>{}(p.x) ^ (std::hash<int>{}(p.y) << 1);
-    }
-};
+size_t hash_point(const Point& p) {
+    // Combine hashes using XOR and bit shifting
+    return std::hash<int>{}(p.x) ^ (std::hash<int>{}(p.y) << 1);
+}
 
 int main() {
-    DynHashSet<Point, PointHash> points;
+    // The constructor takes the initial size and the hash function
+    DynHashSet<Point> points(100, hash_point);
     points.insert({1, 2});
     points.insert({3, 4});
 
@@ -1506,11 +1568,12 @@ y `Examples/radix_tree_example.cc` para un recorrido ejecutable.
 ```
 
 ```cpp
-#include <tpl_binHeap.H>
+#include <tpl_dynBinHeap.H>
+#include <iostream>
 
 int main() {
     // Min-heap (default)
-    BinHeap<int> min_heap;
+    DynBinHeap<int> min_heap;
     min_heap.insert(30);
     min_heap.insert(10);
     min_heap.insert(20);
@@ -1519,7 +1582,7 @@ int main() {
         std::cout << min_heap.getMin() << " ";  // 10 20 30
 
     // Max-heap
-    BinHeap<int, std::greater<int>> max_heap;
+    DynBinHeap<int, std::greater<int>> max_heap;
     max_heap.insert(30);
     max_heap.insert(10);
     max_heap.insert(20);
@@ -1604,7 +1667,7 @@ int main() {
     FlatSet<int> ids = {5, 1, 3, 1};
     FlatMap<int, std::string> names = {{2, "two"}, {1, "one"}};
 
-    // All support functional operations!
+    // The lists and the arrays support functional operations
     auto doubled = slist.map([](int x) { return x * 2; });
     auto evens = dlist.filter([](int x) { return x % 2 == 0; });
     int sum = arr.foldl(0, [](int acc, int x) { return acc + x; });
@@ -1818,6 +1881,7 @@ Sparse Table ofrece **consultas por rango en O(1)** después de **preprocesamien
 
 ```cpp
 #include <tpl_sparse_table.H>
+#include <numeric>
 
 int main() {
     // Range Minimum Queries
@@ -1896,13 +1960,15 @@ auto answers = mo.solve(queries);
 ```
 
 ```cpp
+#include <tpl_mo_algorithm.H>
+
 // Range mode queries
 Array<int> data = {5, 2, 5, 1, 3, 2, 5, 1};
 Range_Mode_Mo<int> mode_mo(data);
 
 Array<std::pair<size_t, size_t>> ranges = {{0, 4}, {2, 7}};
 auto modes = mode_mo.solve(ranges);
-// modes[0] = {3, 5}  // frequency 3, value 5 (most frequent in [0,4])
+// modes[0] = {2, 5}  // frequency 2, value 5 (most frequent in [0,4])
 // modes[1] = {2, 5}  // frequency 2, value 5 (most frequent in [2,7])
 ```
 
@@ -1911,27 +1977,37 @@ auto modes = mode_mo.solve(ranges);
 Aleph-w extiende Mo's algorithm a **estructuras de árbol** para consultas de subárbol y de paths:
 
 ```cpp
+#include <tpl_graph.H>
 #include <tpl_mo_on_trees.H>
 
-// Tree represented as Aleph graph
+// Tree represented as Aleph graph: a root and two children with the same value
 List_Graph<Graph_Node<int>, Graph_Arc<Empty_Class>> g;
-auto * root_node = build_tree(g);  // Your tree construction
+auto * root_node = g.insert_node(1);
+auto * child1 = g.insert_node(2);
+auto * child2 = g.insert_node(2);
+g.insert_arc(root_node, child1);
+g.insert_arc(root_node, child2);
 
 // Subtree distinct count
 Distinct_Count_Mo_On_Trees<decltype(g)> mot(g, root_node);
-auto subtree_answers = mot.subtree_solve({root_node, child1, child2});
+auto subtree_answers = mot.subtree_solve({root_node, child1, child2});  // {2, 1, 1}
 
 // Path distinct count between nodes
-auto path_answers = mot.path_solve({{node_a, node_b}, {node_c, node_d}});
+auto path_answers = mot.path_solve({{root_node, child1}, {child1, child2}});  // {2, 2}
 ```
 
 ```cpp
+#include <tpl_mo_on_trees.H>
+
 // Direct Tree_Node support (no graph needed)
 Tree_Node<int> * r = new Tree_Node<int>(1);
-// ... build tree with insert_rightmost_child()
+r->insert_rightmost_child(new Tree_Node<int>(2));
+r->insert_rightmost_child(new Tree_Node<int>(2));
 
 Distinct_Count_Mo_On_Tree_Node<int> mot(r);
-auto answers = mot.subtree_solve({r});  // Distinct values in entire tree
+auto answers = mot.subtree_solve({r});  // Distinct values in entire tree: {2}
+
+destroy_tree(r);
 ```
 
 **Escenarios del mundo real:**
@@ -2011,7 +2087,7 @@ int main() {
 
     // Iterate over neighbors
     std::cout << "Cities connected to Paris:\n";
-    for (auto it = map.get_first_arc(paris);
+    for (auto it = map.get_arc_it(paris);
          it.has_curr(); it.next()) {
         auto* arc = it.get_curr();
         auto* neighbor = map.get_connected_node(arc, paris);
@@ -2082,26 +2158,36 @@ int main() {
 ```cpp
 #include <tpl_graph.H>
 #include <Dijkstra.H>
+#include <iostream>
+
+using Graph = List_Graph<Graph_Node<std::string>, Graph_Arc<double>>;
 
 int main() {
-    // ... build graph ...
+    Graph graph;
+    auto* source = graph.insert_node("A");
+    auto* middle = graph.insert_node("B");
+    auto* target = graph.insert_node("C");
+    graph.insert_arc(source, middle, 1.0);
+    graph.insert_arc(middle, target, 2.0);
+    graph.insert_arc(source, target, 4.0);
 
     // Find shortest path from source to target
     Path<Graph> path(graph);
-    double distance = dijkstra_min_path(graph, source, target, path);
+    Dijkstra_Min_Paths<Graph> dijkstra;
+    double distance = dijkstra.find_min_path(graph, source, target, path);
 
-    std::cout << "Shortest distance: " << distance << "\n";
+    std::cout << "Shortest distance: " << distance << "\n";  // 3
 
     // Print path
     std::cout << "Path: ";
     path.for_each_node([](auto* node) {
         std::cout << node->get_info() << " → ";
     });
-    std::cout << "\n";
+    std::cout << "\n";  // A → B → C →
 
     // Alternatively: compute all shortest paths from source
     Graph tree;
-    dijkstra_min_spanning_tree(graph, source, tree);
+    dijkstra.compute_min_paths_tree(graph, source, tree);
 
     return 0;
 }
@@ -2112,24 +2198,31 @@ int main() {
 ```cpp
 #include <tpl_graph.H>
 #include <Bellman_Ford.H>
+#include <iostream>
+
+using Graph = List_Digraph<Graph_Node<std::string>, Graph_Arc<double>>;
 
 int main() {
     // Graph may have negative weights
     Graph graph;
-    // ... build graph with potentially negative weights ...
+    auto* source = graph.insert_node("A");
+    auto* middle = graph.insert_node("B");
+    auto* target = graph.insert_node("C");
+    graph.insert_arc(source, middle, 4.0);
+    graph.insert_arc(middle, target, -2.0);
+    graph.insert_arc(source, target, 3.0);
 
-    // Compute minimum path
-    Path<Graph> path(graph);
-    bool has_negative_cycle = false;
-
-    double dist = bellman_ford_min_path(
-        graph, source, target, path, has_negative_cycle
-    );
+    // Compute the tree of shortest paths from source
+    Bellman_Ford<Graph> bellman_ford(graph);
+    bool has_negative_cycle = bellman_ford.paint_spanning_tree(source);
 
     if (has_negative_cycle) {
         std::cerr << "Warning: Negative cycle detected!\n";
     } else {
-        std::cout << "Distance: " << dist << "\n";
+        // Extract the minimum path to target
+        Path<Graph> path(graph);
+        double dist = bellman_ford.get_min_path(target, path);
+        std::cout << "Distance: " << dist << "\n";  // 2
     }
 
     return 0;
@@ -2141,25 +2234,40 @@ int main() {
 ```cpp
 #include <tpl_graph.H>
 #include <AStar.H>
+#include <cmath>
+#include <iostream>
 
 // Grid-based pathfinding example
-struct Coord { int x, y; };
+struct Coord { double x, y; };
+using GridGraph = List_Graph<Graph_Node<Coord>, Graph_Arc<double>>;
+using Node = GridGraph::Node;
 
 // Heuristic: Euclidean distance to goal
-double heuristic(Node* current, Node* goal) {
-    auto [x1, y1] = current->get_info();
-    auto [x2, y2] = goal->get_info();
-    return std::sqrt((x2-x1)*(x2-x1) + (y2-y1)*(y2-y1));
-}
+struct Distance_To_Goal {
+    double operator()(Node* current, Node* goal) const {
+        auto [x1, y1] = current->get_info();
+        auto [x2, y2] = goal->get_info();
+        return std::hypot(x2 - x1, y2 - y1);
+    }
+};
 
 int main() {
+    // The weight of an arc is the distance between its ends
     GridGraph grid;
-    // ... build grid graph ...
+    auto* start = grid.insert_node(Coord{0, 0});
+    auto* right = grid.insert_node(Coord{3, 0});
+    auto* above = grid.insert_node(Coord{0, 4});
+    auto* goal = grid.insert_node(Coord{3, 4});
+    grid.insert_arc(start, right, 3.0);
+    grid.insert_arc(right, goal, 4.0);
+    grid.insert_arc(start, above, 4.0);
+    grid.insert_arc(above, right, 5.0);
 
+    AStar_Min_Path<GridGraph, Dft_Dist<GridGraph>, Distance_To_Goal> astar;
     Path<GridGraph> path(grid);
-    double dist = astar_search(grid, start, goal, path, heuristic);
+    double dist = astar.find_path(grid, start, goal, path);
 
-    std::cout << "Path length: " << dist << "\n";
+    std::cout << "Path length: " << dist << "\n";  // 7
     return 0;
 }
 ```
@@ -2305,9 +2413,18 @@ reservarlas. Como Karp, ordena los ciclos por su *media*; para arbitraje, el cic
 sigue saliendo de `Negative_Cycles.H`.
 
 ```cpp
+#include <tpl_graph.H>
+#include <Howard_Min_Mean_Cycle.H>
+
+using Graph = List_Digraph<Graph_Node<int>, Graph_Arc<long long>>;
+Graph g;
+auto * a = g.insert_node(0), * b = g.insert_node(1);
+g.insert_arc(a, b, 1);
+g.insert_arc(b, a, 4);
+
 // Como mucho 256 MiB para las tablas de Karp, si el respaldo llega a ejecutarse.
 const auto r = howard_minimum_mean_cycle(g, Dft_Dist<Graph>(), Dft_Show_Arc<Graph>(),
-                                         size_t{256} << 20);
+                                         size_t{256} << 20);  // r.minimum_mean: 2.5
 if (r.used_karp and r.fallback_reason == Howard_Fallback_Reason::Iteration_Limit)
   { /* Howard necesitó demasiadas iteraciones */ }
 ```
@@ -2391,13 +2508,33 @@ por debajo de una cota. Es para un grafo cuya forma se queda y cuyos pesos cambi
   se le da uno.
 
 ```cpp
-Bounded_Cycle_Index index(const_view(market), {3, 4}, by_symbol_and_side);
+#include <cmath>
+#include <iostream>
+#include <Bounded_Cycle_Index.H>
+#include <tpl_const_graph_view.H>
+#include <tpl_graph.H>
 
-index.update(index.arc_number(arc), -std::log(rate), 1e-9, 4,
+// Each arc keeps the rate of a trade
+using Market = List_Digraph<Graph_Node<std::string>, Graph_Arc<double>>;
+Market market;
+auto * usd = market.insert_node("USD"), * eur = market.insert_node("EUR"),
+     * gbp = market.insert_node("GBP");
+auto * arc = market.insert_arc(usd, eur, 0.90);
+market.insert_arc(eur, gbp, 0.85);
+market.insert_arc(gbp, usd, 1.27);
+
+Bounded_Cycle_Index index(const_view(market), {3, 4});
+for (size_t i = 0; i < index.num_arcs(); ++i)
+  index.set_weight(i, -std::log(index.arc(i)->get_info()));
+
+// A new rate: only the cycles through that arc are looked at
+arc->get_info() = 0.93;
+index.update(index.arc_number(arc), -std::log(arc->get_info()), 1e-9, 4,
              [&] (size_t position, double sum)
              {
-               if (exact_product(index.cycle_arcs(position)) > 1)
-                 report(position);
+               // A candidate: exact arithmetic decides it
+               std::cout << "cycle " << position << ", product about "
+                         << std::exp(-sum) << "\n";  // cycle 0, 1.00394
              });
 ```
 
@@ -2434,7 +2571,7 @@ recorre sobre un mercado de divisas.
 │                                                                             │
 │      [A]───2───[B]                   MST edges: A-B (2)                     │
 │       │ \     / │                               A-C (3)                     │
-│       3   4  5  6                               B-D (4)                     │
+│       3   4  5  6                               A-D (4)                     │
 │       │     X   │                                                           │
 │      [C]───7───[D]                   Total weight: 9                        │
 │                                                                             │
@@ -2445,18 +2582,31 @@ recorre sobre un mercado de divisas.
 #include <tpl_graph.H>
 #include <Kruskal.H>
 #include <Prim.H>
+#include <iostream>
+
+using Graph = List_Graph<Graph_Node<std::string>, Graph_Arc<double>>;
 
 int main() {
+    // The graph of the figure
     Graph graph;
-    // ... build weighted graph ...
+    auto* a = graph.insert_node("A");
+    auto* b = graph.insert_node("B");
+    auto* c = graph.insert_node("C");
+    auto* d = graph.insert_node("D");
+    graph.insert_arc(a, b, 2);
+    graph.insert_arc(a, c, 3);
+    graph.insert_arc(a, d, 4);
+    graph.insert_arc(b, c, 5);
+    graph.insert_arc(b, d, 6);
+    graph.insert_arc(c, d, 7);
 
     // Kruskal's algorithm
     Graph mst_kruskal;
-    kruskal_min_spanning_tree(graph, mst_kruskal);
+    Kruskal_Min_Spanning_Tree<Graph>()(graph, mst_kruskal);
 
     // Prim's algorithm
     Graph mst_prim;
-    prim_min_spanning_tree(graph, mst_prim);
+    Prim_Min_Spanning_Tree<Graph>()(graph, mst_prim);
 
     // Both produce the same MST (or one with equal weight)
     double total_weight = 0;
@@ -2464,7 +2614,7 @@ int main() {
         total_weight += arc->get_info();
     });
 
-    std::cout << "MST weight: " << total_weight << "\n";
+    std::cout << "MST weight: " << total_weight << "\n";  // 9
 
     return 0;
 }
@@ -2511,10 +2661,14 @@ int main() {
 ```cpp
 #include <tpl_net.H>
 #include <tpl_maxflow.H>
+#include <iostream>
+
+// Nodes without data, and arcs with capacities and flows of type long
+using Network = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, long>>;
 
 int main() {
     // Network with capacities
-    Net_Graph<long, long> network;
+    Network network;
 
     auto* source = network.insert_node();
     auto* sink = network.insert_node();
@@ -2528,10 +2682,11 @@ int main() {
     network.insert_arc(a, sink, 10);
     network.insert_arc(b, sink, 10);
 
-    // Compute maximum flow
-    long max_flow = edmonds_karp_maximum_flow(network, source, sink);
+    // Compute maximum flow; the network knows its source and its sink:
+    // the node that no arc enters and the one that no arc leaves
+    long max_flow = edmonds_karp_maximum_flow(network);
 
-    std::cout << "Maximum flow: " << max_flow << "\n";
+    std::cout << "Maximum flow: " << max_flow << "\n";  // 15
 
     // Examine flow on each arc
     network.for_each_arc([](auto* arc) {
@@ -2547,18 +2702,32 @@ int main() {
 ```cpp
 #include <tpl_netcost.H>
 #include <tpl_mincost.H>
+#include <iostream>
+
+// Nodes without data, and capacities, flows and costs of type long
+using Network = Net_Cost_Graph<Net_Cost_Node<Empty_Class>,
+                               Net_Cost_Arc<Empty_Class, long>>;
 
 int main() {
     // Network with capacities AND costs
-    Net_Cost_Graph<long, long, long> network;
+    Network network;
 
-    // Build network with costs...
+    auto* source = network.insert_node();
+    auto* a = network.insert_node();
+    auto* b = network.insert_node();
+    auto* sink = network.insert_node();
+
     // insert_arc(src, dst, capacity, cost)
+    network.insert_arc(source, a, 10, 2);
+    network.insert_arc(source, b, 5, 4);
+    network.insert_arc(a, b, 15, 1);
+    network.insert_arc(a, sink, 10, 5);
+    network.insert_arc(b, sink, 10, 1);
 
-    auto [flow, cost] = min_cost_max_flow(network, source, sink);
+    auto [flow, cost] = successive_shortest_paths(network);
 
-    std::cout << "Max flow: " << flow << "\n";
-    std::cout << "Min cost: " << cost << "\n";
+    std::cout << "Max flow: " << flow << "\n";  // 15
+    std::cout << "Min cost: " << cost << "\n";  // 80
 
     return 0;
 }
@@ -2607,25 +2776,47 @@ int main() {
 #include <tpl_components.H>
 #include <Tarjan.H>
 #include <tpl_cut_nodes.H>
+#include <iostream>
+
+using Graph = List_Graph<Graph_Node<std::string>, Graph_Arc<int>>;
+using Directed_Graph = List_Digraph<Graph_Node<std::string>, Graph_Arc<int>>;
 
 int main() {
+    // The triangle A - B - C, and D joined only to C
     Graph g;
-    // ... build graph ...
+    auto* a = g.insert_node("A");
+    auto* b = g.insert_node("B");
+    auto* c = g.insert_node("C");
+    auto* d = g.insert_node("D");
+    g.insert_arc(a, b);
+    g.insert_arc(b, c);
+    g.insert_arc(c, a);
+    g.insert_arc(c, d);
 
     // Find connected components (undirected)
     DynList<Graph> components;
-    size_t num_components = connected_components(g, components);
+    Unconnected_Components<Graph>()(g, components);
 
-    std::cout << "Found " << num_components << " components\n";
+    std::cout << "Found " << components.size() << " components\n";  // 1
 
-    // Find strongly connected components (directed)
-    DynList<DynList<Node*>> sccs;
-    tarjan_scc(digraph, sccs);
+    // Find strongly connected components (directed): {X, Y} and {Z}
+    Directed_Graph digraph;
+    auto* x = digraph.insert_node("X");
+    auto* y = digraph.insert_node("Y");
+    auto* z = digraph.insert_node("Z");
+    digraph.insert_arc(x, y);
+    digraph.insert_arc(y, x);
+    digraph.insert_arc(y, z);
+
+    auto sccs = Tarjan_Connected_Components<Directed_Graph>()
+        .connected_components(digraph);
+
+    std::cout << "Found " << sccs.size() << " SCCs\n";  // 2
 
     // Find articulation points
     auto cut_nodes = compute_cut_nodes(g);
 
-    std::cout << "Articulation points:\n";
+    std::cout << "Articulation points:\n";  // C
     cut_nodes.for_each([](auto* node) {
         std::cout << "  " << node->get_info() << "\n";
     });
@@ -2633,7 +2824,7 @@ int main() {
     // Find bridges (cut edges) — Tarjan O(V+E)
     auto bridges = find_bridges(g);
 
-    std::cout << "Bridges:\n";
+    std::cout << "Bridges:\n";  // C -- D
     bridges.for_each([&g](auto* arc) {
         std::cout << "  " << g.get_src_node(arc)->get_info()
                   << " -- " << g.get_tgt_node(arc)->get_info() << "\n";
@@ -2641,7 +2832,7 @@ int main() {
 
     // Class form: cheaper when calling find_bridges() repeatedly
     Compute_Bridges<Graph> cb(g);
-    auto b2 = cb.find_bridges(nodes[2]); // start from a specific node
+    auto b2 = cb.find_bridges(b); // start from a specific node
 
     return 0;
 }
@@ -3306,6 +3497,7 @@ Aleph-w también incluye un toolkit práctico de programación dinámica:
 #include <Matrix_Chain.H>
 #include <Subset_Sum.H>
 #include <DP_Optimizations.H>
+#include <iostream>
 
 int main() {
     Aleph::Array<Aleph::Knapsack_Item<int, int>> items = {{2, 3}, {3, 4}, {4, 5}};
@@ -3324,7 +3516,12 @@ int main() {
     Aleph::Array<long long> ws = {4, 1, 9, 2};
     auto geo = Aleph::min_weighted_squared_distance_1d(xs, ws);
 
-    return int(k.optimal_value + lis.length + mc.min_multiplications + ss.exists + geo.size());
+    std::cout << "knapsack: " << k.optimal_value << "\n";           // 8
+    std::cout << "LIS: " << lis.length << "\n";                     // 4
+    std::cout << "products: " << mc.min_multiplications << "\n";    // 15125
+    std::cout << "subset sum 9: " << ss.exists << "\n";             // 1
+
+    return geo.size() == xs.size() ? 0 : 1;
 }
 ```
 
@@ -3465,6 +3662,9 @@ de Bezout), `lcm(a, b)`, `pseudo_divmod(d)` para coeficientes enteros exactos.
 `PolynomialLD` (`long double`).
 
 ```cpp
+#include <iostream>
+#include <tpl_polynomial.H>
+
 using namespace Aleph;
 
 // Denso: 2 + 3x + x^2
@@ -3540,6 +3740,10 @@ La asignación arena proporciona **gestión de memoria ultrarrápida** para estr
 
 ```cpp
 #include <ah-arena.H>
+#include <iostream>
+#include <string>
+
+using namespace Aleph;
 
 int main() {
     // Method 1: Stack-allocated buffer (no heap at all!)
@@ -3588,13 +3792,13 @@ int main() {
     // Or with dynamic arena size
     DynSetTree<int> tree2(64 * 1024);  // 64 KB heap-allocated arena
 
-    // Insert until arena is exhausted
-    for (int i = 0; ; ++i) {
-        int* result = tree.insert(i);
-        if (result == nullptr) {
-            std::cout << "Arena full after " << i << " insertions\n";
-            break;
-        }
+    // Insert until arena is exhausted: insert() throws std::bad_alloc
+    int count = 0;
+    try {
+        for (;; ++count)
+            tree.insert(count);
+    } catch (const std::bad_alloc&) {
+        std::cout << "Arena full after " << count << " insertions\n";
     }
 
     // Query arena state
@@ -3627,7 +3831,13 @@ int main() {
 ```cpp
 #include <thread_pool.H>
 #include <future>
+#include <iostream>
 #include <vector>
+
+using namespace Aleph;
+
+// An expensive computation
+int compute_something(int i) { return i * i; }
 
 int main() {
     // Create pool with hardware concurrency
@@ -3639,7 +3849,6 @@ int main() {
     for (int i = 0; i < 100; ++i) {
         futures.push_back(
             pool.enqueue([i] {
-                // Expensive computation
                 return compute_something(i);
             })
         );
@@ -3651,7 +3860,7 @@ int main() {
         total += future.get();  // Blocks until result ready
     }
 
-    std::cout << "Total: " << total << "\n";
+    std::cout << "Total: " << total << "\n";  // 328350
 
     return 0;
 }  // Pool automatically joins all threads
@@ -3661,13 +3870,16 @@ int main() {
 
 ```cpp
 #include <ah-parallel.H>
-#include <tpl_dynList.H>
+#include <tpl_array.H>
+
+using namespace Aleph;
 
 int main() {
-    DynList<int> numbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    // A container with random access: Array, DynArray, std::vector...
+    Array<int> numbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 
     // Parallel map: transform all elements concurrently
-    auto squared = pmap(numbers, [](int x) {
+    auto squared = pmaps(numbers, [](int x) {
         return x * x;
     });
 
@@ -3677,7 +3889,7 @@ int main() {
     });
 
     // Parallel fold: reduce with parallel partial results
-    int sum = pfold(numbers, 0, [](int a, int b) {
+    int sum = pfoldl(numbers, 0, [](int a, int b) {
         return a + b;
     });
 
@@ -3694,7 +3906,7 @@ int main() {
 <a id="readme-es-programacion-funcional"></a>
 ## Programación funcional
 
-Todos los contenedores de Aleph-w soportan un conjunto rico de operaciones funcionales:
+Las listas, los arreglos, las pilas, las colas, los montículos, los conjuntos y los mapas de Aleph-w soportan un conjunto rico de operaciones funcionales; `SmallVector`, `RingBuffer`, `FlatSet` y `FlatMap` tienen iteradores, pero no estas operaciones. `zip(a, b)`, de `ahFunctional.H`, empareja los elementos de dos contenedores.
 
 ### Operaciones centrales
 
@@ -3708,7 +3920,6 @@ Todos los contenedores de Aleph-w soportan un conjunto rico de operaciones funci
 | `all(p)` | Verificar si todos cumplen | O(n) |
 | `exists(p)` | Verificar si alguno cumple | O(n) |
 | `find_ptr(p)` | Encontrar el primero que cumple | O(n) |
-| `zip(other)` | Emparejar elementos de dos contenedores | O(n) |
 | `take(n)` | Primeros n elementos | O(n) |
 | `drop(n)` | Omitir los primeros n elementos | O(n) |
 | `partition(p)` | Particionar por predicado | O(n) |
@@ -3718,6 +3929,10 @@ Todos los contenedores de Aleph-w soportan un conjunto rico de operaciones funci
 
 ```cpp
 #include <tpl_dynList.H>
+#include <ahFunctional.H>
+#include <iostream>
+
+using namespace Aleph;
 
 int main() {
     DynList<int> numbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
@@ -3750,7 +3965,7 @@ int main() {
     // Zip two lists
     DynList<std::string> names = {"Alice", "Bob", "Charlie"};
     DynList<int> ages = {30, 25, 35};
-    auto pairs = names.zip(ages);
+    auto pairs = zip(names, ages);
     // [("Alice", 30), ("Bob", 25), ("Charlie", 35)]
 
     return 0;
@@ -3759,9 +3974,16 @@ int main() {
 
 ### Integración con ranges de C++20
 
+Con libc++, esto necesita su versión 16 o una posterior:
+
 ```cpp
 #include <ah-ranges.H>
+#include <tpl_dynList.H>
+#include <tpl_dynArray.H>
+#include <iostream>
 #include <ranges>
+
+using namespace Aleph;
 
 int main() {
     DynList<int> numbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
@@ -3775,8 +3997,8 @@ int main() {
         std::cout << x << " ";  // 20 40 60 80 100
 
     // Convert ranges to Aleph containers
-    auto list = std::views::iota(1, 10) | to_dynlist;
-    auto arr = std::views::iota(1, 10) | to_dynarray;
+    auto list = std::views::iota(1, 10) | to_dynlist_v;
+    auto arr = std::views::iota(1, 10) | to_dynarray_v;
 
     return 0;
 }
@@ -3849,7 +4071,7 @@ Este tutorial demuestra múltiples características de Aleph-w trabajando juntas
 
 ```cpp
 #include <tpl_graph.H>
-#include <tpl_dynSetHash.H>
+#include <tpl_hash.H>
 #include <Dijkstra.H>
 #include <tpl_components.H>
 #include <ah-parallel.H>
@@ -3869,8 +4091,16 @@ using SocialNode = Graph_Node<Person>;
 using SocialArc = Graph_Arc<Connection>;
 using SocialNetwork = List_Graph<SocialNode, SocialArc>;
 
-// Find the "closest" friend (by path strength)
-SocialNode* find_closest_friend(
+// Length of a connection for the shortest paths: the stronger, the shorter
+struct ConnectionLength {
+    using Distance_Type = int;
+    int operator()(SocialArc* arc) const {
+        return 11 - arc->get_info().strength;
+    }
+};
+
+// Find the chain of friends to a person (by path strength)
+Path<SocialNetwork> find_chain_of_friends(
     SocialNetwork& network,
     SocialNode* person,
     const std::string& target_name
@@ -3882,18 +4112,18 @@ SocialNode* find_closest_friend(
             target = node;
     });
 
-    if (!target) return nullptr;
-
     Path<SocialNetwork> path(network);
-    dijkstra_min_path(network, person, target, path);
+    if (target)
+        Dijkstra_Min_Paths<SocialNetwork, ConnectionLength>()
+            .find_min_path(network, person, target, path);
 
-    return target;
+    return path;
 }
 
 // Find communities (connected components)
 DynList<DynList<std::string>> find_communities(SocialNetwork& network) {
     DynList<SocialNetwork> components;
-    connected_components(network, components);
+    Unconnected_Components<SocialNetwork>()(network, components);
 
     DynList<DynList<std::string>> communities;
 
@@ -3915,7 +4145,7 @@ DynHashMap<std::string, int> calculate_influence(SocialNetwork& network) {
     network.for_each_node([&](auto* node) {
         int connections = 0;
         // Count edges connected to this node
-        for (auto it = network.get_first_arc(node);
+        for (auto it = network.get_arc_it(node);
              it.has_curr(); it.next()) {
             connections++;
         }
@@ -3942,6 +4172,14 @@ int main() {
     network.insert_arc(alice, eve, {4});
     network.insert_arc(eve, david, {7});
 
+    // Find how Alice can reach David: Alice Bob Charlie David
+    auto chain = find_chain_of_friends(network, alice, "David");
+    std::cout << "From Alice to David:";
+    chain.for_each_node([](auto* node) {
+        std::cout << " " << node->get_info().name;
+    });
+    std::cout << "\n";
+
     // Find communities
     auto communities = find_communities(network);
     std::cout << "Communities found: " << communities.size() << "\n";
@@ -3949,17 +4187,17 @@ int main() {
     // Calculate influence
     auto influence = calculate_influence(network);
     std::cout << "\nInfluence scores:\n";
-    influence.for_each([](const std::string& name, int score) {
-        std::cout << "  " << name << ": " << score << "\n";
+    influence.for_each([](const auto& score) {
+        std::cout << "  " << score.first << ": " << score.second << "\n";
     });
 
     // Parallel analysis of connection strengths
-    DynList<int> strengths;
+    Array<int> strengths;
     network.for_each_arc([&](auto* arc) {
         strengths.append(arc->get_info().strength);
     });
 
-    int total_strength = pfold(strengths, 0,
+    int total_strength = pfoldl(strengths, 0,
         [](int a, int b) { return a + b; });
 
     std::cout << "\nAverage connection strength: "
@@ -4045,8 +4283,7 @@ int main() {
 | `Splay_Tree_Rk` | `tpl_splay_treeRk.H` | Splay with rank |
 | `Treap` | `tpl_treap.H` | Treap |
 | `Treap_Rk` | `tpl_treapRk.H` | Treap with rank |
-| `Rand_Tree` | `tpl_rand_tree.H` | Randomized search tree |
-| `Rand_Tree_Rk` | `tpl_rand_tree.H` | Randomized tree with rank |
+| `Rand_Tree` | `tpl_rand_tree.H` | Randomized search tree, with rank |
 
 #### Algoritmos de cadenas
 
@@ -4085,16 +4322,16 @@ Por favor, consulta la sección canónica de [Algoritmos de programación dinám
 
 #### Algoritmos de grafos
 
-| Header | Function | Description |
-|--------|----------|-------------|
-| `Dijkstra.H` | `dijkstra_min_path()` | Single-source shortest path |
-| `Bellman_Ford.H` | `bellman_ford_min_path()` | Shortest path (negative edges) |
-| `Floyd_Warshall.H` | `floyd_all_shortest_paths()` | All-pairs shortest paths |
-| `Johnson.H` | `johnson_all_pairs()` | All-pairs (sparse graphs) |
-| `AStar.H` | `astar_search()` | Heuristic pathfinding |
+| Header | Type/Function | Description |
+|--------|---------------|-------------|
+| `Dijkstra.H` | `Dijkstra_Min_Paths` | Single-source shortest path |
+| `Bellman_Ford.H` | `Bellman_Ford` | Shortest path (negative edges) |
+| `Floyd_Warshall.H` | `Floyd_All_Shortest_Paths` | All-pairs shortest paths |
+| `Johnson.H` | `Johnson` | All-pairs (sparse graphs) |
+| `AStar.H` | `AStar_Min_Path` | Heuristic pathfinding |
 | `K_Shortest_Paths.H` | `yen_k_shortest_paths()`, `eppstein_k_shortest_paths()` | K shortest alternatives (loopless/simple and general) between source and target |
-| `Kruskal.H` | `kruskal_min_spanning_tree()` | MST (edge-based) |
-| `Prim.H` | `prim_min_spanning_tree()` | MST (vertex-based) |
+| `Kruskal.H` | `Kruskal_Min_Spanning_Tree` | MST (edge-based) |
+| `Prim.H` | `Prim_Min_Spanning_Tree` | MST (vertex-based) |
 | `Blossom.H` | `blossom_maximum_cardinality_matching()` | Maximum matching (general graph) |
 | `Blossom_Weighted.H` | `blossom_maximum_weight_matching()` | Maximum-weight matching (general graph; List/SGraph/Array backends) |
 | `Min_Cost_Matching.H` | `blossom_minimum_cost_matching()`, `blossom_minimum_cost_perfect_matching()` | Minimum-cost matching in general graphs (including perfect-matching feasibility/cost) |
@@ -4103,17 +4340,17 @@ Por favor, consulta la sección canónica de [Algoritmos de programación dinám
 | `Tree_Decomposition.H` | `Gen_Heavy_Light_Decomposition`, `Gen_HLD_Path_Query` | Heavy-Light decomposition + path/subtree dynamic queries |
 | `Tree_Decomposition.H` | `Gen_Centroid_Decomposition` | Centroid decomposition with centroid-ancestor distance chains |
 | `HLD.H` | `Gen_HLD`, `HLD_Sum`, `HLD_Max`, `HLD_Min` | Self-contained HLD with typed convenience wrappers + edge-weighted path queries |
-| `tpl_maxflow.H` | `*_maximum_flow()` | Maximum flow algorithms |
-| `tpl_mincost.H` | `min_cost_max_flow()` | Min-cost max-flow |
-| `Tarjan.H` | `tarjan_scc()` | Strongly connected components |
-| `tpl_components.H` | `connected_components()` | Connected components |
+| `tpl_maxflow.H` | `edmonds_karp_maximum_flow()`, `dinic_maximum_flow()`, `capacity_scaling_maximum_flow()`, `hlpp_maximum_flow()` | Maximum flow algorithms |
+| `tpl_mincost.H` | `successive_shortest_paths()` | Min-cost max-flow |
+| `Tarjan.H` | `Tarjan_Connected_Components` | Strongly connected components |
+| `tpl_components.H` | `Unconnected_Components` | Connected components |
 | `tpl_cut_nodes.H` | `compute_cut_nodes()`, `Compute_Cut_Nodes` | Articulation points and biconnected components |
 | `tpl_cut_nodes.H` | `find_bridges()`, `Compute_Bridges` | Bridge edges (cut edges) — Tarjan O(V+E) |
 | `Planarity_Test.H` | `planarity_test()`, `planar_dual_metadata()`, `planar_geometric_drawing()`, `validate_nonplanar_certificate()`, `nonplanar_certificate_to_json()`, `nonplanar_certificate_to_dot()`, `nonplanar_certificate_to_graphml()`, `nonplanar_certificate_to_gexf()` | LR planarity test + embedding/dual metadata + geometric drawing + validated non-planar witness export |
-| `topological_sort.H` | `topological_sort()` | DAG ordering |
-| `Karger.H` | `karger_min_cut()` | Probabilistic min-cut |
+| `topological_sort.H` | `Topological_Sort`, `Q_Topological_Sort` | DAG ordering |
+| `Karger.H` | `Karger_Min_Cut` | Probabilistic min-cut |
 | `Dominators.H` | `compute_dominators()`, `build_dominator_tree()`, `compute_dominance_frontiers()`, `compute_post_dominators()`, `build_post_dominator_tree()`, `compute_post_dominance_frontiers()` | Dominator & post-dominator trees (Lengauer-Tarjan) + dominance/post-dominance frontiers |
-| `Stoer_Wagner.H` | `stoer_wagner_min_cut()` | Deterministic min-cut |
+| `Stoer_Wagner.H` | `Stoer_Wagner_Min_Cut` | Deterministic min-cut |
 
 #### Gestión de memoria
 
@@ -4123,7 +4360,7 @@ Por favor, consulta la sección canónica de [Algoritmos de programación dinám
 | `ah-arena.H` | `allocate<T>()` | Construct object in arena |
 | `ah-arena.H` | `dealloc<T>()` | Destroy object from arena |
 | `ah-mdspan.H` | `Aleph::mdspan<T, Extents>` | Vista multidimensional no-owning y zero-copy sobre un buffer contiguo (nativa en C++20 — se alía a `std::mdspan` si el toolchain tiene `<mdspan>`); `layout_right` (row-major, por defecto) y `layout_left` (column-major) |
-| `tpl_ca_storage.H` | `Dense_Cell_Storage::view()` | Vista `Aleph::mdspan` sobre el buffer propio de un lattice CA, para indexar `grid(i, j)` sin ninguna asignación extra |
+| `tpl_ca_storage.H` | `CA::Dense_Cell_Storage::view()` | Vista `Aleph::mdspan` sobre el buffer propio de un lattice CA, para indexar `grid(i, j)` sin ninguna asignación extra |
 
 #### Herramientas para compiladores
 
@@ -4164,17 +4401,17 @@ El roadmap más amplio de la plataforma está en
 | `concurrency_utils.H` | `bounded_channel<T>`, `synchronized<T>` | Canales modernos y wrappers para estado compartido |
 | `tpl_mpsc_queue.H` | `MpscQueue<T>` | Cola lock-free no acotada, multi-productor / single-consumer |
 | `tpl_concurrent_hash_map.H` | `ConcurrentHashMap<Key, T>` | Mapa hash concurrente por shards, sin lock global |
-| `ah-parallel.H` | `pmap()` | Parallel map |
+| `ah-parallel.H` | `pmaps()` | Parallel map |
 | `ah-parallel.H` | `pfilter()` | Parallel filter |
-| `ah-parallel.H` | `pfold()` | Parallel reduce |
+| `ah-parallel.H` | `pfoldl()` | Parallel reduce |
 | `ah-parallel.H` | `pfor_each()` | Parallel iteration |
 
 #### Programación funcional
 
 | Header | Functions | Description |
 |--------|-----------|-------------|
-| `ahFunctional.H` | `map`, `filter`, `fold`, ... | Core FP operations |
-| `ah-ranges.H` | `to_dynlist`, `to_dynarray` | Range adaptors |
+| `ahFunctional.H` | `maps`, `filter`, `foldl`, ... | Core FP operations |
+| `ah-ranges.H` | `to_dynlist_v`, `to_dynarray_v` | Range adaptors |
 | `ah-zip.H` | `zip`, `unzip` | Tuple operations |
 | `ah-generator.H` | `Aleph::Generator<T>` | Lazy, single-pass sequence via C++20 coroutines (native — not aliased to `std::generator`) |
 | `tpl_binNodeGenerators.H` | `lazy_in_order()`, `lazy_pre_order()`, `lazy_post_order()` | Lazy (coroutine-based) binary tree traversals; eager `for_each_*` counterparts unchanged |
@@ -4274,7 +4511,7 @@ El roadmap más amplio de la plataforma está en
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│              pmap() SPEEDUP (8-core system)                                │
+│              pmaps() SPEEDUP (8-core system)                               │
 ├────────────────────────────────────────────────────────────────────────────┤
 │                                                                            │
 │  1 thread       ████████████████████████████████████████ 100% (baseline)   │
@@ -4341,7 +4578,6 @@ cmake --build build
 | Number Theoretic Transform | `ntt_example.cc` | Transformadas modulares exactas, reporte del backend SIMD activo, planes reutilizables, tamanos arbitrarios soportados via Bluestein, multiplicacion exacta CRT de tres primos en `__uint128_t`, algebra formal de polinomios, multiplicacion de enteros grandes en base 10, convolucion negaciclica modulo `x^N + 1`, ejecucion por lotes y multiplicacion paralela explicita de polinomios. Tutorial completo: [Tutorial NTT](https://github.com/lrleon/Aleph-w/blob/master/docs/ntt-tutorial.md) |
 | Aritmética de polinomios | `polynomial_example.cc` | Álgebra de polinomios dispersos, cálculo simbólico, análisis de raíces (Sturm/bisección/Newton), interpolación de Newton, funciones de transferencia y operaciones dispersas de alto grado |
 | Caja de herramientas de teoría de números | `math_nt_example.cc` | Multiplicación modular segura, Miller-Rabin, Pollard's Rho, NTT, combinatoria modular y álgebra lineal |
-| Algoritmos de streaming | `streaming_demo.cc` | Reservoir Sampling, Count-Min Sketch, HyperLogLog, MinHash |
 | Enumeración lexicográfica de permutaciones/combinaciones | `combinatorics_enumeration_example.cc` | `next_permutation` extendida, k-combinaciones por índices/bitmask y enumeración materializada |
 | **Básicos de grafos** | | |
 | BFS/DFS | `bfs_dfs_example.C` | Algoritmos de recorrido |
@@ -4413,7 +4649,7 @@ cmake --build build
 | Overlays de escena TikZ | `tikz_scene_overlays_example.cc` | `Tikz_Scene::draw_beamer_overlays()` / `draw_handout_overlays()` para slides de polígonos paso a paso |
 | **Paralelo** | | |
 | Thread pool | `thread_pool_example.cc` | Tareas concurrentes |
-| Operaciones paralelas | `ah_parallel_example.cc` | pmap, pfilter |
+| Operaciones paralelas | `ah_parallel_example.cc` | pmaps, pfilter |
 | **Memoria** | | |
 | Arena | `map_arena_example.C` | Arena allocator |
 

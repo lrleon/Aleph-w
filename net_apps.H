@@ -134,12 +134,16 @@ struct CirculationResult
  *
  *  @par Example
  *  ```cpp
- *  Net_Graph<> net;
- *  // ... build network ...
+ *  // The info of a node is its demand, and that of an arc is its lower bound
+ *  using Net = Net_Graph<Net_Node<int>, Net_Arc<int>>;
+ *  Net net;
+ *  auto producer = net.insert_node(-5);  // gives 5 units
+ *  auto consumer = net.insert_node(5);   // takes them
+ *  net.insert_arc(producer, consumer, 10, 0, 3);  // from 3 to 10 units
  *
  *  auto result = solve_circulation(net,
- *    [](Node* n) { return node_demand[n]; },
- *    [](Arc* a) { return arc_lower[a]; });
+ *    [](Net::Node *n) { return n->get_info(); },
+ *    [](Net::Arc *a) { return a->get_info(); });
  *
  *  if (result.feasible)
  *    std::cout << "Feasible circulation exists!\n";
@@ -547,10 +551,15 @@ struct BaseballEliminationResult
  *  @par Example
  *  ```cpp
  *  std::vector<Team> teams = {
- *    {"Atlanta", 83, 71, 8, {0, 1, 6, 1}},
- *    {"Philly", 80, 79, 3, {1, 0, 0, 2}},
- *    // ...
+ *    {"Atlanta", 83, 71, 8},  // wins, losses and games remaining
+ *    {"Philadelphia", 80, 79, 3},
+ *    {"New York", 78, 78, 6},
+ *    {"Montreal", 77, 82, 3}
  *  };
+ *  teams[0].against = {0, 1, 6, 1};  // games remaining against each team
+ *  teams[1].against = {1, 0, 0, 2};
+ *  teams[2].against = {6, 0, 0, 0};
+ *  teams[3].against = {1, 2, 0, 0};
  *
  *  auto result = check_baseball_elimination(teams, 3);  // Check team 3
  *  if (result.eliminated)
@@ -716,6 +725,7 @@ struct SegmentationResult
  *  @par Example
  *  ```cpp
  *  // 3x3 image with data costs
+ *  const double intensity[3][3] = {{20, 30, 25}, {35, 220, 210}, {30, 230, 240}};
  *  std::vector<std::vector<std::array<double,2>>> data(3,
  *    std::vector<std::array<double,2>>(3));
  *

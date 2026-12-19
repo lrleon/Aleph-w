@@ -33,9 +33,9 @@
 /** @file tpl_netcapgraph.H
  *  @brief Network flow graph with capacities.
  *
- *  @par Example: Maximum flow problem
+ *  @par Example: Maximum flow and minimum cut
  *  @code
- *  using Net = Net_Graph<Net_Node<string>, Net_Arc<Empty_Class>>;
+ *  using Net = Net_Graph<Net_Node<std::string>, Net_Arc<Empty_Class>>;
  *  Net network;
  *  
  *  auto source = network.insert_node("Source");
@@ -52,16 +52,16 @@
  *  
  *  // Compute max flow
  *  Ford_Fulkerson_Maximum_Flow<Net> ff;
- *  auto max_flow = ff(network, source, sink);
- *  cout << "Maximum flow: " << max_flow << endl;
- *  @endcode
+ *  auto max_flow = ff(network);
+ *  std::cout << "Maximum flow: " << max_flow << "\n";  // 18
  *
- *  @par Example: Minimum cut
- *  @code
- *  // After computing max flow, partition is determined
- *  // By max-flow min-cut theorem: max_flow = min_cut capacity
- *  DynList<Net::Node*> source_side, sink_side;
- *  // Nodes reachable from source in residual graph = source_side
+ *  // By the max-flow min-cut theorem, the capacity of the minimum cut, which
+ *  // min_cut() returns, is max_flow. source_side gets the nodes that the
+ *  // source reaches in the residual network, and cut, the arcs that leave them
+ *  DynSetTree<Net::Node *> source_side, sink_side;
+ *  DynList<Net::Arc *> cut, back;
+ *  auto capacity = min_cut<Net, Ford_Fulkerson_Maximum_Flow>(network, source_side,
+ *                                                            sink_side, cut, back);
  *  @endcode
  *
  *  @ingroup Graphs
@@ -236,7 +236,8 @@ public:
  * @section tpl_netcapgraph_usage Usage Pattern
  *
  * @code
- * Net_Cap_Graph<MyNode, MyArc> net;
+ * using Net = Net_Cap_Graph<Net_Cap_Node<std::string>, Net_Arc<Empty_Class>>;
+ * Net net;
  * 
  * // Build the network
  * auto n1 = net.insert_node("A", 10);  // Node with capacity 10
