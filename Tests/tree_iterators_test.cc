@@ -375,34 +375,17 @@ namespace
       }
   }
 
-  /// What next() throws where there is no current key. A tree that is here
-  /// with another exception than the rest has a defect to fix, not a
-  /// behaviour to keep: the list can only get shorter.
-  template <class T>
-  struct Next_Error
-  {
-    using type = std::overflow_error;
-  };
-
-  /// The iterator of Treap_Rk throws underflow_error from next().
-  template <>
-  struct Next_Error<Tree_Of<Treap_Rk>>
-  {
-    using type = std::underflow_error;
-  };
-
   /// `it`, an iterator of a set of `T` that got without current key in the
   /// way `how`, says so, and its checked functions throw.
   template <class T, class Iterator>
   void expect_no_current_key(Iterator & it, const char * how)
   {
-    using Error = typename Next_Error<T>::type;
     SCOPED_TRACE(how);
 
     EXPECT_FALSE(it.has_curr());
     EXPECT_THROW((void) it.get_curr(), std::overflow_error);
     EXPECT_THROW((void) std::as_const(it).get_curr(), std::overflow_error);
-    EXPECT_THROW(it.next(), Error);
+    EXPECT_THROW(it.next(), std::overflow_error);
     EXPECT_FALSE(it.has_curr());
   }
 
@@ -449,6 +432,45 @@ namespace
             typename Set::Iterator none;
             expect_no_current_key<T>(none, "built by default");
           }
+      }
+  }
+
+  /// next() of the iterator of a tree, and not of its set, throws
+  /// std::overflow_error where there is no current node: past the last one
+  /// and, where the iterator goes back, before the first one. It throws
+  /// each time, and the iterator stays there.
+  template <class T, class Compare>
+  void expect_next_without_current_node_throws()
+  {
+    using Tree = typename T::template With<Compare>;
+
+    for (const int n : {0, 1, 2, 7})
+      {
+        SCOPED_TRACE("a tree of " + std::to_string(n) + " nodes");
+        Tree tree;
+        Node_Pool<typename Tree::Node> pool;
+        fill(tree, pool, ascending(n));
+
+        typename Tree::Iterator it(tree);
+        for (int i = 0; i < n; ++i)
+          ASSERT_NO_THROW(it.next()) << "from the node " << i;
+        for (int times = 0; times < 2; ++times)
+          {
+            EXPECT_FALSE(it.has_curr());
+            EXPECT_THROW(it.next(), std::overflow_error) << "past the last node";
+          }
+
+        if constexpr (requires { it.prev(); })
+          if (n > 0)
+            {
+              it.reset_first();
+              ASSERT_NO_THROW(it.prev()) << "from the first node";
+              for (int times = 0; times < 2; ++times)
+                {
+                  EXPECT_FALSE(it.has_curr());
+                  EXPECT_THROW(it.next(), std::overflow_error) << "before the first node";
+                }
+            }
       }
   }
 
@@ -506,6 +528,14 @@ TYPED_TEST(TreeIterators, TheSetGivesItsKeysInTheOrderOfTheComparison)
 {
   expect_the_set_iterates_in_order<TypeParam, Aleph::less<int>>();
   expect_the_set_iterates_in_order<TypeParam, Aleph::greater<int>>();
+}
+
+// That of Treap_Rk threw std::underflow_error, and not what it promises and
+// what the iterators of the other trees throw
+TYPED_TEST(TreeIterators, NextThrowsOverflowErrorWithoutCurrentNode)
+{
+  expect_next_without_current_node_throws<TypeParam, Aleph::less<int>>();
+  expect_next_without_current_node_throws<TypeParam, Aleph::greater<int>>();
 }
 
 // Over Avl_Tree_Rk, Rb_Tree_Rk and Treap_Rk, get_curr() read through a null

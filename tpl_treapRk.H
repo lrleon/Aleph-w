@@ -1249,7 +1249,7 @@ public:
     /// if there is no current
     void next()
     {
-      ah_underflow_error_if(not has_curr()) << "TreapRk iterator has not current";
+      ah_overflow_error_if(not has_curr()) << "TreapRk iterator has not current";
       next_ne();
     }
 
