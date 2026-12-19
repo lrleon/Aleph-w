@@ -45,7 +45,11 @@ namespace Aleph
 
 const unsigned Default_Hash_Seed = 52679987;  
 
-static long tab[256];
+// The table of jsw_hash(): numbers in [0, 2^32). As long, which has 32 bits
+// on Windows, half of them would be negative there, and would fill with ones
+// the upper half of the hash, which wipes what it has of the characters
+// before.
+static std::uint32_t tab[256];
 
 // once_flag guards the one-time population of tab[].
 // is_jsw_initialized() needs a separate atomic so it can be queried without
@@ -229,7 +233,7 @@ static void jsw_fill_table(std::uint32_t seed) noexcept
 {
   Gsl_Compatible_Rng r(seed % Gsl_Compatible_Rng::max());
   for (int i = 0; i < 256; ++i)
-    tab[i] = r.get();
+    tab[i] = r();
   // Release store: any thread that subsequently reads init==true with an
   // acquire load is guaranteed to observe the fully populated tab[].
   init.store(true, std::memory_order_release);

@@ -52,6 +52,10 @@
  *   page without access does: none reads a byte outside the key.
  * - The other functions that read the key by blocks, over a key of more
  *   than 4 GB: the bytes past 2^32 change the hash.
+ * - Every function gives the hashes that it gives on Linux, on a platform
+ *   whose `size_t` has 64 bits and where the first byte of a number is the
+ *   least significant one: `jsw_hash()` gave other ones on Windows, where a
+ *   `long` has 32 bits.
  *
  * The keys of gigabytes are pages that are reserved and never written,
  * which cost no memory in Linux. Their tests read them once or twice: they
@@ -64,6 +68,7 @@
 #include <gtest/gtest.h>
 #include <hash-fct.H>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -162,6 +167,7 @@ namespace
   {
     const char *name;
     std::uint64_t (*hash)(const void *, size_t);
+    std::uint64_t on_linux; // its hashes of 131 keys, together: see the test
   };
 
   // For the messages of gtest, which otherwise prints the bytes of the
@@ -174,31 +180,31 @@ namespace
   // Every function of hash-fct.H that takes the bytes of a key and how many
   // they are, in three lists. These read the key a byte at a time
   const Hash_Case by_bytes[] = {
-    {"add_hash", plain<add_hash>},
-    {"xor_hash", plain<xor_hash>},
-    {"rot_hash", plain<rot_hash>},
-    {"djb_hash", plain<djb_hash>},
-    {"sax_hash", plain<sax_hash>},
-    {"fnv_hash", plain<fnv_hash>},
-    {"oat_hash", plain<oat_hash>},
-    {"jsw_hash", plain<jsw_hash>},
-    {"elf_hash", plain<elf_hash>},
+    {"add_hash", plain<add_hash>, 0x8b178c16dff06610ull},
+    {"xor_hash", plain<xor_hash>, 0x152d939723ecc7b0ull},
+    {"rot_hash", plain<rot_hash>, 0xbc5c4428aae07e54ull},
+    {"djb_hash", plain<djb_hash>, 0xf52845a9bb40b5b0ull},
+    {"sax_hash", plain<sax_hash>, 0xc1803d8c6da76ebdull},
+    {"fnv_hash", plain<fnv_hash>, 0x472cf157a70bf717ull},
+    {"oat_hash", plain<oat_hash>, 0x396e12154b0d8b1bull},
+    {"jsw_hash", plain<jsw_hash>, 0x142c6aa58cbc1197ull},
+    {"elf_hash", plain<elf_hash>, 0x21a79e1b8e5996a5ull},
   };
 
   // These read it by blocks, and what is left after the blocks apart
   const Hash_Case by_blocks[] = {
-    {"jen_hash", seeded32<jen_hash>},
-    {"SuperFastHash", seeded32<SuperFastHash>},
-    {"xxhash64_hash", seeded64<xxhash64_hash>},
-    {"wyhash_hash", seeded64<wyhash_hash>},
-    {"siphash24_hash", two_keys<siphash24_hash>},
+    {"jen_hash", seeded32<jen_hash>, 0x50d4b39b46550d9cull},
+    {"SuperFastHash", seeded32<SuperFastHash>, 0xc9cf9892c3d78433ull},
+    {"xxhash64_hash", seeded64<xxhash64_hash>, 0xfb7e410ad5dff37dull},
+    {"wyhash_hash", seeded64<wyhash_hash>, 0xa8e558345c2f6c8bull},
+    {"siphash24_hash", two_keys<siphash24_hash>, 0x3aa210a7eea72cccull},
   };
 
   // And these too, which have their own tests against a reference
   const Hash_Case murmur3[] = {
-    {"MurmurHash3_x86_32", murmur<MurmurHash3_x86_32>},
-    {"MurmurHash3_x86_128", murmur<MurmurHash3_x86_128>},
-    {"MurmurHash3_x64_128", murmur<MurmurHash3_x64_128>},
+    {"MurmurHash3_x86_32", murmur<MurmurHash3_x86_32>, 0x2499e183bac8a97dull},
+    {"MurmurHash3_x86_128", murmur<MurmurHash3_x86_128>, 0xefa0afd92d1fbc7full},
+    {"MurmurHash3_x64_128", murmur<MurmurHash3_x64_128>, 0xc0aafc3f2c549d9full},
   };
 
   // ---------------------------------------------------------------------
@@ -614,6 +620,24 @@ TEST_P(HashKeyLength, ReadsNoByteOutsideAKeyOfUpTo130Bytes)
         }
     }
 #endif
+}
+
+// The hashes of the keys of 0 to 130 bytes, together in a number
+TEST_P(HashKeyLength, GivesOnEveryPlatformTheHashesOfLinux)
+{
+  if (sizeof(size_t) != 8 or std::endian::native != std::endian::little)
+    GTEST_SKIP() << "the hashes are those of a size_t of 64 bits where the "
+                    "first byte of a number is the least significant one";
+
+  const Hash_Case &c = GetParam();
+  Byte key[130];
+  for (size_t i = 0; i < sizeof(key); ++i)
+    key[i] = pattern(i);
+
+  std::uint64_t all = 0;
+  for (size_t len = 0; len <= sizeof(key); ++len)
+    all = (all ^ c.hash(key, len)) * 0x9e3779b97f4a7c15ull;
+  EXPECT_EQ(all, c.on_linux) << std::hex << "0x" << all;
 }
 
 INSTANTIATE_TEST_SUITE_P(ByBytes, HashKeyLength, ::testing::ValuesIn(by_bytes), name_of_case);
