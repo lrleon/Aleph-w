@@ -1630,8 +1630,7 @@ int main() {
     // Hash map
     DynHashMap<std::string, int> ages;
     ages.insert("Alice", 30);
-    ages.insert("Bob", 25);
-    ages.find("Bob") = 26;  // find() returns a reference to the value
+    ages["Bob"] = 25;  // [] inserts the key if it is not in the map
 
     auto* entry = ages.search("Alice");  // the pair, or nullptr
     if (entry)
