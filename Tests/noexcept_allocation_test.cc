@@ -788,6 +788,99 @@ TEST_F(NoexceptAllocation, ABitArrayWhoseCopyAssignmentHasNoMemoryIsAsItWas)
   EXPECT_TRUE(small == large);
 }
 
+// The union took its size first, and then its memory, block by block, while
+// it changed the bits: without memory for one of them, the array was left
+// with the new size, or with a part of the union. Each allocation fails
+// here, with an array that grows and with one of the same size or longer
+// whose bytes, or some of them, have no memory yet
+TEST_F(NoexceptAllocation, ABitArrayWhoseUnionHasNoMemoryIsAsItWas)
+{
+  struct Case
+  {
+    const char * name;
+    size_t size;          // of the array
+    size_t written;       // the bits of it that are written, from the first one
+    size_t other_size;    // of the other array
+    size_t other_from;    // where its bits with a 1 start,
+    size_t other_to;      // and where they end
+    size_t allocations;   // of the union: the blocks, and a segment if there is none
+  };
+  const auto check = [] (const Case & c)
+    {
+      SCOPED_TRACE(c.name);
+      const auto array = [&c] ()
+        {
+          BitArray a(c.size);
+          for (size_t i = 0; i < c.written; i += 3)
+            a.write_bit(i, 1);
+          return a;
+        };
+      const BitArray before = array();
+      BitArray other(c.other_size);
+      for (size_t i = c.other_from; i < c.other_to; i += 7)
+        other.write_bit(i, 1);
+
+      size_t failures = 0;
+      for (bool threw = true; threw; )
+        {
+          ASSERT_LE(failures, c.allocations) << "the union never has memory";
+          BitArray a = array();
+          threw = false;
+          {
+            const Fail_At fail(failures + 1);
+            try
+              {
+                a |= other;
+              }
+            catch (const std::bad_alloc &)
+              {
+                threw = true;
+              }
+          }
+          if (threw)
+            {
+              ++failures;
+              ASSERT_EQ(a.size(), c.size) << "after the allocation " << failures << " failed";
+              ASSERT_TRUE(a == before) << "after the allocation " << failures << " failed";
+              a |= other; // and it can be done again
+            }
+          ASSERT_EQ(a.size(), std::max(c.size, c.other_size));
+          for (size_t i = 0; i < a.size(); ++i)
+            ASSERT_EQ(a.read_bit(i), (i < c.written and i % 3 == 0)
+                                     or (i >= c.other_from and i < c.other_to and (i - c.other_from) % 7 == 0))
+              << "bit " << i;
+        }
+      EXPECT_EQ(failures, c.allocations);
+    };
+
+  check({"an empty one, with a longer one", 0, 0, 70000, 0, 70000, 4});
+  check({"a short one, with a longer one", 10, 10, 70000, 0, 70000, 2});
+  check({"a short one, with the last bit of a longer one", 10, 10, 70000, 69999, 70000, 1});
+  check({"an empty one, with a longer one that ends in zeros", 0, 0, 70000, 0, 100, 3});
+  check({"a short one, with a longer one that ends in zeros", 10, 10, 70000, 0, 100, 1});
+  check({"a short one, with a longer one of zeros", 10, 10, 70000, 0, 0, 1});
+  check({"one without memory", 70000, 0, 70000, 0, 70000, 4});
+  check({"one with memory for its first bits", 70000, 10, 70000, 0, 70000, 2});
+  check({"a longer one without memory", 100000, 0, 40000, 0, 40000, 3});
+}
+
+// Bits that are 0 in the two arrays take no memory, though the other has it
+TEST_F(NoexceptAllocation, TheUnionOfABitArrayTakesMemoryOnlyForItsOnes)
+{
+  BitArray a(70000);
+  BitArray zeros(70000, 0);
+  size_t before = allocations;
+  a |= zeros;
+  EXPECT_EQ(allocations - before, 0u);
+
+  zeros.write_bit(40000, 1);
+  before = allocations;
+  a |= zeros;
+  EXPECT_EQ(allocations - before, 2u) << "a segment and the block of the bit";
+  EXPECT_EQ(a.read_bit(40000), 1);
+  EXPECT_EQ(a.count_ones(), 1u);
+}
+
 // A DynArray makes its directory, a block of malloc(), when it first
 // writes: building one, and what keeps one, takes no memory, and neither
 // does moving it. A linear hash table keeps its lists in a DynArray, and

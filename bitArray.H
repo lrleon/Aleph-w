@@ -1008,34 +1008,63 @@ namespace Aleph
       load_from_array_of_chars(str, num_bits);
     }
 
+    /** Takes the union with another array, bit by bit.
+
+        A bit past the end of one of the arrays counts as 0: the union has
+        the size of the longer one.
+
+        @param[in] rhs the other array; it may be this one.
+        @return a reference to this array.
+        @throw bad_alloc if there is not enough memory.
+        @note If it throws, the array has the size and the bits that it
+        had.
+    */
     BitArray &operator|=(const BitArray & rhs)
     {
+      const size_t rhs_num_bytes = rhs.get_num_bytes();
+
+      // The memory first, which is what may fail: each block that does not
+      // exist and that takes a 1, and then the bytes of the new size. A new
+      // block has only zeros, so that no bit has changed until all are there
+      const size_t block_size = array_of_bytes.get_block_size();
+      for (size_t first = 0; first < rhs_num_bytes; first += block_size)
+        if (array_of_bytes.test(first) == nullptr)
+          for (size_t i = first; i < std::min(first + block_size, rhs_num_bytes); ++i)
+            if (const Byte *byte = rhs.array_of_bytes.test(i); byte != nullptr and byte->get_int() != 0)
+              {
+                array_of_bytes.touch(first);
+                break;
+              }
+
       if (rhs.size() > current_size)
         {
+          ensure_num_bytes(rhs_num_bytes);
           current_size = rhs.size();
-          ensure_num_bytes(get_num_bytes());
         }
 
-      const size_t rhs_num_bytes = rhs.get_num_bytes();
+      // The blocks that do not exist yet are those where the other array
+      // has no 1
       const size_t rhs_used_bits_in_last_byte = rhs.size() % 8;
-      for (size_t i = 0; i < rhs_num_bytes; ++i)
-        {
-          const Byte *rhs_byte = rhs.array_of_bytes.test(i);
-          if (rhs_byte == nullptr)
-            continue;
-
-          Byte masked = *rhs_byte;
-          if (rhs_used_bits_in_last_byte != 0 && i + 1 == rhs_num_bytes)
+      for (size_t first = 0; first < rhs_num_bytes; first += block_size)
+        if (array_of_bytes.test(first) != nullptr)
+          for (size_t i = first; i < std::min(first + block_size, rhs_num_bytes); ++i)
             {
-              const int mask = (1u << rhs_used_bits_in_last_byte) - 1u;
-              masked.set_int(masked.get_int() & mask);
+              const Byte *rhs_byte = rhs.array_of_bytes.test(i);
+              if (rhs_byte == nullptr)
+                continue;
+
+              Byte masked = *rhs_byte;
+              if (rhs_used_bits_in_last_byte != 0 and i + 1 == rhs_num_bytes)
+                {
+                  const int mask = (1u << rhs_used_bits_in_last_byte) - 1u;
+                  masked.set_int(masked.get_int() & mask);
+                }
+
+              if (masked.get_int() == 0)
+                continue;
+
+              array_of_bytes.access(i) |= masked;
             }
-
-          if (masked.get_int() == 0)
-            continue;
-
-          array_of_bytes.touch(i) |= masked;
-        }
 
       clear_unused_bits_in_last_byte();
       return *this;
