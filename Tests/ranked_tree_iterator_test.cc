@@ -46,6 +46,7 @@
 #include <limits>
 #include <string>
 
+#include <ah-comb.H>
 #include <tpl_array.H>
 
 #include <tpl_dynSetTree.H>
@@ -185,6 +186,50 @@ TYPED_TEST(RankedTreeIterator, ResetToKeyGoesToTheNodeOfTheKey)
   EXPECT_EQ(KEY(it.get_curr()), 5);
   EXPECT_EQ(it.get_pos(), 3u);
   EXPECT_EQ(keys_from(it), (Array<int>{5, 8}));
+}
+
+// reset_to_key() of a key that is not in the tree goes to the position
+// that find_position() gives, the one that the key would have, where the
+// first key after it is, and get_curr() gives its node; past the last key,
+// to the end. It went to the key before or to the one after, as the shape
+// of the tree had it, so that the test runs on every order of insertion
+TYPED_TEST(RankedTreeIterator, ResetToAMissingKeyGoesToTheNextKey)
+{
+  Array<int> order = {1, 3, 4, 5, 8};
+  const int absent[] = {2, 6, 7};
+  const int next[] = {3, 8, 8};
+  const size_t next_pos[] = {1, 4, 4};
+  size_t orders = 0;
+  do
+    {
+      ++orders;
+      std::string ctx = "order";
+      for (const int key : order)
+        ctx += " " + std::to_string(key);
+
+      TypeParam tree;
+      Node_Pool<typename TypeParam::Node> pool;
+      for (const int key : order)
+        ASSERT_NE(tree.insert(pool.make(key)), nullptr) << ctx;
+
+      for (size_t i = 0; i < 3; ++i)
+        {
+          typename TypeParam::Iterator it(tree);
+          it.reset_to_key(absent[i]);
+          ASSERT_TRUE(it.has_curr()) << ctx << ", key " << absent[i];
+          EXPECT_EQ(KEY(it.get_curr()), next[i]) << ctx << ", key " << absent[i];
+          EXPECT_EQ(it.get_pos(), next_pos[i]) << ctx << ", key " << absent[i];
+        }
+
+      typename TypeParam::Iterator it(tree);
+      it.reset_to_key(9);
+      EXPECT_FALSE(it.has_curr()) << ctx;
+      EXPECT_EQ(it.get_pos(), 5u) << ctx;
+      if (::testing::Test::HasFailure())
+        return;
+    }
+  while (next_permutation(order, Aleph::less<int>(), false));
+  EXPECT_EQ(orders, 120u);
 }
 
 // An iterator built by default has no tree: get_curr_ne() read the root of

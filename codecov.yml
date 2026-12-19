@@ -1,0 +1,11 @@
+# How Codecov reads the coverage that the job `coverage` of
+# .github/workflows/ci.yml uploads: build-coverage/coverage.xml, which gcovr
+# writes for the library alone (Tests/ and Examples/ are left out).
+#
+# A line with a branch that the tests never take is a hit for gcovr, and for
+# the diff coverage gate of the same job (scripts/ci_diff_coverage.rb), but a
+# partial for Codecov, which counts it as not covered. Counted as a hit,
+# Codecov gives what gcovr gives: a line is covered when the tests run it.
+parsers:
+  cobertura:
+    partials_as_hits: true

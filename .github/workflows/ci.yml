@@ -1262,9 +1262,15 @@ jobs:
         # Tokenless upload works for public repos via GitHub OIDC. The Codecov
         # project + README badge become live after the first upload reaches
         # codecov.io (one-time maintainer onboarding via "Sign in with GitHub").
+        # Only coverage.xml goes up, the report of gcovr for the library: by
+        # default the action also runs gcov and searches the tree for reports,
+        # and so it uploaded the coverage of the tests too. How Codecov counts
+        # a line of coverage.xml is in codecov.yml.
         uses: codecov/codecov-action@v7
         with:
           files: build-coverage/coverage.xml
+          disable_search: true
+          plugins: noop
           fail_ci_if_error: false
           flags: unittests
           token: ${{ secrets.CODECOV_TOKEN }}

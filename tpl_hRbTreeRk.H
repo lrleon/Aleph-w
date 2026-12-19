@@ -1020,12 +1020,23 @@ public:
     return ret_val;
   }
 
-  /** @brief Find position where key would be inserted.
-      
-      Works even if key doesn't exist in the tree.
-      
+  /** @brief Find the inorder position of a key in the tree, or the one
+      that it would have.
+
+      If `key` is in the tree, its inorder position and its node; if
+      several keys are equivalent to `key`, it may be any of them.
+      Otherwise there are three cases:
+      -# if `key` is less than every key, -1 and the first node;
+      -# if `key` is greater than every key, the number of keys and the
+         last node;
+      -# else the position that `key` would have, the number of keys less
+         than it, and the node at that position, the first one whose key
+         is greater than `key`.
+
+      On an empty tree, 0 and `nullptr`.
+
       @param key Key to find position for
-      @return Pair of (position, node). Node is nullptr if key not found.
+      @return Pair of (position, node).
       @throws anything that the comparison or its copy throws; the search
       does not modify the tree, so it is left as it was.
       @note It is `noexcept` only if the comparison and its copy cannot

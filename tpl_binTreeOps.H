@@ -770,22 +770,27 @@ namespace Aleph
         `find_position(r, key, p)` searches `key` in the tree with root
         `r`. If `key` is found then its inorder position is returned and
         a pointer to the node containing the key is written in output
-        parameter `p`. Otherwise, the function returns the position
+        parameter `p`; if several keys are equivalent to `key`, it may be
+        any of them. Otherwise, the function returns the position
         that would have `key` if this was in the tree. At this regard,
         there are three cases:
         -# if `key` is lesser than the minimum key of tree, then -1 is
-        returned and `p` is the node with the smallest key.
+        returned and `p` is the first node with the smallest key.
         -# If `key` is greater than the maximum key in the tree, then
-        the number of keys is returned and `p` is the node with the
+        the number of keys is returned and `p` is the last node with the
         maximum key in the tree.
         -# For any other case, the returned value is the position that
-        would have `key` if this was in the tree and `p` is the node
-        whose key is immediately greater than `key`.
+        would have `key` if this was in the tree, the number of keys less
+        than `key`, and `p` is the node at that position, the first one
+        whose key is greater than `key`.
+
+        On an empty tree it returns 0, and `p` is `nullptr`.
 
         @param[in] r root of the tree
         @param[in] key to be searched
         @param[out] p reference to pointer to node
-        @return the positions of `key` in the tree
+        @return the position of `key` in the tree, or the one that it would
+        have, with -1 and the number of keys at the ends
         @throws anything that the comparison throws; the search does not
         modify the tree, and `p` is written only at the end.
         @note It is `noexcept` only if the comparison cannot throw, so that
@@ -796,41 +801,45 @@ namespace Aleph
     {
       assert(COUNT(Node::NullPtr) == 0);
 
-      Node *parent = nullptr;
-      long pos = COUNT(LLINK(r));
+      // `less` counts the keys of the subtrees that the search leaves on
+      // its left, those less than `key`; `next` is the last node where it
+      // went left, the first one after the gap of `key`, and `prev` the
+      // last one where it went right, the last one before it. Which of the
+      // two the search sees last depends on the shape of the tree, and
+      // the answer must not.
+      Node *next = nullptr;
+      Node *prev = nullptr;
+      long less = 0;
 
       while (r != Node::NullPtr)
         if (const auto & kr = KEY(r); this->cmp(key, kr)) // key < KEY(r): go left
           {
-            Node *next = LLINK(r);
-            __builtin_prefetch(next, 0, 3);
-
-            parent = r;
-            r = next;
-
-            // After moving left: new position is COUNT(LLINK(new_r))
-            // which equals old_pos - COUNT(RLINK(new_r)) - 1
-            pos -= (COUNT(RLINK(r)) + 1);
+            next = r;
+            r = LLINK(r);
+            __builtin_prefetch(r, 0, 3);
           }
         else if (this->cmp(kr, key)) // KEY(r) < key: go right
           {
-            Node *next = RLINK(r);
-            __builtin_prefetch(next, 0, 3);
-
-            parent = r;
-            r = next;
-
-            // After moving right: add parent + parent's left subtree
-            pos += (COUNT(LLINK(r)) + 1);
+            prev = r;
+            r = RLINK(r);
+            // COUNT(LLINK(prev)) + 1, from two nodes that the search visits
+            less += COUNT(prev) - COUNT(r);
+            __builtin_prefetch(r, 0, 3);
           }
         else
           {
             p = r;
-            return pos;
+            return less + COUNT(LLINK(r));
           }
 
-      p = parent;
-      return pos;
+      if (next == nullptr) // greater than every key, or an empty tree
+        {
+          p = prev;
+          return less;
+        }
+
+      p = next;
+      return less == 0 ? -1 : less; // -1 if less than every key
     }
 
 

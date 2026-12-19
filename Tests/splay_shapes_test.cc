@@ -413,12 +413,9 @@ namespace
     // number of a node is its position. A key that is not in the tree goes
     // in the gap after its `lt` keys less than it, between the nodes lt - 1
     // and lt. For such a key, position() gives -1 and no node, and
-    // find_position() the node that the splay leaves at the root, one of
-    // those two: lt with the node before the gap, and lt - 1 with the one
-    // after it. So do all the trees that keep counters (DynSetRankedOps, in
-    // dynsettree.cc), though the documentation of find_position() promises
-    // lt with both: what it should give is a question apart from the
-    // splay, and this test only asks that the splay keep what it gives
+    // find_position() gives lt and the node lt, the first one after the
+    // gap, whichever of the two the splay leaves at the root; before every
+    // key, -1 and the node 0, and after every key, n and the node n - 1
     Outcome expected(const Op op, const long key)
     {
       Ref *fresh = &refs[n];
@@ -442,10 +439,12 @@ namespace
             return {No_Node, -1};
           else if (const int side = reference.splay(key); side == 0)
             return {number_of(reference.root), number_of(reference.root)};
-          else if (const long lt = keys_less_than(key); side > 0)
-            return {lt - 1, lt};  // the node before the gap
+          else if (const long lt = keys_less_than(key); lt == 0)
+            return {0, -1};  // before every key
+          else if (lt == static_cast<long>(n))
+            return {lt - 1, lt};  // after every key: the last node
           else
-            return {lt, lt - 1};  // the node after it
+            return {lt, lt};  // the node after the gap, at its position
         }
       return {};
     }
