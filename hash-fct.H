@@ -460,6 +460,16 @@ namespace Aleph
       std::is_trivially_copyable_v<Key>
       and not Is_View_With_Own_Traits<std::remove_const_t<Key>>;
 
+    /** Whether `Key` is a pointer or an array.
+
+        Followed by a number, it could be a buffer and its length, or a
+        key and its seed: xxhash64_hash(), wyhash_hash() and
+        siphash24_hash() do not guess.
+    */
+    template <typename Key>
+    concept Pointer_Or_Array = std::is_pointer_v<Key> or std::is_array_v<Key>
+                               or std::is_null_pointer_v<Key>;
+
     /** The bytes of a key that its hash takes: those of its object.
 
         Two equal keys must have the same ones: a type whose bytes are not
@@ -681,6 +691,10 @@ inline std::uint16_t get16bits(const void * p) noexcept
       @param len Length of the input in bytes.
       @param seed Seed used to randomize the hash stream.
       @return Hash value folded to size_t.
+      @note With two arguments, the key is a `const void *`. A pointer of
+      another type, or an array, followed by a number could be a buffer and
+      its length or a key and its seed, and does not compile: write
+      `xxhash64_hash(static_cast<const void *>(buffer), len)`.
       @ingroup Hash
   */
   size_t xxhash64_hash(const void * key, size_t len,
@@ -695,6 +709,10 @@ inline std::uint16_t get16bits(const void * p) noexcept
       @param len Length of the input in bytes.
       @param seed Seed used to randomize the hash stream.
       @return Hash value truncated to size_t.
+      @note With two arguments, the key is a `const void *`. A pointer of
+      another type, or an array, followed by a number could be a buffer and
+      its length or a key and its seed, and does not compile: write
+      `wyhash_hash(static_cast<const void *>(buffer), len)`.
       @ingroup Hash
   */
   size_t wyhash_hash(const void * key, size_t len,
@@ -717,6 +735,11 @@ inline std::uint16_t get16bits(const void * p) noexcept
       @param key0 First 64-bit secret key word.
       @param key1 Second 64-bit secret key word.
       @return Hash value truncated to size_t.
+      @note With two or three arguments, the key is a `const void *`. A
+      pointer of another type, or an array, followed by numbers could be a
+      buffer, its length and the secret key words, or a key and these words,
+      and does not compile: write
+      `siphash24_hash(static_cast<const void *>(buffer), len)`.
       @ingroup Hash
   */
   size_t siphash24_hash(const void * key, size_t len,
@@ -880,55 +903,214 @@ inline std::uint16_t get16bits(const void * p) noexcept
     return SuperFastHash(bytes.data(), bytes.size(), seed);
   }
 
-  /** Hash of a key with `xxhash64_hash()` (see @ref Hash).
+  /** Hash of a key with `xxhash64_hash()` and the default seed (see @ref Hash).
 
       @param key Key to hash.
+      @return Hash of the key.
+      @note The bytes of a pointer are its address, and not what it points
+      to. Those of an array are all its items.
+      @ingroup Hash
+  */
+  template <typename Key>
+    requires hash_fct_detail::Byte_Key<Key>
+  size_t xxhash64_hash(const Key & key) noexcept
+  {
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return xxhash64_hash(bytes.data(), bytes.size(), Default_Hash_Seed);
+  }
+
+  /** Hash of a key with `xxhash64_hash()` and a seed (see @ref Hash).
+
+      @param key Key to hash, neither a pointer nor an array.
       @param seed Seed of the hash.
       @return Hash of the key.
       @ingroup Hash
   */
   template <typename Key>
-    requires hash_fct_detail::Byte_Key<Key>
-  size_t xxhash64_hash(const Key & key,
-                       std::uint64_t seed = Default_Hash_Seed) noexcept
+    requires (hash_fct_detail::Byte_Key<Key>
+              and not hash_fct_detail::Pointer_Or_Array<Key>)
+  size_t xxhash64_hash(const Key & key, std::uint64_t seed) noexcept
   {
     const hash_fct_detail::Key_Bytes<Key> bytes{key};
     return xxhash64_hash(bytes.data(), bytes.size(), seed);
   }
 
-  /** Hash of a key with `wyhash_hash()` (see @ref Hash).
+  /** Not a call: a buffer and its length, or a key and its seed?
+
+      - The bytes of a buffer:
+        `xxhash64_hash(static_cast<const void *>(buffer), len)`.
+      - A C string and a seed:
+        `xxhash64_hash(static_cast<const char *>(str), seed)`.
+      - The address in a pointer, or a whole array, and a seed:
+        `xxhash64_hash(&key, sizeof(key), seed)`.
+
+      @tparam Key Type of the pointer, other than `const void *`, or of the
+      array.
+      @ingroup Hash
+  */
+  template <hash_fct_detail::Pointer_Or_Array Key>
+    requires (not std::is_same_v<Key, const void *>)
+  size_t xxhash64_hash(const Key &, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Not a call: a buffer and its length, or a pointer and its seed?
+
+      The one above, for a `void *`. MSVC takes the overload of a
+      `const void *` before that template when the pointer is a temporary.
+      Write `xxhash64_hash(static_cast<const void *>(buffer), len)`.
+      @ingroup Hash
+  */
+  size_t xxhash64_hash(void *, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Not a call: a buffer and its length, or a C string and its seed?
+
+      The same for a `char *`, which MSVC takes for a C string. Write
+      `xxhash64_hash(static_cast<const void *>(buffer), len)` for the bytes,
+      or `xxhash64_hash(static_cast<const char *>(str), seed)` for the string.
+      @ingroup Hash
+  */
+  size_t xxhash64_hash(char *, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Hash of a key with `wyhash_hash()` and the default seed (see @ref Hash).
 
       @param key Key to hash.
+      @return Hash of the key.
+      @note The bytes of a pointer are its address, and not what it points
+      to. Those of an array are all its items.
+      @ingroup Hash
+  */
+  template <typename Key>
+    requires hash_fct_detail::Byte_Key<Key>
+  size_t wyhash_hash(const Key & key) noexcept
+  {
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return wyhash_hash(bytes.data(), bytes.size(), Default_Hash_Seed);
+  }
+
+  /** Hash of a key with `wyhash_hash()` and a seed (see @ref Hash).
+
+      @param key Key to hash, neither a pointer nor an array.
       @param seed Seed of the hash.
       @return Hash of the key.
       @ingroup Hash
   */
   template <typename Key>
-    requires hash_fct_detail::Byte_Key<Key>
-  size_t wyhash_hash(const Key & key,
-                     std::uint64_t seed = Default_Hash_Seed) noexcept
+    requires (hash_fct_detail::Byte_Key<Key>
+              and not hash_fct_detail::Pointer_Or_Array<Key>)
+  size_t wyhash_hash(const Key & key, std::uint64_t seed) noexcept
   {
     const hash_fct_detail::Key_Bytes<Key> bytes{key};
     return wyhash_hash(bytes.data(), bytes.size(), seed);
   }
 
-  /** Hash of a key with `siphash24_hash()` (see @ref Hash).
+  /** Not a call: a buffer and its length, or a key and its seed?
+
+      - The bytes of a buffer:
+        `wyhash_hash(static_cast<const void *>(buffer), len)`.
+      - A C string and a seed:
+        `wyhash_hash(static_cast<const char *>(str), seed)`.
+      - The address in a pointer, or a whole array, and a seed:
+        `wyhash_hash(&key, sizeof(key), seed)`.
+
+      @tparam Key Type of the pointer, other than `const void *`, or of the
+      array.
+      @ingroup Hash
+  */
+  template <hash_fct_detail::Pointer_Or_Array Key>
+    requires (not std::is_same_v<Key, const void *>)
+  size_t wyhash_hash(const Key &, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Not a call: a buffer and its length, or a pointer and its seed?
+
+      The one above, for a `void *`. MSVC takes the overload of a
+      `const void *` before that template when the pointer is a temporary.
+      Write `wyhash_hash(static_cast<const void *>(buffer), len)`.
+      @ingroup Hash
+  */
+  size_t wyhash_hash(void *, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Not a call: a buffer and its length, or a C string and its seed?
+
+      The same for a `char *`, which MSVC takes for a C string. Write
+      `wyhash_hash(static_cast<const void *>(buffer), len)` for the bytes,
+      or `wyhash_hash(static_cast<const char *>(str), seed)` for the string.
+      @ingroup Hash
+  */
+  size_t wyhash_hash(char *, std::uint64_t) = delete; // cast the buffer to const void *
+
+  /** Hash of a key with `siphash24_hash()` and the default secret words (see @ref Hash).
 
       @param key Key to hash.
+      @return Hash of the key.
+      @note The bytes of a pointer are its address, and not what it points
+      to. Those of an array are all its items.
+      @ingroup Hash
+  */
+  template <typename Key>
+    requires hash_fct_detail::Byte_Key<Key>
+  size_t siphash24_hash(const Key & key) noexcept
+  {
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return siphash24_hash(bytes.data(), bytes.size(), 0x0706050403020100ULL,
+                          0x0f0e0d0c0b0a0908ULL);
+  }
+
+  /** Hash of a key with `siphash24_hash()` and one secret word or two (see @ref Hash).
+
+      @param key Key to hash, neither a pointer nor an array.
       @param key0 First secret word.
       @param key1 Second secret word.
       @return Hash of the key.
       @ingroup Hash
   */
   template <typename Key>
-    requires hash_fct_detail::Byte_Key<Key>
-  size_t siphash24_hash(const Key & key,
-                        std::uint64_t key0 = 0x0706050403020100ULL,
+    requires (hash_fct_detail::Byte_Key<Key>
+              and not hash_fct_detail::Pointer_Or_Array<Key>)
+  size_t siphash24_hash(const Key & key, std::uint64_t key0,
                         std::uint64_t key1 = 0x0f0e0d0c0b0a0908ULL) noexcept
   {
     const hash_fct_detail::Key_Bytes<Key> bytes{key};
     return siphash24_hash(bytes.data(), bytes.size(), key0, key1);
   }
+
+  /** Not a call: a buffer and its length, or a key and its secret words?
+
+      - The bytes of a buffer:
+        `siphash24_hash(static_cast<const void *>(buffer), len)`, and then
+        the secret words.
+      - A C string and the secret words:
+        `siphash24_hash(static_cast<const char *>(str), key0, key1)`.
+      - The address in a pointer, or a whole array, and the secret words:
+        `siphash24_hash(&key, sizeof(key), key0, key1)`.
+
+      @tparam Key Type of the pointer, other than `const void *`, or of the
+      array.
+      @ingroup Hash
+  */
+  template <hash_fct_detail::Pointer_Or_Array Key>
+    requires (not std::is_same_v<Key, const void *>)
+  size_t siphash24_hash(const Key &, // cast the buffer to const void *
+                        std::uint64_t, std::uint64_t = 0) = delete;
+
+  /** Not a call: a buffer and its length, or a pointer and its secret words?
+
+      The one above, for a `void *`. MSVC takes the overload of a
+      `const void *` before that template when the pointer is a temporary.
+      Write `siphash24_hash(static_cast<const void *>(buffer), len)`.
+      @ingroup Hash
+  */
+  size_t siphash24_hash(void *, // cast the buffer to const void *
+                        std::uint64_t, std::uint64_t = 0) = delete;
+
+  /** Not a call: a buffer and its length, or a C string and its secret words?
+
+      The same for a `char *`, which MSVC takes for a C string. Write
+      `siphash24_hash(static_cast<const void *>(buffer), len)` for the bytes,
+      or `siphash24_hash(static_cast<const char *>(str), key0, key1)` for the
+      string.
+      @ingroup Hash
+  */
+  size_t siphash24_hash(char *, // cast the buffer to const void *
+                        std::uint64_t, std::uint64_t = 0) = delete;
 
   inline size_t add_hash(const char * key) noexcept
   {
@@ -1046,18 +1228,49 @@ inline std::uint16_t get16bits(const void * p) noexcept
     return SuperFastHash(key, strlen(key), seed);
   }
 
+  /** @brief The xxHash64 of a C string, up to its first zero.
+   *
+   *  @param[in] key The string.
+   *  @param[in] seed Seed used to randomize the hash stream.
+   *  @return The hash of the `strlen(key)` bytes of `key`.
+   *  @warning The second argument is not a length: for the first `len` bytes
+   *           of a buffer, which may have zeros, write
+   *           `xxhash64_hash(static_cast<const void *>(key), len)`.
+   *  @ingroup Hash
+   */
   inline size_t xxhash64_hash(const char * key,
                               std::uint64_t seed = Default_Hash_Seed) noexcept
   {
     return xxhash64_hash(key, strlen(key), seed);
   }
 
+  /** @brief The wyhash of a C string, up to its first zero.
+   *
+   *  @param[in] key The string.
+   *  @param[in] seed Seed used to randomize the hash stream.
+   *  @return The hash of the `strlen(key)` bytes of `key`.
+   *  @warning The second argument is not a length: for the first `len` bytes
+   *           of a buffer, which may have zeros, write
+   *           `wyhash_hash(static_cast<const void *>(key), len)`.
+   *  @ingroup Hash
+   */
   inline size_t wyhash_hash(const char * key,
                             std::uint64_t seed = Default_Hash_Seed) noexcept
   {
     return wyhash_hash(key, strlen(key), seed);
   }
 
+  /** @brief The SipHash-2-4 of a C string, up to its first zero.
+   *
+   *  @param[in] key The string.
+   *  @param[in] key0 First 64-bit secret key word.
+   *  @param[in] key1 Second 64-bit secret key word.
+   *  @return The hash of the `strlen(key)` bytes of `key`.
+   *  @warning The second argument is not a length: for the first `len` bytes
+   *           of a buffer, which may have zeros, write
+   *           `siphash24_hash(static_cast<const void *>(key), len)`.
+   *  @ingroup Hash
+   */
   inline size_t siphash24_hash(const char * key,
                                std::uint64_t key0 = 0x0706050403020100ULL,
                                std::uint64_t key1 = 0x0f0e0d0c0b0a0908ULL) noexcept
@@ -1240,7 +1453,11 @@ inline std::uint16_t get16bits(const void * p) noexcept
           return h;
         }
       else
-        return wyhash_hash(key, seed);
+        {
+          // its bytes, and not the key, which may be an array
+          const hash_fct_detail::Key_Bytes<T> bytes{key};
+          return wyhash_hash(bytes.data(), bytes.size(), seed);
+        }
     }
   };
 
