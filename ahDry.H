@@ -45,8 +45,9 @@
  *  - `Generic_Items(Type)`: Generates an items() method that returns all
  *    elements in a container.
  *
- *  - `Generate_Proxy_Operator(Class_Name)`: Generates operator[] for
- *    map-like containers.
+ *  - `Generate_Proxy_Operator(Class_Name)`: Generates an operator[] for
+ *    map-like containers that does not insert. The maps of the library do
+ *    not use it, as their operator[] inserts.
  *
  *  ## Deprecated Macros (REMOVED)
  *
@@ -158,17 +159,21 @@ template<typename T> class DynList;
 
 /** @brief Generates operator[] for map-like containers.
  *
+ *  It gives what the find() of the class gives: a key that is not in the map
+ *  is not inserted. In a class that derives from another one, it hides the
+ *  operator[] of that one.
+ *
  *  @param Class_Name The container class name (unused, kept for compatibility)
  */
 # define Generate_Proxy_Operator(Class_Name)        \
   const Data & operator [] (const Key & key) const  \
   {                                                 \
-    return find(key);                               \
+    return this->find(key);                         \
   }                                                 \
                                                     \
   Data & operator [] (const Key & key)              \
   {                                                 \
-    return find(key);                               \
+    return this->find(key);                         \
   }
 
 

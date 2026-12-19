@@ -103,6 +103,18 @@ namespace Aleph
     bool is_empty() const noexcept { return this->Base::is_empty(); }
   };
 
+  /** @brief Map on a hash table, which a template parameter chooses.
+   *
+   *  It has the operations of its table. So `map[key]` is the data of the
+   *  key: one that the map does not have is inserted with a `Data()`, or
+   *  throws `std::domain_error` if the map is constant.
+   *
+   *  @tparam Key Type of the keys.
+   *  @tparam Data Type of the data of each key.
+   *  @tparam HashMapTable The table: MapOLhash, MapODhash, or another map
+   *          with the same three parameters.
+   *  @tparam Cmp Equality of the keys.
+   */
   template
   <typename Key, typename Data,
    template <typename, typename, class> class HashMapTable = MapOLhash,
@@ -132,6 +144,13 @@ namespace Aleph
       add(lk, ld);
     }
 
+    /** @brief Build the map from the keys of a container and their data.
+     *  @param[in] c The keys. Of those that are repeated, the first one
+     *             stays.
+     *  @param[in] ld The data, in the order of the keys.
+     *  @throws std::range_error if there are not as many data as keys.
+     *  @throws std::bad_alloc if there is not enough memory.
+     */
     template <template <typename T> class Container = DynList>
     HashMap(const Container<Key> & c, std::initializer_list<Data> ld) : Base()
     {
@@ -139,13 +158,8 @@ namespace Aleph
         << "size mismatch between domain and range";
 
       auto itd = ld.begin();
-      c.for_each(/* Lambda */ [this, &itd](const Key & key)
-                   {
-                     set_entry(key, *itd++);
-                   });
+      c.for_each([this, &itd](const Key & key) { this->insert(key, *itd++); });
     }
-
-    Generate_Proxy_Operator(HashMap);
 
     /** @brief Empties the container. 
         
