@@ -138,7 +138,8 @@ namespace
   using namespace hash_equal_keys_test;
 
   // Each function as a type, with its parameters and the call that it takes:
-  // hash() calls it by its name, and hash_by_address(), through a pointer
+  // hash() calls it by its name; hash_by_address(), through a pointer; and
+  // hash_as_const() gives it the type of the key, with a const
 # define HASH_FUNCTION(Name, fct, PARAMETERS, ARGUMENTS)                     \
   struct Name                                                                \
   {                                                                          \
@@ -153,6 +154,13 @@ namespace
     {                                                                        \
       size_t (*const address) PARAMETERS = Aleph::fct<Key>;                  \
       return address ARGUMENTS;                                              \
+    }                                                                        \
+                                                                             \
+    template <typename Key>                                                  \
+    static auto hash_as_const(const Key & key)                               \
+      -> decltype(Aleph::fct<const Key> ARGUMENTS)                           \
+    {                                                                        \
+      return Aleph::fct<const Key> ARGUMENTS;                                \
     }                                                                        \
   }
 
@@ -229,6 +237,8 @@ namespace
               << n << " characters of " << sizeof(Char) << " bytes";
             ASSERT_EQ(F::hash_by_address(view), expected)
               << n << " characters of " << sizeof(Char) << " bytes";
+            ASSERT_EQ(F::hash_as_const(view), expected)
+              << n << " characters of " << sizeof(Char) << " bytes";
           }
       }
     EXPECT_EQ(F::hash(View()), F::hash(std::string()));
@@ -278,6 +288,7 @@ namespace
     expect_one_hash_of_zero<TypeParam, float>();
     expect_one_hash_of_zero<TypeParam, double>();
     expect_one_hash_of_zero<TypeParam, long double>();
+    EXPECT_EQ(TypeParam::hash_as_const(-0.0), TypeParam::hash(0.0));
   }
 
   // How many bytes of a number have its value: the ones after the first ten
@@ -337,6 +348,7 @@ namespace
   void expect_the_hash_of_the_object(const Key & key)
   {
     EXPECT_EQ(F::hash(key), F::hash(bytes_of(&key, sizeof(key))));
+    EXPECT_EQ(F::hash_as_const(key), F::hash(key));
   }
 
   template <class F>
@@ -368,11 +380,17 @@ namespace
   template <class F, typename View>
   constexpr bool Takes = requires (const View & view) { F::hash(view); };
 
+  template <class F, typename View>
+  constexpr bool Takes_As_Const =
+    requires (const View & view) { F::hash_as_const(view); };
+
   TYPED_TEST(Hash_Of_A_Key, IsNotForAViewWithTraitsOfItsOwn)
   {
     EXPECT_TRUE((Takes<TypeParam, std::string_view>));
     EXPECT_FALSE((Takes<TypeParam, Any_Case_View>));
     EXPECT_FALSE((Takes<TypeParam, Hashed_View>));
+    EXPECT_TRUE((Takes_As_Const<TypeParam, std::string_view>));
+    EXPECT_FALSE((Takes_As_Const<TypeParam, Any_Case_View>));
   }
 
   // SuperFastHash() takes neither a pointer nor an array as a key

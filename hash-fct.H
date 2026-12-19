@@ -457,17 +457,18 @@ namespace Aleph
     */
     template <typename Key>
     concept Byte_Key =
-      std::is_trivially_copyable_v<Key> and not Is_View_With_Own_Traits<Key>;
+      std::is_trivially_copyable_v<Key>
+      and not Is_View_With_Own_Traits<std::remove_const_t<Key>>;
 
     /** The bytes of a key that its hash takes: those of its object.
 
         Two equal keys must have the same ones: a type whose bytes are not
         its value has a specialization.
 
-        @tparam Key Type of the key.
+        @tparam Key Type of the key, without `const` (see Key_Bytes).
     */
     template <typename Key>
-    struct Key_Bytes
+    struct Bytes_Of_Key
     {
       const Key & key; ///< The key
 
@@ -486,7 +487,7 @@ namespace Aleph
         @tparam Char Type of the characters.
     */
     template <typename Char>
-    struct Key_Bytes<std::basic_string_view<Char>>
+    struct Bytes_Of_Key<std::basic_string_view<Char>>
     {
       const std::basic_string_view<Char> & key; ///< The view
 
@@ -503,12 +504,12 @@ namespace Aleph
         @tparam Key Type of the number.
     */
     template <std::floating_point Key>
-    struct Key_Bytes<Key>
+    struct Bytes_Of_Key<Key>
     {
       const Key key; ///< The number, or 0.0 if it is -0.0
 
       /// Copy `number`, with -0.0 turned into 0.0
-      explicit Key_Bytes(const Key number) noexcept
+      explicit Bytes_Of_Key(const Key number) noexcept
         : key(number == 0 ? Key(0) : number)
       {}
 
@@ -519,6 +520,14 @@ namespace Aleph
       [[nodiscard]] static constexpr size_t size() noexcept
       { return std::numeric_limits<Key>::digits == 64 ? 10 : sizeof(Key); }
     };
+
+    /** The bytes of a key that its hash takes, if its type has a `const` or
+        not: a call may give it, as `fnv_hash<const std::string_view>(key)`.
+
+        @tparam Key Type of the key.
+    */
+    template <typename Key>
+    using Key_Bytes = Bytes_Of_Key<std::remove_const_t<Key>>;
   }
 
   /** Hash of a key with MurmurHash3 (see @ref Hash).
