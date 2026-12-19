@@ -45,7 +45,10 @@
 # include <cstddef>
 # include <cstring>
 # include <string>
+# include <string_view>
 # include <concepts>
+# include <limits>
+# include <memory>
 # include <type_traits>
 # include <cstdint>
 
@@ -64,6 +67,15 @@
     - Randomized: `jsw_hash()` (Julienne Walker).
     - Modern non-cryptographic: `SuperFastHash()`, `murmur3hash()`, `xxhash64_hash()`, `wyhash_hash()`.
     - Cryptographically strong (keyed): `siphash24_hash()`.
+
+    The overloads that take a key hash the bytes of its object, except that:
+    - a C string, a `std::string` and a view of a text (`std::string_view`,
+      `std::u8string_view`...) have the hash of their characters;
+    - 0.0 and -0.0, which are equal, have the same hash, and the padding of
+      a `long double` is left out.
+    @warning A class may have two equal objects with different bytes: one
+    with padding, or with a member or a base that is a pointer, a view or a
+    floating point number. It needs a hash of its own: see `Aleph_Hash`.
 */
 
 namespace Aleph
@@ -424,16 +436,118 @@ namespace Aleph
 #   define ALEPH_HASH_USE_MURMUR3_64 0
 # endif
 
+  /// Internal helpers of the hash functions of a key
+  namespace hash_fct_detail
+  {
+    /// Whether `T` is a `std::basic_string_view` with traits of its own
+    template <typename T>
+    inline constexpr bool Is_View_With_Own_Traits = false;
+
+    /// Whether `T` is a `std::basic_string_view` with traits of its own
+    template <typename Char, typename Traits>
+    inline constexpr bool
+    Is_View_With_Own_Traits<std::basic_string_view<Char, Traits>> =
+      not std::is_same_v<Traits, std::char_traits<Char>>;
+
+    /** Whether the hash functions take a key of type `Key`.
+
+        It must be one that can be copied as bytes. A view of a text with
+        traits of its own is not taken: its `==` may be true for two
+        different texts.
+    */
+    template <typename Key>
+    concept Byte_Key =
+      std::is_trivially_copyable_v<Key>
+      and not Is_View_With_Own_Traits<std::remove_const_t<Key>>;
+
+    /** The bytes of a key that its hash takes: those of its object.
+
+        Two equal keys must have the same ones: a type whose bytes are not
+        its value has a specialization.
+
+        @tparam Key Type of the key, without `const` (see Key_Bytes).
+    */
+    template <typename Key>
+    struct Bytes_Of_Key
+    {
+      const Key & key; ///< The key
+
+      /// @return Pointer to the first byte.
+      [[nodiscard]] const void * data() const noexcept
+      { return std::addressof(key); }
+
+      /// @return Number of bytes.
+      [[nodiscard]] static constexpr size_t size() noexcept
+      { return sizeof(Key); }
+    };
+
+    /** The bytes of a view of a text: those of its characters, and not its
+        pointer and its length.
+
+        @tparam Char Type of the characters.
+    */
+    template <typename Char>
+    struct Bytes_Of_Key<std::basic_string_view<Char>>
+    {
+      const std::basic_string_view<Char> & key; ///< The view
+
+      /// @return Pointer to the first character. It may be null if there are none.
+      [[nodiscard]] const void * data() const noexcept { return key.data(); }
+
+      /// @return Number of bytes of the characters.
+      [[nodiscard]] size_t size() const noexcept
+      { return key.size() * sizeof(Char); }
+    };
+
+    /** The bytes of a floating point number: the same ones for 0.0 and -0.0.
+
+        @tparam Key Type of the number.
+    */
+    template <std::floating_point Key>
+    struct Bytes_Of_Key<Key>
+    {
+      const Key key; ///< The number, or 0.0 if it is -0.0
+
+      /// Copy `number`, with -0.0 turned into 0.0
+      explicit Bytes_Of_Key(const Key number) noexcept
+        : key(number == 0 ? Key(0) : number)
+      {}
+
+      /// @return Pointer to the first byte.
+      [[nodiscard]] const void * data() const noexcept { return &key; }
+
+      /// @return Number of bytes, without the padding of a number of 80 bits.
+      [[nodiscard]] static constexpr size_t size() noexcept
+      { return std::numeric_limits<Key>::digits == 64 ? 10 : sizeof(Key); }
+    };
+
+    /** The bytes of a key that its hash takes, if its type has a `const` or
+        not: a call may give it, as `fnv_hash<const std::string_view>(key)`.
+
+        @tparam Key Type of the key.
+    */
+    template <typename Key>
+    using Key_Bytes = Bytes_Of_Key<std::remove_const_t<Key>>;
+  }
+
+  /** Hash of a key with MurmurHash3 (see @ref Hash).
+
+      @param key Key to hash.
+      @param seed Seed of the hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t murmur3hash(const Key & key, std::uint32_t seed)
   {
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
 # if ALEPH_HASH_USE_MURMUR3_64
     Buf128Bits buf;
-    MurmurHash3_x64_128(&key, sizeof(key), seed, &buf);
+    MurmurHash3_x64_128(bytes.data(), bytes.size(), seed, &buf);
 # else
     std::uint32_t buf = 0;
-    MurmurHash3_x86_32(&key, sizeof(key), seed, &buf);
+    MurmurHash3_x86_32(bytes.data(), bytes.size(), seed, &buf);
 # endif
 
     size_t ret = 0;
@@ -607,109 +721,211 @@ inline std::uint16_t get16bits(const void * p) noexcept
                         std::uint64_t key0 = 0x0706050403020100ULL,
                         std::uint64_t key1 = 0x0f0e0d0c0b0a0908ULL) noexcept;
 
+  /** Hash of a key with `add_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t add_hash(const Key & key) noexcept
   {
-    return add_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return add_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `xor_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t xor_hash(const Key & key) noexcept
   {
-    return xor_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return xor_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `rot_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t rot_hash(const Key & key) noexcept
   {
-    return rot_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return rot_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `djb_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t djb_hash(const Key & key) noexcept
   {
-    return djb_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return djb_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `sax_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t sax_hash(const Key & key) noexcept
   {
-    return sax_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return sax_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `fnv_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t fnv_hash(const Key & key) noexcept
   {
-    return fnv_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return fnv_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `oat_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t oat_hash(const Key & key) noexcept
   {
-    return oat_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return oat_hash(bytes.data(), bytes.size());
   }
 
-  /// JSW hash for arbitrary key types
-  /// @ingroup Hash
+  /** Hash of a key with `jsw_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t jsw_hash(const Key & key) noexcept
   {
-    return jsw_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return jsw_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `elf_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t elf_hash(const Key & key) noexcept
   {
-    return elf_hash(&key, sizeof(key));
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return elf_hash(bytes.data(), bytes.size());
   }
 
+  /** Hash of a key with `jen_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @param initval Seed of the hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   inline size_t jen_hash(const Key &  key, const unsigned initval) noexcept
   {
-    return jen_hash(&key, sizeof(key), initval);
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return jen_hash(bytes.data(), bytes.size(), initval);
   }
 
+  /** Hash of a key with `SuperFastHash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @param seed Seed of the hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires (std::is_trivially_copyable_v<Key> and 
+    requires (hash_fct_detail::Byte_Key<Key> and
               (not std::is_pointer_v<Key>) and (not std::is_array_v<Key>))
   inline size_t SuperFastHash(const Key & key, std::uint32_t seed = 0) noexcept
   {
-    return SuperFastHash(&key, sizeof(key), seed);
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return SuperFastHash(bytes.data(), bytes.size(), seed);
   }
 
+  /** Hash of a key with `xxhash64_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @param seed Seed of the hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   size_t xxhash64_hash(const Key & key,
                        std::uint64_t seed = Default_Hash_Seed) noexcept
   {
-    return xxhash64_hash(&key, sizeof(key), seed);
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return xxhash64_hash(bytes.data(), bytes.size(), seed);
   }
 
+  /** Hash of a key with `wyhash_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @param seed Seed of the hash.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   size_t wyhash_hash(const Key & key,
                      std::uint64_t seed = Default_Hash_Seed) noexcept
   {
-    return wyhash_hash(&key, sizeof(key), seed);
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return wyhash_hash(bytes.data(), bytes.size(), seed);
   }
 
+  /** Hash of a key with `siphash24_hash()` (see @ref Hash).
+
+      @param key Key to hash.
+      @param key0 First secret word.
+      @param key1 Second secret word.
+      @return Hash of the key.
+      @ingroup Hash
+  */
   template <typename Key>
-    requires std::is_trivially_copyable_v<Key>
+    requires hash_fct_detail::Byte_Key<Key>
   size_t siphash24_hash(const Key & key,
                         std::uint64_t key0 = 0x0706050403020100ULL,
                         std::uint64_t key1 = 0x0f0e0d0c0b0a0908ULL) noexcept
   {
-    return siphash24_hash(&key, sizeof(key), key0, key1);
+    const hash_fct_detail::Key_Bytes<Key> bytes{key};
+    return siphash24_hash(bytes.data(), bytes.size(), key0, key1);
   }
 
   inline size_t add_hash(const char * key) noexcept
@@ -973,10 +1189,16 @@ inline std::uint16_t get16bits(const void * p) noexcept
    *  1. **ADL** — calls `aleph_hash_value(key)` if found in T's namespace.
    *               This is the semantic path for user-defined types.
    *  2. **Byte** — calls `wyhash_hash` for trivially-copyable, non-pointer T.
-   *               This is the default path for scalars and POD structs.
+   *               This is the default path for scalars and POD structs. A view of
+   *               a text, as `std::string_view`, has the hash of its characters,
+   *               that of the `std::string` with the same text.
    *  3. **Error** — `static_assert` for any other T, with an actionable message.
    *
    * Users may also fully specialize `Aleph_Hash<MyType>` as an alternative to ADL.
+   *
+   * @warning A class with padding, or with a member or a base that is a pointer, a view
+   * or a floating point number, compiles with 2, and two equal objects may have
+   * different hashes: define `aleph_hash_value()` for it.
    *
    * @tparam T Key type.
    */
@@ -989,12 +1211,12 @@ inline std::uint16_t get16bits(const void * p) noexcept
     // specialize Aleph_Hash<> for float/double.
     static_assert(
       HashableByADL<T> or
-      (std::is_trivially_copyable_v<T>
+      (hash_fct_detail::Byte_Key<T>
        and not std::is_pointer_v<T>
        and not std::is_floating_point_v<T>),
       "Aleph_Hash<T>: T has no aleph_hash_value() in its namespace and cannot "
       "be safely byte-hashed (pointer, floating-point, or non-trivially-copyable "
-      "type).  Define:\n"
+      "type, or a std::basic_string_view with traits of its own).  Define:\n"
       "  size_t aleph_hash_value(const T &) noexcept;\n"
       "in T's namespace, or specialize Aleph_Hash<T>."
     );
@@ -1078,7 +1300,7 @@ inline std::uint16_t get16bits(const void * p) noexcept
    *
    * Routes through `Aleph_Hash<Key>`:
    *  - ADL path for user types (semantic, O(T::hash))
-   *  - `wyhash_hash` for trivially-copyable types and strings (64-bit, ~1045 MiB/s)
+   *  - `wyhash_hash` for trivially-copyable types, strings and views of them (64-bit, ~1045 MiB/s)
    *  - `SuperFastHash(&key, sizeof(key))` for pointer keys
    *  - Compile-time error for unknown non-trivial types
    *
