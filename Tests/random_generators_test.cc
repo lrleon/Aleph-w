@@ -422,16 +422,8 @@ TEST(RandomGenerators, WhatTheyMadeWithGsl)
     0xcd587691155ba501ULL, 0x7b22f892cc2c2d90ULL,
   };
 
-  // The table of jsw_hash() is of long: where long has 32 bits and size_t
-  // 64, as on Windows, its numbers above 2^31 - 1 are negative, and the
-  // hashes of the line of the table, for the seeds below 2^32, are these,
-  // which GSL gave there too. Where size_t has 32 bits too, jsw_hash()
-  // gives other hashes, which the test does not have: it does not compare
-  // the line there
-  static const std::uint64_t golden_jsw_long32[] = {
-    0x3ff9424109e6654dULL, 0x49f945dd5ec91e54ULL, 0x3521995e48d2e088ULL,
-    0x575c8e62a68e5ce6ULL, 0x3ff9424109e6654dULL,
-  };
+  // Where size_t has 32 bits, jsw_hash() gives other hashes, which the test
+  // does not have: it does not compare the line of its table there
 
   // The last seed, above 32 bits, exists only where unsigned long has 64:
   // where it has 32, its lines are skipped
@@ -453,15 +445,9 @@ TEST(RandomGenerators, WhatTheyMadeWithGsl)
       for (size_t j = 0; j < lines_per_seed; ++j, ++i)
         {
           ASSERT_LT(i, std::size(golden));
-          std::uint64_t expected = golden[i];
-          if (sizeof(long) == 4 and j == lines_per_seed - 1) // the table of jsw_hash()
-            {
-              if (sizeof(std::size_t) != 8)
-                continue;
-              ASSERT_LT(k, std::size(golden_jsw_long32));
-              expected = golden_jsw_long32[k];
-            }
-          EXPECT_EQ(fnv1a(lines[j]), expected) << lines[j];
+          if (sizeof(std::size_t) != 8 and j == lines_per_seed - 1) // the table of jsw_hash()
+            continue;
+          EXPECT_EQ(fnv1a(lines[j]), golden[i]) << lines[j];
         }
     }
   EXPECT_EQ(i, std::size(golden));
@@ -582,8 +568,7 @@ TEST(RandomGenerators, TheSeedsOfABloomFilterAreTheNumbersOfGsl)
 TEST(RandomGenerators, TheTableOfJswHashHasTheNumbersOfGsl)
 {
   // For a key of one byte b, jsw_hash() gives its initial value, 16777551,
-  // rotated by one bit, xor the entry b of its table, which keeps a number
-  // of GSL as a long
+  // rotated by one bit, xor the entry b of its table, a number of GSL
   const size_t rotated = (size_t(16777551) << 1) | (size_t(16777551) >> 31);
   for (const std::uint32_t s : {0u, 1u, 52679987u, 0xfffffffeu, 0xffffffffu})
     {
@@ -593,7 +578,7 @@ TEST(RandomGenerators, TheTableOfJswHashHasTheNumbersOfGsl)
       for (int b = 0; b < 256; ++b)
         {
           const unsigned char c = static_cast<unsigned char>(b);
-          const long entry = static_cast<long>(gsl_rng_get(r));
+          const unsigned long entry = gsl_rng_get(r);
           EXPECT_EQ(jsw_hash(&c, 1), rotated ^ static_cast<size_t>(entry))
             << "seed " << s << ", byte " << b;
         }

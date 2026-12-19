@@ -438,6 +438,7 @@ set(TEST_PROGRAMS
     tdrbtree_test
     tdrbtreerk_test
     htdrbtreerk_test
+    hash_equal_keys_test
     hash_fct_test
     hash_key_length_test
     jsw_init_test
