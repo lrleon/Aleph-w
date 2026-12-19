@@ -271,7 +271,7 @@ class TestCiGuideExamples < Minitest::Test
   # braces, and the comments of lines
   def test_it_takes_the_examples_of_every_kind_of_comment_and_command
     text = "/// \\code\n/// int a;\n/// \\endcode\n//! @code{.cc}\n//!   int b;\n//! @endcode\n" \
-           "/*! ```c++\n int c;\n ``` */\n/* @code{.CPP}\n   int d;\n   @endcode */\n/// @code{.py}\n/// no\n/// @endcode\n"
+           "/*! ```cc\n int c;\n ``` */\n/* @code{.CPP}\n   int d;\n   @endcode */\n/// @code{.py}\n/// no\n/// @endcode\n"
     assert_equal [[2, "int a;\n"], [5, "  int b;\n"], [8, "int c;\n"], [11, "  int d;\n"]],
                  places(GuideExamples.examples('a.H', text))
   end
@@ -331,9 +331,9 @@ class TestCiGuideExamples < Minitest::Test
   # A comment of HTML is not Markdown, in a guide, nor text of Doxygen, in a
   # header: what it has is skipped, as a block of another language, up to
   # the first line with -->, but for a @code or a fence in one of a header,
-  # which stops the gate. One in a quote has to end in it, also in a
-  # header: GitHub hides all that follows one that does not. A <!-- after
-  # the mark of a list with no space after it is text
+  # which stops the gate. One in a quote has to end in it: GitHub hides all
+  # that follows one that does not. A <!-- after the mark of a list with no
+  # space after it is text
   def test_a_comment_of_html_is_skipped
     { "<!--\n```cpp\nno\n```\n-->\n```cpp\nint a;\n```\n" => ["int a;\n"],
       "<!-- -->\n```cpp\nint a;\n```\n" => ["int a;\n"], "<!-->\n```cpp\nint a;\n```\n" => ["int a;\n"],
@@ -360,10 +360,6 @@ class TestCiGuideExamples < Minitest::Test
       "text\n```cpp\nint a;\n" => /\AREADME\.md:2: a block of code that does not end/ }.each do |text, message|
       assert_match message, assert_raises(RuntimeError, text) { GuideExamples.examples('README.md', text) }.message
     end
-    # So does one in a quote of a header, whose quote ends in its comment
-    text = "/// text\n/// > <!--\n/// > no\n///\n/// -->\n"
-    assert_equal 'a.H:2: a comment of HTML that does not end',
-                 assert_raises(RuntimeError, text) { GuideExamples.examples('a.H', text) }.message
   end
 
   # In a header, only its comments are read, and a @code, a \code or a fence
@@ -399,9 +395,8 @@ class TestCiGuideExamples < Minitest::Test
   # code, also before a comment, past a // in a block of ///, or in another
   # /* comment, where the gate read it without those lines, and one that a
   # // or a /* comment, which Doxygen does not read, opens above a comment
-  # of Doxygen, whose example the gate did not read (Codex, round 12), also
-  # in a quote that ends with its comment, which ended the block for the
-  # gate (Codex, round 13). The lines /// and //! of a block, each alone in
+  # of Doxygen, whose example the gate did not read (Codex, round 12). The
+  # lines /// and //! of a block, each alone in
   # its line, are one comment, also with blank lines between them, which
   # are empty lines of the block, as Doxygen shows them: a raw string over
   # one of them compiled without it (Codex, round 13), and stops the gate
@@ -417,8 +412,6 @@ class TestCiGuideExamples < Minitest::Test
       "/** @file\n @code\n int f() {\n */\nint x;\n/** }\n @endcode */\nint z;\n" => 6,
       "/** @file\n @code\n int f() {\n */\n\n/** }\n @endcode */\nint z;\n" => 6,
       "/// @file\n/// @code\n/// int f() {\n/** }\n @endcode */\nint z;\n" => 4,
-      "/// @file\n/// > @code\n/// > int f() {\nint x;\n/// }\n/// @endcode\nint y;\n" => 5,
-      "/// @file\n/// > @code\n/// > int f() {\nint x;\n/// > }\n/// > @endcode\nint y;\n" => 5,
       "// ~~~~~~~~\nint before;\n#{doc}// ~~~~~~~~\n" => 3,
       "/* ~~~text */\nint before;\n#{doc}/* ~~~ */\n" => 3 }.each do |text, line|
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
@@ -427,7 +420,6 @@ class TestCiGuideExamples < Minitest::Test
     { "/// @file\n/// @code\n/// int f() {\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n\n}\n"]],
       "/// @file\n/// @code\n/// int f() {\n\n\n/// }\n/// @endcode\nint y;\n" => [[3, "int f() {\n\n\n}\n"]],
       "/// @code\n/// int a;\n  \t\n/// int b;\n/// @endcode\n" => [[2, "int a;\n\nint b;\n"]],
-      "/// > @code\n/// > int a;\n/// > @endcode\nint b;\n/// c\n" => [[2, "int a;\n"]],
       "/// @file\n/// @code\n/// int f() {\n//! int x;\n/// }\n/// @endcode\nint y;\n" =>
         [[3, "int f() {\nint x;\n}\n"]],
       "/// @file\n/// @code\n/// int f() {\n//// int x;\n/// }\n/// @endcode\nint y;\n" =>
@@ -440,22 +432,99 @@ class TestCiGuideExamples < Minitest::Test
     end
   end
 
-  # A block of code of a header in a quote has to end in it: Doxygen 1.9.8
-  # does not end a block with its quote, and shows another code, with tags
-  # of HTML in it, where the quote ends before the block, in its comment, as
-  # in the last line of a /* comment, or in a quote of fewer marks, which
-  # ended the block for the gate (Codex, round 13). In a guide, a block ends
-  # with its quote, as on GitHub
-  def test_a_block_of_a_header_in_a_quote_ends_in_it
-    fault = 'a block of code that does not end in its quote, which Doxygen reads in another way'
-    { "/// @file\n/// > @code\n/// > int a;\n/// int b;\n/// @endcode\n" => 4,
-      "/** @file\n > @code\n > int f() {\n */\nint x;\n/** }\n @endcode */\n" => 4,
-      "/// > > @code\n/// > > int a;\n/// > int b;\n/// > > @endcode\n" => 3,
-      "/// > @code\n/// > int a;\n///\n/// > @endcode\n" => 3 }.each do |text, line|
+  # A block of code of a header, or a comment of HTML, in a quote is an
+  # error, also in one of an item of a list, as is one below a line of a
+  # quote with no blank line between them. Doxygen 1.9.8 takes the last > of
+  # a line for that of a quote only before a blank, and shows >int a; for the
+  # code of >@code, and that of - > @code, where the gate compiled the lines
+  # without their > (Codex, round 15); it does not end a block with its
+  # quote (Codex, round 13), takes a > more in a line of one for a deeper
+  # quote (Codex, round 14), and shows the tag that ends a quote in the code
+  # of a block just below it. Below a blank line, and in a line of a block, a
+  # > is not one, as in a guide, where GitHub shows the blocks of quotes
+  def test_a_block_of_a_header_in_a_quote_or_just_below_one_is_an_error
+    fault = 'a block of code or a comment of HTML in a quote, or below one with no blank line between them, which ' \
+            'Doxygen shows in another way'
+    { "/// >@code\n/// >int a;\n/// >@endcode\n" => 1, "/// text\n/// > @code\n/// > int a;\n/// > @endcode\n" => 2,
+      "/// > >\\code\n/// > >int a;\n/// > >\\endcode\n" => 1, "/** - > @code\n *   > int a;\n *   > @endcode */\n" => 1,
+      "/// > ```cpp\n/// > int a;\n/// > ```\n" => 1, "///     > ~~~\n///     > int a;\n///     > ~~~\n" => 1,
+      "/// > <!--\n/// > a\n/// > -->\n" => 1, "///\t> <!-- a -->\n" => 1, "/// > a@code.org\n" => 1,
+      "/// > a\n/// @code\n/// int a;\n/// @endcode\n" => 2, "/// > a\n/// b\n///   ```cpp\n/// int a;\n/// ```\n" => 3,
+      "/// 1. >a\n/// <!-- b -->\n" => 2 }.each do |text, line|
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
       assert_equal "a.H:#{line}: #{fault}", error.message, text
     end
-    assert_equal [[2, "int a;\n"]], places(GuideExamples.examples('README.md', "> ```cpp\n> int a;\ntext\n"))
+    { "/// > a\n///  \n/// @code\n/// int a;\n/// @endcode\n" => [[4, "int a;\n"]],
+      "/// > a\n\n/// ```cpp\n/// int a;\n/// ```\n" => [[4, "int a;\n"]],
+      "/// a > b\n/// @code\n/// > b;\n/// @endcode\n/// @code\n/// int c;\n/// @endcode\n" =>
+        [[3, "> b;\n"], [6, "int c;\n"]],
+      "/// > a\n/// > b\n" => [] }.each do |text, found|
+      assert_equal found, places(GuideExamples.examples('a.H', text)), text
+    end
+    { "> ```cpp\n> int a;\ntext\n" => "int a;\n", "> ```cpp\n> int a;\n> > b;\n> ```\n" => "int a;\n> b;\n",
+      "> a\n```cpp\nint a;\n```\n" => "int a;\n" }.each do |text, code|
+      assert_equal [code], GuideExamples.examples('README.md', text).map(&:code), text
+    end
+  end
+
+  # A fence of a header out of a block is alone in its line, with up to
+  # three spaces before it and the letters of its language, or none, after
+  # it. Doxygen 1.9.8 shows as code what follows the letters, as the ++ of
+  # ```c++ or all of ``` cpp, it reads the language of ```{.cpp}, which the
+  # gate skipped (Codex, round 15), and it does not see a fence after the
+  # mark of an item of a list or after text, whose end begins then a block
+  # with the text below it: each is an error, also of another language. In a
+  # guide, GitHub shows the blocks of C++ of these
+  def test_a_fence_of_a_header_is_alone_in_its_line_with_its_language
+    fault = 'a fence that is not alone in its line with the letters of its language, or with none, which Doxygen ' \
+            'reads in another way'
+    ['```c++', '``` cpp', "```\tcpp", '```cpp extra', '```cpp{1}', '```cpp2', '```cpp-x', '```{.cpp}', '~~~ {.cpp}', '```{}',
+     '```{.}', '```.cpp', '``` a`b', '~~~.sh', '- ```cpp', '* ~~~', '1. ```text', '- - ```cpp', 'text ```cpp', '<b>~~~',
+     '   ```cpp', '    ```cpp', "\t~~~", '# ```', 'Use ```int a;``` here'].each do |line|
+      text = "/**\n * text\n * #{line}\n * int a;\n * ```\n * ~~~\n */\n"
+      error = assert_raises(GuideExamples::Malformed, line) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:3: #{fault}", error.message, line
+    end
+    { '```cpp' => ["int a;\n"], '  ```cxx' => ["int a;\n"], "```CC \t" => ["int a;\n"], '```text' => [],
+      '```c' => [], "Use `` a `b` ``\n * ```cpp" => ["int a;\n"] }.each do |line, code|
+      text = "/**\n * text\n * #{line}\n * int a;\n * ```\n */\n"
+      assert_equal code, GuideExamples.examples('a.H', text).map(&:code), line
+    end
+    { "``` cpp\nint a;\n```\n" => ["int a;\n"], "- ```c++\n  int a;\n  ```\n" => ["int a;\n"],
+      "```cpp{1}\nno\n```\n" => [], "text ```cpp\nint a;\n" => [] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('README.md', text).map(&:code), text
+    end
+  end
+
+  # Doxygen 1.9.8 shows a fence of no language in a header as it shows a
+  # @code of none, with the language of the header: the gate compiles both,
+  # where it skipped the fence (Codex, round 15). In a guide, it is text, as
+  # on GitHub
+  def test_a_fence_of_no_language_of_a_header_is_of_cpp
+    ["/// text\n/// ```\n/// int a;\n/// ```\n", "/**\n * text\n *   ~~~~  \n *   int a;\n *   ~~~~\n */\n",
+     "/// text\n/// @code\n/// int a;\n/// @endcode\n"].each do |text|
+      assert_equal ["int a;\n"], GuideExamples.examples('a.H', text).map(&:code), text
+    end
+    text = "/// text\n/// ```\n/// #line 7\n/// ```\n"
+    assert_match(/\Aa\.H:3: a #line/, assert_raises(GuideExamples::Malformed) { GuideExamples.examples('a.H', text) }.message)
+    assert_empty GuideExamples.examples('README.md', "```\nno(\n```\n~~~ \nno(\n~~~\n")
+  end
+
+  # Doxygen 1.9.8 shows a */ in a fence of a comment of lines as *&zwj;/,
+  # which does not compile (round 16): one in a block of C++ of a fence of a
+  # header is an error. That of a @code, of a fence of another language or of
+  # a guide is not
+  def test_the_end_of_a_comment_in_a_fence_of_a_header_is_an_error
+    fault = 'a */ in a fence of a comment of lines, which Doxygen shows with more in it: a @code may have it'
+    { "/// ```cpp\n/// int a;\n/// f(/* b */ 1);\n/// ```\n" => 3, "//! ~~~\n//! */\n//! ~~~\n" => 2 }.each do |text, line|
+      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
+      assert_equal "a.H:#{line}: #{fault}", error.message, text
+    end
+    { "/// @code\n/// f(/* b */ 1);\n/// @endcode\n" => ["f(/* b */ 1);\n"], "/// ```text\n/// a */\n/// ```\n" => [],
+      "/** ```cpp\n int a;\n ``` */\n" => ["int a;\n"] }.each do |text, code|
+      assert_equal code, GuideExamples.examples('a.H', text).map(&:code), text
+    end
+    assert_equal ["f(/* b */ 1);\n"], GuideExamples.examples('README.md', "```cpp\nf(/* b */ 1);\n```\n").map(&:code)
   end
 
   # So does a comment of HTML of a header, which Doxygen 1.9.8 ends with its
@@ -464,15 +533,13 @@ class TestCiGuideExamples < Minitest::Test
   # above another one, hid the example of the comment between them, which
   # Doxygen shows. One in the lines /// of a comment ends in any of them,
   # also past a blank line (Codex, round 12), but one that a /// after code
-  # opens ends in its line, and Doxygen shows the example below it. One in
-  # a quote that goes on in another comment stops it there too (Codex, round
-  # 13)
+  # opens ends in its line, and Doxygen shows the example below it
   def test_a_comment_of_html_of_a_header_ends_in_the_comment_where_it_begins
     fault = 'a comment of HTML that does not end in the comment where it begins, which Doxygen reads in another way'
     doc = "/** @file\n * @code\n * int f() { return nope; }\n * @endcode\n */\n"
     { "// <!--\nint before;\n#{doc}// -->\n" => 3, "/* <!-- */\nint before;\n#{doc}/* --> */\n" => 3,
       "/// <!--\nint before;\n#{doc}/// -->\nint after;\n" => 3,
-      "/** <!-- */\nint before;\n/** --> */\n" => 3, "/// > <!--\nint before;\n/// -->\n" => 3,
+      "/** <!-- */\nint before;\n/** --> */\n" => 3,
       "int a; /// <!--\n/// @code\n/// no(\n/// @endcode\n/// -->\n" => 2 }.each do |text, line|
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
       assert_equal "a.H:#{line}: #{fault}", error.message, text
@@ -487,8 +554,9 @@ class TestCiGuideExamples < Minitest::Test
   # hid a @code below it, which Doxygen shows (round 15). A @code, a \code or
   # a fence of a header in a comment of HTML, also in the line that begins
   # it or in the one that ends it, or in a line of a block but for the one
-  # that ends it, also a longer fence, a ~~~ of code or a @code after code,
-  # in a quote or in a /** comment, is an error. The line that ends a block,
+  # that ends it, also a longer fence, which Doxygen does not take for its
+  # end (round 16), a ~~~ of code or a @code after code, also in a /**
+  # comment, is an error. The line that ends a block,
   # also with \endcode for a @code, and a <!-- in a block, are not, as a
   # fence or a @code in a block or in a comment of a guide, which GitHub
   # reads as the gate
@@ -500,7 +568,8 @@ class TestCiGuideExamples < Minitest::Test
       "/// \\verbatim\n/// <!--\n/// \\endverbatim\n/// \\code\n/// int broken(;\n/// \\endcode\n/// -->\n" => 4,
       "/// @code{.sh}\n/// ```cpp\n/// ```\n/// @endcode\n" => 2, "/// ```cpp\n/// int a = ~~~0;\n/// ```\n" => 2,
       "/// @code\n/// int a; // @code\n/// @endcode\n" => 2, "/// ```cpp\n/// \\code\n/// ```\n" => 2,
-      "/// ````cpp\n/// ```\n/// ````\n" => 2, "/// > @code\n/// > ```\n/// > @endcode\n" => 2,
+      "/// ````cpp\n/// ```\n/// ````\n" => 2, "/// ```cpp\n/// int a;\n/// ````\n/// ```\n" => 3,
+      "/// ~~~text\n/// a\n///  ~~~~~\n/// ~~~\n" => 3,
       "/** <!--\n @code\n int a;\n @endcode\n -->\n @code\n int b;\n @endcode */\n" => 2,
       "/** <!-- @code -->\n @code\n int b;\n @endcode */\n" => 1, "/// <!-- ~~~\n/// -->\n" => 1,
       "/// <!--\n/// a @code -->\n" => 2 }.each do |text, line|
@@ -526,7 +595,7 @@ class TestCiGuideExamples < Minitest::Test
   # <!-- after text, and <!--> or <!--->, which the gate read (Codex, round
   # 14). One that begins after text, or whose first --> has more after it,
   # in its first line or in its last one, is an error, as are <!--> and
-  # <!--->, also in a quote, out of a block. One with blanks after its -->,
+  # <!--->, out of a block. One with blanks after its -->,
   # <!---->, and one after the mark of an item of a list, are not, as a <!--
   # in a block, or in a guide, where GitHub ends one in another way
   def test_a_comment_of_html_of_a_header_is_alone_in_its_lines
@@ -535,8 +604,8 @@ class TestCiGuideExamples < Minitest::Test
     { "/// <!-- a --> @code\n/// int b;\n/// @endcode\n" => 1, "/// <!--\n/// a --> \\code\n/// int b;\n/// \\endcode\n" => 2,
       "/** <!--\n * a --> @code\n * int b;\n * @endcode */\n" => 2, "/// text <!--\n/// @code\n/// no(\n/// @endcode\n" => 1,
       "/// <!-->\n/// @code\n/// int a;\n/// @endcode\n/// -->\n" => 1, "/// <!--->\n/// -->\n" => 1,
-      "/// <!-- a --> b <!-- c\n" => 1, "/// > <!-- a --> @code\n/// > int b;\n/// > @endcode\n" => 1,
-      "/// - text <!-- a -->\n" => 1, "/** <!-- a --> x */\n" => 1, "/// <!--\n/// a --> b\n/// -->\n" => 2,
+      "/// <!-- a --> b <!-- c\n" => 1, "/// - text <!-- a -->\n" => 1, "/** <!-- a --> x */\n" => 1,
+      "/// <!--\n/// a --> b\n/// -->\n" => 2,
       "/// <!-- a --> b -->\n" => 1, "/// <!--\n/// a --> b -->\n" => 2 }.each do |text, line|
       error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
       assert_equal "a.H:#{line}: #{fault}", error.message, text
@@ -551,29 +620,6 @@ class TestCiGuideExamples < Minitest::Test
     end
     assert_equal ["int a;\n"], GuideExamples.examples('README.md', "Text <!-- a --> b\n<!-- c --> d\n```cpp\nint a;\n```\n")
                                             .map(&:code)
-  end
-
-  # A line of a block of a header in a quote with a > more after its marks
-  # is an error: Doxygen 1.9.8 reads a deeper quote, and shows tags of HTML
-  # in the code, where the gate compiled the line with its > (Codex, round
-  # 14), also with blanks or a tab before it, in a quote of more than one
-  # mark, in a /** comment, and as the end of the block. Out of a quote, it
-  # is code, as in a guide, where GitHub shows it in the code
-  def test_a_deeper_quote_in_a_block_of_a_header_is_an_error
-    fault = 'a line of a block in a quote with a > more, which Doxygen reads as a deeper quote'
-    { "/// > @code\n/// > int a = 8\n/// > >> 1;\n/// > @endcode\n" => 3, "/// > @code\n/// >> b;\n/// > @endcode\n" => 2,
-      "/** > @code\n * >\t> b;\n * > @endcode */\n" => 2, "/// > > @code\n/// > > > b;\n/// > > @endcode\n" => 2,
-      "/// > @code\n/// >    > b;\n/// > @endcode\n" => 2, "/// > @code\n/// > \t> b;\n/// > @endcode\n" => 2,
-      "/// > @code\n/// > > @endcode\n/// > @endcode\n" => 2,
-      "/// > ```cpp\n/// > > b;\n/// > ```\n" => 2, "/// > <!--\n/// > > b\n/// > -->\n" => 2 }.each do |text, line|
-      error = assert_raises(GuideExamples::Malformed, text) { GuideExamples.examples('a.H', text) }
-      assert_equal "a.H:#{line}: #{fault}", error.message, text
-    end
-    { "/// @code\n/// > b;\n/// @endcode\n" => [[2, "> b;\n"]], "/// > @code\n/// > a > b;\n/// > @endcode\n" =>
-      [[2, "a > b;\n"]] }.each do |text, found|
-      assert_equal found, places(GuideExamples.examples('a.H', text)), text
-    end
-    assert_equal ["int a;\n> b;\n"], GuideExamples.examples('README.md', "> ```cpp\n> int a;\n> > b;\n> ```\n").map(&:code)
   end
 
   # A line of a block with a #line, or with a mark of a line, as # 1, also

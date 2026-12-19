@@ -46,7 +46,8 @@
 #   - the examples in the comments of the headers of HEADERS, as Doxygen
 #     reads them, with their header included: between @code or \code, of
 #     C++, as {.cpp} or {cpp}, or of no language, and its end, or in a ```cpp
-#     block, but not in a comment of HTML. A @code with more in its line,
+#     block or in one of no language, which Doxygen shows as that of a @code,
+#     but not in a comment of HTML. A @code with more in its line,
 #     which Doxygen takes as code, as in @code{.c++}, is an error, as is a
 #     line of the header with a \ at its end, also with blanks after it, in
 #     a comment or in its code: Doxygen reads a comment /// that goes on in
@@ -63,18 +64,25 @@
 #     int x; /// y, past a // in a block of ///, or in another /* comment, as
 #     one that a // or a /* comment, which Doxygen does not read, opens above
 #     a comment of Doxygen, and a comment of HTML, which Doxygen ends with its
-#     comment; and a block in a quote that does not end in it, as one whose
-#     quote ends with its comment, which Doxygen does not end with its quote.
-#     So are a line of a block in a quote with a > more after its marks,
-#     which Doxygen reads as a deeper quote, and a comment of HTML that is not
-#     alone in its lines, as one after text, or with more after its first
-#     --> in its line, as a @code, or one that begins with <!--> or <!--->,
-#     which Doxygen ends in other places than the gate. So is a @code, a
-#     \code or a fence in a comment of HTML, or in a line of a block but
-#     for the one that ends it: Doxygen reads no Markdown in a <pre>, nor
-#     Markdown or HTML in a @verbatim, a @latexonly or a @dot, where a
-#     fence or a <!-- that the gate reads hid from it a @code that Doxygen
-#     shows below.
+#     comment. So are a block of code and a comment of HTML in a quote, or
+#     below one with no blank line between them: Doxygen leaves in the code
+#     the > of some quotes, as of >@code or of one in an item of a list, or
+#     tags of HTML. So is a fence that is not alone in its line, with no more
+#     than three spaces before it, and after it the letters of its language,
+#     or none, as ``` cpp, ```c++, ```{.cpp}, or one after the mark of an
+#     item of a list: Doxygen shows as code what follows the letters, and
+#     takes for the beginning of a block the end of one that it does not see
+#     begin. So is a */ in a fence of C++ of a comment ///, which Doxygen
+#     shows with a &zwj; in it, and not in a @code. So is a comment of HTML
+#     that is not alone in its lines, as one after text, or with more after
+#     its first --> in its line, as a @code, or one that begins with <!--> or
+#     <!--->, which Doxygen ends in other places than the gate. So is a
+#     @code, a \code or a fence in a comment of HTML, or in a line of a block
+#     but for the one that ends it, which in a block of a fence is one as
+#     that which begins it, and not a longer one: Doxygen reads no Markdown
+#     in a <pre>, nor Markdown or HTML in a @verbatim, a @latexonly or a
+#     @dot, where a fence or a <!-- that the gate reads hid from it a @code
+#     that Doxygen shows below.
 #     The lines /// and //! of a block, each alone in its line, are one
 #     comment, also with blank lines between them, which are lines of its
 #     blocks, as Doxygen shows them, and so are the // of one in // comments,
@@ -169,18 +177,19 @@
 # and not in a span with blanks around it after one that comes from the line
 # before.
 #
-# In a header, Doxygen takes as C++ too a fence of {.cpp} or .cpp, and a
-# @code of .h, .hpp, .c, .C, .H or a language that begins with .cpp, as
-# {cpp-x}, which the gate does not read. It opens a block with @code2 and
-# \\@code too, and not with @@code or a @code in a span of code, which are
-# errors for the gate, as one in a comment that is not of Doxygen, whose
-# blocks the gate reads. It ends a block with a @endcode after code in its
-# line or with more after it, which the gate does not; it shows as a line
-# of code what follows the language of a fence, as ++ in ```c++, and the
-# braces of @code { .cpp }, with blanks before and in them, which the gate
-# compiles without it; and it drops the first * of a line of code that
-# begins with one, as **q = 3, in a comment without a * in the margin of
-# its lines.
+# In a header, Doxygen takes as C or C++ too a fence or a @code of other
+# names, as h, hpp, hxx, c or H, and a @code of a language that begins with
+# cpp, as {cpp-x}, which the gate does not read. It opens a block with
+# @code2 and \\@code too, and not with @@code or a @code in a span of code,
+# which are errors for the gate, as one in a comment that is not of Doxygen,
+# whose blocks the gate reads. It ends a block with a @endcode after code in
+# its line or with more after it, which the gate does not; it shows as a line
+# of code the braces of @code { .cpp }, with blanks before and in them,
+# which the gate compiles without it; it drops the first * of a line of code
+# that begins with one, as **q = 3, in a comment without a * in the margin
+# of its lines; and it shows a ' of the code as a &rsquo; below a ` that
+# pairs with no other, and a \ before a <, a > or an & of the code below a
+# <![CDATA[.
 #
 # In C++, a main that comes from a macro is not seen, and such a block is a
 # body. A ' in a hexadecimal number with a fraction, as 0x1.A'Bp0, is read
@@ -342,16 +351,17 @@ module GuideExamples
   # a comment in a quote has to end in it. In a guide, @code is text; in a
   # header, one out of the comments that the gate reads stops it, as does a
   # fence (hidden_mark), and a block or a comment of HTML of a header has to
-  # end in the comment where it begins (comment_lines), and one in a quote
-  # in it, with no deeper quote in its lines; a comment of HTML of a header
-  # has to be alone in its lines (ALONE), and a MARK in a comment of HTML or
-  # in a line of a block, but for the one that ends it, stops the gate
-  # (INNER_FAULT). In a guide, a block of HTML that goes on up to its end
-  # stops the gate (HTML_BLOCK), as does a fence or a comment of HTML below a
-  # line that begins with a <, with no blank line between them (TAG). A #line
-  # in a block stops it (LINE_MARK), as does a raw string that does not end
-  # in its line (LONG_RAW). The numbers of the lines in blocks and comments
-  # go to `inside`
+  # end in the comment where it begins (comment_lines), out of a quote and
+  # not just below one (QUOTED); a fence of a header has to be alone in its
+  # line with its language (FENCE), and so has a comment of HTML in its lines
+  # (ALONE), and a MARK in a comment of HTML or in a line of a block, but for
+  # the one that ends it, stops the gate (INNER_FAULT), as does a */ in a
+  # fence of C++ (END_FAULT). In a guide, a block of HTML that goes on up to
+  # its end stops the gate (HTML_BLOCK), as does a fence or a comment of HTML
+  # below a line that begins with a <, with no blank line between them (TAG).
+  # A #line in a block stops it (LINE_MARK), as does a raw string that does
+  # not end in its line (LONG_RAW). The numbers of the lines in blocks and
+  # comments go to `inside`
   def examples(file, text, inside = [])
     guide = file.end_with?('.md')
     at = text =~ GOES_ON unless guide
@@ -361,18 +371,15 @@ module GuideExamples
     raise Malformed, "#{file}:#{hidden}: #{HIDDEN_FAULT}" if hidden
     found = []
     open = nil  # the block that is open: its quotes, what ends it, what it is, its line and its margin, if of C++
-    tag = false # whether a line of a guide has begun with a < since the last blank line
+    tag = false # whether a line of a guide has begun with a <, or one of a header with a >, since the last blank line
     lines.each do |number, line, comment|
       tag = false if line.match?(/\A[ \t]*\z/)
-      # Before its quote, which may end with the comment, and the block of a
-      # guide with it: Doxygen goes on with that of a header in the next
-      # comment, with the code between them (Codex, round 13)
-      raise Malformed, "#{file}:#{number}: #{open[:what]} #{SPLIT_FAULT}" if open&.dig(:in) and comment != open[:in]
-
       if open and (rest = unquote(line, open[:quotes]))
+        # Doxygen goes on with a block in the next comment, with the code
+        # between them (Codex, round 13)
+        raise Malformed, "#{file}:#{number}: #{open[:what]} #{SPLIT_FAULT}" if comment != open[:in]
+
         inside << number
-        raise Malformed, "#{file}:#{number}: #{DEEPER_FAULT}" if not guide and open[:quotes].positive? and
-                                                                 rest.match?(/\A[ \t]*>/)
         raise Malformed, "#{file}:#{number}: #{INNER_FAULT}" if not guide and rest.match?(MARK) and
                                                                 not rest.match?(open[:last])
         if rest.match?(open[:last])
@@ -386,17 +393,18 @@ module GuideExamples
           raise Malformed, "#{file}:#{number}: #{GOES_ON_FAULT}" if rest.match?(GOES_ON)
           raise Malformed, "#{file}:#{number}: #{LINE_FAULT}" if rest.match?(LINE_MARK)
           raise Malformed, "#{file}:#{number}: #{LONG_RAW_FAULT}" if rest.match?(LONG_RAW)
+          raise Malformed, "#{file}:#{number}: #{END_FAULT}" if open[:fence] and not guide and rest.include?('*/')
 
           found.last.code << rest.sub(/\A[ \t]{0,#{open[:margin]}}/, '') << "\n"
         end
         next
       end
-      # if one was, its quote ends, and a block of a guide with it; a comment
-      # does not, and GitHub hides all that follows it. Doxygen does not end
-      # a block of a header with its quote, and shows in another way one
-      # whose quote ends before it, as with its comment (Codex, round 13)
+      # if one was, it is of a guide, and its quote ends, and a block with it;
+      # a comment does not, and GitHub hides all that follows it
       raise Malformed, "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open and open[:comment]
-      raise Malformed, "#{file}:#{number}: #{open[:what]} #{QUOTE_FAULT}" if open and not guide
+
+      tag = true if not guide and line.match?(QUOTED)
+      raise Malformed, "#{file}:#{number}: #{QUOTED_FAULT}" if tag and not guide and line.match?(/<!--|#{MARK}/)
 
       open = nil
       quotes = 0
@@ -420,6 +428,8 @@ module GuideExamples
       mark = OPEN.match(line)
       raise Malformed, "#{file}:#{number}: a @code with more in its line, which Doxygen takes as code" if
         mark.nil? and not guide and line.match?(COMMAND)
+      raise Malformed, "#{file}:#{number}: #{FENCE_FAULT}" if not guide and line.match?(/`{3}|~{3}/) and
+                                                              not line.match?(FENCE)
       next unless mark
 
       fence = mark[2]
@@ -429,11 +439,13 @@ module GuideExamples
       kind = fence ? mark[3].split.first.to_s : mark[4].to_s
       message = 'the language of a fence has a \\ or an &, as GitHub reads an escape or an entity'
       raise Malformed, "#{file}:#{number}: #{message}" if kind.match?(/[\\&]/)
-      last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{fence[0]}*/ : /[ \t]*[@\\]endcode/
+      longer = "#{fence[0]}*" if fence and guide  # Doxygen ends a block with the same fence, and not with a longer one
+      last = fence ? /[ \t]{0,#{mark[1].size + 3}}#{fence}#{longer}/ : /[ \t]*[@\\]endcode/
       open = { quotes: quotes, line: number, last: /\A#{last}\s*\z/, what: 'a block of code', in: comment }
-      next unless kind.match?(CPP) or (fence.nil? and kind.empty?)
+      next unless kind.match?(CPP) or (kind.empty? and not guide)
 
       open[:margin] = mark[1].size
+      open[:fence] = fence
       found << Example.new(file, number + 1, +'')
     end
     raise Malformed, "#{file}:#{open[:line]}: #{open[:what]} that does not end" if open
@@ -487,15 +499,34 @@ module GuideExamples
   # Doxygen reads them in another way than the gate, as a block past a line
   # of code, and ends a comment of HTML with its comment (Doxygen 1.9.8)
   SPLIT_FAULT = 'that does not end in the comment where it begins, which Doxygen reads in another way'
-  # What the gate says of a block of code of a header in a quote that ends
-  # before it, after its place and what it is: Doxygen does not end a block
-  # with its quote, and shows it in another way (Doxygen 1.9.8)
-  QUOTE_FAULT = 'that does not end in its quote, which Doxygen reads in another way'
-  # What the gate says of a line of a block of a header in a quote with a >
-  # more after its marks, also with blanks before it, as > >> 1, after its
-  # place: Doxygen reads a deeper quote, and shows tags of HTML in the code
-  # (Codex, round 14)
-  DEEPER_FAULT = 'a line of a block in a quote with a > more, which Doxygen reads as a deeper quote'
+  # A line of a header that begins with the > of a quote, also after the
+  # marks of the items of lists that hold it. Doxygen 1.9.8 takes the last >
+  # of a line for that of a quote only before a blank, and shows >int a; for
+  # the code of a block of >@code, as it shows that of - > @code; it does not
+  # end a block with its quote, takes a > more in a line of one for a deeper
+  # quote, and shows the tag that ends a quote in the code of a block just
+  # below it (Codex, rounds 13 to 15). So a block of a header, or a comment of
+  # HTML, stops the gate below such a line up to a blank one, as in it
+  QUOTED = /\A(?:#{ITEM})*[ \t]*>/
+  # What the gate says of such a block or comment, after its place
+  QUOTED_FAULT = 'a block of code or a comment of HTML in a quote, or below one with no blank line between them, ' \
+                 'which Doxygen shows in another way'
+  # A line of a header with a fence out of a block: alone in it, with up to
+  # three spaces before it, and the letters of its language, or none, after
+  # it. Doxygen 1.9.8 takes the letters for the language, and shows as code
+  # what follows them, as the ++ of ```c++ or all of ``` cpp; it reads a
+  # language in ```{.cpp}, which the gate skipped (Codex, round 15); and it
+  # does not see a fence after the mark of an item of a list or after text,
+  # whose end begins then a block with the text below it. Any other line
+  # with a fence out of a block stops the gate
+  FENCE = /\A {0,3}(?:`{3,}|~{3,})[A-Za-z]*[ \t]*\z/
+  # What the gate says of such a line, after its place
+  FENCE_FAULT = 'a fence that is not alone in its line with the letters of its language, or with none, which ' \
+                'Doxygen reads in another way'
+  # What the gate says of a line of a block of C++ of a fence of a header
+  # with a */, which is there only in a comment of lines, after its place:
+  # Doxygen 1.9.8 shows it as *&zwj;/, and not that of a @code
+  END_FAULT = 'a */ in a fence of a comment of lines, which Doxygen shows with more in it: a @code may have it'
   # A line of a header with a comment of HTML alone in it: one whose <!--
   # begins it, after the marks of the items of lists that hold it and
   # blanks, and whose first --> ends it, if it is there. Doxygen hides up to
