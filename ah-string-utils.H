@@ -561,7 +561,7 @@ inline bool is_size_t(const std::string &str)
     \return Parsed `long` value.
     \throw std::runtime_error If `s` does not contain a valid `long`.
 */
-inline long safe_atol(const std::string &s)
+inline long safe_atol(const std::string &s) // long-interop: the type of atol()
 {
   errno = 0;
   char *endptr = nullptr;
@@ -920,8 +920,7 @@ inline DynList<DynList<T>> complete_rows(DynList<DynList<T>> &m)
       auto t = it.get_curr();
       DynList<T> &l = get<0>(t);
       const size_t sz = get<1>(t);
-      const long n = max_sz - sz;
-      for (auto i = 0; i < n; ++i)
+      for (size_t i = sz; i < max_sz; ++i)
         l.append(T());
       ret.append(std::move(l));
     }

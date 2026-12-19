@@ -1146,9 +1146,17 @@ inline Node<Key> *build_postorder(const DynArray<Key> &post,
   return root;
 }
 
+/** Append to a list the nodes of a level of a binary tree.
+
+    @param[in] root of the tree
+    @param[in] level of the nodes
+    @param[in] current_level level of `root`
+    @param[in,out] level_list the list
+    \throw bad_alloc if there is no enough memory
+ */
 template <BinNodeLike Node>
-inline void compute_nodes_in_level_helper(Node *root, long level, const long current_level,
-                                                 DynDlist<Node *> &level_list)
+inline void compute_nodes_in_level_helper(Node *root, const int level, const int current_level,
+                                          DynDlist<Node *> &level_list)
 {
   if (root == Node::NullPtr)
     return;

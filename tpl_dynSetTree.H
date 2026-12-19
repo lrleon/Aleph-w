@@ -395,7 +395,7 @@ namespace Aleph
     // tree as `T &`, since the member `tree` is `mutable`, and are chosen
     // by their last argument, `0`: the overload with `int` calls the const
     // member of the tree (RB, AVL, etc.), and is the first choice; the one
-    // with `long`, the member that is not const (the splay tree, whose
+    // with `unsigned`, the member that is not const (the splay tree, whose
     // lookups restructure it); the one with `...` throws.
 
     /// Calls the const `select()` of the tree.
@@ -408,7 +408,7 @@ namespace Aleph
 
     /// Calls the `select()` of the tree that is not const (the splay tree).
     template <typename T>
-    static auto call_select(T & t, const size_t i, long)
+    static auto call_select(T & t, const size_t i, unsigned)
       -> decltype(t.select(i))
     {
       return t.select(i);
@@ -475,7 +475,7 @@ namespace Aleph
     /// Calls the `position()` of the tree that is not const (the splay
     /// tree).
     template <typename T>
-    static auto call_position(T & t, const Key & key, long)
+    static auto call_position(T & t, const Key & key, unsigned)
       -> decltype(t.position(key))
     {
       return t.position(key);
@@ -500,7 +500,7 @@ namespace Aleph
     /// Calls the `find_position()` of the tree that is not const (the
     /// splay tree).
     template <typename T>
-    static auto call_find_position(T & t, const Key & key, long)
+    static auto call_find_position(T & t, const Key & key, unsigned)
       -> decltype(t.find_position(key))
     {
       return t.find_position(key);

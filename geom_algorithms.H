@@ -7184,8 +7184,8 @@ private:
         sx += v(i).get_x();
         sy += v(i).get_y();
       }
-    return {sx / Geom_Number(static_cast<long>(v.size())),
-            sy / Geom_Number(static_cast<long>(v.size()))};
+    return {sx / Geom_Number(static_cast<long>(v.size())), // long-interop: mpq_class takes one
+            sy / Geom_Number(static_cast<long>(v.size()))}; // long-interop: mpq_class takes one
   }
 
   [[nodiscard]] static SupportPoint support(const Array<Point> &p,
@@ -10808,7 +10808,7 @@ public:
     pts.reserve(n + 1);
     for (size_t i = 0; i <= n; ++i)
       pts.append(quadratic(p0, p1, p2,
-                           Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n))));
+                           Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n)))); // long-interop: mpq_class takes one
     return pts;
   }
 
@@ -10824,7 +10824,7 @@ public:
     pts.reserve(n + 1);
     for (size_t i = 0; i <= n; ++i)
       pts.append(cubic(p0, p1, p2, p3,
-                       Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n))));
+                       Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n)))); // long-interop: mpq_class takes one
     return pts;
   }
 

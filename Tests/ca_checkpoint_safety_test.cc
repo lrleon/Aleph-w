@@ -206,6 +206,24 @@ TEST(CACheckpointSafety, CompressedRoundTripMatchesRaw)
   std::filesystem::remove_all(dir);
 }
 
+// The temporary name of a file is next to it, with the number of the
+// process and a random one
+TEST(CACheckpointSafety, TheTemporaryNameHasTheNumberOfTheProcess)
+{
+  using Aleph::CA::ca_checkpoint_detail::make_tmp_path;
+#if defined(_WIN32)
+  const auto pid = ::GetCurrentProcessId();
+#else
+  const auto pid = ::getpid();
+#endif
+  const std::filesystem::path target = std::filesystem::path("some") / "snap.bin";
+  const std::string first = make_tmp_path(target).string();
+  const std::string prefix = target.string() + ".tmp." + std::to_string(pid) + ".";
+  EXPECT_EQ(first.substr(0, prefix.size()), prefix);
+  EXPECT_GT(first.size(), prefix.size());
+  EXPECT_EQ(first.find_first_not_of("0123456789", prefix.size()), std::string::npos) << first;
+}
+
 // =====================================================================
 // Atomic-rename: a crash between fsync and rename leaves any
 // pre-existing target intact and never publishes a partial file.

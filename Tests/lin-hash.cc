@@ -611,6 +611,22 @@ TEST(LinearHashTable, EmptyMethodClearsTable)
 // Load Factor Tests
 // ============================================================================
 
+// Without resizing, so that the load passes through each value: none, less
+// than one key for each list, one, and more
+TEST(LinearHashTable, CurrentAlphaIsTheNumberOfKeysForEachList)
+{
+  Table table(13);
+  table.set_with_resize(false);
+  const size_t len = table.capacity();
+  for (size_t n = 0; n <= 3*len; ++n)
+    {
+      ASSERT_EQ(table.size(), n);
+      EXPECT_FLOAT_EQ(table.current_alpha(), static_cast<float>(n)/static_cast<float>(len));
+      ASSERT_NE(table.insert(new Bucket(static_cast<int>(n))), nullptr);
+    }
+  EXPECT_EQ(table.capacity(), len);
+}
+
 TEST(LinearHashTable, CurrentAlphaIsCorrect)
 {
   Table table(100);

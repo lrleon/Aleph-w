@@ -102,8 +102,8 @@ bool is_primitive_type() { return false; }
   DECLARE_PRIMITIVE(unsigned short);
   DECLARE_PRIMITIVE(int);
   DECLARE_PRIMITIVE(unsigned int);
-  DECLARE_PRIMITIVE(long);
-  DECLARE_PRIMITIVE(unsigned long);
+  DECLARE_PRIMITIVE(long); // long-interop: the type itself
+  DECLARE_PRIMITIVE(unsigned long); // long-interop: the type itself
   DECLARE_PRIMITIVE(long long);
   DECLARE_PRIMITIVE(unsigned long long);
   DECLARE_PRIMITIVE(float);
@@ -147,8 +147,8 @@ bool is_primitive_type() { return false; }
   DECLARE_SWAP(unsigned short);
   DECLARE_SWAP(int);
   DECLARE_SWAP(unsigned int);
-  DECLARE_SWAP(long);
-  DECLARE_SWAP(unsigned long);
+  DECLARE_SWAP(long); // long-interop: the type itself
+  DECLARE_SWAP(unsigned long); // long-interop: the type itself
   DECLARE_SWAP(long long);
   DECLARE_SWAP(unsigned long long);
   DECLARE_SWAP(float);

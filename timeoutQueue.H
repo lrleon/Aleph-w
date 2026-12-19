@@ -220,7 +220,13 @@ public:
       assert(time_key().tv_nsec >= 0 and time_key().tv_nsec < NSEC);
     }
 
-    Event(const long sec, const long nsec, std::string name = "")
+    /** Build an event for a time.
+
+        @param[in] sec The seconds of the time, as the `tv_sec` of a `timespec`.
+        @param[in] nsec Its nanoseconds, in [0, 10^9), as its `tv_nsec`.
+        @param[in] name The name of the event, for debugging.
+    */
+    Event(const time_t sec, const long nsec, std::string name = "") // long-interop: the type of tv_nsec
       : event_id(++nextId), execution_status(Out_Queue), event_name(std::move(name))
     {
       assert(nsec >= 0 and nsec < NSEC);

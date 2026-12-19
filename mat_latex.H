@@ -52,21 +52,21 @@
  *
  *  // Formatter for row indices
  *  struct RowFormatter {
- *    std::string operator()(const MyMatrix& m, long i) const {
+ *    std::string operator()(const MyMatrix& m, std::ptrdiff_t i) const {
  *      return std::to_string(i);
  *    }
  *  };
  *
  *  // Formatter for column indices
  *  struct ColFormatter {
- *    std::string operator()(const MyMatrix& m, long j) const {
+ *    std::string operator()(const MyMatrix& m, std::ptrdiff_t j) const {
  *      return std::to_string(j);
  *    }
  *  };
  *
  *  // Formatter for matrix entries
  *  struct EntryFormatter {
- *    std::string operator()(const MyMatrix& m, long i, long j) const {
+ *    std::string operator()(const MyMatrix& m, std::ptrdiff_t i, std::ptrdiff_t j) const {
  *      return std::to_string(m(i, j));
  *    }
  *  };
@@ -94,6 +94,7 @@
 #ifndef MAT_LATEX_H
 #define MAT_LATEX_H
 
+#include <cstddef>
 #include <fstream>
 #include <ostream>
 #include <sstream>
@@ -107,13 +108,13 @@ namespace Aleph
  *  Converts a matrix to a LaTeX tabular environment with customizable
  *  formatting for row indices, column indices, and matrix entries.
  *
- *  @tparam Mat Matrix type (must support operator()(long, long) for entry access)
+ *  @tparam Mat Matrix type (must support operator()(std::ptrdiff_t, std::ptrdiff_t) for entry access)
  *  @tparam RowIndexFormatter Functor type for formatting row indices.
- *         Must provide: `std::string operator()(Mat&, long) const`
+ *         Must provide: `std::string operator()(Mat&, std::ptrdiff_t) const`
  *  @tparam ColIndexFormatter Functor type for formatting column indices.
- *         Must provide: `std::string operator()(Mat&, long) const`
+ *         Must provide: `std::string operator()(Mat&, std::ptrdiff_t) const`
  *  @tparam EntryFormatter Functor type for formatting matrix entries.
- *         Must provide: `std::string operator()(Mat&, long, long) const`
+ *         Must provide: `std::string operator()(Mat&, std::ptrdiff_t, std::ptrdiff_t) const`
  *
  *  @param[in] mat The matrix to convert (passed by reference for efficiency)
  *  @param[in] n Number of rows
@@ -121,6 +122,10 @@ namespace Aleph
  *  @param[out] out Output stream to write LaTeX content
  *  @param[in] prefix Optional LaTeX content to prepend (e.g., "\\begin{center}")
  *  @param[in] suffix Optional LaTeX content to append (e.g., "\\end{center}")
+ *
+ *  @note The numbers of rows and columns, and the indexes that the
+ *        formatters get, are `std::ptrdiff_t`, of 64 bits also on 64-bit
+ *        Windows, where a `long` has 32.
  *
  *  @note The column width is set to 1mm by default. For larger content,
  *        consider modifying the generated LaTeX or using a different approach.
@@ -142,8 +147,8 @@ template <typename Mat,
           class ColIndexFormatter,
           class EntryFormatter>
 void mat_to_latex(Mat & mat,
-                  long n,
-                  long m,
+                  std::ptrdiff_t n,
+                  std::ptrdiff_t m,
                   std::ostream & out,
                   const std::string & prefix = "",
                   const std::string & suffix = "")
@@ -151,13 +156,13 @@ void mat_to_latex(Mat & mat,
   out << prefix;
   out << "\\begin{tabular}{|c|";
   
-  for (long j = 0; j < m; ++j)
+  for (std::ptrdiff_t j = 0; j < m; ++j)
     out << "p{1mm}";
   
   out << "|} \\hline\n& ";
 
   // Column headers
-  for (long j = 0; j < m; ++j)
+  for (std::ptrdiff_t j = 0; j < m; ++j)
     {
       out << ColIndexFormatter()(mat, j);
       if (j < m - 1)
@@ -167,11 +172,11 @@ void mat_to_latex(Mat & mat,
     }
 
   // Matrix rows
-  for (long i = 0; i < n; ++i)
+  for (std::ptrdiff_t i = 0; i < n; ++i)
     {
       out << RowIndexFormatter()(mat, i) << " & ";
       
-      for (long j = 0; j < m; ++j)
+      for (std::ptrdiff_t j = 0; j < m; ++j)
         {
           out << EntryFormatter()(mat, i, j);
           if (j < m - 1)
@@ -188,7 +193,7 @@ void mat_to_latex(Mat & mat,
  *
  *  Convenience overload that accepts std::ofstream directly.
  *
- *  @see mat_to_latex(Mat&, long, long, std::ostream&, const std::string&, const std::string&)
+ *  @see mat_to_latex(Mat&, std::ptrdiff_t, std::ptrdiff_t, std::ostream&, const std::string&, const std::string&)
  *  @ingroup Utilities
  */
 template <typename Mat,
@@ -196,8 +201,8 @@ template <typename Mat,
           class ColIndexFormatter,
           class EntryFormatter>
 void mat_to_latex(Mat & mat,
-                  long n,
-                  long m,
+                  std::ptrdiff_t n,
+                  std::ptrdiff_t m,
                   std::ofstream & out,
                   const std::string & prefix = "",
                   const std::string & suffix = "")
@@ -216,7 +221,11 @@ void mat_to_latex(Mat & mat,
 template <typename Mat>
 struct Default_Row_Formatter
 {
-  std::string operator()(Mat &, long i) const
+  /** @brief Gives the text of a row index.
+   *  @param i the index of the row
+   *  @return the index, in decimal
+   */
+  std::string operator()(Mat &, std::ptrdiff_t i) const
   {
     return std::to_string(i);
   }
@@ -232,7 +241,11 @@ struct Default_Row_Formatter
 template <typename Mat>
 struct Default_Col_Formatter
 {
-  std::string operator()(Mat &, long j) const
+  /** @brief Gives the text of a column index.
+   *  @param j the index of the column
+   *  @return the index, in decimal
+   */
+  std::string operator()(Mat &, std::ptrdiff_t j) const
   {
     return std::to_string(j);
   }
@@ -249,7 +262,13 @@ struct Default_Col_Formatter
 template <typename Mat>
 struct Default_Entry_Formatter
 {
-  std::string operator()(Mat & mat, long i, long j) const
+  /** @brief Gives the text of an entry.
+   *  @param mat the matrix
+   *  @param i the index of the row
+   *  @param j the index of the column
+   *  @return what `operator<<` writes of `mat(i, j)`
+   */
+  std::string operator()(Mat & mat, std::ptrdiff_t i, std::ptrdiff_t j) const
   {
     std::ostringstream ss;
     ss << mat(i, j);
@@ -274,8 +293,8 @@ struct Default_Entry_Formatter
  */
 template <typename Mat>
 void mat_to_latex_simple(Mat & mat,
-                         long n,
-                         long m,
+                         std::ptrdiff_t n,
+                         std::ptrdiff_t m,
                          std::ostream & out,
                          const std::string & prefix = "",
                          const std::string & suffix = "")

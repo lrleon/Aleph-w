@@ -234,6 +234,36 @@ TEST(BitArrayProxy, writes_extend_size_and_copy_from_sparse_proxy)
   EXPECT_THROW((void) c[1], std::out_of_range);
 }
 
+// a[i] = value writes the bit i and no other, whatever the others are, takes
+// the value from a number or from another bit, and past the end grows the
+// array with zeros
+TEST(BitArrayProxy, a_write_changes_its_bit_and_no_other)
+{
+  for (const size_t size : {1, 7, 8, 9, 17})
+    for (const unsigned others : {0u, 1u})
+      for (const size_t value : {0, 1})
+        for (const bool from_a_bit : {false, true})
+          for (size_t i = 0; i < size + 9; ++i)
+            {
+              BitArray a(size);
+              for (size_t j = 0; j < size; ++j)
+                a.write_bit(j, others);
+              BitArray source(1);
+              source.write_bit(0, static_cast<unsigned>(value));
+
+              if (from_a_bit)
+                a[i] = source[0];
+              else
+                a[i] = value;
+
+              ASSERT_EQ(a.size(), max(size, i + 1));
+              for (size_t j = 0; j < a.size(); ++j)
+                ASSERT_EQ(static_cast<size_t>(a.read_bit(j)), j == i ? value : j < size ? others : 0)
+                  << "bit " << j << " after a[" << i << "] = " << value << " on " << size << " bits of "
+                  << others << (from_a_bit ? ", from a bit" : "");
+            }
+}
+
 TEST(BitArraySizing, set_size_computes_byte_count_correctly)
 {
   BitArray a;
@@ -400,6 +430,31 @@ TEST(BitArrayPersistence, load_rejects_a_header_with_too_many_bytes)
         << e.what();
     }
   EXPECT_EQ(a.get_bit_str(), "101");
+}
+
+// A byte that is not in [0, 255] is an error that says so, whatever number
+// it is: the byte was read into a long, and on 64-bit Windows, where it has
+// 32 bits, the read of a greater number failed
+TEST(BitArrayPersistence, load_rejects_a_byte_out_of_range)
+{
+  for (const char *byte : {"-1", "256", "2147483648", "-2147483649",
+                           "4294967296", "9223372036854775807"})
+    {
+      BitArray a;
+      a.set_bit_str("101");
+      istringstream in(string("1 8\n") + byte + "\n");
+      try
+        {
+          a.load(in);
+          ADD_FAILURE() << "load() accepted the byte " << byte;
+        }
+      catch (const std::runtime_error & e)
+        {
+          EXPECT_NE(string(e.what()).find("byte value out of range"), string::npos)
+            << byte << ": " << e.what();
+        }
+      EXPECT_EQ(a.get_bit_str(), "101") << byte;
+    }
 }
 
 // A header that claims more bytes than the input has fails when the input
