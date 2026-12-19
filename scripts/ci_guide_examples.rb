@@ -191,6 +191,42 @@
 # pairs with no other, and a \ before a <, a > or an & of the code below a
 # <![CDATA[.
 #
+# Nor does the gate read as Doxygen 1.9.8 what follows, which no header of
+# HEADERS has. With each one, an example passes the gate and Doxygen shows
+# other code, which may not compile:
+#
+#   - a line with two blanks after its /// and no more, below a quote:
+#     Doxygen goes on with the quote, and shows the block below it, of a
+#     fence or of a @code, with a </blockquote> in its code;
+#   - a character just after the /// of a line, as a #, a ! or a <, which
+#     Doxygen drops and the gate reads: in a line of a fence, as in
+#     ///#include <a.H>, ///!x or ///< 2, where ///!true, which Doxygen
+#     shows as true, fails the gate; and in ///# > a, a quote for Doxygen,
+#     below which the gate does not stop at a block. In a @code, Doxygen
+#     shows the character;
+#   - a fence in a @verbatim, which the gate pairs with one below it, out
+#     of the @verbatim, so that it reads other blocks than those that
+#     Doxygen shows; one of no language that ends in its @verbatim is
+#     compiled, and fails the gate;
+#   - an @icode in lines of its own, whose code Doxygen shows as that of a
+#     @code, and the gate does not read, and an @endicode in a line of a
+#     fence, where Doxygen ends the block;
+#   - a /** in a line of a fence of a comment ///, as in a literal, which
+#     Doxygen shows with a &zwj; in it, as it does with a */, which stops
+#     the gate. In a @code, Doxygen shows it as it is;
+#   - a * of the margin of a /* comment with code just after it, as in
+#     *-1, in a fence: the gate takes it for the margin, and Doxygen shows
+#     it. In a @code, Doxygen takes it for the margin too;
+#   - a command of Doxygen in a line of a block, as in a literal: an alias
+#     of the Doxyfile, as @thread_safety, which Doxygen expands in a fence,
+#     and a @cond with its @endcond, which it takes out, also in a @code;
+#   - a tab in a line of a block, as in a literal, which Doxygen shows as
+#     the spaces of its TAB_SIZE, also in a @code.
+#
+# They are of one kind: the gate reads again, in its way, the comments that
+# Doxygen reads. The gate is to take the examples of a header from the XML
+# that Doxygen writes, and to compile what is shown.
+#
 # In C++, a main that comes from a macro is not seen, and such a block is a
 # body. A ' in a hexadecimal number with a fraction, as 0x1.A'Bp0, is read
 # in another way than the compiler reads it, and may hide a main or show
@@ -342,11 +378,12 @@ module GuideExamples
   # The C++ blocks of a guide, or those of the comments of a header, whose
   # code begins in the column of the mark that opens the block: up to that
   # column, its lines lose their spaces, and only them. A fence ends with
-  # another of the same character, at least as long and with no more than
-  # three spaces before the column of the first one, as in CommonMark, and
-  # a block of another language is skipped whole: a fence in it is text, as
-  # in a comment of HTML, which ends in the first line with -->, and which
-  # Doxygen skips too.
+  # another of the same character, with no more than three spaces before
+  # the column of the first one: in a guide, one at least as long, as in
+  # CommonMark; in a header, one as long, as Doxygen ends it, and a longer
+  # one stops the gate (INNER_FAULT). A block of another language is
+  # skipped whole: a fence in it is text, as in a comment of HTML, which
+  # ends in the first line with -->, and which Doxygen skips too.
   # A block in a quote ends with it, in the first line without its marks, and
   # a comment in a quote has to end in it. In a guide, @code is text; in a
   # header, one out of the comments that the gate reads stops it, as does a
