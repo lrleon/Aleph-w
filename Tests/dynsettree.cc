@@ -850,8 +850,9 @@ TEST(DynSetTreapRk, FindPosition)
   EXPECT_EQ(*key_ptr, 5);
 
   auto [pos2, key_ptr2] = set.find_position(6);  // Not found
-  EXPECT_GE(pos2, 2);  // Position where it would be
+  EXPECT_EQ(pos2, 3);  // Position where it would be
   ASSERT_NE(key_ptr2, nullptr);
+  EXPECT_EQ(*key_ptr2, 7);  // the key at that position
 }
 
 TEST(DynSetTreapRk, RemovePos)
@@ -3113,12 +3114,13 @@ void check_ranked_ops(S & s, const Ranked_Model & m, const std::string & ctx)
           continue;
         }
 
-      // As the shape has it: its rank with the key before it, or its rank
-      // less one with the key after it; at the ends, only one of them
-      const bool before = lt > 0 and pos == lt and p == m.at_rank(cmp, lt - 1);
-      const bool after = lt < n and pos == lt - 1 and p == m.at_rank(cmp, lt);
-      EXPECT_TRUE(before or after)
-        << ctx << ", absent " << k << ": " << pos << " with "
+      // The position that it would have, its rank, and the key at that
+      // position, the first one after it; before every key, -1 and the
+      // first key, and after every key, the number of keys and the last
+      // one. What the shape of the tree is does not change it
+      EXPECT_EQ(pos, lt == 0 ? -1 : lt) << ctx << ", absent " << k;
+      EXPECT_EQ(p, m.at_rank(cmp, lt < n ? lt : n - 1))
+        << ctx << ", absent " << k << ": "
         << (p == nullptr ? std::string("no key") : std::to_string(*p));
     }
   EXPECT_THROW(s.select(static_cast<size_t>(n)), std::out_of_range) << ctx;

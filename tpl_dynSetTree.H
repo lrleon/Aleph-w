@@ -1153,17 +1153,24 @@ namespace Aleph
       return node->get_key();
     }
 
-    /** Returns the infix (ordinate) position of the key key or whatever
-        It would be your position of belonging to the tree.
+    /** Returns the inorder position of a key, or the one that it would
+        have if it belonged to the set.
 
-        find_position(key) searches the extended tree for the key key
-        (which takes time \f$O(\lg n)\f$) and returns the position
-        infix of the node containing the key.
+        find_position(key) searches the extended tree for `key` (which
+        takes time \f$O(\lg n)\f$). If `key` is in the set, it gives its
+        inorder position and a pointer to it. Otherwise:
+        -# if `key` is less than every key, -1 and the first key;
+        -# if `key` is greater than every key, the number of keys and the
+           last key;
+        -# else the position that `key` would have, the number of keys
+           less than it, and the key at that position, the first one
+           greater than `key`.
+
+        On an empty set, 0 and `nullptr`.
 
         @param[in] key key to search for and determine infix position.
-        @return infix position of the key within the set
-        ordered if it is found or, otherwise, the position
-        where it would be if it belonged to the tree.
+        @return a pair with the position and a pointer to the key, as
+        above.
 
         @warning It only works if the tree handles ranges.
         @note Over a splay tree it splays the tree, as search() does, also

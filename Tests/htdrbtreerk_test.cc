@@ -259,15 +259,12 @@ TEST_F(HtdRbTreeRkTest, FindPositionNotExisting)
   for (int i = 0; i < 5; ++i)
     tree.insert(make_node(i * 2));
   
-  // Find position for 5 (would be between 4 and 6, so position 3)
-  // For non-existing keys, find_position returns the position where
-  // the key would be and nullptr for the node
+  // 5 would be between 4 and 6: at the position 3, after 0, 2 and 4, and
+  // the node is the one there, that of 6
   auto [pos, node] = tree.find_position(5);
-  // Position 3 means: after 0, 2, 4 (positions 0, 1, 2)
-  // Note: find_position may return different behavior based on implementation
-  // The key 5 would go between 4 (pos 2) and 6 (pos 3), so position could be 2 or 3
-  EXPECT_GE(pos, 2);
-  EXPECT_LE(pos, 3);
+  EXPECT_EQ(pos, 3);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(KEY(node), 6);
 }
 
 TEST_F(HtdRbTreeRkTest, RemovePos)

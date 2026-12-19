@@ -765,20 +765,20 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
             }
           const long by_ops = ops.inorder_position(c.root, key, p3);
 
-          // For a key that is not in the tree, the shape of the tree decides
-          // what the find_position() of BinTreeXt_Operation gives: the
-          // position before the key, with the node after it, or the position
-          // after, with the node before. Both must count right
+          // For a key that is not in the tree, the find_position() of
+          // BinTreeXt_Operation gives the number of keys before it and the
+          // first node after it, whatever the shape of the tree; but -1 and
+          // the first node if every key is after it, the number of keys and
+          // the last node if every key is before it, and 0 and nullptr in an
+          // empty tree
           Node * p4 = &outside;
           const long found = ops.find_position(c.root, key, p4);
-          const auto is = [&] (Node * p, Node * expected)
-            {
-              return expected == Node::NullPtr ? p == nullptr or p == Node::NullPtr : p == expected;
-            };
+          const long size = static_cast<long>(n);
+          const long want = before == 0 and size > 0 ? -1 : before;
+          Node * const want_node = size == 0 ? nullptr : c.at(before < size ? before : size - 1);
           const bool found_right = in_tree
             ? found >= before and found < not_after and p4 == c.at(found)
-            : (found == before - 1 and is(p4, c.at(before)))
-              or (found == before and is(p4, c.at(before - 1)));
+            : found == want and p4 == want_node;
 
           Node stranger(key);  // the key, in a node outside the tree
           const long of_stranger = inorder_position_of_node(c.root, &stranger, cmp);

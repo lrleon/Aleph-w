@@ -503,8 +503,10 @@ TEST(RandTree, FindPositionOfMissingKeyInMiddle)
   // 5 would be at position 2 (between 4 and 6)
   auto [pos, node] = tree.find_position(5);
   EXPECT_EQ(pos, 2);
-  // The returned node is the predecessor (key immediately less than 5)
-  EXPECT_NE(node, nullptr);
+  // The returned node is the one at that position, the successor (key
+  // immediately greater than 5)
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(KEY(node), 6);
 }
 
 TEST(RandTree, FindPositionLessThanMin)

@@ -649,14 +649,15 @@ public:
          is COUNT(root) (number of nodes in the tree) and `second` is the
          node containing the maximum key.
       -# In any other case, `first` is the position that key would have in
-         the tree and `second` (node `p`) is a key immediately adjacent to
-         key. Note that `second` can hold a smaller or greater key, but it
-         is guaranteed to be immediately adjacent to key.
+         the tree, the number of keys less than key, and `second` is the
+         node at that position, the first one whose key is greater than
+         key.
+
+      On an empty tree, `first` is -1 and `second` is `nullptr`.
 
       @param[in] key key to search and whose inorder position is requested.
-      @return a pair containing the inorder position of key within the
-      ordered set together with the node if the key is found in the tree;
-      otherwise it returns -1 and the node is unspecified.
+      @return a pair with the inorder position of key, or the one that it
+      would have, and the node, as above.
       @pre The comparison does not throw; if it does, the program ends
       (`std::terminate()`), since the splay is `noexcept`: it relinks the
       tree as it compares.
@@ -667,14 +668,26 @@ public:
       return {-1, nullptr};
 
     const signed char cmp_result = splay_impl(key);
+    const auto pos = static_cast<long>(COUNT(LLINK(root)));
     if (cmp_result == CmpEqual)
-      return {static_cast<long>(COUNT(LLINK(root))), root};
+      return {pos, root};
 
-    // key not found - determine position it would have
+    // key is not in the tree, and the splay left at the root one of the
+    // two nodes next to its gap. If it is the one after it, the keys
+    // before the root are those less than key
     if (cmp_result == CmpLess)
-      return {static_cast<long>(COUNT(LLINK(root))) - 1, root}; // less than root
-    return {static_cast<long>(COUNT(LLINK(root))) + 1, root};
-    // greater than root
+      return {pos == 0 ? -1 : pos, root}; // -1 if less than every key
+
+    // The root is the one before the gap, and the one after it is the
+    // first node of the right subtree. The splay has just built the left
+    // spine of that subtree with nodes that it went through, so that the
+    // walk down the spine costs no more than the splay
+    Node * next = RLINK(root);
+    if (next == Node::NullPtr) // greater than every key
+      return {pos + 1, root};
+    while (LLINK(next) != Node::NullPtr)
+      next = LLINK(next);
+    return {pos + 1, next};
   }
 
   /** Returns the node whose inorder position in the extended tree is i.
