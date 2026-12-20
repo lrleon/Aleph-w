@@ -434,9 +434,106 @@ namespace Aleph
     std::vector<CommodityType> commodities;
     DynMapTree<Node*, size_t> node_to_idx;
 
+    /** Take the commodities and the node index of `g`, of which this
+        network is a copy: each node of `g` becomes its copy, which is in
+        the same place of the list of nodes.
+    */
+    void copy_commodities(const MCF_Graph & g)
+    {
+      if (g.commodities.empty() and g.node_to_idx.is_empty())
+        return;
+
+      DynMapTree<const Node*, Node*> copy_of;
+      typename Base::Node_Iterator it(*this);
+      for (typename Base::Node_Iterator g_it(g); g_it.has_curr(); g_it.next_ne(), it.next_ne())
+        {
+          Node *p = g_it.get_curr();
+          copy_of.insert(p, it.get_curr());
+          if (const auto *index = g.node_to_idx.search(p); index != nullptr)
+            node_to_idx.insert(it.get_curr(), index->second);
+        }
+
+      const auto image = [&copy_of] (Node *p)
+        {
+          const auto *found = copy_of.search(p);
+          return found == nullptr ? p : found->second;
+        };
+
+      commodities = g.commodities;
+      for (auto & comm : commodities)
+        {
+          comm.source = image(comm.source);
+          comm.sink = image(comm.sink);
+        }
+    }
+
   public:
     /// Default constructor
     MCF_Graph() = default;
+
+    /** @brief Copy constructor.
+     *
+     *  Copies the nodes, the arcs with their capacities, costs and flows,
+     *  and the commodities, which go between the nodes of the copy. As in
+     *  `Array_Digraph`, a node is copied from its `get_info()`: what else a
+     *  node class of a user has is not copied.
+     *
+     *  @param[in] g The network to copy.
+     *  @throw bad_alloc if there is no memory for the copy.
+     */
+    MCF_Graph(const MCF_Graph & g) : Base(g) { copy_commodities(g); }
+
+    /** @brief Move constructor.
+     *
+     *  @param[in,out] g The network to take; it is left empty.
+     */
+    MCF_Graph(MCF_Graph && g) noexcept { swap(g); }
+
+    /** @brief Copy assignment, as the copy constructor.
+     *
+     *  @param[in] g The network to copy.
+     *  @return this network.
+     *  @throw bad_alloc if there is no memory for the copy: then this
+     *         network is as it was.
+     */
+    MCF_Graph & operator = (const MCF_Graph & g)
+    {
+      if (this == &g)
+        return *this;
+
+      MCF_Graph copy(g);
+      copy.get_cookie() = this->get_cookie();
+      swap(copy);
+      return *this;
+    }
+
+    /** @brief Move assignment.
+     *
+     *  @param[in,out] g The network to take; it is left with what this one
+     *                   had.
+     *  @return this network.
+     */
+    MCF_Graph & operator = (MCF_Graph && g) noexcept
+    {
+      swap(g);
+      return *this;
+    }
+
+    /// The swap with a plain digraph, which has no commodities to give
+    using Base::swap;
+
+    /** @brief Swap in constant time with another network.
+     *
+     *  The commodities and the node index go with the nodes and the arcs.
+     *
+     *  @param[in,out] g The network to swap with.
+     */
+    void swap(MCF_Graph & g) noexcept
+    {
+      Base::swap(g);
+      commodities.swap(g.commodities);
+      node_to_idx.swap(g.node_to_idx);
+    }
 
     /// Get number of commodities
     size_t num_commodities() const { return commodities.size(); }

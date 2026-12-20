@@ -1333,6 +1333,65 @@ namespace
       MCF_Arc<>::init_commodities(K);
     }
   };
+
+  // s -> a -> t of cost 1 and 0, and s -> t of cost 5, with two commodities;
+  // only s -> a is dear for the second one
+  struct Sample
+  {
+    Net net;
+    Node * s, * a, * t;
+
+    explicit Sample(const bool with_index = false)
+    {
+      s = net.insert_node();
+      a = net.insert_node();
+      t = net.insert_node();
+      Arc * sa = net.insert_arc(s, a, 4, 1);
+      net.insert_arc(a, t, 4, 0);
+      net.insert_arc(s, t, 4, 5);
+      net.add_commodity(s, t, 2, "first");
+      net.add_commodity(a, t, 1, "second");
+      sa->set_cost(0, 0);
+      if (with_index)
+        net.build_node_index();
+    }
+  };
+
+  // The place of a node in the list of its network, or -1
+  int place(const Net & net, const Node * p)
+  {
+    int i = 0;
+    for (Net::Node_Iterator it(net); it.has_curr(); it.next_ne(), ++i)
+      if (it.get_curr() == p)
+        return i;
+    return -1;
+  }
+
+  // Whether `net` is a sample: each commodity between its own nodes, and
+  // the solution
+  void expect_sample(Net & net)
+  {
+    ASSERT_EQ(net.vsize(), 3u);
+    ASSERT_EQ(net.esize(), 3u);
+    ASSERT_EQ(net.num_commodities(), 2u);
+    EXPECT_EQ(place(net, net.get_commodity(0).source), 0);
+    EXPECT_EQ(place(net, net.get_commodity(0).sink), 2);
+    EXPECT_EQ(place(net, net.get_commodity(1).source), 1);
+    EXPECT_EQ(place(net, net.get_commodity(1).sink), 2);
+    EXPECT_EQ(net.get_commodity(0).name, "first");
+    EXPECT_EQ(net.get_commodity(1).name, "second");
+    const auto result = solve_multicommodity_flow(net);
+    ASSERT_TRUE(result.is_optimal());
+    EXPECT_DOUBLE_EQ(result.total_cost, 0);
+    EXPECT_TRUE(net.demands_satisfied());
+  }
+
+  void expect_empty(const Net & net)
+  {
+    EXPECT_EQ(net.vsize(), 0u);
+    EXPECT_EQ(net.esize(), 0u);
+    EXPECT_EQ(net.num_commodities(), 0u);
+  }
 }
 
 TEST(MulticommodityCosts, TheArcOfAUserIsToldOfEachCommodity)
@@ -1347,6 +1406,148 @@ TEST(MulticommodityCosts, TheArcOfAUserIsToldOfEachCommodity)
       EXPECT_EQ(arc->told, k);
     }
 }
+
+TEST(MulticommodityCopies, EachCommodityGoesBetweenTheNodesOfItsNetwork)
+{
+  { // the copy outlives the original
+    auto * sample = new Sample;
+    Net copy(sample->net);
+    delete sample;
+    expect_sample(copy);
+  }
+  { // over a network with its own nodes and commodities
+    Net target;
+    {
+      Sample sample, other;
+      target = other.net;
+      target.add_commodity(target.get_first_node(), target.get_first_node(), 1);
+      int mine;
+      target.get_cookie() = &mine;
+      target = sample.net;
+      EXPECT_EQ(target.get_cookie(), &mine);
+      expect_sample(sample.net);
+    }
+    expect_sample(target);
+    Net & same = target;
+    target = same;
+    expect_sample(target);
+  }
+  { // moved
+    Sample sample;
+    Net taken(std::move(sample.net));
+    expect_sample(taken);
+    expect_empty(sample.net);
+    Net target;
+    target = std::move(taken);
+    expect_sample(target);
+    expect_empty(taken);
+  }
+  // swapped, in the two ways
+  for (const bool member : {true, false})
+    {
+      Net other;
+      Sample sample;
+      if (member)
+        sample.net.swap(other);
+      else
+        std::swap(sample.net, other);
+      expect_sample(other);
+      expect_empty(sample.net);
+    }
+  { // without commodities there is nothing to change
+    Net net;
+    net.insert_node();
+    const Net copy(net);
+    EXPECT_EQ(copy.vsize(), 1u);
+    EXPECT_EQ(copy.num_commodities(), 0u);
+  }
+}
+
+// The index of the nodes goes with them, if it was built
+TEST(MulticommodityCopies, TheNodeIndex)
+{
+  Sample sample(true);
+  Net copy(sample.net);
+  size_t i = 0;
+  for (Net::Node_Iterator it(copy); it.has_curr(); it.next_ne())
+    EXPECT_EQ(copy.get_node_index(it.get_curr()), i++);
+  EXPECT_ANY_THROW((void) copy.get_node_index(sample.s));
+
+  Net other;
+  other.swap(copy);
+  EXPECT_EQ(other.get_node_index(other.get_first_node()), 0u);
+
+  Sample plain;
+  Net without(plain.net);
+  EXPECT_ANY_THROW((void) without.get_node_index(without.get_first_node()));
+
+  // and without commodities
+  Net alone;
+  alone.insert_node();
+  alone.build_node_index();
+  Net alone_copy(alone);
+  EXPECT_EQ(alone_copy.get_node_index(alone_copy.get_first_node()), 0u);
+}
+
+// An end that is not a node of the network stays as it was
+TEST(MulticommodityCopies, AnEndThatIsNotOfTheNetwork)
+{
+  Net net;
+  Node * s = net.insert_node();
+  net.add_commodity(s, nullptr, 0);
+  Net copy(net);
+  EXPECT_EQ(copy.get_commodity(0).source, copy.get_first_node());
+  EXPECT_EQ(copy.get_commodity(0).sink, nullptr);
+
+  Net other;
+  Node * far = other.insert_node();
+  net.add_commodity(s, far, 0);
+  Net another(net);
+  EXPECT_EQ(another.get_commodity(1).source, another.get_first_node());
+  EXPECT_EQ(another.get_commodity(1).sink, far);
+}
+
+// An assignment that fails at any of its allocations leaves the target and
+// the original as they were
+TEST(MulticommodityCopies, AnAssignmentThatFailsChangesNothing)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  Sample original(true);
+  size_t failures = 0;
+  for (bool thrown = true; thrown;)
+    {
+      Net target;
+      Node * p = target.insert_node();
+      target.add_commodity(p, p, 3, "mine");
+      thrown = false;
+      try
+        {
+          const Fail_At fail(failures + 1);
+          target = original.net;
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++failures;
+        }
+      if (not thrown)
+        {
+          expect_sample(target);
+          continue;
+        }
+      ASSERT_EQ(target.vsize(), 1u);
+      ASSERT_EQ(target.num_commodities(), 1u);
+      EXPECT_EQ(target.get_commodity(0).source, p);
+      EXPECT_EQ(target.get_commodity(0).name, "mine");
+    }
+  EXPECT_GE(failures, 12u); // the nodes, the arcs, the maps and the commodities
+  expect_sample(original.net);
+}
+
+static_assert(std::is_nothrow_move_constructible_v<Net>);
+static_assert(std::is_nothrow_move_assignable_v<Net>);
+static_assert(noexcept(std::declval<Net &>().swap(std::declval<Net &>())));
 
 int main(int argc, char ** argv)
 {
