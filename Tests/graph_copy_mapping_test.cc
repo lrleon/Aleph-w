@@ -178,6 +178,34 @@ namespace
   }
 }
 
+// The functor of inter_copy_graph() lets out what the assignment throws
+TEST(CopyData, AnAssignmentThatThrowsDoesNotEndTheProgram)
+{
+  with_each_kind<Throws>([] <class GT> ()
+    {
+      Sample<GT> s;
+      for (const Before before : {Before::null, Before::own, Before::apart})
+        for (size_t fail = 1; fail <= s.g.get_num_nodes(); ++fail)
+          {
+            s.set(before);
+            GT c;
+            Throws::calls = 0;
+            Throws::fail = fail;
+            EXPECT_THROW(inter_copy_graph(c, s.g, true), std::runtime_error);
+            Throws::fail = 0;
+            EXPECT_TRUE(s.untouched()) << where("inter_copy_graph()", before, fail);
+            EXPECT_EQ(c.get_num_nodes(), 0u);
+          }
+      using Node = typename GT::Node;
+      EXPECT_FALSE((noexcept(Dft_Copy_Node<GT, GT>()(std::declval<Node *>(), std::declval<Node *>()))));
+    });
+  with_each_kind<int>([] <class GT> ()
+    {
+      using Node = typename GT::Node;
+      EXPECT_TRUE((noexcept(Dft_Copy_Node<GT, GT>()(std::declval<Node *>(), std::declval<Node *>()))));
+    });
+}
+
 // A NaN is not equal to its copy, which is a good copy
 TEST(CopyData, ANodeWithANaNIsCopied)
 {

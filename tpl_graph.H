@@ -4850,7 +4850,9 @@ namespace Aleph
   template <class GTT, class GTS>
   struct Dft_Copy_Node
   {
-    void operator()(typename GTT::Node *tgt, typename GTS::Node *src) noexcept
+    /// Copies the data of `src`; it throws what that assignment throws
+    void operator()(typename GTT::Node *tgt, typename GTS::Node *src)
+      noexcept(noexcept(tgt->get_info() = src->get_info()))
     {
       tgt->get_info() = src->get_info();
     }
