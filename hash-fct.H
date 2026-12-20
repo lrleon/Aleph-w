@@ -509,6 +509,8 @@ namespace Aleph
       const Key key; ///< The number, or 0.0 if it is -0.0
 
       /// Copy `number`, with -0.0 turned into 0.0
+      // cppcheck does not see that the list gives `key` its value
+      // cppcheck-suppress uninitMemberVar
       explicit Bytes_Of_Key(const Key number) noexcept
         : key(number == 0 ? Key(0) : number)
       {}

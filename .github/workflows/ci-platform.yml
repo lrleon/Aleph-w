@@ -111,8 +111,7 @@ jobs:
       fail-fast: false
       matrix:
         # macos-15-intel = Intel x86_64; macos-15 = Apple Silicon arm64.
-        # macos-13 (Ventura) was retired from GitHub-hosted runners; macos-14
-        # remains available but macos-15 is now the latest supported image.
+        # GitHub retired macos-13 and macos-14: it cancels their jobs.
         os: [macos-15-intel, macos-15]
         build_type: [Debug, Release]
 
