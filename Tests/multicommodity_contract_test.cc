@@ -1,0 +1,1055 @@
+/*
+                          Aleph_w
+
+  Data structures & Algorithms
+  version 2.0.0b
+  https://github.com/lrleon/Aleph-w
+
+  This file is part of Aleph-w library
+
+  Copyright (c) 2002-2026 Leandro Rabindranath Leon
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+/**
+ * @file multicommodity_contract_test.cc
+ * @brief What solve() and the checks of a multicommodity network promise.
+ *
+ * Small networks go against the enumeration of their integral flows, and
+ * every solution through a check that uses nothing of the network class.
+ * The rest covers the costs of each commodity, the network that changes
+ * before it is solved, and the networks copied, moved and swapped.
+ */
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+#include <gtest/gtest.h>
+
+#include <tpl_array.H>
+#include <tpl_multicommodity.H>
+
+#include "allocation_failure.H"
+
+using namespace Aleph;
+
+namespace
+{
+  using Net = MCF_Graph<>;
+  using Node = Net::Node;
+  using Arc = Net::Arc;
+  using Result = MCF_Result<double>;
+
+  // An arc of a small network, with its data apart from the network
+  struct Plain_Arc
+  {
+    int src, tgt, cap;
+    int cost[2]; // of each commodity
+    Arc * arc;
+  };
+
+  struct Plain_Commodity { int src, tgt, demand; };
+
+  constexpr int No_Flow = std::numeric_limits<int>::max();
+
+  // What a node must send out of a commodity
+  int supply(const Plain_Commodity & c, const int node)
+  {
+    return (node == c.src ? c.demand : 0) - (node == c.tgt ? c.demand : 0);
+  }
+
+  // The least cost of an integral flow of one commodity, or No_Flow
+  int least_cost(const Array<Plain_Arc> & arcs, const Plain_Commodity & c)
+  {
+    int flow[16] = {};
+    int best = No_Flow;
+    while (true)
+      {
+        int balance[3] = {}, cost = 0;
+        for (size_t i = 0; i < arcs.size(); ++i)
+          {
+            balance[arcs(i).src] += flow[i];
+            balance[arcs(i).tgt] -= flow[i];
+            cost += flow[i]*arcs(i).cost[0];
+          }
+        if (balance[0] == supply(c, 0) and balance[1] == supply(c, 1) and balance[2] == supply(c, 2))
+          best = std::min(best, cost);
+
+        size_t i = 0;
+        while (i < arcs.size() and flow[i] == arcs(i).cap)
+          flow[i++] = 0;
+        if (i == arcs.size())
+          return best;
+        ++flow[i];
+      }
+  }
+
+  // Whether what the arcs have is a flow of those commodities, and its cost
+  bool is_a_flow(const Array<Plain_Arc> & arcs, const Array<Plain_Commodity> & commodities,
+                 const double total_cost)
+  {
+    constexpr double tiny = 1e-8;
+    double cost = 0;
+    for (size_t k = 0; k < commodities.size(); ++k)
+      {
+        double balance[3] = {};
+        for (size_t i = 0; i < arcs.size(); ++i)
+          {
+            const double f = arcs(i).arc->flow(k);
+            if (not (f >= -tiny))
+              return false;
+            balance[arcs(i).src] += f;
+            balance[arcs(i).tgt] -= f;
+            cost += f*arcs(i).cost[k];
+          }
+        for (int v = 0; v < 3; ++v)
+          if (not (std::abs(balance[v] - supply(commodities(k), v)) < tiny))
+            return false;
+      }
+    for (size_t i = 0; i < arcs.size(); ++i)
+      {
+        double total = 0;
+        for (size_t k = 0; k < commodities.size(); ++k)
+          total += arcs(i).arc->flow(k);
+        if (not (total <= arcs(i).cap + tiny))
+          return false;
+      }
+    return std::abs(cost - total_cost) < tiny;
+  }
+
+  // Solve and compare with the least cost; false at the first difference
+  bool check(Net & net, const Array<Plain_Arc> & arcs, const Array<Plain_Commodity> & commodities,
+             const int want)
+  {
+    const auto result = solve_multicommodity_flow(net);
+    if (want == No_Flow)
+      return result.status == Result::Infeasible;
+    return result.is_optimal() and std::abs(result.total_cost - want) < 1e-8 and
+      is_a_flow(arcs, commodities, result.total_cost) and
+      result.commodity_costs.size() == commodities.size() and
+      net.demands_satisfied() and net.capacities_respected();
+  }
+}
+
+// What happens to the network between the construction of the solver and
+// solve() counts: each change must give the solution of a new solver
+TEST(MulticommoditySolver, TheNetworkMayChangeBeforeItIsSolved)
+{
+  enum Change { Sorted, Inserted, Removed, Commodity, Last };
+  for (int change = Sorted; change < Last; ++change)
+    {
+      Net net;
+      Node * s = net.insert_node();
+      Node * t = net.insert_node();
+      Arc * dear = net.insert_arc(s, t, 1, 10);
+      Arc * closed = net.insert_arc(s, t, 0, 1);
+      net.add_commodity(s, t, 1);
+      MCF_LP_Solver<Net> solver(net);
+
+      double want = 10;
+      if (change == Sorted)
+        net.sort_arcs([] (auto a, auto b) { return a->base_cost < b->base_cost; });
+      else if (change == Inserted)
+        {
+          net.insert_arc(s, t, 1, 4);
+          want = 4;
+        }
+      else if (change == Removed)
+        net.remove_arc(closed);
+      else
+        {
+          dear->capacity = 3;
+          net.add_commodity(s, t, 2);
+          want = 30;
+        }
+
+      const auto result = solver.solve();
+      ASSERT_TRUE(result.is_optimal()) << change;
+      EXPECT_DOUBLE_EQ(result.total_cost, want) << change;
+      EXPECT_TRUE(net.demands_satisfied()) << change;
+      EXPECT_TRUE(net.capacities_respected()) << change;
+    }
+}
+
+// A result other than Optimal leaves the flows of the arcs as they were
+TEST(MulticommoditySolver, WritesTheFlowsOnlyOfASolution)
+{
+  for (const double demand : {5.0, std::numeric_limits<double>::quiet_NaN()})
+    {
+      Net net;
+      Node * s = net.insert_node();
+      Node * t = net.insert_node();
+      Arc * arc = net.insert_arc(s, t, 2, 1);
+      net.add_commodity(s, t, demand);
+      arc->set_flow(0, 1.5);
+      const auto result = solve_multicommodity_flow(net);
+      EXPECT_EQ(result.status, demand == 5.0 ? Result::Infeasible : Result::Error);
+      EXPECT_EQ(arc->flow(0), 1.5);
+      EXPECT_FALSE(net.demands_satisfied());
+    }
+}
+
+template <class Flow>
+struct MulticommodityFlowType : public ::testing::Test {};
+using Flow_Types = ::testing::Types<float, double, long double>;
+TYPED_TEST_SUITE(MulticommodityFlowType, Flow_Types);
+
+// Amounts that are not exact, from the smallest to the largest: the
+// rounding does not spoil a solution, and a wrong one is still seen
+TYPED_TEST(MulticommodityFlowType, AmountsOfAnySize)
+{
+  using Flow = TypeParam;
+  using G = MCF_Graph<Graph_Anode<Empty_Class>, MCF_Arc<Empty_Class, Flow>>;
+  for (const Flow size : {Flow(0.1), Flow(1), Flow(1e3), Flow(1e6), Flow(1e9), Flow(1e15)})
+    {
+      G net;
+      auto s = net.insert_node();
+      auto a = net.insert_node();
+      auto b = net.insert_node();
+      auto t = net.insert_node();
+      net.insert_arc(s, a, size, Flow(0.1));
+      net.insert_arc(a, t, size/3, Flow(0.1));
+      net.insert_arc(s, b, size, Flow(0.2));
+      auto last = net.insert_arc(b, t, size, Flow(0.2));
+      net.insert_arc(a, b, size, Flow(0.1));
+      net.add_commodity(s, t, size*Flow(0.7));
+      net.add_commodity(a, t, size/7);
+
+      ASSERT_TRUE(solve_multicommodity_flow(net).is_optimal()) << static_cast<double>(size);
+      EXPECT_TRUE(net.demands_satisfied()) << static_cast<double>(size);
+      EXPECT_TRUE(net.capacities_respected()) << static_cast<double>(size);
+
+      // One hundredth less at the sink, and one hundredth more than fits
+      const Flow flow = last->flow(0);
+      last->set_flow(0, flow - size/100);
+      EXPECT_FALSE(net.demands_satisfied()) << static_cast<double>(size);
+      last->set_flow(0, last->capacity - last->flow(1) + size/100);
+      EXPECT_FALSE(net.capacities_respected()) << static_cast<double>(size);
+    }
+}
+
+namespace
+{
+  template <class Flow>
+  using Net_Of = MCF_Graph<Graph_Anode<Empty_Class>, MCF_Arc<Empty_Class, Flow>>;
+
+  // Solves, and expects that the flows of an optimal result pass the checks
+  // and have the costs that it says
+  template <class G>
+  auto solve_soundly(G & net)
+  {
+    const auto result = solve_multicommodity_flow(net);
+    if (result.is_optimal())
+      {
+        EXPECT_TRUE(net.demands_satisfied());
+        EXPECT_TRUE(net.capacities_respected());
+        EXPECT_EQ(result.commodity_costs.size(), net.num_commodities());
+        double sum = 0, size = 1;
+        for (const auto cost : result.commodity_costs)
+          {
+            sum += static_cast<double>(cost);
+            size += std::abs(static_cast<double>(cost));
+          }
+        EXPECT_NEAR(static_cast<double>(result.total_cost), sum, 1e-6*size);
+        EXPECT_NEAR(static_cast<double>(net.total_cost()), sum, 1e-6*size);
+      }
+    return result.status;
+  }
+}
+
+// A demand that nothing can carry is not met, whatever goes around in the
+// loops of its ends, and whatever the size of it
+TYPED_TEST(MulticommodityFlowType, TheLoopsDoNotHideALostDemand)
+{
+  using G = Net_Of<TypeParam>;
+  for (const TypeParam size : {TypeParam(2e5), TypeParam(1e14), TypeParam(1e18)})
+    for (const bool closed : {false, true})
+      {
+        G net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        auto ss = net.insert_arc(s, s, size, -1);
+        auto tt = net.insert_arc(t, t, size, -1);
+        if (closed)
+          net.insert_arc(s, t, 0, 1);
+        net.add_commodity(s, t, 1);
+        EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Infeasible));
+        ss->set_flow(0, size);
+        tt->set_flow(0, size);
+        EXPECT_FALSE(net.demands_satisfied());
+      }
+}
+
+// The same with a cycle of two arcs at each end, which the linear program
+// does see, with and without an arc that only comes back
+TYPED_TEST(MulticommodityFlowType, TheCyclesDoNotHideALostDemand)
+{
+  using G = Net_Of<TypeParam>;
+  using R = MCF_Result<TypeParam>;
+  const TypeParam size = 1/(8*std::numeric_limits<TypeParam>::epsilon());
+  for (const bool back : {false, true})
+    for (const int demand : {-1, 0, 1})
+      {
+        G net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        for (auto v : {s, t})
+          {
+            auto u = net.insert_node();
+            net.insert_arc(v, u, size, -0.125);
+            net.insert_arc(u, v, size, -0.125);
+          }
+        if (back)
+          net.insert_arc(t, s, 5, 1);
+        net.add_commodity(s, t, demand);
+        // a negative demand goes from the sink to the source
+        const bool goes = demand == 0 or (demand < 0 and back);
+        const auto status = solve_soundly(net);
+        if (goes)
+          { EXPECT_NE(static_cast<int>(status), static_cast<int>(R::Infeasible)); }
+        else
+          { EXPECT_EQ(static_cast<int>(status), static_cast<int>(R::Infeasible)) << back << demand; }
+      }
+}
+
+// A negative demand is a flow from the sink to the source
+TYPED_TEST(MulticommodityFlowType, ANegativeDemandComesBack)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto arc = net.insert_arc(t, s, 3, 2);
+  net.add_commodity(s, t, -2);
+  EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Optimal));
+  EXPECT_EQ(arc->flow(0), TypeParam(2));
+}
+
+// A demand split in two arcs is the same one from s to t, and, negative,
+// from t to s: the rounding of its largest part does not spoil it
+TYPED_TEST(MulticommodityFlowType, ANegativeDemandHasTheSameSlack)
+{
+  const TypeParam size = std::round(TypeParam(1e-4)/std::numeric_limits<TypeParam>::epsilon());
+  const TypeParam little = TypeParam(0.1L);
+  for (const bool negative : {false, true})
+    {
+      Net_Of<TypeParam> net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      auto cheap = net.insert_arc(s, t, little, 1);
+      auto dear = net.insert_arc(s, t, size, 2);
+      net.add_commodity(negative ? t : s, negative ? s : t, negative ? -size : size);
+      EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Optimal)) << negative;
+      cheap->set_flow(0, little);
+      dear->set_flow(0, size - little);
+      EXPECT_TRUE(net.demands_satisfied()) << negative;
+      dear->set_flow(0, size - little - size/100);
+      EXPECT_FALSE(net.demands_satisfied()) << negative;
+    }
+}
+
+// The slack is that of the largest of what enters a node and what leaves it,
+// here 16 and a little less, at the two nodes of a cycle
+TYPED_TEST(MulticommodityFlowType, TheSlackIsThatOfTheLargestSide)
+{
+  const TypeParam size = 1/std::numeric_limits<TypeParam>::epsilon();
+  for (const bool swapped : {false, true})
+    for (const int lost : {15, 16, 17, 18})
+      {
+        Net_Of<TypeParam> net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        net.add_commodity(s, t, 0);
+        net.insert_arc(s, t, size)->set_flow(0, swapped ? size - lost : size);
+        net.insert_arc(t, s, size)->set_flow(0, swapped ? size : size - lost);
+        EXPECT_EQ(net.demands_satisfied(), lost <= 16) << swapped << ' ' << lost;
+
+        // and that of a demand, also if it is negative
+        Net_Of<TypeParam> one;
+        auto a = one.insert_node();
+        auto b = one.insert_node();
+        one.insert_arc(a, b, size);
+        one.add_commodity(swapped ? b : a, swapped ? a : b, swapped ? -size : size);
+        one.get_first_arc()->set_flow(0, size - lost);
+        EXPECT_EQ(one.demands_satisfied(), lost <= 16) << swapped << ' ' << lost;
+      }
+}
+
+// The order of the arcs does not change the slack either: what is lost in
+// 4 times 3 beside a large flow would let this one pass
+TYPED_TEST(MulticommodityFlowType, TheSlackDoesNotDependOnTheOrder)
+{
+  const TypeParam large = std::ldexp(TypeParam(1), std::max(53, std::numeric_limits<TypeParam>::digits));
+  const TypeParam relative = 16*std::numeric_limits<TypeParam>::epsilon();
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  net.add_commodity(s, t, 0);
+  const auto put = [&net] (auto a, auto b, const TypeParam f) { net.insert_arc(a, b, f)->set_flow(0, f); };
+  put(s, t, large - relative*large);
+  put(s, t, 12);
+  put(t, s, large);
+  for (int i = 0; i < 4; ++i)
+    put(t, s, 3);
+  put(t, s, 14*relative);
+  EXPECT_FALSE(net.demands_satisfied());
+  net.sort_arcs([] (auto a, auto b) { return a->capacity < b->capacity; });
+  EXPECT_FALSE(net.demands_satisfied());
+  net.sort_arcs([] (auto a, auto b) { return a->capacity > b->capacity; });
+  EXPECT_FALSE(net.demands_satisfied());
+}
+
+// The cost goes down without end only if the demand can be met, also if it
+// is by far the smallest amount
+TYPED_TEST(MulticommodityFlowType, AnUnboundedCostNeedsAFlow)
+{
+  using R = MCF_Result<TypeParam>;
+  constexpr TypeParam inf = std::numeric_limits<TypeParam>::infinity();
+  for (const bool loop : {false, true})
+    for (const int forth : {0, 1, 2}) // what fits from s to t
+      for (const TypeParam back : {TypeParam(0), TypeParam(1), TypeParam(100000)})
+        {
+          Net_Of<TypeParam> net;
+          auto s = net.insert_node();
+          auto t = net.insert_node();
+          auto u = net.insert_node();
+          net.insert_arc(t, s, back, 1);
+          net.insert_arc(s, t, forth, 1);
+          if (loop)
+            net.insert_arc(t, t, inf, -1);
+          else
+            {
+              net.insert_arc(t, u, inf, -2);
+              net.insert_arc(u, t, inf, 1);
+            }
+          net.add_commodity(s, t, 2);
+          const auto status = solve_soundly(net);
+          // the simplex may take the half of the demand for rounding beside
+          // 100000, in float: then the check of the solution sees it
+          if (forth == 1 and back > 1 and status == R::Error)
+            continue;
+          EXPECT_EQ(static_cast<int>(status), static_cast<int>(forth == 2 ? R::Unbounded : R::Infeasible))
+            << loop << forth << static_cast<double>(back);
+        }
+}
+
+// The largest number that counts the units, and 256 arcs of one: no unit is
+// lost, wherever the large arc goes, before and after the arcs are sorted
+TYPED_TEST(MulticommodityFlowType, NoUnitIsLostInASum)
+{
+  using G = Net_Of<TypeParam>;
+  using R = MCF_Result<TypeParam>;
+  const TypeParam size = 2/std::numeric_limits<TypeParam>::epsilon();
+  for (const bool first : {false, true})
+    for (const int sorted : {0, 1, 2})
+      {
+        G net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        auto large = first ? net.insert_arc(s, t, size, 1) : nullptr;
+        for (int i = 0; i < 256; ++i)
+          net.insert_arc(s, t, 1, 2);
+        if (not first)
+          large = net.insert_arc(s, t, size, 1);
+        net.add_commodity(s, t, size + 256);
+        if (sorted == 1)
+          net.sort_arcs([] (auto a, auto b) { return a->capacity < b->capacity; });
+        if (sorted == 2)
+          net.sort_arcs([] (auto a, auto b) { return a->capacity > b->capacity; });
+
+        EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(R::Optimal)) << first << sorted;
+        for (typename G::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+          it.get_curr()->set_flow(0, it.get_curr()->capacity);
+        EXPECT_TRUE(net.demands_satisfied()) << first << sorted;
+        for (typename G::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+          if (it.get_curr() != large)
+            it.get_curr()->set_flow(0, 0);
+        EXPECT_FALSE(net.demands_satisfied()) << first << sorted;
+      }
+}
+
+// The same units, of 64 commodities, in one arc
+TYPED_TEST(MulticommodityFlowType, NoUnitIsLostInAnArc)
+{
+  const TypeParam size = 2/std::numeric_limits<TypeParam>::epsilon();
+  for (const int large : {0, 32, 64})
+    for (const int room : {0, 128, 192})
+      {
+        Net_Of<TypeParam> net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        auto arc = net.insert_arc(s, t, size + room);
+        for (int k = 0; k <= 64; ++k)
+          net.add_commodity(s, t, k == large ? size : TypeParam(3));
+        for (int k = 0; k <= 64; ++k)
+          arc->set_flow(k, net.get_commodity(k).demand);
+        EXPECT_EQ(arc->total_flow(), size + 192) << large;
+        EXPECT_EQ(net.capacities_respected(), room == 192) << large << ' ' << room;
+      }
+}
+
+// Numbers that cancel out leave the small one that came first
+TYPED_TEST(MulticommodityFlowType, ASmallFlowBeforeALargeOneIsNotLost)
+{
+  const TypeParam size = 2/std::numeric_limits<TypeParam>::epsilon();
+  MCF_Arc<Empty_Class, TypeParam> arc;
+  arc.init_commodities(3);
+  arc.set_flow(0, 255);
+  arc.set_flow(1, size);
+  arc.set_flow(2, -size);
+  EXPECT_EQ(arc.total_flow(), TypeParam(255));
+}
+
+// Two cycles of the largest number through a node: what enters it has no
+// number, and its balance does
+TYPED_TEST(MulticommodityFlowType, CyclesOfTheLargestNumber)
+{
+  constexpr TypeParam most = std::numeric_limits<TypeParam>::max();
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  for (int i = 0; i < 2; ++i)
+    {
+      auto u = net.insert_node();
+      net.insert_arc(s, u, most, -0.125);
+      net.insert_arc(u, s, most, -0.125);
+    }
+  net.add_commodity(t, t, 0);
+  const auto result = solve_multicommodity_flow(net);
+  EXPECT_EQ(static_cast<int>(result.status), static_cast<int>(MCF_Result<TypeParam>::Optimal));
+  EXPECT_EQ(result.total_cost, -most/2);
+  EXPECT_TRUE(net.demands_satisfied());
+}
+
+// Two large costs that cancel out, and a loop that pays one: the total does
+// not lose it, whatever commodity comes first
+TYPED_TEST(MulticommodityFlowType, TheCostsThatCancelOut)
+{
+  const TypeParam size = 16/std::numeric_limits<TypeParam>::epsilon();
+  for (const bool swapped : {false, true})
+    {
+      Net_Of<TypeParam> net;
+      auto s = net.insert_node();
+      auto r = net.insert_node();
+      auto t = net.insert_node();
+      net.insert_arc(s, t, size, 1);
+      net.insert_arc(r, t, size, -1);
+      auto loop = net.insert_arc(t, t, 1, 1);
+      net.add_commodity(swapped ? r : s, t, size);
+      net.add_commodity(swapped ? s : r, t, size);
+      loop->set_cost(0, 1);
+      loop->set_cost(1, -1);
+      const auto result = solve_multicommodity_flow(net);
+      ASSERT_TRUE(result.is_optimal());
+      EXPECT_EQ(loop->flow(1), TypeParam(1));
+      EXPECT_EQ(result.total_cost, TypeParam(-1)) << swapped;
+    }
+}
+
+// The costs are added in the order of the arcs, loops among them, as
+// total_cost() of the network does: large ones that cancel out in pairs, and
+// two whose sum has no number
+TYPED_TEST(MulticommodityFlowType, TheCostsGoInTheOrderOfTheArcs)
+{
+  const TypeParam root = std::ldexp(TypeParam(1), 17);
+  {
+    Net_Of<TypeParam> net;
+    auto s = net.insert_node();
+    auto t = net.insert_node();
+    net.insert_arc(s, t, root*root*root, root);
+    net.insert_arc(t, t, root*root*root, -root);
+    net.insert_arc(s, t, root*root, 1);
+    net.insert_arc(t, t, root*root, -1);
+    net.insert_arc(t, t, 1, -1);
+    net.add_commodity(s, t, root*root*root + root*root);
+    const auto result = solve_multicommodity_flow(net);
+    ASSERT_TRUE(result.is_optimal());
+    EXPECT_EQ(result.total_cost, TypeParam(-1));
+    EXPECT_EQ(result.commodity_costs[0], TypeParam(-1));
+  }
+  {
+    const TypeParam most = std::ldexp(TypeParam(1), std::numeric_limits<TypeParam>::max_exponent - 1);
+    Net_Of<TypeParam> net;
+    auto s = net.insert_node();
+    auto t = net.insert_node();
+    net.insert_arc(s, t, 1, most);
+    net.insert_arc(t, t, 1, -most);
+    net.insert_arc(t, t, 1, -most);
+    net.add_commodity(s, t, 1);
+    const auto result = solve_multicommodity_flow(net);
+    ASSERT_TRUE(result.is_optimal());
+    EXPECT_EQ(result.total_cost, -most);
+    EXPECT_EQ(result.commodity_costs[0], -most);
+  }
+}
+
+// A demand just over the capacity of the cheap arc is never put there, and
+// what is optimal passes the check in the type of the flows
+TYPED_TEST(MulticommodityFlowType, NoSolutionIsAboveTheCapacity)
+{
+  constexpr TypeParam eps = std::numeric_limits<TypeParam>::epsilon();
+  for (const TypeParam capacity : {TypeParam(1), TypeParam(1.046875), TypeParam(1.9375)})
+    for (const TypeParam excess : {16*eps, TypeParam(16.25)*eps, TypeParam(16.625)*eps, TypeParam(31)*eps, 64*eps})
+      for (const bool two : {false, true})
+        {
+          Net_Of<TypeParam> net;
+          auto s = net.insert_node();
+          auto t = net.insert_node();
+          net.insert_arc(s, t, capacity, 1);
+          net.insert_arc(s, t, 1, 2);
+          net.add_commodity(s, t, two ? capacity : capacity + excess);
+          if (two)
+            net.add_commodity(s, t, excess);
+          (void) solve_soundly(net);
+        }
+}
+
+// A flow just below 1e-6 is nothing, in any type
+TYPED_TEST(MulticommodityFlowType, TheSmallestSlack)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto arc = net.insert_arc(s, t, 0);
+  net.add_commodity(s, t, 0);
+  arc->set_flow(0, std::nextafter(static_cast<TypeParam>(1e-6L), TypeParam(0)));
+  EXPECT_TRUE(net.demands_satisfied());
+  EXPECT_TRUE(net.capacities_respected());
+  arc->set_flow(0, static_cast<TypeParam>(1.001e-6L));
+  EXPECT_FALSE(net.demands_satisfied());
+  EXPECT_FALSE(net.capacities_respected());
+}
+
+// The flow of s -> t is the demand and what comes back through two arcs
+// that pay: their rounding, which the simplex gives as a negative flow,
+// must not pass for a solution
+TYPED_TEST(MulticommodityFlowType, AnOptimalResultIsThatOfItsFlows)
+{
+  using G = Net_Of<TypeParam>;
+  for (const TypeParam size : {TypeParam(1e2), TypeParam(1e5), TypeParam(1e9), TypeParam(1e14)})
+    for (const int code : {0, 1, 2, 3, 4, 5, 6, 7})
+      {
+        const int cost = code/2 == 0 ? -5 : code/2 - 2;
+        G net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        net.insert_arc(t, s, size - 1, cost);
+        net.insert_arc(t, s, size - 1, cost);
+        net.insert_arc(s, t, size, 4);
+        net.add_commodity(s, t, 2);
+        if (code%2 == 1)
+          net.add_commodity(t, s, 1);
+        (void) solve_soundly(net);
+      }
+}
+
+// An arc without limit: with one that comes back, closed, with a limit or
+// without it, in each order; and the demand cut by a closed arc
+TYPED_TEST(MulticommodityFlowType, CapacitiesWithoutLimit)
+{
+  using G = Net_Of<TypeParam>;
+  using R = MCF_Result<TypeParam>;
+  constexpr TypeParam inf = std::numeric_limits<TypeParam>::infinity();
+  for (const bool first : {true, false})
+    for (const TypeParam back : {TypeParam(0), TypeParam(3), inf})
+      {
+        G net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        if (first)
+          net.insert_arc(s, t, inf, -2);
+        net.insert_arc(t, s, back, 1);
+        if (not first)
+          net.insert_arc(s, t, inf, -2);
+        net.add_commodity(s, t, 1);
+        const auto result = solve_multicommodity_flow(net);
+        EXPECT_EQ(static_cast<int>(result.status), static_cast<int>(back == inf ? R::Unbounded : R::Optimal));
+        if (back != inf)
+          { EXPECT_EQ(result.total_cost, -2 - back); }
+        EXPECT_EQ(solve_soundly(net), result.status);
+      }
+
+  G cut;
+  auto s = cut.insert_node();
+  auto m = cut.insert_node();
+  auto t = cut.insert_node();
+  cut.insert_arc(s, m, inf, 1);
+  cut.insert_arc(m, t, 0, 1);
+  cut.add_commodity(s, t, 1);
+  EXPECT_EQ(static_cast<int>(solve_soundly(cut)), static_cast<int>(R::Infeasible));
+
+  for (const int cost : {-1, 0, 1}) // a loop alone
+    {
+      G loop;
+      auto p = loop.insert_node();
+      auto arc = loop.insert_arc(p, p, inf, cost);
+      loop.add_commodity(p, p, 1);
+      arc->set_flow(0, 4);
+      EXPECT_EQ(static_cast<int>(solve_soundly(loop)), static_cast<int>(cost < 0 ? R::Unbounded : R::Optimal));
+      EXPECT_EQ(arc->flow(0), cost < 0 ? 4 : 0); // only a solution is written
+    }
+}
+
+// What a loop pays counts, however little by unit, and however much it has;
+// it goes to the commodity that it pays the most
+TYPED_TEST(MulticommodityFlowType, TheLoopsTakeAllThatPays)
+{
+  using G = Net_Of<TypeParam>;
+  for (const int e : {0, 18, 46, 58})
+    {
+      G net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      net.insert_arc(s, t, 1, 1);
+      auto loop = net.insert_arc(t, t, std::ldexp(TypeParam(1), e), -std::ldexp(TypeParam(1), -e));
+      net.add_commodity(s, t, 1);
+      EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Optimal));
+      EXPECT_EQ(net.total_cost(), 0) << e;
+      EXPECT_EQ(loop->flow(0), loop->capacity);
+    }
+
+  constexpr TypeParam most = std::numeric_limits<TypeParam>::max();
+  G net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  net.insert_arc(s, t, 1, 0);
+  net.insert_arc(t, t, most, TypeParam(-0.25));
+  auto loop = net.insert_arc(t, t, most, TypeParam(-0.25));
+  net.add_commodity(s, t, 1);
+  const auto result = solve_multicommodity_flow(net);
+  EXPECT_TRUE(result.is_optimal());
+  EXPECT_EQ(result.total_cost, -most/2);
+  EXPECT_TRUE(net.demands_satisfied());
+
+  net.add_commodity(s, t, 0);
+  net.add_commodity(s, t, 0);
+  loop->capacity = 5;
+  loop->set_cost(1, -3);
+  loop->set_cost(2, -2);
+  ASSERT_TRUE(solve_multicommodity_flow(net).is_optimal());
+  EXPECT_EQ(loop->flow(0), 0);
+  EXPECT_EQ(loop->flow(1), 5);
+  EXPECT_EQ(loop->flow(2), 0);
+}
+
+// A closed arc, before or after the one that is used, changes nothing
+TYPED_TEST(MulticommodityFlowType, AClosedArcChangesNothing)
+{
+  using G = Net_Of<TypeParam>;
+  for (int where = 0; where < 4; ++where)
+    {
+      G net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      if (where & 1)
+        net.insert_arc(s, t, 0, 0);
+      auto used = net.insert_arc(s, t, 1, 1);
+      if (where & 2)
+        net.insert_arc(s, t, 0, 0);
+      const TypeParam demand = std::ldexp(TypeParam(1), -17);
+      net.add_commodity(s, t, demand);
+      EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Optimal)) << where;
+      EXPECT_EQ(used->flow(0), demand) << where;
+    }
+}
+
+// The checks add in double what is less precise: 2^24 and 5000 times 3, in
+// parallel arcs and in the commodities of one arc
+TYPED_TEST(MulticommodityFlowType, TheSumsDoNotDependOnTheOrder)
+{
+  using G = Net_Of<TypeParam>;
+  constexpr size_t n = 5001;
+  for (const bool large_first : {true, false})
+    {
+      const TypeParam large = std::ldexp(TypeParam(1), 24), all = large + 3*TypeParam(n - 1);
+      const auto flow = [=] (const size_t i) { return i == (large_first ? 0 : n - 1) ? large : TypeParam(3); };
+      G parallel;
+      auto s = parallel.insert_node();
+      auto t = parallel.insert_node();
+      parallel.add_commodity(s, t, all);
+      for (size_t i = 0; i < n; ++i)
+        parallel.insert_arc(s, t, flow(i))->set_flow(0, flow(i));
+      EXPECT_TRUE(parallel.demands_satisfied());
+
+      G shared;
+      auto arc = shared.insert_arc(shared.insert_node(), shared.insert_node(), all);
+      for (size_t i = 0; i < n; ++i)
+        arc->set_flow(i, flow(i));
+      EXPECT_EQ(arc->total_flow(), all);
+      EXPECT_TRUE(shared.capacities_respected());
+      arc->capacity = all - 100;
+      EXPECT_FALSE(shared.capacities_respected());
+    }
+}
+
+// The slack of the checks is 16 epsilons of the amount: here 0.16, less than
+// the unit that the former slack of 1e-9, or of 1024 epsilons, let pass
+TYPED_TEST(MulticommodityFlowType, TheSlackIsThatOfTheRounding)
+{
+  const TypeParam size = std::round(TypeParam(1e-2)/std::numeric_limits<TypeParam>::epsilon());
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto arc = net.insert_arc(s, t, size);
+  net.add_commodity(s, t, size);
+  for (const auto & [excess, good] : {std::pair<double, bool>{0, true}, {0.125, true}, {0.25, false}, {1, false}})
+    {
+      arc->set_flow(0, size + static_cast<TypeParam>(excess));
+      EXPECT_EQ(net.demands_satisfied(), good) << excess;
+      EXPECT_EQ(net.capacities_respected(), good) << excess;
+      arc->set_flow(0, size - static_cast<TypeParam>(excess));
+      EXPECT_EQ(net.demands_satisfied(), good) << -excess;
+      EXPECT_TRUE(net.capacities_respected()) << -excess;
+    }
+}
+
+// Near the largest number and beyond it, the checks still see what is lost
+TYPED_TEST(MulticommodityFlowType, AmountsWithoutEnd)
+{
+  constexpr TypeParam inf = std::numeric_limits<TypeParam>::infinity();
+  constexpr TypeParam most = std::numeric_limits<TypeParam>::max();
+  struct Case { TypeParam demand, flow, capacity; bool met, fits; };
+  for (const Case & c : {Case{1, inf, inf, false, true}, Case{1, inf, 10, false, false},
+                         Case{inf, 0, 1, false, true}, Case{inf, inf, inf, false, true},
+                         Case{most*TypeParam(0.75), most/2, most, false, true},
+                         Case{most, most, most/2, true, false}, Case{most, most, inf, true, true}})
+    {
+      Net_Of<TypeParam> net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      auto arc = net.insert_arc(s, t, c.capacity);
+      net.add_commodity(s, t, c.demand);
+      arc->set_flow(0, c.flow);
+      EXPECT_EQ(net.demands_satisfied(), c.met) << static_cast<double>(c.demand) << ' ' << static_cast<double>(c.flow);
+      EXPECT_EQ(net.capacities_respected(), c.fits) << static_cast<double>(c.flow) << ' ' << static_cast<double>(c.capacity);
+    }
+}
+
+// A solution has the cost of each commodity, and, if there are arcs and
+// commodities, leaves the index of the nodes built
+TEST(MulticommoditySolver, TheCostsAndTheNodeIndexOfASolution)
+{
+  Net net;
+  Node * s = net.insert_node();
+  Node * t = net.insert_node();
+  net.insert_arc(s, t, 10, 7);
+  net.insert_arc(t, s, 10, 1);
+  net.add_commodity(s, t, 1);
+  net.add_commodity(t, s, 2);
+  const auto result = solve_multicommodity_flow(net);
+  ASSERT_TRUE(result.is_optimal());
+  ASSERT_EQ(result.commodity_costs.size(), 2u);
+  EXPECT_DOUBLE_EQ(result.commodity_costs[0], 7);
+  EXPECT_DOUBLE_EQ(result.commodity_costs[1], 2);
+  EXPECT_DOUBLE_EQ(result.total_cost, 9);
+  EXPECT_GT(result.iterations, 0u);
+  EXPECT_EQ(net.get_node_index(s), 0u);
+  EXPECT_EQ(net.get_node_index(t), 1u);
+}
+
+// The path of a demand is found whatever the order of its arcs
+TEST(MulticommoditySolver, APathInAnyOrder)
+{
+  for (const int order : {0, 1, 2})
+    {
+      Net net;
+      Node * p[5];
+      for (Node *& node : p)
+        node = net.insert_node();
+      for (int i = 0; i < 4; ++i)
+        {
+          const int from = order == 0 ? i : order == 1 ? 3 - i : (2*i + 1)%4 - (i >= 2);
+          net.insert_arc(p[from], p[from + 1], 2, 1);
+        }
+      net.add_commodity(p[0], p[4], 2);
+      const auto result = solve_multicommodity_flow(net);
+      ASSERT_TRUE(result.is_optimal()) << order;
+      EXPECT_DOUBLE_EQ(result.total_cost, 8);
+    }
+}
+
+namespace
+{
+  // Arcs of a user: one adds its flows in another type, and the capacity of
+  // the other is a whole number
+  struct Wide_Arc : public MCF_Arc<>
+  {
+    using MCF_Arc<>::MCF_Arc;
+    Wide_Arc() = default;
+    long double total_flow() const { return MCF_Arc<>::total_flow(); }
+  };
+
+  struct Whole_Arc : public MCF_Arc<>
+  {
+    int capacity = 0;
+    using MCF_Arc<>::MCF_Arc;
+    Whole_Arc() = default;
+  };
+
+  // A network of a user, whose get_src_node() hides that of the graph
+  struct Own_Net : public MCF_Graph<>
+  {
+    using MCF_Graph<>::Node;
+    Node * get_src_node() const { return nullptr; }
+  };
+
+  // Arcs whose cost() is not const, and whose flow() is another function
+  struct Counted_Arc : public MCF_Arc<>
+  {
+    using MCF_Arc<>::MCF_Arc;
+    Counted_Arc() = default;
+    int reads = 0, writes = 0;
+    double cost(size_t k) { ++reads; return MCF_Arc<>::cost(k); }
+    void set_flow(size_t k, double f) { ++writes; MCF_Arc<>::set_flow(k, f); }
+  };
+
+  struct Channel : public MCF_Arc<>
+  {
+    using MCF_Arc<>::MCF_Arc;
+    Channel() = default;
+    double flow() const { return total_flow(); }
+  };
+
+  // An arc that takes its flow by reference
+  struct By_Reference : public MCF_Arc<>
+  {
+    using MCF_Arc<>::MCF_Arc;
+    By_Reference() = default;
+    void set_flow(size_t k, double & f) { MCF_Arc<>::set_flow(k, f); }
+  };
+
+  // A network that gives the ends of its commodities as nodes of a base class
+  struct Depot : public Graph_Anode<Empty_Class>
+  {
+    using Graph_Anode<Empty_Class>::Graph_Anode;
+  };
+
+  struct Depots : public MCF_Graph<Depot>
+  {
+    Commodity<Graph_Anode<Empty_Class>> get_commodity(size_t k) const
+    {
+      const auto & c = MCF_Graph<Depot>::get_commodity(k);
+      return {c.id, c.source, c.sink, c.demand, c.name};
+    }
+  };
+
+  // A network of a user whose commodities have no public name
+  struct Closed_Net : public MCF_Graph<>
+  {
+  private:
+    using CommodityType = int;
+  };
+
+  template <class G>
+  void expect_three(G & net)
+  {
+    auto s = net.insert_node();
+    auto t = net.insert_node();
+    net.insert_arc(s, t, 4, 2);
+    net.add_commodity(s, t, 1.5);
+    const auto result = solve_multicommodity_flow(net);
+    ASSERT_TRUE(result.is_optimal());
+    EXPECT_DOUBLE_EQ(result.total_cost, 3);
+    if constexpr (requires (typename G::Arc a) { a.flow(size_t(0)); })
+      {
+        EXPECT_TRUE(net.demands_satisfied());
+        EXPECT_TRUE(net.capacities_respected());
+      }
+  }
+}
+
+TEST(MulticommoditySolver, ArcsAndNetworksOfAUser)
+{
+  MCF_Graph<Graph_Anode<Empty_Class>, Wide_Arc> wide;
+  expect_three(wide);
+  MCF_Graph<Graph_Anode<Empty_Class>, Whole_Arc> whole;
+  expect_three(whole);
+  Own_Net own;
+  expect_three(own);
+  MCF_Graph<Graph_Anode<Empty_Class>, Counted_Arc> counted;
+  expect_three(counted);
+  EXPECT_EQ(counted.get_first_arc()->writes, 1); // each flow is written once
+  MCF_Graph<Graph_Anode<Empty_Class>, Channel> channel;
+  expect_three(channel);
+  Closed_Net closed;
+  expect_three(closed);
+  MCF_Graph<Graph_Anode<Empty_Class>, By_Reference> by_reference;
+  expect_three(by_reference);
+  Depots depots;
+  expect_three(depots);
+}
+
+// A flow put by hand that appears or disappears on its way does not meet
+// the demand: at each node of s -> a -> t, and for each commodity
+TEST(MulticommodityDemands, EveryNodeCounts)
+{
+  for (size_t k = 0; k < 2; ++k)
+    {
+      Net net;
+      Node * s = net.insert_node();
+      Node * a = net.insert_node();
+      Node * t = net.insert_node();
+      Arc * sa = net.insert_arc(s, a, 10);
+      Arc * at = net.insert_arc(a, t, 10);
+      Arc * aa = net.insert_arc(a, a, 10);
+      net.add_commodity(s, t, 2);
+      net.add_commodity(s, t, 3);
+      for (Arc * arc : {sa, at})
+        {
+          arc->set_flow(0, 2);
+          arc->set_flow(1, 3);
+        }
+      aa->set_flow(k, 4); // a loop enters and leaves
+      EXPECT_TRUE(net.demands_satisfied());
+
+      const double flow = at->flow(k);
+      for (const double wrong : {flow - 1, flow + 1, flow + 2e-6, 0.0,
+                                 std::numeric_limits<double>::quiet_NaN()})
+        {
+          at->set_flow(k, wrong); // right at s, and not at a nor at t
+          EXPECT_FALSE(net.demands_satisfied()) << k << ' ' << wrong;
+        }
+      at->set_flow(k, flow + 5e-7);
+      EXPECT_TRUE(net.demands_satisfied());
+    }
+}
+
+// More than fits, by little and by much
+TEST(MulticommodityDemands, CapacitiesWithTheirSlack)
+{
+  Net net;
+  Arc * arc = net.insert_arc(net.insert_node(), net.insert_node(), 10);
+  for (const auto & [flow, respected] :
+         {std::pair<double, bool>{0, true}, {10, true}, {10 + 5e-7, true}, {10 + 2e-6, false},
+          {11, false}, {std::numeric_limits<double>::infinity(), false},
+          {std::numeric_limits<double>::quiet_NaN(), false}})
+    {
+      arc->set_flow(0, flow);
+      EXPECT_EQ(net.capacities_respected(), respected) << flow;
+    }
+}
+
+int main(int argc, char ** argv)
+{
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
