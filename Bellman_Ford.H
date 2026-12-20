@@ -339,6 +339,14 @@ class Bellman_Ford
   /// virtual source reached each one by an arc of weight 0.
   void init_with_indexes(Node *start)
   {
+    // uninit() deletes what each cookie has: what the graph came with is
+    // not of this object, and goes before anything can fail
+    for (typename GT::Node_Iterator it(g_); it.has_curr(); it.next())
+      {
+        auto p = it.get_curr();
+        NODE_COOKIE(p) = nullptr;
+      }
+
     Init_Guard guard([this]()
     {
       uninit<Ni>();
@@ -355,7 +363,6 @@ class Bellman_Ford
         arcs_.append(nullptr);  // the entry of index i
         auto p = it.get_curr();
         g_.reset_bit(p, Aleph::Spanning_Tree);  // set bit to zero
-        NODE_COOKIE(p) = nullptr;  // clear stale pointer before allocating
         auto ptr = new Ni;
         ptr->accum = start == nullptr ? Distance_Type(0) : Inf;
         ptr->idx = static_cast<int>(i);
