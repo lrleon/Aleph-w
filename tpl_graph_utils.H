@@ -1460,6 +1460,7 @@ namespace Aleph {
    * - Resets the `Spanning_Tree` control bit on all nodes and arcs.
    * - Uses the `Spanning_Tree` control bit on both nodes and arcs.
    * - Maps nodes and arcs between `g` and the returned tree via cookies.
+   * - Sets to `nullptr` the cookies of the arcs out of the tree.
    *
    * @param[in,out] g Graph to traverse.
    * @param[in] gp Start node (must be non-null and belong to `g`).
@@ -1474,6 +1475,10 @@ namespace Aleph {
   {
     g.reset_bit_nodes(Spanning_Tree);
     g.reset_bit_arcs(Spanning_Tree);
+
+    // An arc out of the tree maps to nothing: the cookie that a former
+    // tree left may point to an arc that was freed with it
+    g.reset_cookie_arcs();
 
     GT tree;
 
@@ -1490,13 +1495,14 @@ namespace Aleph {
     while (not q.is_empty()) 
       {
         auto garc = q.get(); 
-        ARC_BITS(garc).set_bit(Spanning_Tree, true);
         auto gsrc = g.get_src_node(garc);  
         auto gtgt = g.get_tgt_node(garc);
 
         if (IS_NODE_VISITED(gsrc, Spanning_Tree) and 
             IS_NODE_VISITED(gtgt, Spanning_Tree))
-          continue;
+          continue; // not an arc of the tree: it stays without the mark
+
+        ARC_BITS(garc).set_bit(Spanning_Tree, true);
 
         if (IS_NODE_VISITED(gtgt, Spanning_Tree)) // gtgt visited?
           std::swap(gsrc, gtgt); // make gsrc the visited endpoint
@@ -1511,7 +1517,6 @@ namespace Aleph {
 
         // Insert and map the new tree arc.
         auto tarc = tree.insert_arc(tsrc, ttgt, garc->get_info());
-        ARC_COOKIE(garc) = nullptr;
         GT::map_arcs(garc, tarc);
         if (tree.get_num_nodes() == g.get_num_nodes())
           break; 

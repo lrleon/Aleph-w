@@ -374,6 +374,9 @@ public:
  * @endcode
  *
  * @note The algorithm uses the `Spanning_Tree` control bit on nodes and arcs.
+ * @note The cookies of the arcs out of the tree are set to `nullptr` at the
+ *       end: the filter sees, in an arc that is not yet of the tree, the
+ *       cookie that it had before.
  *
  * @tparam GT Graph type (must satisfy Aleph graph concept).
  * @tparam SA Arc filter type (default: `Dft_Show_Arc<GT>`).
@@ -389,12 +392,29 @@ class Find_Breadth_First_Spanning_Tree
 {
   SA sa;
 
+  // Sets to nullptr, at the end of a search or if it throws, the cookies
+  // of the arcs out of the tree: that of a former tree may point to an arc
+  // that clear_graph() freed. Not before, since the filter may read them
+  struct Unmap_Rest
+  {
+    GT & g;
+
+    ~Unmap_Rest()
+    {
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
+        if (typename GT::Arc * a = it.get_curr_ne(); not IS_ARC_VISITED(a, Spanning_Tree))
+          ARC_COOKIE(a) = nullptr;
+    }
+  };
+
   // Main BFS algorithm to build spanning tree
   void build_tree(GT & g, typename GT::Node * gp, GT & tree)
   {
     // Reset control bits for fresh traversal
     g.reset_bit_nodes(Spanning_Tree);
     g.reset_bit_arcs(Spanning_Tree);
+
+    const Unmap_Rest unmap_rest{g};
 
     // Ensure output tree is empty
     clear_graph(tree); 
@@ -417,14 +437,16 @@ class Find_Breadth_First_Spanning_Tree
     while (not q.is_empty()) 
       {
         auto garc = q.get(); 
-        ARC_BITS(garc).set_bit(Spanning_Tree, true); 
         auto gsrc = g.get_src_node(garc);  
         auto gtgt = g.get_tgt_node(garc);
 
         // Skip if both endpoints already visited
         if (IS_NODE_VISITED(gsrc, Spanning_Tree) and 
             IS_NODE_VISITED(gtgt, Spanning_Tree))
-          continue;
+          continue; // not an arc of the tree: it stays without the mark
+
+        ARC_BITS(garc).set_bit(Spanning_Tree, true);
+        ARC_COOKIE(garc) = nullptr; // else it would compose with a former tree
 
         // Ensure gsrc is the visited node and gtgt is the new one
         if (IS_NODE_VISITED(gtgt, Spanning_Tree))
@@ -440,7 +462,6 @@ class Find_Breadth_First_Spanning_Tree
 
         // Create new arc in tree and establish mapping
         auto tarc = tree.insert_arc(tsrc, ttgt, garc->get_info());
-        ARC_COOKIE(garc) = nullptr;
         GT::map_arcs(garc, tarc);
         
         // Check if spanning tree is complete

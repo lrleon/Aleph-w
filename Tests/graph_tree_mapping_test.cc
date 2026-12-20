@@ -57,6 +57,457 @@
 
 using namespace Aleph;
 
+namespace
+{
+  constexpr size_t N = 3; ///< nodes of each small graph
+  constexpr size_t Max_Arcs = 4;
+
+  /// Calls f(g, nodes, name) with every graph of N nodes and up to Max_Arcs
+  /// arcs, with loops, parallel arcs, and each order and direction of them
+  template <class GT, class F>
+  void with_every_graph(F f)
+  {
+    size_t codes = 1;
+    for (size_t m = 0; m <= Max_Arcs; ++m, codes *= N * N)
+      for (size_t code = 0; code < codes; ++code)
+        {
+          GT g;
+          Array<typename GT::Node *> nodes;
+          for (size_t i = 0; i < N; ++i)
+            nodes.append(g.insert_node(static_cast<int>(i)));
+          std::string name;
+          for (size_t i = 0, rest = code; i < m; ++i, rest /= N * N)
+            {
+              const size_t s = rest % (N * N) / N, t = rest % N;
+              // the weights are not in the order of the arcs
+              g.insert_arc(nodes(s), nodes(t), static_cast<int>((7 * i + 3) % 5));
+              name += " " + std::to_string(s) + "-" + std::to_string(t);
+            }
+          f(g, nodes, name);
+          if (::testing::Test::HasFailure())
+            return; // the first graph that fails is enough
+        }
+  }
+
+  /// Expects that the marks and the cookies of the arcs of g say which ones
+  /// are of tree, that each item of tree and its original map to each other, and
+  /// that the image of an arc is between the images of its nodes
+  template <class GT>
+  void expect_marks_and_cookies_of(GT & g, GT & tree, const std::string & name)
+  {
+    size_t marked = 0, mapped = 0;
+    g.for_each_arc([&] (auto a)
+      {
+        marked += IS_ARC_VISITED(a, Spanning_Tree);
+        if (ARC_COOKIE(a) == nullptr)
+          {
+            EXPECT_FALSE(IS_ARC_VISITED(a, Spanning_Tree)) << name << ": a marked arc without its image";
+            return;
+          }
+        ++mapped;
+        auto b = mapped_arc<GT>(a);
+        ASSERT_TRUE(tree.exists_arc([b] (auto r) { return r == b; })) << name << ": a cookie to another thing";
+        EXPECT_TRUE(IS_ARC_VISITED(a, Spanning_Tree)) << name << ": an image of an arc without the mark";
+        EXPECT_EQ(b->get_info(), a->get_info()) << name;
+        EXPECT_EQ(mapped_arc<GT>(b), a) << name << ": an arc whose image is of another";
+        auto s = tree.get_src_node(b), t = tree.get_tgt_node(b);
+        if (not g.is_digraph() and s != mapped_node<GT>(g.get_src_node(a)))
+          std::swap(s, t);
+        EXPECT_EQ(s, mapped_node<GT>(g.get_src_node(a))) << name << ": an arc from another node";
+        EXPECT_EQ(t, mapped_node<GT>(g.get_tgt_node(a))) << name << ": an arc to another node";
+      });
+    tree.for_each_node([&] (auto q)
+      {
+        auto p = mapped_node<GT>(q);
+        ASSERT_TRUE(g.exists_node([p] (auto r) { return r == p; })) << name << ": a node without its original";
+        EXPECT_EQ(mapped_node<GT>(p), q) << name;
+        EXPECT_EQ(p->get_info(), q->get_info()) << name;
+      });
+    EXPECT_EQ(marked, tree.get_num_arcs()) << name;
+    EXPECT_EQ(mapped, tree.get_num_arcs()) << name;
+  }
+
+  /// Two trees of each graph over the same target, from two roots, with the
+  /// cookies of the arcs in something else before the first one.
+  /// make(g, root, tree) builds the tree
+  template <class GT, class Make>
+  void check_trees(Make make)
+  {
+    with_every_graph<GT>([&make] (GT & g, auto & nodes, const std::string & name)
+      {
+        int apart = 0;
+        g.for_each_arc([&apart] (auto a) { ARC_COOKIE(a) = &apart; });
+        GT tree;
+        make(g, nodes(0), tree);
+        expect_marks_and_cookies_of(g, tree, "the first tree of" + name);
+        if (::testing::Test::HasFailure())
+          return;
+        make(g, nodes(N - 1), tree);
+        expect_marks_and_cookies_of(g, tree, "the second tree of" + name);
+      });
+  }
+}
+
+namespace
+{
+  /// Shows the arcs whose counter is 1
+  template <class GT>
+  struct Show_Counted
+  {
+    bool operator()(typename GT::Arc * a) const noexcept { return ARC_COUNTER(a) == 1; }
+  };
+
+  /// Shows the arcs whose cookie is the one that it is given
+  template <class GT>
+  struct Show_With_Cookie
+  {
+    const void * value;
+
+    bool operator()(typename GT::Arc * a) const noexcept { return ARC_COOKIE(a) == value; }
+  };
+
+  /// How many nodes the arcs that Show_Counted shows reach from the first
+  /// one, itself included
+  template <class GT>
+  size_t reached_by_shown(GT & g)
+  {
+    bool reached[N] = {};
+    reached[g.get_first_node()->get_info()] = true; // not always the one inserted first
+    for (size_t i = 0; i < N; ++i)
+      g.for_each_arc([&] (auto a)
+        {
+          const int s = g.get_src_node(a)->get_info(), t = g.get_tgt_node(a)->get_info();
+          if (ARC_COUNTER(a) != 1)
+            return;
+          reached[t] = reached[t] or reached[s];
+          reached[s] = reached[s] or (reached[t] and not g.is_digraph());
+        });
+    size_t n = 0;
+    for (const bool r : reached)
+      n += r;
+    return n;
+  }
+
+  /// The number of arcs and the weight of a least spanning forest of the
+  /// shown arcs, among every subset of them
+  template <class GT>
+  std::pair<size_t, int> least_forest(GT & g)
+  {
+    Array<typename GT::Arc *> arcs;
+    g.for_each_arc([&arcs] (auto a) { if (ARC_COUNTER(a) == 1) arcs.append(a); });
+    std::pair<size_t, int> best(0, 0);
+    for (size_t subset = 0; subset < size_t(1) << arcs.size(); ++subset)
+      {
+        int block[N];
+        for (size_t i = 0; i < N; ++i)
+          block[i] = static_cast<int>(i);
+        size_t n = 0;
+        int weight = 0;
+        bool forest = true;
+        for (size_t i = 0; i < arcs.size(); ++i)
+          if (subset >> i & 1)
+            {
+              const int s = block[g.get_src_node(arcs(i))->get_info()];
+              const int t = block[g.get_tgt_node(arcs(i))->get_info()];
+              forest = forest and s != t;
+              for (int & b : block)
+                b = b == t ? s : b;
+              ++n;
+              weight += arcs(i)->get_info();
+            }
+        if (forest and (n > best.first or (n == best.first and weight < best.second)))
+          best = {n, weight};
+      }
+    return best;
+  }
+
+  /// In each graph, half of the arcs have a cookie: with a filter that
+  /// shows them by it, or by not having it, the tree is the one that a
+  /// filter that looks at the counter gives, and both have only shown arcs,
+  /// as many as a search apart says. make(g, filter, tree) builds it; `least`
+  /// tells the least spanning tree from that of a search
+  template <class GT, class Make>
+  void check_filters(const bool least, Make make)
+  {
+    int apart = 0;
+    for (void * shown : {static_cast<void *>(&apart), static_cast<void *>(nullptr)})
+      with_every_graph<GT>([&] (GT & g, auto &, const std::string & name)
+        {
+          void * hidden = shown == nullptr ? static_cast<void *>(&apart) : nullptr;
+          size_t i = 0;
+          g.for_each_arc([&i] (auto a) { ARC_COUNTER(a) = i++ % 2; });
+          GT expected;
+          make(g, Show_Counted<GT>(), expected);
+          Array<bool> marks;
+          int weight = 0;
+          g.for_each_arc([&] (auto a)
+            {
+              const bool marked = IS_ARC_VISITED(a, Spanning_Tree);
+              marks.append(marked);
+              if (marked)
+                {
+                  EXPECT_EQ(ARC_COUNTER(a), 1) << name << ": an arc that the filter hides";
+                  weight += a->get_info();
+                }
+              ARC_COOKIE(a) = ARC_COUNTER(a) == 1 ? shown : hidden;
+            });
+          if (least)
+            {
+              EXPECT_EQ(std::make_pair(size_t(expected.get_num_arcs()), weight), least_forest(g)) << name;
+              EXPECT_EQ(expected.get_num_nodes(), N) << name;
+            }
+          else
+            {
+              EXPECT_EQ(expected.get_num_nodes(), reached_by_shown(g)) << name;
+              EXPECT_EQ(expected.get_num_arcs() + 1, expected.get_num_nodes()) << name;
+            }
+          GT tree;
+          make(g, Show_With_Cookie<GT>{shown}, tree);
+          EXPECT_EQ(tree.get_num_nodes(), expected.get_num_nodes()) << name;
+          i = 0;
+          g.for_each_arc([&] (auto a) { EXPECT_EQ(IS_ARC_VISITED(a, Spanning_Tree), marks(i++)) << name; });
+          expect_marks_and_cookies_of(g, tree, "the tree with a filter of" + name);
+        });
+  }
+
+  /// A second tree over the target of the first one, with each allocation
+  /// failing in turn: no arc keeps a cookie to an arc that was freed
+  template <class GT, class Make>
+  void check_failures(Make make)
+  {
+    GT g;
+    typename GT::Node * p[4];
+    for (int i = 0; i < 4; ++i)
+      p[i] = g.insert_node(i);
+    for (int i = 0; i < 4; ++i)
+      {
+        g.insert_arc(p[i], p[(i + 1) % 4], 4 - i);
+        g.insert_arc(p[i], p[(i + 1) % 4], 9 - i);
+      }
+    size_t failures = 0;
+    for (bool thrown = true; thrown; )
+      {
+        GT tree;
+        make(g, Dft_Show_Arc<GT>(), tree);
+        ASSERT_EQ(tree.get_num_arcs(), 3u);
+        thrown = false;
+        try
+          {
+            const Fail_At fail(failures + 1);
+            make(g, Dft_Show_Arc<GT>(), tree);
+          }
+        catch (const std::bad_alloc &)
+          {
+            thrown = true;
+            ++failures;
+          }
+        g.for_each_arc([&] (auto a)
+          {
+            auto b = mapped_arc<GT>(a);
+            EXPECT_TRUE(b == nullptr or tree.exists_arc([b] (auto r) { return r == b; }))
+              << "a cookie to a freed arc, failure " << failures;
+          });
+        if (::testing::Test::HasFailure())
+          return;
+      }
+    EXPECT_GE(failures, 7u); // the nodes and the arcs of the tree
+  }
+}
+
+template <class GT>
+struct TreeMapping : public ::testing::Test {};
+TYPED_TEST_SUITE(TreeMapping, graph_harness::All_Kinds);
+
+TYPED_TEST(TreeMapping, TheClassOfTheBreadthFirstTree)
+{
+  check_trees<TypeParam>([] (TypeParam & g, auto root, TypeParam & tree)
+    { Find_Breadth_First_Spanning_Tree<TypeParam>()(g, root, tree); });
+}
+
+TYPED_TEST(TreeMapping, TheFilterOfTheClassSeesTheCookiesOfBefore)
+{
+  using GT = TypeParam;
+  check_filters<GT>(false, [] (GT & g, auto filter, GT & tree)
+    {
+      Find_Breadth_First_Spanning_Tree<GT, decltype(filter)> find{filter};
+      find(g, g.get_first_node(), tree);
+    });
+  check_filters<GT>(false, [] (GT & g, auto filter, GT & tree)
+    {
+      Find_Breadth_First_Spanning_Tree<GT, decltype(filter)> find{filter};
+      find(g, tree);
+    });
+}
+
+TYPED_TEST(TreeMapping, AClassThatFailsLeavesNoArcTowardAFreedOne)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  check_failures<TypeParam>([] (TypeParam & g, auto, TypeParam & tree)
+    { Find_Breadth_First_Spanning_Tree<TypeParam>()(g, g.get_first_node(), tree); });
+}
+
+TYPED_TEST(TreeMapping, TheFunctionOfTheBreadthFirstTree)
+{
+  check_trees<TypeParam>([] (TypeParam & g, auto root, TypeParam & tree)
+    { tree = find_breadth_first_spanning_tree(g, root); });
+}
+
+template <class GT>
+struct UndirectedTreeMapping : public ::testing::Test {};
+TYPED_TEST_SUITE(UndirectedTreeMapping, graph_harness::Undirected_Kinds);
+
+TYPED_TEST(UndirectedTreeMapping, TheTreeOfKruskal)
+{
+  check_trees<TypeParam>([] (TypeParam & g, auto, TypeParam & tree)
+    { Kruskal_Min_Spanning_Tree<TypeParam>()(g, tree); });
+}
+
+TYPED_TEST(UndirectedTreeMapping, TheFilterOfKruskalSeesTheCookiesOfBefore)
+{
+  using GT = TypeParam;
+  check_filters<GT>(true, [] (GT & g, auto filter, GT & tree)
+    { Kruskal_Min_Spanning_Tree<GT, Dft_Dist<GT>, decltype(filter)>(Dft_Dist<GT>(), filter)(g, tree); });
+}
+
+TYPED_TEST(UndirectedTreeMapping, AKruskalThatFailsLeavesNoArcTowardAFreedOne)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  check_failures<TypeParam>([] (TypeParam & g, auto, TypeParam & tree)
+    { Kruskal_Min_Spanning_Tree<TypeParam>()(g, tree); });
+}
+
+// Kruskal without a target maps nothing, and touches no cookie
+TYPED_TEST(UndirectedTreeMapping, PaintingTheTreeOfKruskalTouchesNoCookie)
+{
+  with_every_graph<TypeParam>([] (TypeParam & g, auto & nodes, const std::string & name)
+    {
+      g.for_each_arc([] (auto a) { ARC_COOKIE(a) = a; });
+      for (size_t i = 0; i < nodes.size(); ++i)
+        NODE_COOKIE(nodes(i)) = nodes(i);
+      Kruskal_Min_Spanning_Tree<TypeParam>()(g);
+      g.for_each_arc([&name] (auto a) { EXPECT_EQ(ARC_COOKIE(a), a) << name; });
+      for (size_t i = 0; i < nodes.size(); ++i)
+        EXPECT_EQ(NODE_COOKIE(nodes(i)), nodes(i)) << name;
+    });
+}
+
+namespace
+{
+  /// A graph of a user, whose for_each_arc() is another
+  struct Own_For_Each : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    template <class F>
+    void for_each_arc(Node *, F) const {}
+  };
+
+  /// What an iterator of a user gives: it converts to the pointer to the
+  /// item, and its `->` needs a variable
+  template <class Item>
+  struct View
+  {
+    Item * item;
+    operator Item * () const { return item; }
+    Item * operator->() & { return item; }
+  };
+
+  /// A digraph of a user, whose iterator of the nodes lacks the calls that
+  /// do not check its state, and gives views
+  template <bool With_Next>
+  struct Own_Iterator : public List_Digraph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Of_Nodes = List_Digraph<Graph_Node<int>, Graph_Arc<int>>::Node_Iterator;
+
+    struct Node_Iterator : public Of_Nodes
+    {
+      using Of_Nodes::Of_Nodes;
+      View<Node> get_curr() const { return {Of_Nodes::get_curr()}; }
+      Node * get_curr_ne() const = delete;
+      void next_ne() requires With_Next { Of_Nodes::next_ne(); }
+      void next_ne() requires (not With_Next) = delete;
+    };
+  };
+
+  /// A graph of a user, whose iterator of the arcs gives views, which its
+  /// map_arcs() takes
+  struct Own_Arcs : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Of_Arcs = List_Graph<Graph_Node<int>, Graph_Arc<int>>::Arc_Iterator;
+
+    struct Arc_Iterator : public Of_Arcs
+    {
+      using Of_Arcs::Of_Arcs;
+      View<Arc> get_curr() const { return {Of_Arcs::get_curr()}; }
+      View<Arc> get_curr_ne() const { return {Of_Arcs::get_curr_ne()}; }
+      View<Arc> get_current_arc_ne() const { return {Of_Arcs::get_current_arc_ne()}; }
+    };
+
+    template <class A>
+    static void map_arcs(const A & a, Arc * b)
+    {
+      List_Graph<Graph_Node<int>, Graph_Arc<int>>::map_arcs(static_cast<Arc *>(a), b);
+    }
+  };
+
+  /// A graph of a user, whose iterator of all the arcs lacks the calls that
+  /// do not check its state
+  struct Own_Checked_Arcs : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    struct Arc_Iterator : public Own_Arcs::Of_Arcs
+    {
+      using Own_Arcs::Of_Arcs::Of_Arcs;
+      Arc * get_curr_ne() const = delete;
+      void next_ne() = delete;
+    };
+  };
+}
+
+TEST(TreeOfAUser, TheIteratorOfTheArcsMayGiveAView)
+{
+  Own_Arcs g, tree;
+  auto p = g.insert_node(1);
+  g.insert_arc(p, g.insert_node(2), 3);
+  Kruskal_Min_Spanning_Tree<Own_Arcs>()(g, tree);
+  EXPECT_EQ(tree.get_num_arcs(), 1u);
+  Find_Breadth_First_Spanning_Tree<Own_Arcs>()(g, p, tree);
+  EXPECT_EQ(tree.get_num_arcs(), 1u);
+  EXPECT_EQ(find_breadth_first_spanning_tree(g, p).get_num_arcs(), 1u);
+}
+
+TEST(TreeOfAUser, TheFunctionNeedsNoIteratorOfAllTheArcs)
+{
+  Own_Checked_Arcs g;
+  auto p = g.insert_node(1);
+  g.insert_arc(p, g.insert_node(2), 3);
+  EXPECT_EQ(find_breadth_first_spanning_tree(g, p).get_num_arcs(), 1u);
+}
+
+TEST(TreeOfAUser, TheBreadthFirstTreesDoNotCallForEachArc)
+{
+  Own_For_Each g, tree;
+  auto p = g.insert_node(1);
+  g.insert_arc(p, g.insert_node(2), 3);
+  Find_Breadth_First_Spanning_Tree<Own_For_Each>()(g, p, tree);
+  EXPECT_EQ(tree.get_num_arcs(), 1u);
+  EXPECT_EQ(find_breadth_first_spanning_tree(g, p).get_num_arcs(), 1u);
+}
+
+TEST(TreeOfAUser, BellmanFordWithOtherIterators)
+{
+  Own_Iterator<true> g;
+  auto p = g.insert_node(1);
+  auto q = g.insert_node(2);
+  g.insert_arc(p, q, 3);
+  EXPECT_FALSE(Bellman_Ford<Own_Iterator<true>>(g).paint_spanning_tree(p));
+  EXPECT_NE(NODE_COOKIE(q), nullptr);
+
+  Own_Iterator<false> h;
+  auto r = h.insert_node(1);
+  h.insert_arc(r, h.insert_node(2), 3);
+  EXPECT_FALSE(Bellman_Ford<Own_Iterator<false>>(h).has_negative_cycle(r));
+}
+
 template <class GT>
 struct BellmanFordCookies : public ::testing::Test {};
 TYPED_TEST_SUITE(BellmanFordCookies, graph_harness::Directed_Kinds);
