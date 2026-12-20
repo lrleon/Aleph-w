@@ -151,6 +151,79 @@ namespace
   }
 }
 
+// Every digraph of 3 nodes, loops included: each one of its 9 arcs is out,
+// or has capacity 1 and cost 1 or -1
+TEST(MulticommoditySolver, EveryNetworkOfThreeNodes)
+{
+  for (int code = 0; code < 19683; ++code)
+    {
+      Net net;
+      Node * n[3] = {net.insert_node(), net.insert_node(), net.insert_node()};
+      Array<Plain_Arc> arcs;
+      int digit = code;
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j, digit /= 3)
+          if (const int cost = digit%3 == 1 ? 1 : -1; digit%3 != 0)
+            arcs.append(Plain_Arc{i, j, 1, {cost, 0}, net.insert_arc(n[i], n[j], 1, cost)});
+      net.add_commodity(n[0], n[2], 1);
+
+      Array<Plain_Commodity> commodities;
+      commodities.append(Plain_Commodity{0, 2, 1});
+      ASSERT_TRUE(check(net, arcs, commodities, least_cost(arcs, commodities(0))))
+        << "network " << code;
+    }
+}
+
+// The path s -> m -> t, the arc s -> t and a loop at each node: out, or of
+// capacity 1, 2 or 2 and cost 1, 1 or -1. The demand goes from 0 to more
+// than what fits, and the source may be the sink
+TEST(MulticommoditySolver, CapacitiesDemandsAndLoops)
+{
+  constexpr int ends[6][2] = {{0, 1}, {1, 2}, {0, 2}, {0, 0}, {1, 1}, {2, 2}};
+  constexpr int cap[4] = {0, 1, 2, 2}, cost[4] = {0, 1, 1, -1};
+  for (int code = 0; code < 4096; ++code)
+    for (const auto & c : {Plain_Commodity{0, 2, 0}, Plain_Commodity{0, 2, 2},
+                           Plain_Commodity{0, 2, 5}, Plain_Commodity{0, 0, 1}})
+      {
+        Net net;
+        Node * n[3] = {net.insert_node(), net.insert_node(), net.insert_node()};
+        Array<Plain_Arc> arcs;
+        for (int i = 0, digit = code; i < 6; ++i, digit /= 4)
+          if (const int d = digit%4; d != 0)
+            arcs.append(Plain_Arc{ends[i][0], ends[i][1], cap[d], {cost[d], 0},
+                                  net.insert_arc(n[ends[i][0]], n[ends[i][1]], cap[d], cost[d])});
+        net.add_commodity(n[c.src], n[c.tgt], c.demand);
+
+        Array<Plain_Commodity> commodities;
+        commodities.append(c);
+        ASSERT_TRUE(check(net, arcs, commodities, least_cost(arcs, c)))
+          << "network " << code << ", from " << c.src << " to " << c.tgt << ", demand " << c.demand;
+      }
+}
+
+// Without arcs only a commodity that needs no flow is met, wherever it is
+TEST(MulticommoditySolver, WithoutArcs)
+{
+  for (int code = 0; code < 64; ++code) // up to 3 commodities of 4 kinds
+    for (int size = 0; size <= 3; ++size)
+      {
+        Net net;
+        Node * s = net.insert_node();
+        Node * t = net.insert_node();
+        bool met = true;
+        for (int k = 0, digit = code; k < size; ++k, digit /= 4)
+          {
+            const bool same = digit%2 == 1, demand = digit%4 >= 2;
+            net.add_commodity(s, same ? s : t, demand ? 1 : 0);
+            met = met and (same or not demand);
+          }
+        const auto result = solve_multicommodity_flow(net);
+        EXPECT_EQ(result.status, met ? Result::Optimal : Result::Infeasible) << code << ' ' << size;
+        EXPECT_EQ(result.commodity_costs.size(), met ? static_cast<size_t>(size) : 0u);
+        EXPECT_EQ(net.demands_satisfied(), met) << code << ' ' << size;
+      }
+}
+
 // What happens to the network between the construction of the solver and
 // solve() counts: each change must give the solution of a new solver
 TEST(MulticommoditySolver, TheNetworkMayChangeBeforeItIsSolved)
@@ -885,6 +958,61 @@ TEST(MulticommoditySolver, APathInAnyOrder)
       ASSERT_TRUE(result.is_optimal()) << order;
       EXPECT_DOUBLE_EQ(result.total_cost, 8);
     }
+}
+
+// A commodity whose ends are of another network: a demand between them has
+// nowhere to go, and the check says that the source is not of this one
+TEST(MulticommoditySolver, TheEndsOfAnotherNetwork)
+{
+  Net other;
+  Node * far[2] = {other.insert_node(), other.insert_node()};
+  for (int which = 1; which < 4; ++which) // the source, the sink, both
+    for (const bool arcs : {false, true})
+      for (const int demand : {0, 1})
+        {
+          Net net;
+          Node * s = net.insert_node();
+          Node * t = net.insert_node();
+          if (arcs)
+            net.insert_arc(s, t, 10, 1);
+          net.add_commodity(which & 1 ? far[0] : s, which & 2 ? far[1] : t, demand);
+          EXPECT_EQ(solve_multicommodity_flow(net).status, demand == 0 ? Result::Optimal : Result::Infeasible)
+            << which << arcs << demand;
+          if (which & 1)
+            EXPECT_THROW((void) net.demands_satisfied(), std::domain_error);
+          else
+            EXPECT_EQ(net.demands_satisfied(), demand == 0);
+        }
+
+  // from a node to itself nothing has to go, wherever the node is
+  for (const bool arcs : {false, true})
+    {
+      Net net;
+      Node * s = net.insert_node();
+      if (arcs)
+        net.insert_arc(s, net.insert_node(), 10, 1);
+      net.add_commodity(far[0], far[0], 1);
+      EXPECT_EQ(solve_multicommodity_flow(net).status, Result::Optimal) << arcs;
+    }
+}
+
+// A commodity whose source is its sink needs no flow, whatever its demand
+TYPED_TEST(MulticommodityFlowType, ADemandFromANodeToItself)
+{
+  constexpr TypeParam inf = std::numeric_limits<TypeParam>::infinity();
+  constexpr TypeParam nan = std::numeric_limits<TypeParam>::quiet_NaN();
+  for (const TypeParam demand : {TypeParam(0), TypeParam(3), TypeParam(-3), inf, nan})
+    for (const int arcs : {0, 1, 2, 3}) // none, a loop, a closed one, an open one
+      {
+        Net_Of<TypeParam> net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        if (arcs > 0)
+          net.insert_arc(s, arcs == 1 ? s : t, arcs == 2 ? 0 : 1, 1);
+        net.add_commodity(s, s, demand);
+        EXPECT_EQ(static_cast<int>(solve_soundly(net)), static_cast<int>(MCF_Result<TypeParam>::Optimal))
+          << static_cast<double>(demand) << ' ' << arcs;
+      }
 }
 
 namespace

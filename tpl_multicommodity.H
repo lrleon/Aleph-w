@@ -923,10 +923,13 @@ namespace Aleph
       const size_t K = net.num_commodities();
       const size_t E = net.esize();
 
-      if (K == 0 || E == 0)
-        {
+      if (K == 0 or E == 0)
+        { // Without arcs, only a commodity that needs no flow is met
           result.status = Result::Optimal;
-          result.total_cost = 0;
+          if (demands_have_a_path(Array<LP_Arc>()))
+            result.commodity_costs.resize(K, Flow_Type{0});
+          else
+            result.status = Result::Infeasible;
           return result;
         }
 
