@@ -37,7 +37,9 @@
  */
 #include <gtest/gtest.h>
 #include <cstdint>
+#include <functional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -1032,4 +1034,709 @@ TYPED_TEST(GuardAssignment, TheGuardsMoveWithoutThrowingAndDoNotCopy)
   EXPECT_TRUE(std::is_nothrow_move_constructible_v<Saver>);
   EXPECT_FALSE(std::is_copy_constructible_v<Saver>);
   EXPECT_FALSE(std::is_copy_assignable_v<Saver>);
+}
+
+// =============================================================================
+// The constructors that take functions: every kind of callable
+// =============================================================================
+
+namespace
+{
+  // The calls of the functions without state: a lambda without captures
+  // and a function have nowhere else to note them
+  struct Counts
+  {
+    static inline size_t nodes = 0;
+    static inline size_t arcs = 0;
+  };
+
+  template <class GT>
+  void count_node(typename GT::Node *) { ++Counts::nodes; }
+
+  template <class GT>
+  void count_arc(typename GT::Arc *) { ++Counts::arcs; }
+
+  template <class GT>
+  struct Count_Node
+  {
+    void operator()(typename GT::Node *) const { ++Counts::nodes; }
+  };
+
+  template <class GT>
+  struct Count_Arc
+  {
+    void operator()(typename GT::Arc *) const { ++Counts::arcs; }
+  };
+
+  // A function object that can be called only as an lvalue, which is how
+  // a guard calls the function that it keeps
+  template <class GT>
+  struct Count_Node_As_Lvalue
+  {
+    void operator()(typename GT::Node *) & { ++Counts::nodes; }
+  };
+
+  // One that can be called only as an rvalue: a guard cannot call it on
+  // each item
+  template <class GT>
+  struct Count_Node_As_Rvalue
+  {
+    void operator()(typename GT::Node *) && { ++Counts::nodes; }
+  };
+
+  // One that counts the times that it is copied and moved
+  template <class GT>
+  struct Count_Copies
+  {
+    static inline size_t copies = 0;
+    static inline size_t moves = 0;
+
+    Count_Copies() = default;
+    Count_Copies(const Count_Copies &) { ++copies; }
+    Count_Copies(Count_Copies &&) { ++moves; }
+
+    void operator()(typename GT::Node *) const { ++Counts::nodes; }
+    void operator()(typename GT::Arc *) const { ++Counts::arcs; }
+  };
+
+  // What a guard did to a graph of 3 nodes and 2 arcs: whether it could
+  // be built, whether it cleared the cookies (a Cookie_Guard) or gave back
+  // those that it found (a Cookie_Saver), and the calls of the functions
+  struct Done
+  {
+    bool built, nodes, arcs;
+    size_t node_calls, arc_calls;
+
+    bool operator==(const Done &) const = default;
+  };
+
+  std::ostream & operator<<(std::ostream & out, const Done & d)
+  {
+    return out << "{built " << d.built << ", nodes " << d.nodes << ", arcs " << d.arcs << ", calls on nodes "
+               << d.node_calls << ", on arcs " << d.arc_calls << "}";
+  }
+
+  // What a Cookie_Guard built with args does. If the arguments do not
+  // build one, built is false: the test fails, instead of not compiling
+  template <class GT, class... Args>
+  Done guard_with(Args... args)
+  {
+    Path_Graph<GT> graph(3);
+    graph.set(0x1000);
+    Counts::nodes = Counts::arcs = 0;
+    if constexpr (std::is_constructible_v<Cookie_Guard<GT>, const GT &, Args...>)
+      {
+        {
+          Cookie_Guard<GT> guard(std::as_const(graph.g), std::move(args)...);
+        }
+        EXPECT_TRUE(graph.nodes_are(0) or graph.nodes_are(0x1000));
+        EXPECT_TRUE(graph.arcs_are(0) or graph.arcs_are(0x1000));
+        return Done{true, graph.nodes_are(0), graph.arcs_are(0), Counts::nodes, Counts::arcs};
+      }
+    else
+      return Done{false, false, false, 0, 0};
+  }
+
+  // What a Cookie_Saver built with args does, in a graph whose cookies
+  // change after it is built
+  template <class GT, class... Args>
+  Done saver_with(Args... args)
+  {
+    Path_Graph<GT> graph(3);
+    graph.set(0x1000);
+    Counts::nodes = Counts::arcs = 0;
+    if constexpr (std::is_constructible_v<Cookie_Saver<GT>, const GT &, Args...>)
+      {
+        {
+          Cookie_Saver<GT> saver(std::as_const(graph.g), std::move(args)...);
+          graph.set(0x2000);
+        }
+        EXPECT_TRUE(graph.nodes_are(0x1000) or graph.nodes_are(0x2000));
+        EXPECT_TRUE(graph.arcs_are(0x1000) or graph.arcs_are(0x2000));
+        return Done{true, graph.nodes_are(0x1000), graph.arcs_are(0x1000), Counts::nodes, Counts::arcs};
+      }
+    else
+      return Done{false, false, false, 0, 0};
+  }
+
+  template <class GT>
+  struct GuardFunctions : public ::testing::Test
+  {
+    using Node = typename GT::Node;
+    using Arc = typename GT::Arc;
+
+    // What a guard does with a function for its nodes, with functions for
+    // its nodes and arcs, with one for its arcs only, and with none
+    static constexpr Done Nodes{true, true, false, 3, 0};
+    static constexpr Done Both{true, true, true, 3, 2};
+    static constexpr Done Arcs{true, true, true, 0, 2};
+    static constexpr Done None{true, true, false, 0, 0};
+
+    // Checks with guard_with() or saver_with(), given as with, each way to
+    // give the functions
+    template <class With>
+    static void check_every_callable(With with)
+    {
+      auto node = [] (Node *) { ++Counts::nodes; };
+      auto arc = [] (Arc *) { ++Counts::arcs; };
+      int state = 0; // a capture
+      auto node_c = [&state] (Node *) { ++Counts::nodes; ++state; };
+      auto arc_c = [&state] (Arc *) { ++Counts::arcs; ++state; };
+      auto generic = [] (auto *) { ++Counts::nodes; };
+      const std::function<void(Node *)> node_f = node;
+      const std::function<void(Arc *)> arc_f = arc;
+      void (*node_p)(Node *) = &count_node<GT>;
+      void (*arc_p)(Arc *) = &count_arc<GT>;
+      void (*no_node_p)(Node *) = nullptr;
+      void (*no_arc_p)(Arc *) = nullptr;
+      const Count_Node<GT> node_o;
+      const Count_Arc<GT> arc_o;
+
+      // One function: for the nodes, and the arcs are left
+      EXPECT_EQ(with(node), Nodes) << "a lambda without captures";
+      EXPECT_EQ(with(node_c), Nodes) << "a lambda with captures";
+      EXPECT_EQ(with(generic), Nodes) << "a generic lambda";
+      EXPECT_EQ(with(node_p), Nodes) << "a pointer to a function";
+      EXPECT_EQ(with(node_o), Nodes) << "a function object";
+      EXPECT_EQ(with(std::cref(node_o)), Nodes) << "a reference to a function object";
+      EXPECT_EQ(with(Count_Node_As_Lvalue<GT>()), Nodes) << "a function object that is called only as an lvalue";
+      EXPECT_EQ(with(Count_Node_As_Lvalue<GT>(), arc), Both) << "one that is called only as an lvalue, and a lambda";
+      EXPECT_EQ(with(node_f), Nodes) << "a std::function";
+
+      // Two functions
+      EXPECT_EQ(with(node, arc), Both) << "two lambdas without captures";
+      EXPECT_EQ(with(node_c, arc_c), Both) << "two lambdas with captures";
+      EXPECT_EQ(with(node, arc_c), Both) << "a lambda without captures and one with them";
+      EXPECT_EQ(with(node_c, arc), Both) << "a lambda with captures and one without them";
+      EXPECT_EQ(with(node_p, arc_p), Both) << "two pointers to functions";
+      EXPECT_EQ(with(node_o, arc_o), Both) << "two function objects";
+      EXPECT_EQ(with(node_f, arc_f), Both) << "two std::function";
+      EXPECT_EQ(with(node_f, arc), Both) << "a std::function and a lambda";
+      EXPECT_EQ(with(node, arc_f), Both) << "a lambda and a std::function";
+      EXPECT_EQ(with(node_p, arc), Both) << "a pointer to a function and a lambda";
+      EXPECT_EQ(with(node, arc_p), Both) << "a lambda and a pointer to a function";
+
+      // No function in a place: nullptr, or a function that is empty
+      EXPECT_EQ(with(node, nullptr), Nodes) << "a lambda and nullptr";
+      EXPECT_EQ(with(node_p, nullptr), Nodes) << "a pointer to a function and nullptr";
+      EXPECT_EQ(with(node_f, nullptr), Nodes) << "a std::function and nullptr";
+      EXPECT_EQ(with(node, no_arc_p), Nodes) << "a lambda and a null pointer to a function";
+      EXPECT_EQ(with(node, std::function<void(Arc *)>()), Nodes) << "a lambda and an empty std::function";
+      EXPECT_EQ(with(nullptr, arc), Arcs) << "nullptr and a lambda";
+      EXPECT_EQ(with(nullptr, arc_p), Arcs) << "nullptr and a pointer to a function";
+      EXPECT_EQ(with(nullptr, arc_f), Arcs) << "nullptr and a std::function";
+      EXPECT_EQ(with(std::function<void(Node *)>(), arc), Arcs) << "an empty std::function and a lambda";
+      EXPECT_EQ(with(no_node_p, arc), Arcs) << "a null pointer to a function and a lambda";
+      EXPECT_EQ(with(nullptr), None) << "nullptr";
+      EXPECT_EQ(with(nullptr, nullptr), None) << "nullptr twice";
+      EXPECT_EQ(with(no_node_p), None) << "a null pointer to a function";
+      EXPECT_EQ(with(std::function<void(Node *)>()), None) << "an empty std::function";
+
+      // The flags, which no function takes away
+      EXPECT_EQ(with(), (Done{true, true, true, 0, 0})) << "no flags";
+      EXPECT_EQ(with(true), (Done{true, true, true, 0, 0})) << "true";
+      EXPECT_EQ(with(false), (Done{true, false, true, 0, 0})) << "false";
+      EXPECT_EQ(with(true, true), (Done{true, true, true, 0, 0})) << "true, true";
+      EXPECT_EQ(with(true, false), (Done{true, true, false, 0, 0})) << "true, false";
+      EXPECT_EQ(with(false, true), (Done{true, false, true, 0, 0})) << "false, true";
+      EXPECT_EQ(with(false, false), (Done{true, false, false, 0, 0})) << "false, false";
+      EXPECT_EQ(with(1, 0), (Done{true, true, false, 0, 0})) << "1, 0";
+      EXPECT_EQ(with(0, 1), (Done{true, false, true, 0, 0})) << "0, 1";
+    }
+  };
+}
+
+TYPED_TEST_SUITE(GuardFunctions, graph_harness::All_Kinds);
+
+// The universe: what is given for the nodes and for the arcs (a lambda
+// with captures or without them, a generic one, a pointer to a function,
+// a function object, a std::function, an empty one of each, nullptr and
+// nothing), and the flags. A Cookie_Guard calls each function once on
+// each item, clears the cookies of the nodes, and those of the arcs if it
+// has a function for them.
+TYPED_TEST(GuardFunctions, ACookieGuardTakesEveryCallable)
+{
+  TestFixture::check_every_callable([] (auto... args) { return guard_with<TypeParam>(args...); });
+}
+
+// A Cookie_Saver calls each function once on each item, gives back the
+// cookies of the nodes, and those of the arcs if it has a function for
+// them.
+TYPED_TEST(GuardFunctions, ACookieSaverTakesEveryCallable)
+{
+  TestFixture::check_every_callable([] (auto... args) { return saver_with<TypeParam>(args...); });
+}
+
+// A function given as an lvalue is copied and moved as many times as by the
+// std::function that a guard keeps, and no more, so that a guard takes
+// every function that a std::function takes. A const one is called as the
+// copy that the guard keeps. The name of a function is one more lvalue
+TYPED_TEST(GuardFunctions, AFunctionGivenAsAnLvalueIsCopied)
+{
+  using GT = TypeParam;
+  const auto check = [] (auto build, const size_t nodes, const size_t arcs, const char * what)
+    {
+      Path_Graph<GT> graph(3);
+      graph.set(0x1000);
+      Counts::nodes = Counts::arcs = 0;
+      build(graph.g);
+      EXPECT_EQ(Counts::nodes, nodes) << what;
+      EXPECT_EQ(Counts::arcs, arcs) << what;
+    };
+  Count_Copies<GT> f;
+  const Count_Copies<GT> cf;
+  const Count_Node_As_Lvalue<GT> only_lvalue;
+
+  check([&f] (GT & g) { Cookie_Guard<GT> c(g, f); }, 3, 0, "a Cookie_Guard with a function for the nodes");
+  check([&f] (GT & g) { Cookie_Guard<GT> c(g, f, f); }, 3, 2, "a Cookie_Guard with two functions");
+  check([&cf] (GT & g) { Cookie_Guard<GT> c(g, cf, cf); }, 3, 2, "a Cookie_Guard with two that are const");
+  check([&f] (GT & g) { Cookie_Guard<GT> c(g, nullptr, f); }, 0, 2, "a Cookie_Guard with one for the arcs");
+  check([&f] (GT & g) { Cookie_Saver<GT> c(g, f); }, 3, 0, "a Cookie_Saver with a function for the nodes");
+  check([&f] (GT & g) { Cookie_Saver<GT> c(g, f, f); }, 3, 2, "a Cookie_Saver with two functions");
+  check([&cf] (GT & g) { Cookie_Saver<GT> c(g, cf, cf); }, 3, 2, "a Cookie_Saver with two that are const");
+  check([&f] (GT & g) { Cookie_Saver<GT> c(g, nullptr, f); }, 0, 2, "a Cookie_Saver with one for the arcs");
+
+  check([&only_lvalue] (GT & g) { Cookie_Guard<GT> c(g, only_lvalue); }, 3, 0, "a const one whose call is not const");
+  check([&only_lvalue] (GT & g) { Cookie_Saver<GT> c(g, only_lvalue); }, 3, 0, "a const one whose call is not const");
+  check([] (GT & g) { Cookie_Guard<GT> c(g, count_node<GT>, count_arc<GT>); }, 3, 2, "the names of two functions");
+  check([] (GT & g) { Cookie_Saver<GT> c(g, count_node<GT>, count_arc<GT>); }, 3, 2, "the names of two functions");
+
+  // Against the same guard, given the std::function
+  using On_Node = std::function<void(typename GT::Node *)>;
+  using On_Arc = std::function<void(typename GT::Arc *)>;
+  const auto cost = [] (auto build)
+    {
+      GT g;
+      Count_Copies<GT>::copies = Count_Copies<GT>::moves = 0;
+      build(g);
+      return std::pair(Count_Copies<GT>::copies, Count_Copies<GT>::moves);
+    };
+  EXPECT_EQ(cost([&f] (GT & g) { Cookie_Guard<GT> c(g, f, f); }),
+            cost([&f] (GT & g) { Cookie_Guard<GT> c(g, On_Node(f), On_Arc(f)); })) << "two lvalues for a Cookie_Guard";
+  EXPECT_EQ(cost([&f] (GT & g) { Cookie_Saver<GT> c(g, f, f); }),
+            cost([&f] (GT & g) { Cookie_Saver<GT> c(g, On_Node(f), On_Arc(f)); })) << "two lvalues for a Cookie_Saver";
+  EXPECT_EQ(cost([&f] (GT & g) { Cookie_Guard<GT> c(g, std::move(f), std::move(f)); }),
+            cost([&f] (GT & g) { Cookie_Guard<GT> c(g, On_Node(std::move(f)), On_Arc(std::move(f))); }))
+    << "two rvalues for a Cookie_Guard";
+  EXPECT_EQ(cost([&f] (GT & g) { Cookie_Saver<GT> c(g, std::move(f), std::move(f)); }),
+            cost([&f] (GT & g) { Cookie_Saver<GT> c(g, On_Node(std::move(f)), On_Arc(std::move(f))); }))
+    << "two rvalues for a Cookie_Saver";
+
+  const std::nullptr_t none = nullptr;
+  check([&f, &none] (GT & g) { Cookie_Guard<GT> c(g, f, none); }, 3, 0, "a function and a const nullptr_t");
+  check([&f, &none] (GT & g) { Cookie_Saver<GT> c(g, f, none); }, 3, 0, "a function and a const nullptr_t");
+}
+
+// The constructors as the types say
+TYPED_TEST(GuardFunctions, WhatIsNotAFunctionOfAnItemIsNotTakenForOne)
+{
+  using Guard = Cookie_Guard<TypeParam>;
+
+  // The flags do not throw; the functions may need memory
+  EXPECT_TRUE((std::is_nothrow_constructible_v<Guard, const TypeParam &, bool, bool>));
+  EXPECT_TRUE((std::is_nothrow_constructible_v<Guard, const TypeParam &>));
+
+  using Node = typename TypeParam::Node;
+  using Arc = typename TypeParam::Arc;
+  EXPECT_FALSE((cookie_guard_detail::Item_Function<bool, Node>));
+  EXPECT_FALSE((cookie_guard_detail::Item_Function<std::nullptr_t, Node>));
+  EXPECT_FALSE((cookie_guard_detail::Item_Function<void (*)(int), Node>));
+  EXPECT_TRUE((cookie_guard_detail::Item_Function<void (*)(Node *), Node>));
+
+  // A guard calls the function that it keeps, an lvalue, once on each item
+  EXPECT_TRUE((cookie_guard_detail::Item_Function<Count_Node_As_Lvalue<TypeParam>, Node>));
+  EXPECT_FALSE((cookie_guard_detail::Item_Function<Count_Node_As_Rvalue<TypeParam>, Node>));
+  EXPECT_FALSE((std::is_constructible_v<Guard, const TypeParam &, Count_Node_As_Rvalue<TypeParam>>));
+  EXPECT_FALSE((std::is_constructible_v<Cookie_Saver<TypeParam>, const TypeParam &, Count_Node_As_Rvalue<TypeParam>>));
+  EXPECT_FALSE((std::is_constructible_v<Guard, const TypeParam &, std::nullptr_t, Count_Node_As_Rvalue<TypeParam>>));
+  EXPECT_TRUE((cookie_guard_detail::Optional_Item_Function<std::nullptr_t, Arc>));
+  EXPECT_TRUE((cookie_guard_detail::Optional_Item_Function<void (*)(Arc *), Arc>));
+  EXPECT_FALSE((cookie_guard_detail::Optional_Item_Function<bool, Arc>));
+}
+
+namespace
+{
+  void takes_an_int(int) {}
+
+  /// Converts to `bool` by its own operator, and can be called: a flag, as
+  /// std::true_type is
+  struct Flag_With_A_Call
+  {
+    operator bool() const { return true; }
+    void operator()(int) const {}
+  };
+
+  /// Whether a guard of the class G, on a graph GT, is built with args
+  template <class G, class GT, class... Args>
+  bool is_built_with(Args &&...)
+  {
+    return std::is_constructible_v<G, const GT &, Args...>;
+  }
+
+  /// Expects that no guard of the class G takes wrong, a function of
+  /// something else than an item, for the nodes nor for the arcs, with each
+  /// thing that may go in the other place
+  template <class G, class GT, class Wrong>
+  void expect_not_taken(Wrong && wrong, const std::string & what)
+  {
+    using Node = typename GT::Node;
+    using Arc = typename GT::Arc;
+    auto node = [] (Node *) {};
+    auto arc = [] (Arc *) {};
+    const std::function<void(Node *)> node_f = node;
+    const std::function<void(Arc *)> arc_f = arc;
+
+    EXPECT_FALSE((is_built_with<G, GT>(wrong))) << what << ", for the nodes";
+    EXPECT_FALSE((is_built_with<G, GT>(wrong, nullptr))) << what << ", for the nodes, and nullptr";
+    EXPECT_FALSE((is_built_with<G, GT>(wrong, arc))) << what << ", for the nodes, and a lambda";
+    EXPECT_FALSE((is_built_with<G, GT>(wrong, arc_f))) << what << ", for the nodes, and a std::function";
+    EXPECT_FALSE((is_built_with<G, GT>(wrong, true))) << what << ", for the nodes, and a flag";
+    EXPECT_FALSE((is_built_with<G, GT>(wrong, wrong))) << what << ", for the nodes and for the arcs";
+    EXPECT_FALSE((is_built_with<G, GT>(nullptr, wrong))) << what << ", for the arcs, and nullptr";
+    EXPECT_FALSE((is_built_with<G, GT>(node, wrong))) << what << ", for the arcs, and a lambda";
+    EXPECT_FALSE((is_built_with<G, GT>(node_f, wrong))) << what << ", for the arcs, and a std::function";
+    EXPECT_FALSE((is_built_with<G, GT>(true, wrong))) << what << ", for the arcs, and a flag";
+    EXPECT_FALSE((is_built_with<G, GT>(1, wrong))) << what << ", for the arcs, and an integer";
+  }
+
+  /// The above, with each kind of function that converts to `bool`
+  template <class G, class GT>
+  void expect_no_wrong_function()
+  {
+    using Node = typename GT::Node;
+    using Arc = typename GT::Arc;
+    expect_not_taken<G, GT>([] (int) {}, "a lambda that takes an int");
+    expect_not_taken<G, GT>([] {}, "a lambda that takes nothing");
+    expect_not_taken<G, GT>([] (Node *, Arc *) {}, "a lambda that takes two items");
+    expect_not_taken<G, GT>([] (int) mutable {}, "a mutable lambda");
+    expect_not_taken<G, GT>([] (int) noexcept {}, "a lambda that does not throw");
+    const auto constant = [] (int) {};
+    expect_not_taken<G, GT>(constant, "a const lambda");
+    expect_not_taken<G, GT>(&takes_an_int, "a pointer to a function");
+    expect_not_taken<G, GT>(takes_an_int, "the name of a function");
+
+    // That of the other item
+    auto node = [] (Node *) {};
+    auto arc = [] (Arc *) {};
+    EXPECT_FALSE((is_built_with<G, GT>(arc))) << "a function of an arc, for the nodes";
+    EXPECT_FALSE((is_built_with<G, GT>(arc, node))) << "the two functions, each in the place of the other";
+    EXPECT_FALSE((is_built_with<G, GT>(node, node))) << "a function of a node, for the arcs";
+    EXPECT_FALSE((is_built_with<G, GT>(&count_arc<GT>))) << "a pointer to a function of an arc, for the nodes";
+    EXPECT_TRUE((is_built_with<G, GT>(node, arc)));
+  }
+}
+
+// A lambda without captures and a pointer to a function convert to bool: one
+// that cannot be called on an item was taken for the flag true, and never
+// called. No guard is built with it
+TYPED_TEST(GuardFunctions, AFunctionOfSomethingElseIsNotTakenForAFlag)
+{
+  expect_no_wrong_function<Cookie_Guard<TypeParam>, TypeParam>();
+  expect_no_wrong_function<Cookie_Saver<TypeParam>, TypeParam>();
+}
+
+namespace
+{
+  /// Expects that no guard of the class G takes node, a function of a node,
+  /// nor arc, one of an arc, with a flag in the other place
+  template <class G, class GT, class NF, class AF>
+  void expect_not_beside_a_flag(NF && node, AF && arc, const std::string & what)
+  {
+    int x = 0;
+    int * pointer = &x;
+    const auto check = [&] (auto flag, const char * name)
+      {
+        EXPECT_FALSE((is_built_with<G, GT>(node, flag))) << what << ", for the nodes, and " << name;
+        EXPECT_FALSE((is_built_with<G, GT>(flag, arc))) << what << ", for the arcs, and " << name;
+      };
+    check(true, "a bool");
+    check(0, "an integer");
+    check(0.5, "a number");
+    check(pointer, "a pointer to an object");
+    check(std::false_type(), "std::false_type");
+    check(Flag_With_A_Call(), "a class with an operator bool");
+    EXPECT_TRUE((is_built_with<G, GT>(node))) << what << ", for the nodes alone";
+    EXPECT_TRUE((is_built_with<G, GT>(node, nullptr))) << what << ", for the nodes, and nullptr";
+    EXPECT_TRUE((is_built_with<G, GT>(nullptr, arc))) << what << ", for the arcs, and nullptr";
+    EXPECT_TRUE((is_built_with<G, GT>(node, arc))) << what << ", for the nodes and for the arcs";
+  }
+
+  /// The above, with each kind of function
+  template <class G, class GT>
+  void expect_no_function_beside_a_flag()
+  {
+    using Node = typename GT::Node;
+    using Arc = typename GT::Arc;
+    int state = 0; // a capture
+    const auto node = [] (Node *) {};
+    const auto arc = [] (Arc *) {};
+    expect_not_beside_a_flag<G, GT>([] (Node *) {}, [] (Arc *) {}, "a lambda");
+    expect_not_beside_a_flag<G, GT>(node, arc, "a const lambda");
+    expect_not_beside_a_flag<G, GT>([] (Node *) mutable {}, [] (Arc *) mutable {}, "a mutable lambda");
+    expect_not_beside_a_flag<G, GT>([] (Node *) noexcept {}, [] (Arc *) noexcept {}, "a lambda that does not throw");
+    expect_not_beside_a_flag<G, GT>(&count_node<GT>, &count_arc<GT>, "a pointer to a function");
+    expect_not_beside_a_flag<G, GT>(count_node<GT>, count_arc<GT>, "the name of a function");
+
+    // These do not convert to bool
+    expect_not_beside_a_flag<G, GT>([] (auto *) {}, [] (auto *) {}, "a generic lambda");
+    expect_not_beside_a_flag<G, GT>([&state] (Node *) { ++state; }, [&state] (Arc *) { ++state; },
+                                    "a lambda with captures");
+    expect_not_beside_a_flag<G, GT>(std::function<void(Node *)>(node), std::function<void(Arc *)>(arc),
+                                    "a std::function");
+  }
+
+  /// Converts to a std::function and is not one, nor can be called
+  template <class Item>
+  struct Gives_A_Function
+  {
+    void (*function)(Item *);
+
+    operator std::function<void(Item *)>() const { return function; }
+  };
+
+  /// Converts to `bool` by its own operator, and can be called on a node
+  template <class GT>
+  struct Flag_That_Takes_A_Node
+  {
+    operator bool() const { return true; }
+    void operator()(typename GT::Node *) const { ++Counts::nodes; }
+  };
+}
+
+// Beside a flag, a function of a node or of an arc was taken for the flag
+// true, and never called. No guard is built with the two
+TYPED_TEST(GuardFunctions, AFunctionBesideAFlagIsNotTakenForAnother)
+{
+  expect_no_function_beside_a_flag<Cookie_Guard<TypeParam>, TypeParam>();
+  expect_no_function_beside_a_flag<Cookie_Saver<TypeParam>, TypeParam>();
+}
+
+// What is beside a function and is not a flag is taken as before, and so is
+// a class with an operator bool beside a flag, even if it can be called
+TYPED_TEST(GuardFunctions, WhatIsBesideAFunctionAndIsNotAFlagIsStillTaken)
+{
+  using Node = typename TypeParam::Node;
+  using Arc = typename TypeParam::Arc;
+  using Fixture = TestFixture;
+  const auto check = [] (auto with)
+    {
+      auto node = [] (Node *) { ++Counts::nodes; };
+      auto arc = [] (Arc *) { ++Counts::arcs; };
+      const Gives_A_Function<Node> gives_node{&count_node<TypeParam>};
+      const Gives_A_Function<Arc> gives_arc{&count_arc<TypeParam>};
+      EXPECT_EQ(with(node, gives_arc), Fixture::Both) << "a lambda, and what converts to a std::function";
+      EXPECT_EQ(with(gives_node, arc), Fixture::Both) << "what converts to a std::function, and a lambda";
+      EXPECT_EQ(with(Flag_That_Takes_A_Node<TypeParam>(), false), (Done{true, true, false, 0, 0}))
+        << "a class with an operator bool that can be called on a node, and a flag";
+    };
+  check([] (auto... args) { return guard_with<TypeParam>(args...); });
+  check([] (auto... args) { return saver_with<TypeParam>(args...); });
+}
+
+// What converts to bool and is not a function is a flag, as before
+TYPED_TEST(GuardFunctions, WhatIsNotAFunctionIsStillAFlag)
+{
+  int x = 0;
+  int * pointer = &x;
+  int * null = nullptr;
+  const auto check = [pointer, null] (auto with)
+    {
+      EXPECT_EQ(with(std::true_type(), std::false_type()), (Done{true, true, false, 0, 0})) << "std::true_type";
+      EXPECT_EQ(with(std::false_type(), std::true_type()), (Done{true, false, true, 0, 0})) << "std::false_type";
+      EXPECT_EQ(with(Flag_With_A_Call(), false), (Done{true, true, false, 0, 0})) << "a class with an operator bool";
+      EXPECT_EQ(with(false, Flag_With_A_Call()), (Done{true, false, true, 0, 0})) << "a class with an operator bool";
+      EXPECT_EQ(with(pointer, null), (Done{true, true, false, 0, 0})) << "pointers to an object";
+      EXPECT_EQ(with(null, pointer), (Done{true, false, true, 0, 0})) << "pointers to an object";
+      EXPECT_EQ(with(0.5, 0.0), (Done{true, true, false, 0, 0})) << "numbers";
+    };
+  check([] (auto... args) { return guard_with<TypeParam>(args...); });
+  check([] (auto... args) { return saver_with<TypeParam>(args...); });
+}
+
+// =============================================================================
+// The examples of the documentation, as cookie_guard.H writes them
+// =============================================================================
+
+namespace
+{
+  // The data of the examples, which counts those that live
+  struct My_Data
+  {
+    static inline long long alive = 0;
+
+    My_Data() { ++alive; }
+    My_Data(const My_Data &) { ++alive; }
+    My_Data & operator=(const My_Data &) = default;
+    ~My_Data() { --alive; }
+  };
+
+  using Temp_Data = My_Data;
+  using MyNodeData = My_Data;
+  using MyArcData = My_Data;
+  using TempData = My_Data;
+
+  // What stands for the logic of an algorithm: it throws at its call
+  // number fail_at, counted from 1, or never if fail_at is 0
+  struct Step
+  {
+    size_t fail_at, calls = 0;
+
+    void operator()()
+    {
+      if (++calls == fail_at)
+        throw std::runtime_error("the algorithm fails");
+    }
+  };
+
+  // The example of the file for Cookie_Guard
+  template <class GT>
+  void my_algorithm(GT & g, Step & step)
+  {
+    Array<My_Data> data = Array<My_Data>::create(g.get_num_nodes());
+    Cookie_Guard<GT> guard(g);  // will clear cookies on exit
+
+    // Use cookies for algorithm...
+    size_t i = 0;
+    g.for_each_node([&data, &i] (auto p) { NODE_COOKIE(p) = &data(i++); });
+
+    step(); // ... algorithm logic that might throw ...
+
+  } // guard destructor clears all cookies, before data goes
+
+  // The example of the file for Cookie_Saver
+  template <class GT>
+  void nested_algorithm(GT & g, Step & step)
+  {
+    Array<Temp_Data> data = Array<Temp_Data>::create(g.get_num_nodes());
+
+    // Another algorithm already stored data in cookies
+    Cookie_Saver<GT> saver(g);  // saves current cookies
+
+    // Now we can use cookies freely
+    size_t i = 0;
+    g.for_each_node([&data, &i] (auto p) { NODE_COOKIE(p) = &data(i++); });
+
+    step(); // ... do work that might throw ...
+
+  } // saver destructor restores original cookies, before data goes
+
+  // The example of the constructor of Cookie_Guard with deleters, and an
+  // algorithm that allocates the data of each node and arc
+  template <class GT>
+  void algorithm_with_deleters(GT & g, Step & step)
+  {
+    using Node = typename GT::Node;
+    using Arc = typename GT::Arc;
+
+    g.reset_cookie_nodes(); // nothing of another algorithm for the deleters
+    g.reset_cookie_arcs();
+    Cookie_Guard<GT> guard(g,
+      [](Node* p) { delete static_cast<MyNodeData*>(NODE_COOKIE(p)); },
+      [](Arc* a) { delete static_cast<MyArcData*>(ARC_COOKIE(a)); }
+    );
+
+    for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
+      {
+        step();
+        NODE_COOKIE(it.get_curr()) = new MyNodeData;
+      }
+    for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
+      {
+        step();
+        ARC_COOKIE(it.get_curr()) = new MyArcData;
+      }
+    step();
+  }
+
+  // The example of the constructor of Cookie_Saver with a cleanup, and an
+  // algorithm that allocates the data of each node
+  template <class GT>
+  void algorithm_with_cleanup(GT & g, Step & step)
+  {
+    using Node = typename GT::Node;
+
+    Cookie_Saver<GT> saver(g,
+      [](Node* p) { delete static_cast<TempData*>(NODE_COOKIE(p)); },
+      nullptr  // no arc cleanup needed
+    );
+    g.reset_cookie_nodes(); // saved: nothing of another algorithm for the cleanup
+
+    for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
+      {
+        step();
+        NODE_COOKIE(it.get_curr()) = new TempData;
+      }
+    step();
+  }
+
+  template <class GT>
+  struct GuardExamples : public ::testing::Test
+  {
+    // Calls algorithm(g, step) on a graph whose cookies point to data of
+    // somebody else, with the algorithm failing at each of its steps and
+    // at none, and checks that no data is lost or freed twice, and that
+    // the cookies end as kept says: given back, or cleared
+    template <class Algorithm>
+    static void check(Algorithm algorithm, const bool kept_nodes, const bool kept_arcs)
+    {
+      for (size_t fail_at = 0; fail_at <= 8; ++fail_at)
+        {
+          SCOPED_TRACE("the algorithm fails at its step " + std::to_string(fail_at));
+          Path_Graph<GT> graph(3);
+          Array<My_Data> of_another = Array<My_Data>::create(5);
+          for (size_t i = 0; i < 3; ++i)
+            NODE_COOKIE(graph.nodes(i)) = &of_another(i);
+          for (size_t j = 0; j < 2; ++j)
+            ARC_COOKIE(graph.arcs(j)) = &of_another(3 + j);
+          const long long alive = My_Data::alive;
+
+          Step step{fail_at};
+          bool thrown = false;
+          try
+            {
+              algorithm(graph.g, step);
+            }
+          catch (const std::runtime_error &)
+            {
+              thrown = true;
+            }
+
+          EXPECT_EQ(thrown, fail_at != 0 and fail_at <= step.calls);
+          EXPECT_EQ(My_Data::alive, alive) << "the data that lives is not that of before";
+          for (size_t i = 0; i < 3; ++i)
+            EXPECT_EQ(NODE_COOKIE(graph.nodes(i)), kept_nodes ? &of_another(i) : nullptr) << "node " << i;
+          for (size_t j = 0; j < 2; ++j)
+            EXPECT_EQ(ARC_COOKIE(graph.arcs(j)), kept_arcs ? &of_another(3 + j) : nullptr) << "arc " << j;
+        }
+    }
+  };
+}
+
+TYPED_TEST_SUITE(GuardExamples, graph_harness::All_Kinds);
+
+TYPED_TEST(GuardExamples, TheExampleOfTheFileForCookieGuard)
+{
+  TestFixture::check(my_algorithm<TypeParam>, false, false);
+}
+
+TYPED_TEST(GuardExamples, TheExampleOfTheFileForCookieSaver)
+{
+  TestFixture::check(nested_algorithm<TypeParam>, true, true);
+}
+
+// The example of the constructor: two lambdas without captures, which
+// before 7.11.2 were ambiguous between the flags and the functions. With
+// the cookies set to nullptr first, the deleters free the data of the
+// algorithm and nothing else, wherever it fails.
+TYPED_TEST(GuardExamples, TheExampleOfTheDeletersFreesOnlyTheDataOfTheAlgorithm)
+{
+  TestFixture::check(algorithm_with_deleters<TypeParam>, false, false);
+}
+
+// With the cookies set to nullptr once they are saved, the cleanup frees
+// the data of the algorithm and nothing else, wherever it fails; the
+// cookies of the arcs, which it does not save, stay.
+TYPED_TEST(GuardExamples, TheExampleOfTheCleanupFreesOnlyTheDataOfTheAlgorithm)
+{
+  TestFixture::check(algorithm_with_cleanup<TypeParam>, true, true);
 }
