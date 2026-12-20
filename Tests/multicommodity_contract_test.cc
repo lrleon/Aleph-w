@@ -201,6 +201,51 @@ TEST(MulticommoditySolver, CapacitiesDemandsAndLoops)
       }
 }
 
+// Two commodities share four parallel arcs of capacity 1, each one with its
+// own cost, which is 1, 0 or -1 over a base cost of 7
+TEST(MulticommoditySolver, TwoCommoditiesWithTheirOwnCosts)
+{
+  for (int code = 0; code < 81; ++code)
+    for (int d = 0; d < 4; ++d)
+      for (int e = 0; e < 4; ++e)
+        {
+          Net net;
+          Node * s = net.insert_node();
+          Node * t = net.insert_node();
+          Array<Plain_Arc> arcs;
+          for (int i = 0, digit = code; i < 4; ++i, digit /= 3)
+            arcs.append(Plain_Arc{0, 1, 1, {digit%3 - 1, (digit + i)%3 - 1}, net.insert_arc(s, t, 1, 7)});
+
+          // The costs of the first one go before the second one exists
+          net.add_commodity(s, t, d);
+          for (size_t i = 0; i < 4; ++i)
+            arcs(i).arc->set_cost(0, arcs(i).cost[0]);
+          net.add_commodity(s, t, e);
+          for (size_t i = 0; i < 4; ++i)
+            arcs(i).arc->set_cost(1, arcs(i).cost[1]);
+
+          int want = No_Flow;
+          for (int f = 0; f < 81; ++f) // each arc is out or of one of them
+            {
+              int used[2] = {}, total = 0;
+              for (int i = 0, x = f; i < 4; ++i, x /= 3)
+                if (x%3 != 0)
+                  {
+                    ++used[x%3 - 1];
+                    total += arcs(i).cost[x%3 - 1];
+                  }
+              if (used[0] == d and used[1] == e)
+                want = std::min(want, total);
+            }
+
+          Array<Plain_Commodity> commodities;
+          commodities.append(Plain_Commodity{0, 1, d});
+          commodities.append(Plain_Commodity{0, 1, e});
+          ASSERT_TRUE(check(net, arcs, commodities, want))
+            << "costs " << code << ", demands " << d << " and " << e;
+        }
+}
+
 // Without arcs only a commodity that needs no flow is met, wherever it is
 TEST(MulticommoditySolver, WithoutArcs)
 {
@@ -1174,6 +1219,69 @@ TEST(MulticommodityDemands, CapacitiesWithTheirSlack)
       arc->set_flow(0, flow);
       EXPECT_EQ(net.capacities_respected(), respected) << flow;
     }
+}
+
+// Every sequence of 4 costs among the base one, 0 and another, with a
+// commodity added before each one: the last cost is the one that counts
+TEST(MulticommodityCosts, EverySequence)
+{
+  constexpr double base = 7;
+  for (int code = 0; code < 81; ++code)
+    for (int when = 0; when < 16; ++when)
+      {
+        Net net;
+        Node * s = net.insert_node();
+        Node * t = net.insert_node();
+        Arc * arc = net.insert_arc(s, t, 10, base);
+        double want = base;
+        for (int i = 0, digit = code; i < 4; ++i, digit /= 3)
+          {
+            if (when >> i & 1)
+              net.add_commodity(s, t, 1);
+            want = digit%3 == 0 ? base : digit%3 == 1 ? 0 : 3;
+            arc->set_cost(1, want); // also before there are two commodities
+            EXPECT_EQ(arc->cost(1), want);
+          }
+        net.add_commodity(s, t, 1);
+        EXPECT_EQ(arc->cost(1), want) << code << ' ' << when;
+        EXPECT_EQ(arc->cost(0), base); // it has none of its own
+        EXPECT_EQ(arc->cost(2), base);
+      }
+}
+
+// A commodity that was free and has a cost again is no longer free: a 0 in
+// its vector is the base cost
+TEST(MulticommodityCosts, NoLongerFree)
+{
+  Net net;
+  Node * s = net.insert_node();
+  Arc * arc = net.insert_arc(s, net.insert_node(), 10, 7);
+  net.add_commodity(s, s, 0);
+  arc->set_cost(0, 0);
+  EXPECT_EQ(arc->cost(0), 0);
+  arc->set_cost(0, 5);
+  EXPECT_EQ(arc->cost(0), 5);
+  arc->commodity_cost[0] = 0;
+  EXPECT_EQ(arc->cost(0), 7);
+}
+
+// Costs given from the last commodity to the first one, and each of them
+// free or not: none changes the others
+TEST(MulticommodityCosts, InAnyOrder)
+{
+  for (int free = 0; free < 8; ++free)
+    for (const bool backwards : {true, false})
+      {
+        Net net;
+        Arc * arc = net.insert_arc(net.insert_node(), net.insert_node(), 10, 7);
+        for (int i = 0; i < 3; ++i)
+          {
+            const int k = backwards ? 2 - i : i;
+            arc->set_cost(k, free >> k & 1 ? 0 : k + 1);
+          }
+        for (int k = 0; k < 3; ++k)
+          EXPECT_EQ(arc->cost(k), free >> k & 1 ? 0 : k + 1) << free << backwards;
+      }
 }
 
 // The costs of a commodity may be written in its vector, where 0 is the base

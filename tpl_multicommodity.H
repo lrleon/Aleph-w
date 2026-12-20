@@ -310,6 +310,9 @@ namespace Aleph
     Flow_Type base_cost = 0;                   ///< Default cost per unit flow
     std::vector<Flow_Type> commodity_flow;     ///< Flow per commodity
     std::vector<Flow_Type> commodity_cost;     ///< Cost per commodity (optional)
+    /// Commodities to which `set_cost()` gave 0: for them, a 0 in
+    /// `commodity_cost` is a cost, and for the others the base cost
+    std::vector<unsigned char> is_free; // std-interop: with the two vectors above
 
     /// Default constructor
     MCF_Arc() = default;
@@ -342,11 +345,18 @@ namespace Aleph
       return k < commodity_flow.size() ? commodity_flow[k] : Flow_Type{0};
     }
 
-    /// Get cost for commodity k
+    /** @brief Get the cost per unit for a commodity.
+     *
+     *  @param[in] k Index of the commodity.
+     *  @return the cost that `set_cost()` gave to it, which may be 0, or
+     *          `base_cost` if it has none of its own.
+     */
     Flow_Type cost(size_t k) const
     {
       if (k < commodity_cost.size() and commodity_cost[k] != 0)
         return commodity_cost[k];
+      if (k < is_free.size() and is_free[k] != 0)
+        return Flow_Type{0};
       return base_cost;
     }
 
@@ -358,12 +368,25 @@ namespace Aleph
       commodity_flow[k] = f;
     }
 
-    /// Set cost for commodity k
+    /** @brief Set the cost per unit for a commodity.
+     *
+     *  @param[in] k Index of the commodity, which may be added later.
+     *  @param[in] c The cost. With 0 the commodity goes for free through
+     *               the arc; to give it the base cost again, pass
+     *               `base_cost`.
+     *  @throw bad_alloc if there is no memory to keep it: then the costs
+     *         are as they were.
+     */
     void set_cost(size_t k, Flow_Type c)
     {
       if (k >= commodity_cost.size())
         commodity_cost.resize(k + 1, Flow_Type{0});
+      if (c == 0 and k >= is_free.size())
+        is_free.resize(k + 1, 0);
+
       commodity_cost[k] = c;
+      if (k < is_free.size())
+        is_free[k] = c == 0 ? 1 : 0;
     }
 
     /** @brief Initialize for K commodities.
