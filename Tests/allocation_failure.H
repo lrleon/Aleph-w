@@ -37,7 +37,8 @@
  * replaces the global operator new: while a No_Memory lives, every
  * allocation through it throws std::bad_alloc, and while a Fail_At lives,
  * the one with the number that it was given does. allocations counts them
- * all, and allocated_bytes what they ask for.
+ * all, allocated_bytes what they ask for, and allocations_of_size those of
+ * watched_size bytes.
  *
  * ThreadSanitizer has its own global operator new and delete, which
  * collide with these at link time, so under it nothing is replaced and
@@ -69,6 +70,8 @@ namespace
   size_t allocations = 0;
   [[maybe_unused]] size_t allocated_bytes = 0; // those asked for and not refused, freed or not
   size_t fail_at = 0; // the number of the allocation that throws; 0 for none
+  [[maybe_unused]] size_t watched_size = 0; // the size to count in allocations_of_size; 0 for none
+  [[maybe_unused]] size_t allocations_of_size = 0;
 
   // While it lives, every allocation through operator new fails
   struct No_Memory
@@ -99,6 +102,8 @@ namespace
   void * allocate(const std::size_t size)
   {
     ++allocations;
+    if (size == watched_size and size != 0)
+      ++allocations_of_size;
     if (fail_allocations or allocations == fail_at)
       {
         ++refused_allocations;

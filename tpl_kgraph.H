@@ -94,8 +94,11 @@ namespace Aleph
    *
    * Side effects:
    * - Uses the `Depth_First` control bit on nodes and arcs to test connectivity.
-   * - Overwrites node cookies to store the GT -> Net mapping when the
-   *   auxiliary network is built.
+   * - Uses the node cookies to store the GT -> Net mapping while the
+   *   auxiliary network exists. On exit, by return or by exception, each
+   *   node has the cookie that it had on entry.
+   * - The filter must not change a cookie, since what it writes is not given
+   *   back, nor depend on the cookie of a node, which the function uses.
    *
    * @param[in,out] g Graph to analyze.
    * @param[in] sa the filter of the arcs, which each iterator copies.
@@ -145,8 +148,9 @@ namespace Aleph
     typedef Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class>> Net;
     Net net;
 
-    // Cookie_Guard clears cookies when function exits (prevents dangling pointers)
-    Cookie_Guard<GT> cookie_guard(g, true, false);
+    // The nodes get back the cookies that they have, when the function
+    // exits: none is left pointing to a node of the network
+    Cookie_Saver<GT> saved_cookies(g, true, false);
 
     typename Net::Node *source = nullptr;
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
@@ -241,8 +245,11 @@ namespace Aleph
    *
    * Side effects:
    * - Uses the `Depth_First` control bit on nodes and arcs to test connectivity.
-   * - Overwrites node cookies to map GT <-> Net nodes when the auxiliary
-   *   network is built.
+   * - Uses the node cookies to map GT <-> Net nodes while the auxiliary
+   *   network exists. On exit, by return or by exception, each node has
+   *   the cookie that it had on entry.
+   * - The filter must not change a cookie, since what it writes is not given
+   *   back, nor depend on the cookie of a node, which the function uses.
    * - Overwrites arc cookies on the auxiliary network to map back to GT arcs.
    *
    * @tparam GT Graph type (undirected).
@@ -338,6 +345,11 @@ namespace Aleph
     Net net;
     DynMapTreap<typename Net::Node *, typename GT::Node *> net_node_map;
     DynMapTreap<typename Net::Arc *, typename GT::Arc *> net_arc_map;
+
+    // The nodes get back the cookies that they have, when the function
+    // exits: none is left pointing to a node of the network
+    Cookie_Saver<GT> saved_cookies(g, true, false);
+
     typename Net::Node *source = nullptr;
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
       {
@@ -483,8 +495,12 @@ namespace Aleph
    *
    * Side effects:
    * - Uses the `Depth_First` control bit on nodes and arcs to test connectivity.
-   * - Overwrites node cookies to store the GT -> Net mapping (and auxiliary
-   *   mappings during the reduction) when the auxiliary network is built.
+   * - Uses the node cookies to store the GT -> Net mapping (and auxiliary
+   *   mappings during the reduction) while the auxiliary network exists.
+   *   On exit, by return or by exception, each node has the cookie that it
+   *   had on entry.
+   * - The filter must not change a cookie, since what it writes is not given
+   *   back, nor depend on the cookie of a node, which the function uses.
    *
    * @tparam GT Graph type (undirected).
    * @tparam Max_Flow Maximum flow functor.
@@ -538,8 +554,9 @@ namespace Aleph
     typedef Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class>> Net;
     Net net;
 
-    // Cookie_Guard clears cookies when function exits (prevents dangling pointers)
-    Cookie_Guard<GT> cookie_guard(g, true, false);
+    // The nodes get back the cookies that they have, when the function
+    // exits: none is left pointing to a node of the network
+    Cookie_Saver<GT> saved_cookies(g, true, false);
 
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
       {

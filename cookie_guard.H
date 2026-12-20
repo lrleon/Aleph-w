@@ -41,28 +41,29 @@
  *
  *  - **Cookie_Guard**: Automatically clears all cookies when the guard
  *    goes out of scope. Useful for exception safety - ensures cookies
- *    are cleaned even if an exception is thrown.
+ *    are cleaned even if an exception is thrown. It clears every cookie,
+ *    also one that another algorithm had left there.
  *
  *  - **Cookie_Saver**: Saves current cookie values and restores them
  *    when the guard goes out of scope. Useful when an algorithm needs
  *    to temporarily use cookies without destroying data from a previous
- *    algorithm.
+ *    algorithm, as a mapping to a copy of the graph.
  *
  *  @par Example - Cookie_Guard (cleanup on exit)
  *  @code
  *  template <class GT>
  *  void my_algorithm(GT & g)
  *  {
+ *    Array<My_Data> data = Array<My_Data>::create(g.get_num_nodes());
  *    Cookie_Guard<GT> guard(g);  // will clear cookies on exit
- *    
+ *
  *    // Use cookies for algorithm...
- *    for_each_node(g, [](auto * p) {
- *      NODE_COOKIE(p) = new MyData();
- *    });
- *    
+ *    size_t i = 0;
+ *    g.for_each_node([&data, &i] (auto p) { NODE_COOKIE(p) = &data(i++); });
+ *
  *    // ... algorithm logic that might throw ...
- *    
- *  } // guard destructor clears all cookies (and optionally deletes)
+ *
+ *  } // guard destructor clears all cookies, before data goes
  *  @endcode
  *
  *  @par Example - Cookie_Saver (preserve and restore)
@@ -70,23 +71,24 @@
  *  template <class GT>
  *  void nested_algorithm(GT & g)
  *  {
+ *    Array<Temp_Data> data = Array<Temp_Data>::create(g.get_num_nodes());
+ *
  *    // Another algorithm already stored data in cookies
  *    Cookie_Saver<GT> saver(g);  // saves current cookies
- *    
+ *
  *    // Now we can use cookies freely
- *    for_each_node(g, [](auto * p) {
- *      NODE_COOKIE(p) = new TempData();
- *    });
- *    
- *    // ... do work ...
- *    
- *    // Clean up our temporary data
- *    for_each_node(g, [](auto * p) {
- *      delete static_cast<TempData*>(NODE_COOKIE(p));
- *    });
- *    
- *  } // saver destructor restores original cookies
+ *    size_t i = 0;
+ *    g.for_each_node([&data, &i] (auto p) { NODE_COOKIE(p) = &data(i++); });
+ *
+ *    // ... do work that might throw ...
+ *
+ *  } // saver destructor restores original cookies, before data goes
  *  @endcode
+ *
+ *  Both take, instead of the flags, a function to call on each node and
+ *  one to call on each arc, for cookies that own what they point to: see
+ *  the warning of those constructors, which call the functions on every
+ *  cookie that they find.
  *
  *  @ingroup Graphs
  *  @author Leandro Rabindranath León
@@ -95,11 +97,48 @@
 #ifndef COOKIE_GUARD_H
 #define COOKIE_GUARD_H
 
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <type_traits>
 #include <vector>
 #include <utility>
 #include <tpl_graph.H>
 
 namespace Aleph {
+
+/// What the guards of the cookies of a graph need of their arguments
+namespace cookie_guard_detail
+{
+  /// A function for the items of a graph, its nodes or its arcs: a
+  /// callable that takes a pointer to an Item. F may be a reference: what
+  /// counts is the copy that a guard keeps
+  template <class F, class Item>
+  concept Item_Function = std::is_invocable_v<std::decay_t<F> &, Item *>;
+
+  /// An Item_Function, or `nullptr` for none
+  template <class F, class Item>
+  concept Optional_Item_Function = std::is_null_pointer_v<std::decay_t<F>> or Item_Function<F, Item>;
+
+  /// A function that may be taken for a flag: it converts to `bool`,
+  /// through a pointer to a function. That conversion does not go on to
+  /// `int`; those of a number and of a class with an `operator bool` do
+  template <class F>
+  concept Function_As_Flag = std::is_convertible_v<F, bool> and not std::is_convertible_v<F, int>
+    and (std::is_function_v<std::remove_pointer_t<std::decay_t<F>>>
+         or requires { &std::decay_t<F>::operator(); });
+
+  /// What can only be a flag in the place of the items of type Item
+  template <class F, class Item>
+  concept Only_A_Flag = not Optional_Item_Function<F, Item> and std::is_convertible_v<F, bool>;
+
+  /// The arguments for the nodes and for the arcs make a guard take a
+  /// function for a flag: one of them is such a function, and one of them,
+  /// the same or the other, can only be a flag
+  template <class NF, class Node, class AF, class Arc>
+  concept Function_Taken_For_A_Flag = (Function_As_Flag<NF> or Function_As_Flag<AF>)
+    and (Only_A_Flag<NF, Node> or Only_A_Flag<AF, Arc>);
+} // namespace cookie_guard_detail
 
 /** @brief RAII guard that clears graph cookies on destruction.
  *
@@ -108,6 +147,11 @@ namespace Aleph {
  *  safety in graph algorithms.
  *
  *  @tparam GT Graph type (must have Node and Arc types with cookies).
+ *
+ *  @warning The guard sets to `nullptr` every cookie that it guards, also
+ *           one that was there before it, as a mapping to a copy of the
+ *           graph. To give back the cookies that were there, use
+ *           Cookie_Saver.
  *
  *  @par Thread Safety
  *  Not thread-safe. Each thread should use its own guard.
@@ -129,7 +173,7 @@ public:
   using Arc_Deleter = std::function<void(Arc*)>;
 
 private:
-  GT & graph;
+  GT * graph; // a pointer, and not a reference, for the move assignment
   bool clear_nodes;
   bool clear_arcs;
   Node_Deleter node_deleter;
@@ -144,14 +188,23 @@ public:
    *  @param _clear_arcs Whether to clear arc cookies (default: true).
    */
   Cookie_Guard(const GT & g, bool _clear_nodes = true, bool _clear_arcs = true) noexcept
-    : graph(const_cast<GT &>(g)), clear_nodes(_clear_nodes), clear_arcs(_clear_arcs),
+    : graph(const_cast<GT *>(std::addressof(g))), clear_nodes(_clear_nodes), clear_arcs(_clear_arcs),
       node_deleter(nullptr), arc_deleter(nullptr), active(true)
   {}
 
   /** @brief Construct with custom deleters for cookie data.
    *
    *  Use this constructor when cookies point to dynamically allocated
-   *  data that needs to be freed.
+   *  data that needs to be freed. The cookies of the arcs are cleared only
+   *  if `ad` is given.
+   *
+   *  @warning The deleters are called on every node, and on every arc,
+   *           whatever its cookie has. If the cookies had something before
+   *           the guard, as a mapping to a copy of the graph, and an
+   *           exception leaves before the algorithm has written all of
+   *           its own, the deleters free what the algorithm did not
+   *           allocate. Set the cookies to `nullptr` first, as the example
+   *           does, with a deleter that takes a `nullptr`.
    *
    *  @param g Graph to guard (const_cast applied - cookies are mutable).
    *  @param nd Node deleter function (called for each node before clearing).
@@ -159,6 +212,8 @@ public:
    *
    *  @par Example
    *  @code
+   *  g.reset_cookie_nodes(); // nothing of another algorithm for the deleters
+   *  g.reset_cookie_arcs();
    *  Cookie_Guard<GT> guard(g,
    *    [](Node* p) { delete static_cast<MyNodeData*>(NODE_COOKIE(p)); },
    *    [](Arc* a) { delete static_cast<MyArcData*>(ARC_COOKIE(a)); }
@@ -166,9 +221,49 @@ public:
    *  @endcode
    */
   Cookie_Guard(const GT & g, Node_Deleter nd, Arc_Deleter ad = nullptr) noexcept
-    : graph(const_cast<GT &>(g)), clear_nodes(true), clear_arcs(ad != nullptr),
+    : graph(const_cast<GT *>(std::addressof(g))), clear_nodes(true), clear_arcs(ad != nullptr),
       node_deleter(std::move(nd)), arc_deleter(std::move(ad)), active(true)
   {}
+
+  /** @brief Construct with deleters given as any callables.
+   *
+   *  The same as the constructor that takes a `Node_Deleter` and an
+   *  `Arc_Deleter`, with its warning, for a lambda, a function or a
+   *  function object given as it is: a lambda without captures and a
+   *  pointer to a function convert also to `bool`, and without this
+   *  overload the first one would be ambiguous between the two other
+   *  constructors and the second one would be taken for a flag.
+   *
+   *  @tparam ND Callable with a `Node *`, that can be copied.
+   *  @tparam AD Callable with an `Arc *`, that can be copied, or
+   *             `std::nullptr_t`.
+   *  @param g Graph to guard (const_cast applied - cookies are mutable).
+   *  @param nd Node deleter (called for each node before clearing).
+   *  @param ad Arc deleter (called for each arc before clearing), or
+   *            `nullptr` to leave the cookies of the arcs.
+   *  @throw std::bad_alloc If there is no memory to keep a deleter.
+   */
+  template <cookie_guard_detail::Item_Function<Node> ND,
+            cookie_guard_detail::Optional_Item_Function<Arc> AD = std::nullptr_t>
+  Cookie_Guard(const GT & g, ND && nd, AD && ad = nullptr)
+    : Cookie_Guard(g, Node_Deleter(std::forward<ND>(nd)), Arc_Deleter(std::forward<AD>(ad)))
+  {}
+
+  /** @brief Not a flag: a function that would be taken for one.
+   *
+   *  A pointer to a function and a lambda without captures convert to
+   *  `bool`. Without this overload, one would be taken for the flag `true`
+   *  and never called in two cases: if it cannot be called with a
+   *  `Node *`, in the place of the nodes, or with an `Arc *`, in that of
+   *  the arcs; and if it can, but the other argument is a flag. To leave
+   *  the cookies of the arcs, give the function of the nodes alone.
+   *
+   *  @tparam ND What is given for the nodes.
+   *  @tparam AD What is given for the arcs.
+   */
+  template <class ND, class AD = std::nullptr_t>
+    requires cookie_guard_detail::Function_Taken_For_A_Flag<ND, Node, AD, Arc>
+  Cookie_Guard(const GT &, ND &&, AD && = nullptr) = delete;
 
   /// Copying disabled
   Cookie_Guard(const Cookie_Guard &) = delete;
@@ -183,19 +278,36 @@ public:
     other.active = false;
   }
 
-  /// Move assignment transfers ownership
+  /** @brief Move assignment: finishes its own job and takes that of `other`.
+   *
+   *  A guard that still has its job to do clears now the cookies of its
+   *  graph, with its own deleters, as its destructor would. Then it takes
+   *  the graph, the flags, the deleters and the job of `other`, which is
+   *  left released.
+   *
+   *  The exception is two jobs to do on the same graph: nothing is cleared
+   *  now, since the code between the two guards may be using the cookies,
+   *  and at the end they are cleared as `other` was told to.
+   *
+   *  @param other Guard whose job this one takes.
+   *  @return This guard.
+   *  @note A deleter that throws ends the program, as in the destructor.
+   */
   Cookie_Guard & operator=(Cookie_Guard && other) noexcept
   {
-    if (this != &other)
-      {
-        release();
-        clear_nodes = other.clear_nodes;
-        clear_arcs = other.clear_arcs;
-        node_deleter = std::move(other.node_deleter);
-        arc_deleter = std::move(other.arc_deleter);
-        active = other.active;
-        other.active = false;
-      }
+    if (this == &other)
+      return *this;
+
+    if (not (other.active and other.graph == graph))
+      clear_now(); // its own job, if it has not done it
+
+    graph = other.graph;
+    clear_nodes = other.clear_nodes;
+    clear_arcs = other.clear_arcs;
+    node_deleter = std::move(other.node_deleter);
+    arc_deleter = std::move(other.arc_deleter);
+    active = other.active;
+    other.active = false;
     return *this;
   }
 
@@ -221,7 +333,7 @@ public:
 
     if (clear_nodes)
       {
-        for (auto it = graph.get_node_it(); it.has_curr(); it.next_ne())
+        for (auto it = graph->get_node_it(); it.has_curr(); it.next_ne())
           {
             Node * p = it.get_curr();
             if (node_deleter)
@@ -232,7 +344,7 @@ public:
 
     if (clear_arcs)
       {
-        for (auto it = graph.get_arc_it(); it.has_curr(); it.next_ne())
+        for (auto it = graph->get_arc_it(); it.has_curr(); it.next_ne())
           {
             Arc * a = it.get_curr();
             if (arc_deleter)
@@ -284,7 +396,7 @@ public:
   using Arc_Cleanup = std::function<void(Arc*)>;
 
 private:
-  GT & graph;
+  GT * graph; // a pointer, and not a reference, for the move assignment
   std::vector<std::pair<Node*, void*>> saved_node_cookies;
   std::vector<std::pair<Arc*, void*>> saved_arc_cookies;
   bool save_nodes;
@@ -303,7 +415,7 @@ public:
    *  @param _save_arcs Whether to save arc cookies (default: true).
    */
   Cookie_Saver(const GT & g, bool _save_nodes = true, bool _save_arcs = true)
-    : graph(const_cast<GT &>(g)), save_nodes(_save_nodes), save_arcs(_save_arcs),
+    : graph(const_cast<GT *>(std::addressof(g))), save_nodes(_save_nodes), save_arcs(_save_arcs),
       node_cleanup(nullptr), arc_cleanup(nullptr), active(true)
   {
     save_cookies();
@@ -312,11 +424,20 @@ public:
   /** @brief Construct with custom cleanup for temporary cookies.
    *
    *  Use this when your algorithm allocates data in cookies that
-   *  needs to be freed before restoring the original cookies.
+   *  needs to be freed before restoring the original cookies. The cookies
+   *  of the arcs are saved only if `ac` is given.
+   *
+   *  @warning The cleanup functions are called on every node, and on every
+   *           arc, whatever its cookie has then. If an exception leaves
+   *           before the algorithm has written all of its cookies, the
+   *           functions free the ones that the saver found, which it then
+   *           puts back. Set the cookies to `nullptr` once they are saved,
+   *           as the example does, with a function that takes a `nullptr`.
    *
    *  @param g Graph to save cookies from (const_cast applied - cookies are mutable).
    *  @param nc Node cleanup function (called before restoring).
    *  @param ac Arc cleanup function (called before restoring).
+   *  @throw std::bad_alloc If there is no memory to save the cookies.
    *
    *  @par Example
    *  @code
@@ -324,14 +445,56 @@ public:
    *    [](Node* p) { delete static_cast<TempData*>(NODE_COOKIE(p)); },
    *    nullptr  // no arc cleanup needed
    *  );
+   *  g.reset_cookie_nodes(); // saved: nothing of another algorithm for the cleanup
    *  @endcode
    */
   Cookie_Saver(const GT & g, Node_Cleanup nc, Arc_Cleanup ac = nullptr)
-    : graph(const_cast<GT &>(g)), save_nodes(true), save_arcs(ac != nullptr),
+    : graph(const_cast<GT *>(std::addressof(g))), save_nodes(true), save_arcs(ac != nullptr),
       node_cleanup(std::move(nc)), arc_cleanup(std::move(ac)), active(true)
   {
     save_cookies();
   }
+
+  /** @brief Construct with cleanup functions given as any callables.
+   *
+   *  The same as the constructor that takes a `Node_Cleanup` and an
+   *  `Arc_Cleanup`, with its warning, for a lambda, a function or a
+   *  function object given as it is: a lambda without captures and a
+   *  pointer to a function convert also to `bool`, and without this
+   *  overload the first one would be ambiguous between the two other
+   *  constructors and the second one would be taken for a flag.
+   *
+   *  @tparam NC Callable with a `Node *`, that can be copied.
+   *  @tparam AC Callable with an `Arc *`, that can be copied, or
+   *             `std::nullptr_t`.
+   *  @param g Graph to save cookies from (const_cast applied - cookies are mutable).
+   *  @param nc Node cleanup (called before restoring).
+   *  @param ac Arc cleanup (called before restoring), or `nullptr` to
+   *            leave the cookies of the arcs.
+   *  @throw std::bad_alloc If there is no memory to keep a function or to
+   *         save the cookies.
+   */
+  template <cookie_guard_detail::Item_Function<Node> NC,
+            cookie_guard_detail::Optional_Item_Function<Arc> AC = std::nullptr_t>
+  Cookie_Saver(const GT & g, NC && nc, AC && ac = nullptr)
+    : Cookie_Saver(g, Node_Cleanup(std::forward<NC>(nc)), Arc_Cleanup(std::forward<AC>(ac)))
+  {}
+
+  /** @brief Not a flag: a function that would be taken for one.
+   *
+   *  A pointer to a function and a lambda without captures convert to
+   *  `bool`. Without this overload, one would be taken for the flag `true`
+   *  and never called in two cases: if it cannot be called with a
+   *  `Node *`, in the place of the nodes, or with an `Arc *`, in that of
+   *  the arcs; and if it can, but the other argument is a flag. To leave
+   *  the cookies of the arcs, give the function of the nodes alone.
+   *
+   *  @tparam NC What is given for the nodes.
+   *  @tparam AC What is given for the arcs.
+   */
+  template <class NC, class AC = std::nullptr_t>
+    requires cookie_guard_detail::Function_Taken_For_A_Flag<NC, Node, AC, Arc>
+  Cookie_Saver(const GT &, NC &&, AC && = nullptr) = delete;
 
   /// Copying disabled
   Cookie_Saver(const Cookie_Saver &) = delete;
@@ -350,12 +513,34 @@ public:
     other.active = false;
   }
 
-  /// Move assignment transfers ownership
+  /** @brief Move assignment: restores its own graph and takes the job of `other`.
+   *
+   *  A saver that still has its cookies to give back restores them now,
+   *  after its cleanup functions, as its destructor would. Then it takes
+   *  the graph, the saved cookies, the cleanup functions and the job of
+   *  `other`, which is left without it: at the end, the cleanup functions
+   *  of `other` run on the graph of `other`, and what `other` saved goes
+   *  back.
+   *
+   *  @warning With two savers of the same graph, assign to the one that was
+   *           built last, as in `inner = std::move(outer)`: the cookies go
+   *           back in the reverse order, and at the end each item has the
+   *           one that it had before both. In `outer = std::move(inner)`,
+   *           this saver first gives back the cookies of the caller, the
+   *           cleanup functions of `inner` run then on them, and what goes
+   *           back at the end is what `inner` found, the work of `outer`.
+   *
+   *  @param other Saver whose job this one takes.
+   *  @return This saver.
+   *  @note A cleanup function that throws ends the program, as in the
+   *        destructor.
+   */
   Cookie_Saver & operator=(Cookie_Saver && other) noexcept
   {
     if (this != &other)
       {
         restore_now();
+        graph = other.graph;
         saved_node_cookies = std::move(other.saved_node_cookies);
         saved_arc_cookies = std::move(other.saved_arc_cookies);
         save_nodes = other.save_nodes;
@@ -392,13 +577,13 @@ public:
     // First, cleanup current (temporary) cookies if cleanup function provided
     if (node_cleanup)
       {
-        for (auto it = graph.get_node_it(); it.has_curr(); it.next_ne())
+        for (auto it = graph->get_node_it(); it.has_curr(); it.next_ne())
           node_cleanup(it.get_curr());
       }
 
     if (arc_cleanup)
       {
-        for (auto it = graph.get_arc_it(); it.has_curr(); it.next_ne())
+        for (auto it = graph->get_arc_it(); it.has_curr(); it.next_ne())
           arc_cleanup(it.get_curr());
       }
 
@@ -445,8 +630,8 @@ private:
   {
     if (save_nodes)
       {
-        saved_node_cookies.reserve(graph.get_num_nodes());
-        for (auto it = graph.get_node_it(); it.has_curr(); it.next_ne())
+        saved_node_cookies.reserve(graph->get_num_nodes());
+        for (auto it = graph->get_node_it(); it.has_curr(); it.next_ne())
           {
             Node * p = it.get_curr();
             saved_node_cookies.emplace_back(p, NODE_COOKIE(p));
@@ -455,8 +640,8 @@ private:
 
     if (save_arcs)
       {
-        saved_arc_cookies.reserve(graph.get_num_arcs());
-        for (auto it = graph.get_arc_it(); it.has_curr(); it.next_ne())
+        saved_arc_cookies.reserve(graph->get_num_arcs());
+        for (auto it = graph->get_arc_it(); it.has_curr(); it.next_ne())
           {
             Arc * a = it.get_curr();
             saved_arc_cookies.emplace_back(a, ARC_COOKIE(a));
