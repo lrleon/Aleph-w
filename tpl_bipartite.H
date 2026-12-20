@@ -79,33 +79,60 @@ static long &color(typename GT::Arc *a)
   return ARC_COUNTER(a);
 }
 
-/** Computes the partition sets of a bipartite graph.
+/** Resets the nodes of a graph and, of its arcs, all but the cookies.
 
-A graph is bipartite if it can be divided into two subsets l and
-r such that every node in l only has edges to nodes in r and
-vice versa.
+Each node is left as reset_nodes() leaves it. Each arc is left with the
+control bits, the state and the counter in zero, as reset_arcs() leaves
+them, and with the cookie that it has: a matching, which works with the
+cookies of the nodes alone, has none of an arc to give back.
 
-compute_bipartite(g,l,r) takes a bipartite graph g and computes
-the bipartition sets named by parameters l and r, respectively. In a
-graph that is not connected, the first node of each component, in the
-order of the nodes of g, goes to l.
+@param[in] g the graph.
+ */
+template <AlephGraph GT>
+static void reset_but_arc_cookies(const GT &g)
+{
+  g.reset_nodes();
+  g.for_each_arc([&g](auto a)
+                 {
+                   g.reset_bits(a);
+                   g.reset_counter(a);
+                 });
+}
 
-@param[in] g the bipartite graph.
+/** Whether some node of a graph has a cookie.
+
+A procedure that works with the cookies of the nodes, and that gives back
+the ones that they had, has nothing to keep if no node has one: to clear
+them at the end gives them back, without the array that a Cookie_Saver
+reserves for them, with an entry for each node.
+
+@param[in] g the graph.
+@return true if the cookie of some node of g is not nullptr.
+ */
+template <AlephGraph GT>
+static bool has_node_cookie(const GT &g)
+{
+  for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+    if (NODE_COOKIE(it.get_curr()) != nullptr)
+      return true;
+  return false;
+}
+
+/** The partition sets of compute_bipartite(), on a graph that is reset.
+
+@param[in] g the bipartite graph, with the counter of each node and of
+each arc in zero.
 @param[out] l one partition set.
 @param[out] r the other partition set.
 @param[in] sa the filter of the arcs, which each iterator copies.
 @exception domain_error if during computation it is determined that
 the graph is not bipartite.
 @exception bad_alloc if there is not enough memory.
-@ingroup Graphs
  */
-template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
-void compute_bipartite(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<typename GT::Node *> &r,
-                       SA sa = SA())
+template <AlephGraph GT, ArcFilter<GT> SA>
+static void bipartite_sets(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<typename GT::Node *> &r,
+                           SA &sa)
 {
-  g.reset_nodes();  // initialize counters to White
-  g.reset_arcs();
-
   if (g.get_num_nodes() == 0)
     return;
 
@@ -169,6 +196,35 @@ void compute_bipartite(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<t
     }
 }
 
+/** Computes the partition sets of a bipartite graph.
+
+A graph is bipartite if it can be divided into two subsets l and
+r such that every node in l only has edges to nodes in r and
+vice versa.
+
+compute_bipartite(g,l,r) takes a bipartite graph g and computes
+the bipartition sets named by parameters l and r, respectively. In a
+graph that is not connected, the first node of each component, in the
+order of the nodes of g, goes to l.
+
+@param[in] g the bipartite graph.
+@param[out] l one partition set.
+@param[out] r the other partition set.
+@param[in] sa the filter of the arcs, which each iterator copies.
+@exception domain_error if during computation it is determined that
+the graph is not bipartite.
+@exception bad_alloc if there is not enough memory.
+@ingroup Graphs
+ */
+template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
+void compute_bipartite(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<typename GT::Node *> &r,
+                       SA sa = SA())
+{
+  g.reset_nodes();  // initialize counters to White
+  g.reset_arcs();
+  bipartite_sets<GT, SA>(g, l, r, sa);
+}
+
 /** Class that takes a bipartite graph and computes the partition sets.
 
 A graph is bipartite if it can be divided into two subsets l and
@@ -222,9 +278,23 @@ The routine handles two type parameters:
 -# Max_Flow the maximum flow algorithm to use for the computation
 .
 
+While it works, the procedure uses the cookies of the nodes of g. On
+exit, by return or by exception, each node and each arc has the cookie
+that it had on entry. The control bits, the states and the counters of
+the nodes and of the arcs are not given back: the procedure resets them.
+
+If some node has a cookie on entry, the procedure keeps those of all the
+nodes in an array that it reserves, with an entry for each node. If no
+node has one, it reserves nothing for them.
+
+The filter finds in the cookie of each arc what the arc has on entry. It
+must not change a cookie, since what it writes is not given back, nor
+depend on the cookie of a node, which the procedure uses.
+
 @param[in] g the bipartite graph.
 @param[out] matching list of arcs that form the matching.
 @param[in] sa the filter of the arcs, which each iterator copies.
+@exception domain_error if the graph is not bipartite.
 @exception bad_alloc if there is not enough memory.
 
 @ingroup Graphs
@@ -237,18 +307,25 @@ void compute_maximum_cardinality_bipartite_matching(const GT &g,
   if (g.get_num_nodes() == 0)
     return;
 
+  // Each node gets back the cookie that it has, when the function exits:
+  // here it maps the node to its image in the net. If no node has one, to
+  // clear them does it, with nothing to save. No cookie of an arc is
+  // touched, so that there is none of them to save either
+  const bool any_cookie = has_node_cookie(g);
+  Cookie_Saver<GT> saved_cookies(g, any_cookie, false);
+  Cookie_Guard<GT> cleared_cookies(g, not any_cookie, false);
+
   DynDlist<typename GT::Node *> l, r;
 
-  compute_bipartite<GT, SA>(g, l, r, sa); // with the arcs of the net
+  // The bipartition, with the arcs of the net, on a graph that is reset
+  // as compute_bipartite() resets it, but for the cookies of the arcs
+  reset_but_arc_cookies(g);
+  bipartite_sets<GT, SA>(g, l, r, sa);
 
   // An integer flow: the capacities are 1, and with a floating flow
   // Ford-Fulkerson takes the shortest paths, some 3.5 times slower here
   typedef Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, long>> AN;
   AN net;
-
-  // Cookie_Guard ensures cookies are cleared when a function exits
-  // (prevents dangling pointers to destroyed 'net' nodes)
-  Cookie_Guard<GT> cookie_guard(g, true, true);
 
   // Use a map to store arc mapping since Max_Flow algorithms reset cookies
   DynMapTree<typename AN::Arc *, typename GT::Arc *> arc_map;
@@ -354,6 +431,7 @@ public:
 
       @param[in] g the bipartite graph.
       @param[out] matching list of arcs that form the matching.
+      @exception domain_error if the graph is not bipartite.
       @exception bad_alloc if there is not enough memory.
    */
   void operator()(const GT &g, DynDlist<typename GT::Arc *> &matching)
@@ -362,30 +440,23 @@ public:
   }
 };
 
-/** Computes the partition sets of a bipartite graph handling all
-    connected components.
+/** The partition sets of compute_bipartite_all_components(), on a graph
+    that is reset.
 
-It runs a BFS from each node that is not colored yet, as
-compute_bipartite() does, but it tells whether the graph is bipartite
-instead of throwing.
-
-@param[in] g the graph to test.
+@param[in] g the graph to test, with the counter of each node in zero.
 @param[out] l one partition set (red nodes).
 @param[out] r the other partition set (blue nodes).
 @param[in] sa the filter of the arcs, which each iterator copies.
 @return true if the graph is bipartite, false otherwise.
-@ingroup Graphs
+@exception bad_alloc if there is not enough memory.
  */
-template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
-bool compute_bipartite_all_components(const GT &g,
-                                      DynDlist<typename GT::Node *> &l,
-                                      DynDlist<typename GT::Node *> &r,
-                                      SA sa = SA())
+template <AlephGraph GT, ArcFilter<GT> SA>
+static bool bipartite_sets_all_components(const GT &g,
+                                          DynDlist<typename GT::Node *> &l,
+                                          DynDlist<typename GT::Node *> &r,
+                                          SA &sa)
 {
   using Node = typename GT::Node;
-
-  g.reset_nodes();
-  g.reset_arcs();
 
   for (Node_Iterator<GT> nit(g); nit.has_curr(); nit.next_ne())
     {
@@ -421,6 +492,31 @@ bool compute_bipartite_all_components(const GT &g,
     }
 
   return true;
+}
+
+/** Computes the partition sets of a bipartite graph handling all
+    connected components.
+
+It runs a BFS from each node that is not colored yet, as
+compute_bipartite() does, but it tells whether the graph is bipartite
+instead of throwing.
+
+@param[in] g the graph to test.
+@param[out] l one partition set (red nodes).
+@param[out] r the other partition set (blue nodes).
+@param[in] sa the filter of the arcs, which each iterator copies.
+@return true if the graph is bipartite, false otherwise.
+@ingroup Graphs
+ */
+template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
+bool compute_bipartite_all_components(const GT &g,
+                                      DynDlist<typename GT::Node *> &l,
+                                      DynDlist<typename GT::Node *> &r,
+                                      SA sa = SA())
+{
+  g.reset_nodes();
+  g.reset_arcs();
+  return bipartite_sets_all_components<GT, SA>(g, l, r, sa);
 }
 
 /// A left node that the search for an augmenting path goes through, and
@@ -564,11 +660,25 @@ graphs.
 
 This implementation handles disconnected graphs correctly.
 
+While it works, the procedure uses the cookies of the nodes of g. On
+exit, by return or by exception, each node and each arc has the cookie
+that it had on entry. The control bits, the states and the counters of
+the nodes and of the arcs are not given back: the procedure resets them.
+
+If some node has a cookie on entry, the procedure keeps those of all the
+nodes in an array that it reserves, with an entry for each node. If no
+node has one, it reserves nothing for them.
+
+The filter finds in the cookie of each arc what the arc has on entry. It
+must not change a cookie, since what it writes is not given back, nor
+depend on the cookie of a node, which the procedure uses.
+
 @param[in] g the bipartite graph.
 @param[out] matching list of arcs forming the maximum matching.
-@param[in] sa the filter of the arcs, which the bipartition, each iterator
-and each frame of the search copy.
+@param[in] sa the filter of the arcs, which each iterator and each frame
+of the search copy.
 @exception domain_error if the graph is not bipartite.
+@exception bad_alloc if there is not enough memory.
 @ingroup Graphs
  */
 template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
@@ -583,18 +693,27 @@ void hopcroft_karp_matching(const GT &g, DynDlist<typename GT::Arc *> &matching,
   if (g.get_num_nodes() == 0)
     return;
 
+  // Each node gets back the cookie that it has, when the function exits:
+  // here it keeps the arc that matches the node. If no node has one, to
+  // clear them does it, with nothing to save. No cookie of an arc is
+  // touched, so that there is none of them to save either
+  const bool any_cookie = has_node_cookie(g);
+  Cookie_Saver<GT> saved_cookies(g, any_cookie, false);
+  Cookie_Guard<GT> cleared_cookies(g, not any_cookie, false);
+
   DynDlist<Node *> left_nodes, right_nodes;
 
-  // 2-coloring (uses NODE_COUNTER for color)
-  const bool is_bipartite = compute_bipartite_all_components<GT, SA>(g, left_nodes, right_nodes, sa);
+  // 2-coloring (uses NODE_COUNTER for color), on a graph that is reset as
+  // compute_bipartite_all_components() resets it, but for the cookies of
+  // the arcs
+  reset_but_arc_cookies(g);
+  const bool is_bipartite = bipartite_sets_all_components<GT, SA>(g, left_nodes, right_nodes, sa);
   ah_domain_error_if(not is_bipartite) << "Graph is not bipartite";
 
   // Now repurpose NODE_COOKIE for matching arcs and
   // NODE_COUNTER for BFS distances (left-side only).
-  // Cookie_Guard clears cookies on exit.
-  Cookie_Guard<GT> cookie_guard(g, true, false);
 
-  // Initialize: all nodes are free (NODE_COOKIE = nullptr already from guard)
+  // Initialize: all nodes are free (NODE_COOKIE = nullptr, from the reset)
   // Set all left-side distances to INF
   for (auto it = left_nodes.get_it(); it.has_curr(); it.next_ne())
     NODE_COUNTER(it.get_curr()) = INF;
@@ -692,6 +811,7 @@ public:
   @param[in] g the bipartite graph.
   @param[out] matching list of arcs forming the maximum matching.
   @exception domain_error if the graph is not bipartite.
+  @exception bad_alloc if there is not enough memory.
    */
   void operator()(const GT &g, DynDlist<typename GT::Arc *> &matching)
   {

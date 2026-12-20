@@ -53,6 +53,7 @@
 # include <tpl_sgraph.H>
 # include <generate_graph.H>
 # include <tpl_graph_utils.H>
+# include <cookie_guard.H>
 # include <ah-errors.H>
 # include <ah-random.H>
 
@@ -93,6 +94,12 @@ namespace Aleph
       @note This algorithm is designed for undirected graphs.
       @note The graph must be connected (considering the arc filter) and contain no self-loops.
       @note The graph must have at least 2 nodes and 1 arc.
+      @note While they work, the methods use the cookies of the nodes and
+      of the arcs of the graph. On exit, by return or by exception, each
+      node and each arc has the cookie that it had on entry. The control
+      bits, the states and the counters are not given back: each
+      contraction resets them. The filter must not change a cookie, since
+      what it writes may not be given back, nor depend on one.
 
       @par Example: Finding minimum cut
       @code
@@ -372,6 +379,11 @@ namespace Aleph
     {
       validate_graph(g);
 
+      // The nodes and the arcs get back the cookies that they have, when
+      // the function exits: each contraction resets them, and those of the
+      // nodes map each one to its image in kg
+      Cookie_Saver<GT> saved_cookies(g);
+
       auto min_cut = std::numeric_limits<size_t>::max();
 
       Kgraph kg;
@@ -549,6 +561,9 @@ namespace Aleph
       assert(r.get() != nullptr && "Cannot use moved-from Karger_Min_Cut object");
       validate_graph(g);
 
+      // The cookies go back when the function exits, as in karger_min_cut()
+      Cookie_Saver<GT> saved_cookies(g);
+
       if (num_iter == 0)
         {
           const size_t n = g.get_num_nodes();
@@ -644,6 +659,9 @@ namespace Aleph
     {
       assert(r.get() != nullptr && "Cannot use moved-from Karger_Min_Cut object");
       validate_graph(g);
+
+      // The cookies go back when the function exits, as in karger_min_cut()
+      Cookie_Saver<GT> saved_cookies(g);
 
       // Default iterations: ceil(log^2 n) for high probability
       if (num_iter == 0)

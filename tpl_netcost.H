@@ -53,6 +53,7 @@
 # include <limits>
 # include <chrono>
 # include <tpl_net.H>
+# include <cookie_guard.H>
 # include <tpl_dynMapTree.H>
 # include <tpl_find_path.H>
 # include <tpl_cut_nodes.H>
@@ -796,6 +797,12 @@ namespace Aleph
       The costs may be negative: the cheapest maximum flow saturates the
       cycles of negative cost, also those apart from the source.
 
+      While it works, the function uses the cookies of the network: the
+      maximum flow algorithm, as it needs, and those of the nodes map each
+      one to its image in the residual network. On exit, by return or by
+      exception, each node and each arc has the cookie that it had on
+      entry.
+
       @warning With a floating flow, the comparisons are within tolerances
       relative to the whole network: a relaxation of Bellman-Ford must
       improve a distance by more than 4 n^2 epsilons of the largest
@@ -865,6 +872,11 @@ namespace Aleph
                                        double it_factor = 0.4,
                                        size_t step = 10)
   {
+    // The nodes and the arcs get back the cookies that they have, when the
+    // function exits: the maximum flow may use them, and those of the nodes
+    // map each one to its image in the residual network
+    Cookie_Saver<Net> saved_cookies(net);
+
     Max_Flow_Algo<Net>()(net); // First compute maximum flow
     net_detail::refuse_infinite_maximum_flow(net, "max_flow_min_cost_by_cycle_canceling()");
 
