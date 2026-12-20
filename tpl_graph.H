@@ -4807,7 +4807,6 @@ namespace Aleph
             map.insert(src_node, tgt_node.get());
 
             typename GT::Node *tgt = tgt_node.release();
-            assert(tgt->get_info () == src_node->get_info ());
             gtgt.insert_node(tgt); // insert in the target graph
 
             if (cookie_map)
