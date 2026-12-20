@@ -1176,6 +1176,70 @@ TEST(MulticommodityDemands, CapacitiesWithTheirSlack)
     }
 }
 
+// The costs of a commodity may be written in its vector, where 0 is the base
+// cost for one to which set_cost() did not give 0
+TEST(MulticommodityCosts, WrittenInTheVector)
+{
+  Net net;
+  Node * s = net.insert_node();
+  Node * t = net.insert_node();
+  Arc * arc = net.insert_arc(s, t, 10, 7);
+  net.add_commodity(s, t, 1);
+  net.add_commodity(s, t, 1);
+  ASSERT_EQ(arc->commodity_cost.size(), 2u);
+  ASSERT_EQ(arc->commodity_flow.size(), 2u);
+  EXPECT_EQ(arc->cost(1), 7);
+  arc->commodity_cost[1] = 4;
+  EXPECT_EQ(arc->cost(1), 4);
+  arc->commodity_cost[1] = 0;
+  EXPECT_EQ(arc->cost(1), 7);
+}
+
+// A commodity that comes sets the flows to 0, as before
+TEST(MulticommodityCosts, ANewCommoditySetsTheFlowsToZero)
+{
+  Net net;
+  Node * s = net.insert_node();
+  Node * t = net.insert_node();
+  Arc * arc = net.insert_arc(s, t, 10, 7);
+  net.add_commodity(s, t, 1);
+  arc->set_flow(0, 1);
+  net.add_commodity(s, t, 1);
+  EXPECT_EQ(arc->flow(0), 0);
+  EXPECT_EQ(arc->total_flow(), 0);
+}
+
+namespace
+{
+  // An arc of a user, with its own init_commodities()
+  struct Own_Arc : public MCF_Arc<>
+  {
+    size_t told = 0;
+
+    using MCF_Arc<>::MCF_Arc;
+    Own_Arc() = default;
+
+    void init_commodities(const size_t K)
+    {
+      told = K;
+      MCF_Arc<>::init_commodities(K);
+    }
+  };
+}
+
+TEST(MulticommodityCosts, TheArcOfAUserIsToldOfEachCommodity)
+{
+  MCF_Graph<Graph_Anode<Empty_Class>, Own_Arc> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto arc = net.insert_arc(s, t, 10, 7);
+  for (size_t k = 1; k <= 3; ++k)
+    {
+      net.add_commodity(s, t, 1);
+      EXPECT_EQ(arc->told, k);
+    }
+}
+
 int main(int argc, char ** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

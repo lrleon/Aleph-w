@@ -366,11 +366,19 @@ namespace Aleph
       commodity_cost[k] = c;
     }
 
-    /// Initialize for K commodities
+    /** @brief Initialize for K commodities.
+     *
+     *  The flows become 0. The costs already set stay, and a commodity
+     *  without one has the base cost.
+     *
+     *  @param[in] K Number of commodities.
+     *  @throw bad_alloc if there is no memory for them.
+     */
     void init_commodities(size_t K)
     {
+      if (commodity_cost.size() < K)
+        commodity_cost.resize(K, Flow_Type{0});
       commodity_flow.assign(K, Flow_Type{0});
-      commodity_cost.assign(K, Flow_Type{0});
     }
   };
 
@@ -425,6 +433,9 @@ namespace Aleph
     }
 
     /** @brief Add a commodity to the network.
+     *
+     *  It sets to 0 the flows of every arc, and keeps the costs of the
+     *  other commodities.
      *
      *  @param[in] source Source node.
      *  @param[in] sink Sink node.
