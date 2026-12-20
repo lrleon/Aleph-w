@@ -5,6 +5,29 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.11.1](https://github.com/lrleon/Aleph-w/compare/v7.11.0...v7.11.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **bitarray:** Keep the array as it was if its union has no memory ([#282](https://github.com/lrleon/Aleph-w/issues/282)) ([e35ba28](https://github.com/lrleon/Aleph-w/commit/e35ba28828dc2097076b84ae883fc9c0e77fde7f))
+* **hash:** Give HashMap the operator[] of its table ([#284](https://github.com/lrleon/Aleph-w/issues/284)) ([5db62f8](https://github.com/lrleon/Aleph-w/commit/5db62f8a6c2b48ea84b2fc1da99aa4c5e95a1bf9))
+* **hash:** Give jsw_hash() on Windows the hashes of Linux ([#281](https://github.com/lrleon/Aleph-w/issues/281)) ([facd5c9](https://github.com/lrleon/Aleph-w/commit/facd5c93b952af14b2012518d50ecbf1be6e31cb))
+* **hash:** Hash a key of 2 GB or more with MurmurHash3 ([#278](https://github.com/lrleon/Aleph-w/issues/278)) ([9b55f71](https://github.com/lrleon/Aleph-w/commit/9b55f711e89005caf8137b9c91d1b7c9b7d185b5))
+* **hash:** Hash the text of a std::string_view, not its address ([#280](https://github.com/lrleon/Aleph-w/issues/280)) ([59c136a](https://github.com/lrleon/Aleph-w/commit/59c136af7ab29e431c9e217b520d018442b99bc2))
+* **heap:** Do not copy an item whose move constructor is explicit ([#272](https://github.com/lrleon/Aleph-w/issues/272)) ([1234d96](https://github.com/lrleon/Aleph-w/commit/1234d9617a291cff2950dd74fb6cf0a33c41d3a5))
+* **heap:** Tell a member's own swap from std::swap() in libstdc++ 16 ([#274](https://github.com/lrleon/Aleph-w/issues/274)) ([551a7a8](https://github.com/lrleon/Aleph-w/commit/551a7a862396dbd615ec9e7ccd778ab62f0d4ff6))
+* Keep the fingerprints of Compact_Cuckoo_Filter in one array ([#285](https://github.com/lrleon/Aleph-w/issues/285)) ([60188a5](https://github.com/lrleon/Aleph-w/commit/60188a580dc4844711cca74e6168a06e5e321bb0))
+* **sort:** Read no item past the last one in the searches of a container ([#276](https://github.com/lrleon/Aleph-w/issues/276)) ([553af3b](https://github.com/lrleon/Aleph-w/commit/553af3ba756831df141c76b3ad5fc2b8992e13ea))
+* **trees:** Count each node once in the free find_position() ([#273](https://github.com/lrleon/Aleph-w/issues/273)) ([86781e1](https://github.com/lrleon/Aleph-w/commit/86781e114be805ec679ac5a68798357e5ba77fb3))
+* **trees:** Do what find_position() promises for a missing key ([#279](https://github.com/lrleon/Aleph-w/issues/279)) ([47ce9e5](https://github.com/lrleon/Aleph-w/commit/47ce9e544f205c90f6141e839475ed68d334d3d1))
+* **trees:** Throw overflow_error past the last node of a Treap_Rk ([#283](https://github.com/lrleon/Aleph-w/issues/283)) ([9cc7e6e](https://github.com/lrleon/Aleph-w/commit/9cc7e6e104d8c9ba71927b5a43a750d2f145c8ed))
+
+
+### Performance Improvements
+
+* **heap:** Move a hole through the items that own nothing ([#270](https://github.com/lrleon/Aleph-w/issues/270)) ([f5b5e30](https://github.com/lrleon/Aleph-w/commit/f5b5e302972cbfdece5f28dc9767190d0e86f803))
+
 ## [7.11.0](https://github.com/lrleon/Aleph-w/compare/v7.10.1...v7.11.0) (2026-12-12)
 
 
