@@ -474,6 +474,75 @@ namespace
       }
   }
 
+  /// get_pos() of the iterator of a set of `T` with `Compare` where it has
+  /// no current key: at the end it is the number of keys, also 0 in an
+  /// empty set; before the first key, where prev() leaves it, it throws
+  /// underflow_error; and past the end, where next_ne() from the end
+  /// leaves it, range_error. Only the iterators with prev() can go before
+  /// the first key or past the end: the others need a current key there.
+  template <class T, class Compare>
+  void expect_the_position_without_current_key()
+  {
+    using Set = typename T::template Set_With<Compare>;
+
+    for (const size_t n : {0, 1, 3})
+      {
+        SCOPED_TRACE("a set of " + std::to_string(n) + " keys");
+        Set set;
+        for (size_t i = 0; i < n; ++i)
+          set.insert(static_cast<int>(i));
+
+        typename Set::Iterator it(set);
+        EXPECT_EQ(it.get_pos(), 0u) << "built on the set";
+        it.reset_first();
+        EXPECT_EQ(it.get_pos(), 0u) << "with reset_first()";
+        it.reset_last();
+        EXPECT_EQ(it.get_pos(), n == 0 ? 0 : n - 1) << "with reset_last()";
+        it.reset_first();
+        for (size_t i = 0; i < n; ++i)
+          it.next();
+        if (n > 0)
+          EXPECT_EQ(it.get_pos(), n) << "past the last key with next()";
+        else
+          EXPECT_EQ(it.get_pos(), 0u) << "with next() never called";
+
+        auto cit = std::as_const(set).get_it();
+        cit.end();
+        if (n == 0)
+          EXPECT_EQ(cit.get_pos(), 0u) << "the constant set, with end()";
+
+        if constexpr (requires { it.prev(); })
+          {
+            it.end();
+            EXPECT_EQ(it.get_pos(), n) << "with end()";
+
+            it.next_ne();
+            EXPECT_FALSE(it.has_curr());
+            EXPECT_THROW((void) it.get_pos(), std::range_error)
+              << "past the end with next_ne()";
+
+            if (n > 0)
+              {
+                it.reset_first();
+                it.prev();
+                EXPECT_FALSE(it.has_curr());
+                EXPECT_THROW((void) it.get_pos(), std::underflow_error)
+                  << "before the first key with prev()";
+                EXPECT_THROW(it.prev(), std::underflow_error);
+                it.next_ne();
+                EXPECT_EQ(it.get_pos(), 0u) << "back from before the first";
+                EXPECT_TRUE(it.has_curr());
+              }
+          }
+
+        if constexpr (std::is_default_constructible_v<typename Set::Iterator>)
+          {
+            typename Set::Iterator none;
+            EXPECT_EQ(none.get_pos(), 0u) << "built by default";
+          }
+      }
+  }
+
   /// A set of the type `Set` gives its keys in order through its iterator
   /// and through a range for, also as a constant.
   template <class Set>
@@ -544,6 +613,15 @@ TYPED_TEST(TreeIterators, TheIteratorOfTheSetThrowsWithoutCurrentKey)
 {
   expect_no_current_key_throws<TypeParam, Aleph::less<int>>();
   expect_no_current_key_throws<TypeParam, Aleph::greater<int>>();
+}
+
+// Over Avl_Tree_Rk, Rb_Tree_Rk and Treap_Rk, get_pos() threw range_error at
+// the end of an empty set, where the others give 0, and before the first
+// key Avl_Tree_Rk and Rb_Tree_Rk gave the greatest size_t
+TYPED_TEST(TreeIterators, TheSetGivesItsPositionWithoutCurrentKey)
+{
+  expect_the_position_without_current_key<TypeParam, Aleph::less<int>>();
+  expect_the_position_without_current_key<TypeParam, Aleph::greater<int>>();
 }
 
 // The iterator finds its node by its inorder position, which a search does
