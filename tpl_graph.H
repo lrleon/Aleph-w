@@ -45,6 +45,7 @@
 # define TPL_GRAPH_H
 
 # include <memory>
+# include <iterator>
 # include <cassert>
 # include <cstdint>
 # include <optional>
@@ -52,6 +53,7 @@
 # include <utility>
 # include <functional>
 # include <bitArray.H>
+# include <tpl_array.H>
 # include <tpl_dynArray.H>
 # include <tpl_sort_utils.H>
 # include <tpl_dynMapTree.H>
@@ -3661,7 +3663,8 @@ namespace Aleph
         mapped through the nodes and arcs cookies.
         @throw bad_alloc if there is no enough memory. Then gtgt is empty:
         the copy assignments of the graphs, which copy to a new graph and
-        swap, keep their contents instead.
+        swap, keep their contents instead. The cookies of gsrc are as they
+        were before the copy.
         @ingroup Graphs
     */
   template <AlephGraph GT>
@@ -4772,6 +4775,99 @@ namespace Aleph
     ARC_COOKIE(p) = q;
   }
 
+  /// What the copies of a graph need, and no one else
+  namespace graph_copy_detail
+  {
+    /** The cookies that the items of a graph had before a copy mapped them.
+
+          If the copy does not end, the destructor puts them back: they
+          would point to the images, which are freed with the copy.
+
+          @tparam GT the type of the original
+      */
+    template <AlephGraph GT>
+    class Former_Cookies
+    {
+      // The cookies go in blocks of less than 1 KiB: a large one makes
+      // malloc() join the free chunks that a former copy left, and the
+      // copy of each item costs more after that
+      template <class Item>
+      struct Saved
+      {
+        struct Block
+        {
+          std::pair<Item *, void *> cookies[60];
+          size_t size = 0;
+        };
+
+        DynList<Block> blocks;
+
+        void add(Item *item, void *cookie)
+        {
+          if (blocks.is_empty() or blocks.get_last_ne().size == std::size(blocks.get_last_ne().cookies))
+            blocks.append(Block());
+          Block & last = blocks.get_last_ne();
+          last.cookies[last.size++] = std::make_pair(item, cookie);
+        }
+
+        template <class Operation>
+        void for_each(Operation operation)
+        {
+          for (typename DynList<Block>::Iterator it(blocks); it.has_curr(); it.next_ne())
+            {
+              Block & block = it.get_curr_ne();
+              for (size_t i = 0; i < block.size; ++i)
+                operation(block.cookies[i].first, block.cookies[i].second);
+            }
+        }
+      };
+
+      Saved<typename GT::Node> nodes;
+      Saved<typename GT::Arc> arcs;
+      bool whole = false;
+
+    public:
+      /// Nothing saved yet
+      Former_Cookies() = default;
+
+      Former_Cookies(const Former_Cookies &) = delete;
+      Former_Cookies & operator=(const Former_Cookies &) = delete;
+
+      /// Put back what was saved, unless the copy ended
+      ~Former_Cookies()
+      {
+        if (whole)
+          return;
+
+        nodes.for_each([] (auto *p, void *cookie) { NODE_COOKIE(p) = cookie; });
+        arcs.for_each([] (auto *a, void *cookie) { ARC_COOKIE(a) = cookie; });
+      }
+
+      /** Save the cookie of a node that is going to be mapped.
+
+            @param[in] p the node
+            @throw bad_alloc if there is not enough memory
+        */
+      void save_node(typename GT::Node *p)
+      {
+        nodes.add(p, NODE_COOKIE(p));
+      }
+
+      /** Save the cookie of an arc that is going to be mapped.
+
+            @param[in] a the arc
+            @throw bad_alloc if there is not enough memory
+        */
+      void save_arc(typename GT::Arc *a)
+      {
+        arcs.add(a, ARC_COOKIE(a));
+      }
+
+      /// The copy ended: its mapping stays
+      void keep_mapping() noexcept { whole = true; }
+    };
+  } // end namespace graph_copy_detail
+
   template <AlephGraph GT>
   void clear_graph(GT & g)
   {
@@ -4797,6 +4893,7 @@ namespace Aleph
       {
         clear_graph(gtgt); // clear this before copying
         DynMapAvlTree<typename GT::Node *, typename GT::Node *> map;
+        graph_copy_detail::Former_Cookies<GT> former;
 
         // phase 1: traverse nodes of src_graph and insert copy in this
         for (typename GT::Node_Iterator it(gsrc); it.has_curr(); it.next_ne())
@@ -4810,7 +4907,10 @@ namespace Aleph
             gtgt.insert_node(tgt); // insert in the target graph
 
             if (cookie_map)
-              GT::map_nodes(src_node, tgt);
+              {
+                former.save_node(src_node);
+                GT::map_nodes(src_node, tgt);
+              }
           }
 
         assert(gtgt.get_num_nodes() == gsrc.get_num_nodes());
@@ -4828,10 +4928,15 @@ namespace Aleph
             // tgt_arc->get_info() = src_arc->get_info();
             *tgt_arc = *src_arc;
             if (cookie_map)
-              GT::map_arcs(src_arc, tgt_arc);
+              {
+                former.save_arc(src_arc);
+                GT::map_arcs(src_arc, tgt_arc);
+              }
           }
 
         assert(gtgt.get_num_arcs() == gsrc.get_num_arcs());
+
+        former.keep_mapping();
       }
     catch (...)
       { // If an exception occurs, empty gtgt without allocating: a network
@@ -4877,6 +4982,9 @@ namespace Aleph
         @param[in] gsrc source graph
         @param[in] cookie_map if `true` ==> a mapping will be done through
         nodes and arcs cookies
+        @throw anything that the copy of the data or an allocation throws.
+        Then gtgt is empty, and the mapping of gsrc is undone: its cookies
+        are as they were.
         @ingroup Graphs
     */
   template <AlephGraph GTT, AlephGraph GTS,
@@ -4889,6 +4997,7 @@ namespace Aleph
       {
         clear_graph(gtgt); // clear this before copying
         DynMapAvlTree<typename GTS::Node *, typename GTT::Node *> map;
+        graph_copy_detail::Former_Cookies<GTS> former;
         // phase 1: traverse nodes of src_graph and insert a copy in this
         for (typename GTS::Node_Iterator it(gsrc); it.has_curr(); it.next_ne())
           {
@@ -4901,7 +5010,10 @@ namespace Aleph
             gtgt.insert_node(tgt); // insert in the target graph
 
             if (cookie_map)
-              map_nodes<GTS, GTT>(src_node, tgt);
+              {
+                former.save_node(src_node);
+                map_nodes<GTS, GTT>(src_node, tgt);
+              }
           }
 
         assert(gtgt.get_num_nodes() == gsrc.get_num_nodes());
@@ -4918,10 +5030,15 @@ namespace Aleph
             typename GTT::Arc *tgt_arc = gtgt.insert_arc(src_node, tgt_node);
             Copy_Arc()(tgt_arc, src_arc);
             if (cookie_map)
-              map_arcs<GTS, GTT>(src_arc, tgt_arc);
+              {
+                former.save_arc(src_arc);
+                map_arcs<GTS, GTT>(src_arc, tgt_arc);
+              }
           }
 
         assert(gtgt.get_num_arcs() == gsrc.get_num_arcs());
+
+        former.keep_mapping();
       }
     catch (...)
       { // If an exception occurs, empty gtgt without allocating: a network
@@ -4971,6 +5088,7 @@ namespace Aleph
         {
           clear_graph(gtgt); // clear this before copying
           DynMapAvlTree<typename GT::Node *, typename GT::Node *> map;
+          graph_copy_detail::Former_Cookies<GT> former;
 
           // phase 1: traverse nodes of src_graph and insert a copy in this
           for (Node_Iterator<GT, SN> it(gsrc, sn); it.has_curr(); it.next_ne())
@@ -4984,7 +5102,10 @@ namespace Aleph
               gtgt.insert_node(tgt); // insert in target graph
 
               if (cookie_map)
-                GT::map_nodes(src_node, tgt);
+                {
+                  former.save_node(src_node);
+                  GT::map_nodes(src_node, tgt);
+                }
             }
 
           // phase 2: for each arc of src_graph between two copied nodes,
@@ -5004,8 +5125,13 @@ namespace Aleph
                                   src_arc->get_info());
 
               if (cookie_map)
-                GT::map_arcs(src_arc, tgt_arc);
+                {
+                  former.save_arc(src_arc);
+                  GT::map_arcs(src_arc, tgt_arc);
+                }
             }
+
+          former.keep_mapping();
         }
       catch (...)
         { // If an exception occurs, gtgt is emptied, without allocating
@@ -5023,6 +5149,9 @@ namespace Aleph
           @param[in] gsrc source graph
           @param[in] cookie_map if `true` ==> the nodes and arcs of both
           graphs are mapped through their cookies
+          @throw anything that a filter, the copy of the data or an
+          allocation throws. Then gtgt is empty, and the mapping of gsrc
+          is undone: its cookies are as they were.
       */
     void operator()(GT & gtgt, GT & gsrc, const bool cookie_map = true)
     {

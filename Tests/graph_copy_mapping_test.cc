@@ -142,6 +142,460 @@ namespace
   }
 }
 
+template <class GT>
+struct CopyMapping : public ::testing::Test {};
+TYPED_TEST_SUITE(CopyMapping, graph_harness::All_Kinds);
+
+// With each allocation of the copy failing in turn, the original has the
+// cookies that it had, and the copy is empty
+TYPED_TEST(CopyMapping, ACopyThatFailsLeavesTheCookiesOfTheOriginal)
+{
+  with_each_copy<TypeParam>([] (const char * name, auto copy)
+    {
+      for (const Before before : All_Before)
+        {
+          Sample<TypeParam> s;
+          s.set(before);
+          size_t failures = 0;
+          for (bool thrown = true; thrown; )
+            {
+              TypeParam c;
+              thrown = false;
+              try
+                {
+                  Fail_At fail(failures + 1);
+                  copy(c, s.g);
+                }
+              catch (const std::bad_alloc &)
+                {
+                  thrown = true;
+                  ++failures;
+                }
+              if (thrown)
+                {
+                  ASSERT_TRUE(s.untouched()) << where(name, before, failures);
+                  ASSERT_EQ(c.get_num_nodes() + c.get_num_arcs(), 0u) << where(name, before, failures);
+                }
+            }
+          // at least one for each node and each arc
+          EXPECT_GE(failures, s.g.get_num_nodes() + s.g.get_num_arcs()) << where(name, before);
+        }
+    });
+}
+
+// The same in a path of more nodes and arcs, about the sizes where the
+// cookies saved by the copy go to another block of memory, of 60 each one.
+// A failure of each 7, and each one of the last ones
+TYPED_TEST(CopyMapping, ALongCopyThatFailsLeavesTheCookiesOfTheOriginal)
+{
+  with_each_copy<TypeParam>([] (const char * name, auto copy)
+    {
+      for (const int n : {59, 60, 61, 120, 121})
+        {
+          TypeParam g;
+          typename TypeParam::Node * last = nullptr;
+          for (int i = 0; i <= n; ++i)
+            {
+              auto p = g.insert_node(i);
+              NODE_COOKIE(p) = p;
+              if (last != nullptr)
+                {
+                  auto a = g.insert_arc(last, p, i);
+                  ARC_COOKIE(a) = a;
+                }
+              last = p;
+            }
+
+          const auto fails = [&] (const size_t failure)
+            {
+              TypeParam c;
+              try
+                {
+                  Fail_At fail(failure);
+                  copy(c, g);
+                }
+              catch (const std::bad_alloc &)
+                {
+                  size_t changed = 0;
+                  g.for_each_node([&] (auto p) { changed += NODE_COOKIE(p) != p; });
+                  g.for_each_arc([&] (auto a) { changed += ARC_COOKIE(a) != a; });
+                  EXPECT_EQ(changed, 0u) << name << ", " << n << " arcs, failure " << failure;
+                  return true;
+                }
+              return false;
+            };
+
+          size_t failure = 1;
+          while (fails(failure))
+            failure += 7;
+          EXPECT_GT(failure, static_cast<size_t>(2*n)) << name;
+
+          // a copy that ended mapped the items: their cookies, as before it
+          g.for_each_node([] (auto p) { NODE_COOKIE(p) = p; });
+          g.for_each_arc([] (auto a) { ARC_COOKIE(a) = a; });
+          for (failure -= 6; fails(failure); ++failure)
+            ;
+        }
+    });
+}
+
+// A copy that ends maps each item with its image, and the image has what
+// the original had, or the original if it had nothing
+TYPED_TEST(CopyMapping, ACopyMapsEachItemWithItsImage)
+{
+  with_each_copy<TypeParam>([] (const char * name, auto copy)
+    {
+      for (const Before before : All_Before)
+        {
+          Sample<TypeParam> s;
+          s.set(before);
+          TypeParam c;
+          copy(c, s.g);
+          ASSERT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where(name, before);
+          ASSERT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where(name, before);
+          size_t i = 0, j = 0;
+          s.g.for_each_node([&] (auto p)
+            {
+              auto q = mapped_node<TypeParam>(p);
+              void * had = s.nodes(i++);
+              ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; })) << where(name, before);
+              EXPECT_EQ(q->get_info(), p->get_info()) << where(name, before);
+              EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had) << where(name, before);
+            });
+          s.g.for_each_arc([&] (auto a)
+            {
+              auto b = mapped_arc<TypeParam>(a);
+              void * had = s.arcs(j++);
+              ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; })) << where(name, before);
+              EXPECT_EQ(b->get_info(), a->get_info()) << where(name, before);
+              EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had) << where(name, before);
+              EXPECT_EQ(c.get_src_node(b), mapped_node<TypeParam>(s.g.get_src_node(a))) << where(name, before);
+              EXPECT_EQ(c.get_tgt_node(b), mapped_node<TypeParam>(s.g.get_tgt_node(a))) << where(name, before);
+            });
+        }
+    });
+}
+
+namespace
+{
+  /// The type of graph to which each kind is copied: another one, as
+  /// directed as it is
+  template <class GT>
+  using Another = std::conditional_t<
+    std::is_same_v<typename GT::Node, Graph_Anode<int>>,
+    std::conditional_t<std::is_base_of_v<Array_Graph<Graph_Anode<int>, Graph_Aarc<int>>, GT>
+                         and not std::is_same_v<Array_Graph<Graph_Anode<int>, Graph_Aarc<int>>, GT>,
+                       List_Digraph<Graph_Node<int>, Graph_Arc<int>>, List_Graph<Graph_Node<int>, Graph_Arc<int>>>,
+    std::conditional_t<std::is_same_v<GT, List_Graph<Graph_Node<int>, Graph_Arc<int>>>
+                         or std::is_same_v<GT, List_SGraph<Graph_Snode<int>, Graph_Sarc<int>>>,
+                       Array_Graph<Graph_Anode<int>, Graph_Aarc<int>>,
+                       Array_Digraph<Graph_Anode<int>, Graph_Aarc<int>>>>;
+}
+
+// inter_copy_graph() to a graph of another type: each item is mapped with
+// its image, and a copy that fails leaves the cookies of the original
+TYPED_TEST(CopyMapping, ACopyToAnotherTypeMapsAndFailsAlike)
+{
+  using GT = TypeParam;
+  using To = Another<GT>;
+  static_assert(not std::is_same_v<GT, To>);
+  for (const Before before : All_Before)
+    {
+      Sample<GT> s;
+      s.set(before);
+      ASSERT_EQ(s.g.is_digraph(), To().is_digraph());
+      size_t failures = 0;
+      for (bool thrown = true; thrown; )
+        {
+          To c;
+          thrown = false;
+          try
+            {
+              Fail_At fail(failures + 1);
+              inter_copy_graph(c, s.g, true);
+            }
+          catch (const std::bad_alloc &)
+            {
+              thrown = true;
+              ++failures;
+            }
+          if (thrown)
+            {
+              ASSERT_TRUE(s.untouched()) << where("to another type", before, failures);
+              ASSERT_EQ(c.get_num_nodes() + c.get_num_arcs(), 0u) << where("to another type", before, failures);
+              continue;
+            }
+          ASSERT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where("to another type", before);
+          ASSERT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where("to another type", before);
+          size_t i = 0, j = 0;
+          s.g.for_each_node([&] (auto p)
+            {
+              auto q = mapped_node<GT, To>(p);
+              void * had = s.nodes(i++);
+              ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; })) << where("to another type", before);
+              EXPECT_EQ(q->get_info(), p->get_info()) << where("to another type", before);
+              EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had)
+                << where("to another type", before);
+            });
+          s.g.for_each_arc([&] (auto a)
+            {
+              auto b = mapped_arc<GT, To>(a);
+              void * had = s.arcs(j++);
+              ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; })) << where("to another type", before);
+              EXPECT_EQ(b->get_info(), a->get_info()) << where("to another type", before);
+              EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had)
+                << where("to another type", before);
+            });
+        }
+      EXPECT_GE(failures, s.g.get_num_nodes() + s.g.get_num_arcs()) << where("to another type", before);
+    }
+}
+
+namespace
+{
+  /// Shows the arcs whose two nodes have already an image
+  template <class GT>
+  struct Show_If_Nodes_Are_Mapped
+  {
+    bool operator()(typename GT::Arc * a) const noexcept
+    {
+      return NODE_COOKIE(static_cast<typename GT::Node *>(a->src_node)) != nullptr
+        and NODE_COOKIE(static_cast<typename GT::Node *>(a->tgt_node)) != nullptr;
+    }
+  };
+}
+
+// The nodes are mapped before the first arc is looked at: a filter of the
+// arcs may tell from the cookies which nodes were copied
+TYPED_TEST(CopyMapping, TheFilterOfTheArcsSeesTheImagesOfTheNodes)
+{
+  using GT = TypeParam;
+  Sample<GT> s;
+  s.set(Before::null);
+  GT c;
+  Copy_Graph<GT, Dft_Show_Node<GT>, Show_If_Nodes_Are_Mapped<GT>>()(c, s.g, true);
+  EXPECT_EQ(c.get_num_nodes(), s.g.get_num_nodes());
+  EXPECT_EQ(c.get_num_arcs(), s.g.get_num_arcs());
+}
+
+// Without a mapping, a copy touches no cookie of the original, and those of
+// its own items are null
+TYPED_TEST(CopyMapping, ACopyWithoutAMappingTouchesNoCookie)
+{
+  using GT = TypeParam;
+  for (const Before before : All_Before)
+    {
+      Sample<GT> s;
+      s.set(before);
+      const auto check = [&] (auto c, const char * name, auto copy)
+        {
+          copy(c, s.g);
+          EXPECT_TRUE(s.untouched()) << where(name, before);
+          EXPECT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where(name, before);
+          EXPECT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where(name, before);
+          c.for_each_node([&] (auto p) { EXPECT_EQ(NODE_COOKIE(p), nullptr) << where(name, before); });
+          c.for_each_arc([&] (auto a) { EXPECT_EQ(ARC_COOKIE(a), nullptr) << where(name, before); });
+        };
+      check(GT(), "copy_graph()", [] (auto & c, GT & g) { copy_graph(c, g, false); });
+      check(GT(), "inter_copy_graph()", [] (auto & c, GT & g) { inter_copy_graph(c, g, false); });
+      check(Another<GT>(), "to another type", [] (auto & c, GT & g) { inter_copy_graph(c, g, false); });
+      check(GT(), "Copy_Graph", [] (auto & c, GT & g) { Copy_Graph<GT>()(c, g, false); });
+    }
+}
+
+namespace
+{
+  /// Copies the data of an arc, finds through the cookies the images of its
+  /// two nodes, and leaves a label in the cookies of these images
+  template <class GT>
+  struct Copy_And_Label
+  {
+    static inline int label = 0, other = 0;
+    static inline size_t found = 0;
+
+    void operator()(typename GT::Arc * tgt, typename GT::Arc * src)
+    {
+      tgt->get_info() = src->get_info();
+      ARC_COOKIE(tgt) = &other;
+      for (void * end : {src->src_node, src->tgt_node})
+        if (auto image = mapped_node<GT>(static_cast<typename GT::Node *>(end)); image != nullptr)
+          {
+            found += image->get_info() == static_cast<typename GT::Node *>(end)->get_info();
+            NODE_COOKIE(image) = &label;
+          }
+    }
+  };
+}
+
+// The functor that copies the arcs sees the nodes already mapped, and what
+// it leaves in the cookies of their images stays there. What it leaves in
+// those of the arc goes: the arc is mapped after it
+TYPED_TEST(CopyMapping, TheFunctorOfTheArcsSeesTheNodesMapped)
+{
+  using GT = TypeParam;
+  using Labeler = Copy_And_Label<GT>;
+  Sample<GT> s;
+  s.set(Before::null);
+  Labeler::found = 0;
+  GT c;
+  inter_copy_graph<GT, GT, Dft_Copy_Node<GT, GT>, Labeler>(c, s.g, true);
+  EXPECT_EQ(Labeler::found, 2 * s.g.get_num_arcs());
+  s.g.for_each_node([&] (auto p)
+    {
+      auto q = mapped_node<GT>(p);
+      ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; }));
+      EXPECT_EQ(NODE_COOKIE(q), &Labeler::label);
+    });
+  s.g.for_each_arc([&] (auto a)
+    {
+      auto b = mapped_arc<GT>(a);
+      ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; }));
+      EXPECT_EQ(ARC_COOKIE(b), a);
+    });
+}
+
+namespace
+{
+  /// A graph of a user, whose members map_nodes() and map_arcs() are others
+  struct Own_Map : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    static void map_nodes(Node *) {}
+    static void map_arcs(Arc *) {}
+  };
+}
+
+// inter_copy_graph() maps with the free functions, also between two graphs
+// of one type
+TEST(CopyOfAUser, InterCopyGraphDoesNotCallTheMembersOfTheGraph)
+{
+  Own_Map g, c;
+  auto p = g.insert_node(1);
+  auto q = g.insert_node(2);
+  auto a = g.insert_arc(p, q, 3);
+  inter_copy_graph(c, g, true);
+  ASSERT_EQ(c.get_num_nodes(), 2u);
+  ASSERT_EQ(c.get_num_arcs(), 1u);
+  EXPECT_EQ(ARC_COOKIE(a), c.get_first_arc());
+  EXPECT_EQ(NODE_COOKIE(p), c.get_src_node(c.get_first_arc()));
+  EXPECT_EQ(NODE_COOKIE(q), c.get_tgt_node(c.get_first_arc()));
+}
+
+namespace
+{
+  /// A graph of a user, whose members map a node only while it has no arcs,
+  /// and an arc only if its two nodes are mapped; and only a copy whose
+  /// cookie is null
+  struct Map_As_Copied : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Base = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+
+    static void map_nodes(Node * p, Node * q)
+    {
+      if (q->num_arcs == 0 and NODE_COOKIE(q) == nullptr)
+        Base::map_nodes(p, q);
+    }
+
+    static void map_arcs(Arc * a, Arc * b)
+    {
+      if (ARC_COOKIE(b) == nullptr and NODE_COOKIE(static_cast<Node *>(b->src_node)) != nullptr
+          and NODE_COOKIE(static_cast<Node *>(b->tgt_node)) != nullptr)
+        Base::map_arcs(a, b);
+    }
+  };
+
+  /// A number of items that converts to a size_t and from it
+  struct Count
+  {
+    size_t value;
+
+    Count(const size_t n) : value(n) {}
+    operator size_t() const { return value; }
+  };
+
+  /// A graph of a user, which counts its items with another type
+  struct Own_Count : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Base = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+    Count get_num_nodes() const { return Base::get_num_nodes(); }
+    Count get_num_arcs() const { return Base::get_num_arcs(); }
+  };
+
+  /// A graph of a user, which inserts arcs only between two variables, gives
+  /// something that converts to the node that it inserts, and maps also the
+  /// mark of a node
+  struct Own_Insert : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Base = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+    Arc * insert_arc(Node *& p, Node *& q, const int & info) { return Base::insert_arc(p, q, info); }
+
+    struct Inserted
+    {
+      Node * node;
+      operator Node * () const { return node; }
+    };
+    Inserted insert_node(const int & info) { return {Base::insert_node(info)}; }
+
+    static void map_nodes(Node * p, Node * q)
+    {
+      Base::map_nodes(p, q);
+      NODE_BITS(q).set_bit(Build_Subtree, IS_NODE_VISITED(p, Build_Subtree));
+    }
+  };
+}
+
+// copy_graph() and Copy_Graph call the members of the graph as each item is
+// copied: a node before its arcs, and an arc after its nodes
+TEST(CopyOfAUser, TheMembersOfTheGraphMapEachItemAsItIsCopied)
+{
+  for (const bool filtered : {false, true})
+    {
+      Map_As_Copied g, c;
+      auto p = g.insert_node(1);
+      auto q = g.insert_node(2);
+      auto a = g.insert_arc(p, q, 3);
+      if (filtered)
+        Copy_Graph<Map_As_Copied>()(c, g, true);
+      else
+        copy_graph(c, g, true);
+      ASSERT_EQ(c.get_num_arcs(), 1u) << filtered;
+      auto b = c.get_first_arc();
+      EXPECT_EQ(ARC_COOKIE(a), b) << filtered;
+      EXPECT_EQ(ARC_COOKIE(b), a) << filtered;
+      EXPECT_EQ(NODE_COOKIE(p), c.get_src_node(b)) << filtered;
+      EXPECT_EQ(NODE_COOKIE(c.get_tgt_node(b)), q) << filtered;
+    }
+}
+
+TEST(CopyOfAUser, TheNumbersOfItemsMayBeOfAnotherType)
+{
+  Own_Count g, c;
+  auto p = g.insert_node(1);
+  g.insert_arc(p, g.insert_node(2), 3);
+  for (const bool map : {false, true})
+    {
+      copy_graph(c, g, map);
+      EXPECT_EQ(size_t(c.get_num_arcs()), 1u);
+      inter_copy_graph(c, g, map);
+      EXPECT_EQ(size_t(c.get_num_arcs()), 1u);
+      Copy_Graph<Own_Count>()(c, g, map);
+      EXPECT_EQ(size_t(c.get_num_arcs()), 1u);
+      EXPECT_EQ(NODE_COOKIE(p) != nullptr, map);
+    }
+}
+
+TEST(CopyOfAUser, BuildSubgraphGivesVariablesToInsertArc)
+{
+  Own_Insert g, sg;
+  Own_Insert::Node * p = g.insert_node(1);
+  Own_Insert::Node * q = g.insert_node(2);
+  g.insert_arc(p, q, 3);
+  size_t count = 0;
+  build_subgraph(std::as_const(g), sg, p, count);
+  EXPECT_EQ(count, 2u);
+  EXPECT_EQ(sg.get_num_arcs(), 1u);
+  EXPECT_TRUE(IS_NODE_VISITED(mapped_node<Own_Insert>(p), Build_Subtree)); // the start is marked first
+}
+
 namespace
 {
   /// Data whose assignment throws at its call number `fail`, from 1
