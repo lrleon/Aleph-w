@@ -378,6 +378,42 @@ TYPED_TEST(CopyMapping, TheFilterOfTheArcsSeesTheImagesOfTheNodes)
   EXPECT_EQ(c.get_num_arcs(), s.g.get_num_arcs());
 }
 
+// What another algorithm left in the cookies is not taken for the image of
+// a node: the subgraph has every node and arc, and the graph none more
+TYPED_TEST(CopyMapping, BuildSubgraphDoesNotTakeTheCookiesOfAnotherForItsOwn)
+{
+  for (const Before before : All_Before)
+    {
+      Sample<TypeParam> s;
+      s.set(before);
+      s.g.reset_bit_nodes(Build_Subtree);
+      s.g.reset_bit_arcs(Build_Subtree);
+      const size_t n = s.g.get_num_nodes(), m = s.g.get_num_arcs();
+      TypeParam sg;
+      size_t count = 0;
+      build_subgraph(std::as_const(s.g), sg, s.g.get_first_node(), count);
+      EXPECT_EQ(count, n) << where("build_subgraph()", before);
+      ASSERT_EQ(sg.get_num_nodes(), n) << where("build_subgraph()", before);
+      ASSERT_EQ(sg.get_num_arcs(), m) << where("build_subgraph()", before);
+      ASSERT_EQ(s.g.get_num_nodes(), n) << where("build_subgraph()", before);
+      ASSERT_EQ(s.g.get_num_arcs(), m) << where("build_subgraph()", before);
+      s.g.for_each_node([&] (auto p)
+        {
+          auto q = mapped_node<TypeParam>(p);
+          ASSERT_TRUE(sg.exists_node([q] (auto r) { return r == q; })) << where("build_subgraph()", before);
+          EXPECT_EQ(q->get_info(), p->get_info());
+          EXPECT_EQ(mapped_node<TypeParam>(q), p);
+        });
+      s.g.for_each_arc([&] (auto a)
+        {
+          auto b = mapped_arc<TypeParam>(a);
+          ASSERT_TRUE(sg.exists_arc([b] (auto r) { return r == b; })) << where("build_subgraph()", before);
+          EXPECT_EQ(b->get_info(), a->get_info());
+          EXPECT_EQ(mapped_arc<TypeParam>(b), a);
+        });
+    }
+}
+
 // Without a mapping, a copy touches no cookie of the original, and those of
 // its own items are null
 TYPED_TEST(CopyMapping, ACopyWithoutAMappingTouchesNoCookie)
@@ -401,6 +437,79 @@ TYPED_TEST(CopyMapping, ACopyWithoutAMappingTouchesNoCookie)
       check(Another<GT>(), "to another type", [] (auto & c, GT & g) { inter_copy_graph(c, g, false); });
       check(GT(), "Copy_Graph", [] (auto & c, GT & g) { Copy_Graph<GT>()(c, g, false); });
     }
+}
+
+// A node that another visit marked and to which it gave no image, as that
+// which makes a list of the nodes, gets its image in the subgraph, and is
+// not visited again: u -> v -> w
+TYPED_TEST(CopyMapping, BuildSubgraphGivesAnImageToANodeMarkedByAnotherVisit)
+{
+  using GT = TypeParam;
+  for (const bool listed : {false, true})
+    {
+      GT g;
+      auto u = g.insert_node(1);
+      auto v = g.insert_node(2);
+      auto w = g.insert_node(3);
+      auto a = g.insert_arc(u, v, 4);
+      g.insert_arc(v, w, 5);
+      if (listed)
+        {
+          if (not g.is_digraph())
+            continue; // the list would have the three nodes
+          DynList<typename GT::Node *> reached;
+          Build_Subgraph<GT>()(g, reached, v);
+          ASSERT_EQ(reached.size(), 2u);
+          g.reset_bit_arcs(Build_Subtree); // an arc with the mark is not followed
+        }
+      else
+        NODE_BITS(v).set_bit(Build_Subtree, true);
+      GT sg;
+      size_t count = 0;
+      build_subgraph(std::as_const(g), sg, u, count);
+      EXPECT_EQ(count, 1u);
+      ASSERT_EQ(sg.get_num_nodes(), 2u);
+      ASSERT_EQ(sg.get_num_arcs(), 1u);
+      for (auto p : {u, v})
+        {
+          auto q = mapped_node<GT>(p);
+          ASSERT_TRUE(sg.exists_node([q] (auto r) { return r == q; }));
+          EXPECT_EQ(q->get_info(), p->get_info());
+          EXPECT_EQ(mapped_node<GT>(q), p);
+        }
+      EXPECT_EQ(mapped_arc<GT>(a), sg.get_first_arc());
+      EXPECT_EQ(sg.get_src_node(sg.get_first_arc()), mapped_node<GT>(u));
+      EXPECT_EQ(sg.get_tgt_node(sg.get_first_arc()), mapped_node<GT>(v));
+      EXPECT_EQ(NODE_COOKIE(w), nullptr);
+
+      // From a node that has the mark, nothing is copied
+      GT none;
+      build_subgraph(std::as_const(g), none, u, count);
+      EXPECT_EQ(none.get_num_nodes(), 0u);
+      EXPECT_EQ(count, 1u);
+    }
+}
+
+// A second call goes on with the marks and the images of the first one: the
+// arc to a node of the first visit goes to its image
+TYPED_TEST(CopyMapping, BuildSubgraphGoesOnWithTheImagesOfAnEarlierCall)
+{
+  using GT = TypeParam;
+  GT g, sg;
+  auto u = g.insert_node(1);
+  auto v = g.insert_node(2);
+  auto w = g.insert_node(3);
+  g.insert_arc(u, v, 4);
+  g.insert_arc(v, w, 5);
+  size_t count = 0;
+  build_subgraph(std::as_const(g), sg, v, count);
+  EXPECT_EQ(count, g.is_digraph() ? 2u : 3u);
+  auto image = mapped_node<GT>(v);
+  build_subgraph(std::as_const(g), sg, u, count);
+  EXPECT_EQ(count, 3u);
+  EXPECT_EQ(sg.get_num_nodes(), 3u);
+  EXPECT_EQ(sg.get_num_arcs(), 2u);
+  EXPECT_EQ(mapped_node<GT>(v), image);
 }
 
 namespace
