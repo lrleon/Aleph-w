@@ -378,6 +378,44 @@ TYPED_TEST(CopyMapping, TheFilterOfTheArcsSeesTheImagesOfTheNodes)
   EXPECT_EQ(c.get_num_arcs(), s.g.get_num_arcs());
 }
 
+namespace
+{
+  /// A node of a user that does not let reach its cookie
+  struct Hidden_Node : Graph_Node<int>
+  {
+    using Graph_Node<int>::Graph_Node;
+
+  private:
+    using Graph_Node<int>::attrs;
+  };
+
+  /// A graph of a user whose nodes hide their cookies: it maps nothing
+  struct Hidden_Cookies : List_Graph<Hidden_Node, Graph_Arc<int>>
+  {
+    static void map_nodes(Node *, Node *) {}
+    static void map_arcs(Arc *, Arc *) {}
+  };
+}
+
+// The copies of a graph whose nodes hide their cookies compile, with a
+// mapping or without it, as before
+TEST(CopyOfAUser, AGraphWhoseNodesHideTheirCookies)
+{
+  for (const bool map : {false, true})
+    for (int way = 0; way < 2; ++way)
+      {
+        Hidden_Cookies g, c;
+        auto p = g.insert_node(1);
+        g.insert_arc(p, g.insert_node(2), 3);
+        if (way == 0)
+          copy_graph(c, g, map);
+        else
+          Copy_Graph<Hidden_Cookies>()(c, g, map);
+        EXPECT_EQ(c.get_num_nodes(), 2u) << map << ' ' << way;
+        EXPECT_EQ(c.get_num_arcs(), 1u) << map << ' ' << way;
+      }
+}
+
 // What another algorithm left in the cookies is not taken for the image of
 // a node: the subgraph has every node and arc, and the graph none more
 TYPED_TEST(CopyMapping, BuildSubgraphDoesNotTakeTheCookiesOfAnotherForItsOwn)

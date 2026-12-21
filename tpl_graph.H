@@ -4783,11 +4783,23 @@ namespace Aleph
           If the copy does not end, the destructor puts them back: they
           would point to the images, which are freed with the copy.
 
+          The items of a graph of a user may not let reach their cookies,
+          if its own map_nodes() and map_arcs() keep the mapping elsewhere:
+          then nothing is saved, and such a graph is copied, with a mapping
+          or without it, as before.
+
           @tparam GT the type of the original
       */
     template <AlephGraph GT>
     class Former_Cookies
     {
+      // Whether the cookies of the items of GT can be read and written
+      static constexpr bool reachable = requires (typename GT::Node *p, typename GT::Arc *a)
+        {
+          NODE_COOKIE(p) = NODE_COOKIE(p);
+          ARC_COOKIE(a) = ARC_COOKIE(a);
+        };
+
       // The cookies go in blocks of less than 1 KiB: a large one makes
       // malloc() join the free chunks that a former copy left, and the
       // copy of each item costs more after that
@@ -4836,11 +4848,12 @@ namespace Aleph
       /// Put back what was saved, unless the copy ended
       ~Former_Cookies()
       {
-        if (whole)
-          return;
-
-        nodes.for_each([] (auto *p, void *cookie) { NODE_COOKIE(p) = cookie; });
-        arcs.for_each([] (auto *a, void *cookie) { ARC_COOKIE(a) = cookie; });
+        if constexpr (reachable)
+          if (not whole)
+            {
+              nodes.for_each([] (auto *p, void *cookie) { NODE_COOKIE(p) = cookie; });
+              arcs.for_each([] (auto *a, void *cookie) { ARC_COOKIE(a) = cookie; });
+            }
       }
 
       /** Save the cookie of a node that is going to be mapped.
@@ -4850,7 +4863,8 @@ namespace Aleph
         */
       void save_node(typename GT::Node *p)
       {
-        nodes.add(p, NODE_COOKIE(p));
+        if constexpr (reachable)
+          nodes.add(p, NODE_COOKIE(p));
       }
 
       /** Save the cookie of an arc that is going to be mapped.
@@ -4860,7 +4874,8 @@ namespace Aleph
         */
       void save_arc(typename GT::Arc *a)
       {
-        arcs.add(a, ARC_COOKIE(a));
+        if constexpr (reachable)
+          arcs.add(a, ARC_COOKIE(a));
       }
 
       /// The copy ended: its mapping stays
