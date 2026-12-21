@@ -1744,8 +1744,6 @@ namespace Aleph
         @param[in] key partition key.
         @param[out] l tree with keys less than or equal to key.
         @param[out] r tree with keys greater than key.
-        @note With Treap, the keys equal to `key` go to `r`, and not to `l`:
-        see Gen_Treap::split_key_dup().
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {

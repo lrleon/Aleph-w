@@ -579,22 +579,24 @@ namespace Aleph
     /** @brief Split the tree according to a key that could be in the tree
 
         `split_dup(key, t1, t2)` splits the tree according to `key` in two
-        trees `t1` which contains the key lesser than `key` and `t2` which
-        contains the keys greater or equal than `key`. It splits with the
-        comparison criteria of the tree.
+        trees `t1` which contains the keys lesser or equal than `key` and
+        `t2` which contains the keys greater than `key`, as the other trees
+        do. It splits with the comparison criteria of the tree.
 
         @param[in] key for splitting
-        @param[out] t1 resulting tree with the keys lesser than `key`
-        @param[out] t2 resulting tree with the keys greater or equal than `key`
+        @param[out] t1 resulting tree with the keys lesser or equal than `key`
+        @param[out] t2 resulting tree with the keys greater than `key`
         @throws anything that the comparison throws; every comparison comes
         before the first change, so the three trees are left as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
+        @note Until 7.12.0 the keys equal to `key` went to `t2`.
     */
     void split_key_dup(const Key & key, Gen_Treap & t1, Gen_Treap & t2)
       noexcept(nothrow_compare_v<Compare, Key>)
     {
-      split_key_dup_rec(tree_root, key, t1.getRoot(), t2.getRoot(), cmp);
+      split_key_dup_rec_helper<true>(tree_root, key, t1.getRoot(), t2.getRoot(), cmp);
+      tree_root = Node::NullPtr;
     }
 
     /** Iterator on nodes of the tree.
