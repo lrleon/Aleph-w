@@ -1824,8 +1824,9 @@ namespace Aleph
       void end() noexcept { it.end(); }
 
       /** @brief Return the 0-indexed current position.
-       *  @return index of current element.
-       *  @throws ah_invalid_argument if no current element.
+       *  @return index of the current element or, at the end, the number
+       *  of elements.
+       *  @throws bad_alloc as BinNodeInfixIterator::get_pos() does.
        */
       [[nodiscard]] size_t get_pos() const { return it.get_pos(); }
     };
