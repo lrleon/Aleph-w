@@ -940,6 +940,34 @@ Node * join_exclusive_xt(Node *& ts, Node *& tg) noexcept
 }
 
 
+/** Take out of a ranked tree the node with a key.
+
+    @param[in,out] root of tree
+    @param[in] key to remove
+    @param[in] cmp comparison criteria
+    @param[in] join called as `join(l, r)` with the subtrees of the node,
+    where every key of `l` goes before those of `r`; it gives their union
+    @return the removed node, or `Node::NullPtr` if the key is not there
+    @throws anything that `cmp` throws, before any change; it is `noexcept`
+    only if `cmp` cannot throw.
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Compare, class Join> inline
+Node * take_out_key_xt(Node *& root, const typename Node::key_type & key,
+                       Compare & cmp, Join && join)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  Node_Path<Node> way;
+  Node *& link = link_of_key(root, key, cmp, [&way] (Node * q) { way.append(q); });
+  if (link == Node::NullPtr)
+    return Node::NullPtr; // the key is not in the tree
+
+  for (Node * q : way)
+    --COUNT(q); // each one has one less node below
+
+  return take_out(link, join);
+}
+
 /** Remove a key of extended binary tree
 
     `remove_by_key_xt(root, key, cmp)` searches in the extended binary
@@ -960,22 +988,9 @@ Node * join_exclusive_xt(Node *& ts, Node *& tg) noexcept
 Node * remove_by_key_xt(Node *& root, const typename Node::key_type & key,
 			Compare & cmp) noexcept
 {
-  Node_Path<Node> way;
-  Node *& link = link_of_key(root, key, cmp, [&way] (Node * q) { way.append(q); });
-  if (link == Node::NullPtr)
-    return Node::NullPtr; // the key is not in the tree
-
-  for (Node * q : way)
-    --COUNT(q); // each one has one less node below
-
-  // what stays of the subtree hangs in the place of the removed node
-  Node * removed = link;
-  link = join_exclusive_xt(LLINK(removed), RLINK(removed));
-
-  removed->reset();
-
-  return removed;
+  return take_out_key_xt(root, key, cmp, join_exclusive_xt<Node>);
 }
+
 
 
 /// @brief See `remove_by_key_xt()`.
@@ -1025,6 +1040,22 @@ template <RankedBinNodeLike Node, class Visit>
     }
 }
 
+/** Take out of a ranked tree the node of an inorder position.
+
+    @param[in,out] root of tree
+    @param[in] pos inorder position, less than the number of nodes
+    @param[in] join called as `join(l, r)` with the subtrees of the node,
+    where every key of `l` goes before those of `r`; it gives their union
+    @return the removed node
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Join> inline
+Node * take_out_pos_xt(Node *& root, const size_t pos, Join && join) noexcept
+{
+  // the node is there, so those above it are counted on the way down
+  return take_out(link_of_pos(root, pos, [] (Node * q) noexcept { --COUNT(q); }), join);
+}
+
 /** Remove from a extended binary tree the node whose inorder position
     is `pos`.
 
@@ -1040,15 +1071,7 @@ Node * remove_by_pos_xt(Node *& root, size_t pos)
 {
   ah_out_of_range_error_if(pos >= COUNT(root)) << "infix position out of range";
 
-  // the node is there, so those above it are counted on the way down
-  Node *& link = link_of_pos(root, pos, [] (Node * q) noexcept { --COUNT(q); });
-
-  Node * removed = link;
-  link = join_exclusive_xt(LLINK(removed), RLINK(removed));
-
-  removed->reset();
-
-  return removed;
+  return take_out_pos_xt(root, pos, join_exclusive_xt<Node>);
 }
 
 /** Return `true` if `root` is a valid extended binary tree: the count of
@@ -1114,6 +1137,72 @@ Node * rotate_to_left_xt(Node* p) noexcept
   return q;
 }
 
+
+/** Search or insert a node that may go above others, in a ranked tree.
+
+    As search_or_insert_above(), and it counts the nodes.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links and with count 1
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p` if it was inserted; otherwise, the node of the tree that has
+    its key
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
+Node * search_or_insert_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  Node_Path<Node> way;
+  const auto place = search_key_until(root, KEY(p), cmp, goes_above,
+                                      [&way] (Node * q) { way.append(q); });
+  if (place.has_key)
+    return place.link;
+
+  if (insert_root_xt(place.link, p, cmp) == Node::NullPtr) // the key is below
+    return link_of_key(place.link, KEY(p), cmp);
+
+  for (Node * q : way)
+    ++COUNT(q);
+
+  return p;
+}
+
+/** Insert in a ranked tree a node that may go above others, and whose key
+    may be repeated.
+
+    As insert_dup_above(), and it counts the nodes.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links and with count 1
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p`
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
+Node * insert_dup_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  Node_Path<Node> way;
+  Node *& link = search_dup_key_until(root, KEY(p), cmp, goes_above,
+                                      [&way] (Node * q) { way.append(q); });
+  insert_dup_root_xt(link, p, cmp);
+
+  for (Node * q : way)
+    ++COUNT(q);
+
+  return p;
+}
 
     /** Search or insert a key in an extended binary search tree
 
