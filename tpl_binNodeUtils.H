@@ -2999,6 +2999,41 @@ class BinNodeInfixIterator
     return r;
   }
 
+  // Marks of a position that is known without its number, which takes to
+  // count the tree: resolve_pos() counts it the first time it is asked for
+  static constexpr int Pos_On_Last = -1; // left by reset_last()
+  static constexpr int Pos_At_End = -2;  // left by end()
+
+  // The number of nodes of the tree `r`. The subtrees to visit wait in a
+  // stack of its own: a recursion as that of size() exhausts the call
+  // stack on a tree as deep as a list
+  static size_t count_nodes(Node *r)
+  {
+    if (r == Node::NullPtr)
+      return 0;
+
+    SmallVector<Node *, Inline_Depth> pending;
+    pending.append(r);
+    size_t n = 0;
+    while (not pending.is_empty())
+      for (Node *p = pending.remove_last(); p != Node::NullPtr; p = LLINK(p))
+        {
+          ++n;
+          if (RLINK(p) != Node::NullPtr)
+            pending.append(RLINK(p));
+        }
+    return n;
+  }
+
+  void resolve_pos() const
+  {
+    if (pos >= 0)
+      return;
+
+    const size_t n = count_nodes(root);
+    pos = static_cast<long>(pos == Pos_On_Last ? n - 1 : n);
+  }
+
   static Node *advance_to_max(Node *r) noexcept
   {
     while (RLINK(r) != Node::NullPtr)
@@ -3077,14 +3112,19 @@ public:
       }
 
     curr = advance_to_max(root);
-    pos = -1;  // pending: computed lazily by get_pos()
+    pos = Pos_On_Last;
   }
 
+  /** Put the iterator at the end, past the last node, without current node.
+
+      It takes constant time: the nodes are counted only if get_pos() is
+      called there.
+  */
   void end() noexcept
   {
     s.empty();
     curr = Node::NullPtr;
-    pos = 0;
+    pos = Pos_At_End;
   }
 
   BinNodeInfixIterator &operator = (const BinNodeInfixIterator &it)
@@ -3124,11 +3164,22 @@ public:
     return curr;
   }
 
-  /// Return the current position of iterator. Only valid if has_curr() == true
+  /** Return the inorder position of the iterator.
+
+      At the end, after the last node, it is the number of nodes of the
+      tree: 0 in an empty one, as in an iterator built by default.
+
+      It takes constant time, but for the first call after reset_last() or
+      end(), which counts the nodes of the tree. That call reads the tree,
+      which must be the one that the iterator was built on, without changes.
+
+      @return the position, from 0 to the number of nodes.
+      @throws bad_alloc if that count needs more memory than the iterator has
+      inline, which only a deep tree may, and there is none.
+  */
   size_t get_pos() const
   {
-    if (pos < 0)
-      pos = static_cast<long>(size(root)) - 1;
+    resolve_pos();
     return pos;
   }
 
@@ -3136,9 +3187,7 @@ public:
   /// as the constructor does.
   void next_ne()
   {
-    if (pos < 0)  // resolve the position left pending by reset_last()
-      pos = static_cast<long>(size(root)) - 1;
-
+    resolve_pos();
     ++pos;
     curr = RLINK(curr);
     if (curr != Node::NullPtr)
