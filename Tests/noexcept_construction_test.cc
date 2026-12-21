@@ -399,8 +399,8 @@ namespace
 
   using Tree_Kinds = ::testing::Types<
     Of<BinTree, 1>, Of<Avl_Tree, 1>, Of<Avl_Tree_Rk, 1>,
-    Of<Rb_Tree, 1>, Of<Rb_Tree_Rk, 1>, Of<HtdRbTree, 3>,
-    Of<HtdRbTreeRk, 3>, Of<TdRbTree, 2>, Of<TdRbTreeRk, 2>,
+    Of<Rb_Tree, 1>, Of<Rb_Tree_Rk, 1>, Of<HtdRbTree, 2>,
+    Of<HtdRbTreeRk, 2>, Of<TdRbTree, 2>, Of<TdRbTreeRk, 2>,
     Of<Splay_Tree, 1>, Of<Splay_Tree_Rk, 0>,
     Of<Treap, 1>, Of<Treap_Rk, 1>, Of<Rand_Tree, 0>>;
   TYPED_TEST_SUITE(Noexcept_Construction, Tree_Kinds);

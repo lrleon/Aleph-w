@@ -105,22 +105,28 @@ DECLARE_BINNODE(AvlNode, 40, AvlNode_Data);
  * balance factor is that difference.
  *
  * @tparam Node AVL node type
+ * @tparam With_Counters if it also checks that the counter of each node is
+ *         the size of its subtree; then the nodes need one
  * @param p Root of subtree to validate
  * @return the height of the subtree, or -1 if a node violates the AVL
  *         properties
  * @note O(n).
  */
-    template <class Node>
+    template <class Node, bool With_Counters = false>
 int checked_avl_height(Node* p) noexcept
 {
   if (p == Node::NullPtr)
     return 0;
 
-  const int hL = checked_avl_height(LLINK(p));
+  if constexpr (With_Counters)
+    if (p->getCount() != LLINK(p)->getCount() + RLINK(p)->getCount() + 1)
+      return -1;
+
+  const int hL = checked_avl_height<Node, With_Counters>(LLINK(p));
   if (hL < 0)
     return -1;
 
-  const int hR = checked_avl_height(RLINK(p));
+  const int hR = checked_avl_height<Node, With_Counters>(RLINK(p));
   if (hR < 0)
     return -1;
 
