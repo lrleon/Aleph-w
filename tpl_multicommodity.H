@@ -311,7 +311,9 @@ namespace Aleph
     std::vector<Flow_Type> commodity_flow;     ///< Flow per commodity
     std::vector<Flow_Type> commodity_cost;     ///< Cost per commodity (optional)
     /// Commodities to which `set_cost()` gave 0: for them, a 0 in
-    /// `commodity_cost` is a cost, and for the others the base cost
+    /// `commodity_cost` is a cost, and for the others the base cost. A 0
+    /// written in `commodity_cost` does not undo it: `set_cost()` with
+    /// another cost, `base_cost` among them, does
     std::vector<unsigned char> is_free; // std-interop: with the two vectors above
 
     /// Default constructor
@@ -379,10 +381,19 @@ namespace Aleph
      */
     void set_cost(size_t k, Flow_Type c)
     {
-      if (k >= commodity_cost.size())
+      const size_t had = commodity_cost.size();
+      if (k >= had)
         commodity_cost.resize(k + 1, Flow_Type{0});
       if (c == 0 and k >= is_free.size())
-        is_free.resize(k + 1, 0);
+        try
+          {
+            is_free.resize(k + 1, 0);
+          }
+        catch (...)
+          {
+            commodity_cost.resize(had); // it shrinks: it does not allocate
+            throw;
+          }
 
       commodity_cost[k] = c;
       if (k < is_free.size())

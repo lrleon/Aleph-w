@@ -1301,6 +1301,46 @@ TEST(MulticommodityCosts, WrittenInTheVector)
   EXPECT_EQ(arc->cost(1), 4);
   arc->commodity_cost[1] = 0;
   EXPECT_EQ(arc->cost(1), 7);
+  // a 0 written in the vector does not undo set_cost(k, 0); another cost does
+  arc->set_cost(1, 0);
+  arc->commodity_cost[1] = 0;
+  EXPECT_EQ(arc->cost(1), 0);
+  arc->set_cost(1, arc->base_cost);
+  EXPECT_EQ(arc->cost(1), 7);
+}
+
+// A set_cost() that fails at any of its allocations leaves the costs, and
+// the sizes of their vectors, as they were
+TEST(MulticommodityCosts, ASetCostThatFailsLeavesTheCosts)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  size_t failures = 0;
+  for (bool thrown = true; thrown; )
+    {
+      Net net;
+      Arc * arc = net.insert_arc(net.insert_node(), net.insert_node(), 10, 7);
+      arc->set_cost(1, 3);
+      const size_t costs = arc->commodity_cost.size(), free = arc->is_free.size();
+      thrown = false;
+      try
+        {
+          const Fail_At fail(failures + 1);
+          arc->set_cost(5, 0);
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++failures;
+          EXPECT_EQ(arc->commodity_cost.size(), costs) << failures;
+          EXPECT_EQ(arc->is_free.size(), free) << failures;
+          EXPECT_EQ(arc->cost(5), 7) << failures;
+          EXPECT_EQ(arc->cost(1), 3) << failures;
+        }
+      if (not thrown)
+        EXPECT_EQ(arc->cost(5), 0);
+    }
+  EXPECT_EQ(failures, 2u); // the vector of the costs, then that of the free ones
 }
 
 // A commodity that comes sets the flows to 0, as before
