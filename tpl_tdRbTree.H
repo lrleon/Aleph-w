@@ -57,6 +57,7 @@
 # include <tpl_binNodeUtils.H>
 # include <tpl_arrayStack.H>
 # include <rbNode.H>
+# include <tpl_balancedTree.H>
 # include <ah-concepts.H>
 
 namespace Aleph
@@ -84,6 +85,9 @@ namespace Aleph
     - Delete: O(log n) worst case, at most 3 rotations
     - Size: O(1)
     
+    If the nodes have a counter (RbNodeRk), the tree also keeps it: see
+    GenTdRbTreeRk, which adds the operations by position.
+
     @tparam NodeType Node template (typically RbNode or RbNodeVtl).
     @tparam Key The type of keys stored in the tree.
     @tparam Compare Comparison functor for ordering keys (default: Aleph::less<Key>).
@@ -102,526 +106,189 @@ public:
   using key_type = Key;
   using compare_type = Compare;
 
-private:
+protected:
   Node headNode;      ///< Sentinel header node (parent of root)
   Node headParent;    ///< Sentinel grandparent node
   Node *head;         ///< Pointer to header
   Node *fHead;        ///< Pointer to header's parent
   Node *&root;        ///< Reference to root (right child of head)
   Compare cmp;        ///< Comparison functor
-  size_t num_nodes;   ///< Number of nodes in tree
 
-  /// Returns true if a < b according to comparator; it throws what the
-  /// comparator throws
-  bool less(const Key& a, const Key& b) const
-    noexcept(nothrow_compare_v<Compare, Key>)
+private:
+  Balanced_Tree_Size<Node> num_nodes;  ///< Number of nodes in tree
+
+  // The nodes that a removal goes through, if they have counters
+  using Path = Balanced_Counted_Path<Node>;
+
+  /** @brief Goes down from a node to its left child, or to the right one,
+      and leaves that one red or with a red child.
+
+      A removal goes down in this way so that what it takes out at the end
+      is a red leaf, whose lack no path notices. The child takes the red
+      color from its parent `fp`. If `fp` is black, its other child is red
+      and goes up first over it.
+
+      @tparam Left to which child
+      @param[in,out] fp the node, the last one of the path. It is red, or it
+      has a red child
+      @param[in,out] ffp the parent of `fp`; a new one if some node went up
+      over `fp`
+      @param[in,out] path the path to `fp`
+      @return the child
+  */
+  template <bool Left>
+  static Node* go_down_red(Node *fp, Node *&ffp, Path & path) noexcept
   {
-    return cmp(a, b);
-  }
-
-  /// Returns true if a == b (neither a < b nor b < a); it throws what the
-  /// comparator throws
-  bool equals(const Key& a, const Key& b) const
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    return not static_cast<bool>(cmp(a, b)) and not static_cast<bool>(cmp(b, a));
-  }
-
-  /// Get sibling of node p whose parent is fp
-  static Node* getSibling(Node *p, Node *fp) noexcept
-  {
-    assert(LLINK(fp) == p or RLINK(fp) == p);
-    return LLINK(fp) == p ? RLINK(fp) : LLINK(fp);
-  }
-
-  /// Restore red-black property after color flip creates two consecutive reds
-  void restoreRedCondition(Node *p, Node *&fp, Node *ffp, Node *fffp) noexcept
-  {
-    assert(LLINK(fp) == p or RLINK(fp) == p);
-    assert(COLOR(fp) == RED);
-    assert(COLOR(p) == RED);
-
-    if (fp == root)
-      {
-        COLOR(fp) = BLACK;
-        return;
-      }
-
     assert(LLINK(ffp) == fp or RLINK(ffp) == fp);
-    assert(COLOR(ffp) == BLACK);
-    assert(LLINK(fffp) == ffp or RLINK(fffp) == ffp);
 
-    COLOR(ffp) = RED;
-
-    if (LLINK(fp) == p and LLINK(ffp) == fp)
-      {
-        COLOR(fp) = BLACK;
-        rotate_to_right(ffp, fffp);
-      }
-    else if (RLINK(fp) == p and RLINK(ffp) == fp)
-      {
-        COLOR(fp) = BLACK;
-        rotate_to_left(ffp, fffp);
-      }
-    else 
-      {
-        COLOR(p) = BLACK;
-        if (RLINK(fp) == p)
-          {
-            rotate_to_left(fp, ffp);
-            rotate_to_right(ffp, fffp);
-          }
-        else
-          {
-            rotate_to_right(fp, ffp);
-            rotate_to_left(ffp, fffp);
-          }
-        fp = fffp;
-      }
-  }
-  
-  /// Flip colors: black parent with two red children becomes red with two black children
-  static void flipColors(Node* p) noexcept
-  {
+    Node *p = child_of<Left>(fp);
     assert(p != Node::NullPtr);
-    assert(COLOR(p) == BLACK);
-    assert(COLOR(LLINK(p)) == RED and COLOR(RLINK(p)) == RED);
-
-    COLOR(p) = RED;
-    COLOR(LLINK(p)) = COLOR(RLINK(p)) = BLACK;
-  }
-
-  /// Search for insertion point, flipping colors proactively to maintain
-  /// balance. Each color flip and rotation leaves a valid red-black tree,
-  /// and q is linked and counted after the last comparison, so a
-  /// comparison that throws leaves a valid tree without q.
-  Node* searchFlipColorsAndInsert(Node *q)
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    assert(q != Node::NullPtr);
-    assert(root != Node::NullPtr);
-    assert(COLOR(q) == RED);
-    assert(LLINK(q) == Node::NullPtr and RLINK(q) == Node::NullPtr);
-
-    Node *p    = root;              // Current node
-    Node *fp   = head;              // p's parent
-    Node *ffp  = fHead;             // p's grandparent
-    Node *fffp = Node::NullPtr;     // p's great-grandparent
-    Node *nextNode;
-
-    while (true)
-      {
-        if (equals(KEY(q), KEY(p)))
-          return nullptr;  // Duplicated key, insertion not possible
-
-        // Proactive color flip: if p is black with two red children, flip
-        if (COLOR(p) == BLACK and COLOR(LLINK(p)) == RED 
-            and COLOR(RLINK(p)) == RED)
-          {
-            flipColors(p);
-            if (COLOR(fp) == RED)  // May violate red condition
-              {
-                assert(fffp != Node::NullPtr);
-                restoreRedCondition(p, fp, ffp, fffp);
-              }
-          }
-
-        // Descend to appropriate child
-        if (less(KEY(q), KEY(p)))
-          { 
-            if (LLINK(p) == Node::NullPtr)
-              break;
-            nextNode = LLINK(p);
-          }
-        else 
-          {
-            if (RLINK(p) == Node::NullPtr)
-              break;
-            nextNode = RLINK(p);
-          }
-
-        // Update ancestor chain
-        fffp = ffp;
-        ffp  = fp;
-        fp   = p;
-        p    = nextNode;
-      }
-
-    // Perform insertion
-    if (less(KEY(q), KEY(p)))
-      LLINK(p) = q;
-    else 
-      RLINK(p) = q;
-
-    ++num_nodes;  // after the comparison, which may throw
-
-    if (COLOR(p) == RED)  // May violate red condition
-      restoreRedCondition(q, p, fp, ffp);
-
-    return q;
-  }
-
-  /// Search for insertion point allowing duplicates. As
-  /// searchFlipColorsAndInsert(), a comparison that throws leaves a valid
-  /// tree without q.
-  Node* searchFlipColorsAndInsertDup(Node *q)
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    assert(q != Node::NullPtr);
-    assert(root != Node::NullPtr);
-    assert(COLOR(q) == RED);
-    assert(LLINK(q) == Node::NullPtr and RLINK(q) == Node::NullPtr);
-
-    Node *p    = root;
-    Node *fp   = head;
-    Node *ffp  = fHead;
-    Node *fffp = Node::NullPtr;
-    Node *nextNode;
-
-    while (true)
-      {
-        // Proactive color flip
-        if (COLOR(p) == BLACK and COLOR(LLINK(p)) == RED 
-            and COLOR(RLINK(p)) == RED)
-          {
-            flipColors(p);
-            if (COLOR(fp) == RED)
-              {
-                assert(fffp != Node::NullPtr);
-                restoreRedCondition(p, fp, ffp, fffp);
-              }
-          }
-
-        // Descend (duplicates go right)
-        if (less(KEY(q), KEY(p)))
-          { 
-            if (LLINK(p) == Node::NullPtr)
-              break;
-            nextNode = LLINK(p);
-          }
-        else  // >= goes right
-          {
-            if (RLINK(p) == Node::NullPtr)
-              break;
-            nextNode = RLINK(p);
-          }
-
-        fffp = ffp;
-        ffp  = fp;
-        fp   = p;
-        p    = nextNode;
-      }
-
-    if (less(KEY(q), KEY(p)))
-      LLINK(p) = q;
-    else 
-      RLINK(p) = q;
-
-    ++num_nodes;  // after the comparison, which may throw
-
     if (COLOR(p) == RED)
-      restoreRedCondition(q, p, fp, ffp);
+      return p;
 
-    return q;
-  }
-
-  /// Descend to left child, ensuring current node is red for deletion
-  static Node* gotoLeftAndColorRed(Node *fp, Node *&ffp) noexcept
-  {
-    assert(fp != Node::NullPtr);
-    assert(ffp != Node::NullPtr);
-    assert(LLINK(ffp) == fp or RLINK(ffp) == fp);
-    assert(LLINK(fp) != Node::NullPtr);
-
-    Node *p = LLINK(fp);
-
-    if (COLOR(p) == RED)  
-      return p; 
-
-    Node *sp = RLINK(fp);
-
-    // fp black means we came from another black node
+    Node *sp = child_of<not Left>(fp);  // its sibling
     if (COLOR(fp) == BLACK)
       {
         assert(COLOR(sp) == RED);
-        rotate_to_left(fp, ffp);
+        rotate_down<Left>(fp, ffp);
         COLOR(fp) = RED;
         COLOR(sp) = BLACK;
         ffp = sp;
-        sp = RLINK(fp);
+        path.raise_over_last(ffp);
+        sp = child_of<not Left>(fp);
       }
 
-    if (COLOR(LLINK(p)) == BLACK and COLOR(RLINK(p)) == BLACK)
+    if (COLOR(LLINK(p)) == RED or COLOR(RLINK(p)) == RED)
+      return p;
+
+    assert(COLOR(fp) == RED and COLOR(sp) == BLACK);
+    COLOR(p) = RED;
+    COLOR(fp) = BLACK;
+
+    Node *outer = child_of<not Left>(sp);
+    Node *inner = child_of<Left>(sp);
+    if (COLOR(outer) == BLACK and COLOR(inner) == BLACK)
       {
-        assert(COLOR(LLINK(fp)) == BLACK);
-        assert(COLOR(RLINK(fp)) == BLACK);
-        assert(COLOR(fp) == RED);
-
-        COLOR(p) = RED;
-        COLOR(fp) = BLACK;
-
-        Node *np  = RLINK(sp);   // Nephew of p
-        Node *snp = LLINK(sp);   // Sibling-nephew of p
-
-        if (COLOR(snp) == BLACK and COLOR(np) == BLACK) 
-          {
-            COLOR(sp) = RED;
-            return p;
-          }
-
-        if (COLOR(np) == RED)
-          {
-            ffp = rotate_to_left(fp, ffp);
-            COLOR(sp) = RED;
-            COLOR(np) = BLACK;
-            assert(ffp == sp);
-            return p;
-          }
-          
-        assert(COLOR(snp) == RED);
-
-        rotate_to_right(sp, fp);
-        ffp = rotate_to_left(fp, ffp);
-        assert(ffp == snp);
+        COLOR(sp) = RED;
+        return p;
       }
+
+    // The paths through p have now a black node more. One of the children
+    // of sp is red: with one or two rotations the others get it too
+    if (COLOR(outer) == RED)
+      {
+        COLOR(sp) = RED;
+        COLOR(outer) = BLACK;
+      }
+    else
+      rotate_down<not Left>(sp, fp);
+
+    ffp = rotate_down<Left>(fp, ffp);
+    path.raise_over_last(ffp);
     return p;
   }
 
-  /// Descend to right child, ensuring current node is red for deletion
-  static Node* gotoRightAndColorRed(Node *fp, Node *&ffp) noexcept
+  /** @brief Swaps the places of `p` and its neighbor in order, the next one
+      or the previous one, going down to it with go_down_red().
+
+      @tparam Next if it is the next one. It is the first node of the right
+      subtree of `p`: once to the right, and then to the left, which is here
+      the inner side, up to the end. For the previous one it is the other
+      way around.
+      @param[in,out] p the node, which has a child on the side of the
+      neighbor; it is the last one of the path
+      @param[in,out] fp the parent of `p`; that of its new place
+      @param[in,out] path the path to `p`; the path to its new place
+  */
+  template <bool Next>
+  static void swap_with_neighbor(Node *p, Node *&fp, Path & path) noexcept
   {
-    assert(fp != Node::NullPtr);
-    assert(ffp != Node::NullPtr);
-    assert(LLINK(ffp) == fp or RLINK(ffp) == fp);
-    assert(RLINK(fp) != Node::NullPtr);
+    constexpr bool Inner = Next;  // the left side, if it is the next one
 
-    Node *p = RLINK(fp);
+    Node *fq = p;
+    Node *q = go_down_red<not Inner>(p, fp, path);
+    Node *ffq = fp;
+    const size_t place_of_p = path.size();
+    path.push(q);
 
-    if (COLOR(p) == RED)  
-      return p; 
-
-    Node *sp = LLINK(fp);
-
-    if (COLOR(fp) == BLACK)
+    while (child_of<Inner>(q) != Node::NullPtr)
       {
-        assert(COLOR(sp) == RED);
-        rotate_to_right(fp, ffp);
-        COLOR(fp) = RED;
-        COLOR(sp) = BLACK;
-        ffp = sp;
-        sp = LLINK(fp);
+        ffq = fq;
+        fq = q;
+        q = go_down_red<Inner>(fq, ffq, path);
+        path.push(q);
       }
 
-    if (COLOR(LLINK(p)) == BLACK and COLOR(RLINK(p)) == BLACK)
+    (LLINK(fp) == p ? LLINK(fp) : RLINK(fp)) = q;
+
+    Node *under_q = child_of<not Inner>(q);
+    child_of<Inner>(q) = child_of<Inner>(p);
+    child_of<Inner>(p) = Node::NullPtr;
+    if (fq == p)  // q was a child of p: now p is a child of q
       {
-        assert(COLOR(RLINK(fp)) == BLACK);
-        assert(COLOR(LLINK(fp)) == BLACK);
-        assert(COLOR(fp) == RED);
-
-        COLOR(p) = RED;
-        COLOR(fp) = BLACK;
-
-        Node *np  = LLINK(sp);   // Nephew of p
-        Node *snp = RLINK(sp);   // Sibling-nephew of p
-
-        if (COLOR(snp) == BLACK and COLOR(np) == BLACK)
-          {
-            COLOR(sp) = RED;
-            return p;
-          }
-
-        if (COLOR(np) == RED)
-          {
-            ffp = rotate_to_right(fp, ffp);
-            COLOR(sp) = RED;
-            COLOR(np) = BLACK;
-            assert(ffp == sp);
-            return p;
-          }
-          
-        assert(COLOR(snp) == RED);
-
-        rotate_to_left(sp, fp);
-        ffp = rotate_to_right(fp, ffp);
-        assert(ffp == snp);
-      }
-    return p;
-  }
-
-  /// Find successor and swap with node p for deletion
-  static void findSuccAndSwap(Node *p, Node *&fp) noexcept
-  {
-    assert(p != Node::NullPtr);
-    assert(RLINK(p) != Node::NullPtr);
-    assert(fp != Node::NullPtr);
-    assert(LLINK(fp) == p or RLINK(fp) == p);
-
-    Node *fSucc  = p;
-    Node *succ   = gotoRightAndColorRed(p, fp); 
-    Node *ffSucc = fp;
-    
-    while (LLINK(succ) != Node::NullPtr)
-      {
-        ffSucc = fSucc;
-        fSucc  = succ;
-        succ   = gotoLeftAndColorRed(fSucc, ffSucc);
-      }
-
-    // Update parent of p to point to succ
-    if (LLINK(fp) == p)
-      LLINK(fp) = succ;
-    else
-      RLINK(fp) = succ;
-    
-    // Swap left branches
-    LLINK(succ) = LLINK(p);
-    LLINK(p)    = Node::NullPtr; 
-
-    // Swap right branches (two cases)
-    if (RLINK(p) == succ) 
-      {
-        RLINK(p)    = RLINK(succ); 
-        RLINK(succ) = p;
-        fSucc       = fp;
-        fp          = succ;
+        child_of<not Inner>(q) = p;
+        fp = q;
       }
     else
       {
-        Node *tmp    = fp;
-        Node *succr  = RLINK(succ); 
-          
-        RLINK(succ)  = RLINK(p);
-        LLINK(fSucc) = p;
-        RLINK(p)     = succr;
-        fp           = fSucc;
-        fSucc        = tmp; 
+        child_of<not Inner>(q) = child_of<not Inner>(p);
+        child_of<Inner>(fq) = p;
+        fp = fq;
       }
+    child_of<not Inner>(p) = under_q;
 
-    // Swap colors
-    Color tmp   = COLOR(succ);
-    COLOR(succ) = COLOR(p); 
-    COLOR(p)    = tmp;
+    std::swap(COLOR(p), COLOR(q));
+    path.swap_with_last(place_of_p, p, q);
   }
 
-  /// Find predecessor and swap with node p for deletion
-  static void findPredAndSwap(Node *p, Node *&fp) noexcept
-  {
-    assert(p != Node::NullPtr);
-    assert(LLINK(p) != Node::NullPtr);
-    assert(fp != Node::NullPtr);
-    assert(LLINK(fp) == p or RLINK(fp) == p);
+  /** @brief Searches for a key going down with go_down_red().
 
-    Node *fPred  = p;
-    Node *pred   = gotoLeftAndColorRed(p, fp);
-    Node *ffPred = fp;
-    
-    while (RLINK(pred) != Node::NullPtr)
-      {
-        ffPred = fPred;
-        fPred  = pred;
-        pred   = gotoRightAndColorRed(fPred, ffPred);
-      }
+      Each step leaves a valid red-black tree with right counters, so a
+      comparison that throws leaves a valid tree with all its keys.
 
-    // Update parent of p to point to pred
-    if (LLINK(fp) == p)
-      LLINK(fp) = pred;
-    else
-      RLINK(fp) = pred;
-    
-    // Swap right branches
-    RLINK(pred) = RLINK(p);
-    RLINK(p)    = Node::NullPtr; 
-
-    // Swap left branches (two cases)
-    if (LLINK(p) == pred) 
-      {
-        LLINK(p)    = LLINK(pred); 
-        LLINK(pred) = p;
-        fPred       = fp;
-        fp          = pred;
-      }
-    else
-      {
-        Node *tmp    = fp;
-        Node *predl  = LLINK(pred); 
-          
-        LLINK(pred)  = LLINK(p);
-        RLINK(fPred) = p;
-        LLINK(p)     = predl;
-        fp           = fPred;
-        fPred        = tmp; 
-      }
-
-    // Swap colors
-    Color tmp   = COLOR(pred);
-    COLOR(pred) = COLOR(p); 
-    COLOR(p)    = tmp;
-  }
-
-  /// Color root red if safe (both children black)
-  void colorRootAsRed() noexcept
-  {
-    if (COLOR(root) == RED)
-      return;
-
-    if (COLOR(LLINK(root)) == BLACK and COLOR(RLINK(root)) == BLACK)
-      COLOR(root) = RED;      
-  }
-
-  /// Search for key while coloring nodes red for deletion. Each step
-  /// leaves a valid red-black tree, so a comparison that throws leaves a
-  /// valid tree with all its keys.
-  Node* searchAndColorRed(const Key& key, Node *&fp)
+      @param[in] key the key
+      @param[out] fp the parent of the returned node
+      @param[in,out] path the path from the root to the returned node
+      @return the node with the key, or `nullptr` if there is none
+      @throws anything that the comparison throws
+  */
+  Node* search_going_red(const Key& key, Node *&fp, Path & path)
     noexcept(nothrow_compare_v<Compare, Key>)
   {
     Node *p   = root;
     fp        = head;
     Node *ffp = fHead;
 
-    colorRootAsRed();
+    if (COLOR(LLINK(root)) == BLACK and COLOR(RLINK(root)) == BLACK)
+      COLOR(root) = RED;  // it is right for a root
 
     while (true)
       {
-        if (equals(key, KEY(p)))
+        path.push(p);
+
+        const bool goes_left = cmp(key, KEY(p));
+        if (not goes_left and not static_cast<bool>(cmp(KEY(p), key)))
           return p;
+
+        if ((goes_left ? LLINK(p) : RLINK(p)) == Node::NullPtr)
+          return nullptr;
 
         ffp = fp;
         fp  = p;
-
-        if (less(key, KEY(p)))
-          {
-            if (LLINK(p) == Node::NullPtr)
-              return p;
-            p = gotoLeftAndColorRed(fp, ffp);
-          }
-        else
-          {
-            if (RLINK(p) == Node::NullPtr)
-              return p;
-            p = gotoRightAndColorRed(fp, ffp);
-          }
+        p   = goes_left ? go_down_red<true>(fp, ffp, path)
+                        : go_down_red<false>(fp, ffp, path);
       }
   }
 
-  /// Remove node p and ensure it becomes a red leaf
-  static void removeAndRendLeafRed(Node *p, Node *fp) noexcept
+  /// Inserts in a tree that is not empty; `nullptr` if `Unique` and the key
+  /// is already there. See rb_insert_from_top().
+  template <bool Unique>
+  Node* insert_from_top(Node *p) noexcept(nothrow_compare_v<Compare, Key>)
   {
-    assert(p != Node::NullPtr);
-    assert(fp != Node::NullPtr);
-    assert(LLINK(fp) == p or RLINK(fp) == p);
-
-    while (LLINK(p) != Node::NullPtr or RLINK(p) != Node::NullPtr)
-      {
-        if (RLINK(p) != Node::NullPtr)
-          findSuccAndSwap(p, fp);
-        else if (LLINK(p) != Node::NullPtr)
-          findPredAndSwap(p, fp);
-      }
-
-    if (LLINK(fp) == p)
-      LLINK(fp) = Node::NullPtr;
-    else
-      RLINK(fp) = Node::NullPtr;
+    Node *q = rb_insert_from_top<Unique>(root, head, fHead, p, cmp);
+    if (q != nullptr)
+      ++num_nodes;
+    return q;
   }
 
   /// Initialize header nodes
@@ -630,7 +297,7 @@ private:
     RLINK(fHead) = head;
     COLOR(Node::NullPtr) = BLACK;
     COLOR(head) = BLACK;
-    num_nodes = 0;
+    num_nodes.reset();
   }
 
 public:
@@ -692,7 +359,7 @@ public:
     COLOR(head) = BLACK;
     root = other.root;
     other.root = Node::NullPtr;
-    other.num_nodes = 0;
+    other.num_nodes.reset();
   }
 
   /** @brief Takes the nodes and the comparison criteria of `other`, which is left empty.
@@ -712,7 +379,7 @@ public:
         root = other.root;
         num_nodes = other.num_nodes;
         other.root = Node::NullPtr;
-        other.num_nodes = 0;
+        other.num_nodes.reset();
       }
     return *this;
   }
@@ -727,7 +394,7 @@ public:
   void reset() noexcept
   {
     root = Node::NullPtr;
-    num_nodes = 0;
+    num_nodes.reset();
   }
 
   /** @brief Swaps in constant time the nodes and the comparison criteria
@@ -749,7 +416,7 @@ public:
   virtual ~GenTdRbTree() = default;
 
   /// Get number of nodes in tree (O(1))
-  size_t size() const noexcept { return num_nodes; }
+  size_t size() const noexcept { return num_nodes.of(root); }
 
   /// Check if tree is empty
   bool is_empty() const noexcept { return root == Node::NullPtr; }
@@ -782,7 +449,7 @@ public:
         return p;
       }
 
-    return searchFlipColorsAndInsert(p);
+    return insert_from_top<true>(p);
   }
 
   /** @brief Insert a node, allowing duplicates.
@@ -808,7 +475,7 @@ public:
         return p;
       }
 
-    return searchFlipColorsAndInsertDup(p);
+    return insert_from_top<false>(p);
   }
 
   /** @brief Search for key or insert if not found.
@@ -840,7 +507,7 @@ public:
       return found;  // Return existing node
 
     // Not found, insert
-    return searchFlipColorsAndInsert(p);
+    return insert_from_top<true>(p);
   }
 
   /** @brief Search for a key in the tree.
@@ -854,14 +521,7 @@ public:
    */
   Node* search(const Key& key) const noexcept(nothrow_compare_v<Compare, Key>)
   {
-    Node* p = root;
-    while (p != Node::NullPtr)
-      {
-        if (equals(key, KEY(p)))
-          return p;
-        p = less(key, KEY(p)) ? LLINK(p) : RLINK(p);
-      }
-    return nullptr;
+    return rb_search(root, key, cmp);
   }
 
   /** @brief Remove and return node with given key.
@@ -880,13 +540,21 @@ public:
     if (root == Node::NullPtr)
       return nullptr;
       
+    Path path;
     Node *fp;
-    Node *p = searchAndColorRed(key, fp);
-
-    if (not equals(KEY(p), key))
+    Node *p = search_going_red(key, fp, path);
+    if (p == nullptr)
       return nullptr;
 
-    removeAndRendLeafRed(p, fp);
+    // It changes its place with a neighbor until it is a leaf, which is red
+    while (LLINK(p) != Node::NullPtr or RLINK(p) != Node::NullPtr)
+      if (RLINK(p) != Node::NullPtr)
+        swap_with_neighbor<true>(p, fp, path);
+      else
+        swap_with_neighbor<false>(p, fp, path);
+
+    (LLINK(fp) == p ? LLINK(fp) : RLINK(fp)) = Node::NullPtr;
+    path.last_is_out();
     --num_nodes;
 
     return p;

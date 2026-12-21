@@ -52,7 +52,9 @@
 #include <tpl_avlRk.H>
 #include <tpl_rb_tree.H>
 #include <tpl_rbRk.H>
+#include <tpl_hRbTree.H>
 #include <tpl_hRbTreeRk.H>
+#include <tpl_tdRbTree.H>
 #include <tpl_tdRbTreeRk.H>
 #include <tpl_balancedTree.H>
 
@@ -296,9 +298,9 @@ TYPED_TEST(EveryShape, SplitByEveryPlace)
 
           const auto parts = split_balanced(Subtree::whole(root), [twice] (Node * p)
             {
-              return twice < 2 * KEY(p) ? Split_Side::Left
-                                        : twice > 2 * KEY(p) ? Split_Side::Right
-                                                             : Split_Side::Here;
+              return twice < 2 * KEY(p) ? Balanced_Split_Side::Left
+                                        : twice > 2 * KEY(p) ? Balanced_Split_Side::Right
+                                                             : Balanced_Split_Side::Here;
             });
 
           const bool at_node = twice % 2 == 0;
@@ -606,6 +608,38 @@ TYPED_TEST(RankedBalancedTree, RemovalKeepsTheCounters)
           }
       while (std::next_permutation(&order(0), &order(0) + n));
     }
+}
+
+template <class Tree>
+struct EveryBalancedTree : ::testing::Test {};
+
+using Balanced_Trees =
+  ::testing::Types<Avl_Tree<int>, Avl_Tree_Rk<int>, Rb_Tree<int>, Rb_Tree_Rk<int>,
+                   HtdRbTree<int>, HtdRbTreeRk<int>, TdRbTree<int>, TdRbTreeRk<int>>;
+TYPED_TEST_SUITE(EveryBalancedTree, Balanced_Trees);
+
+// Avl_Tree_Rk gave the node with its counter in 0, and the tree where it
+// went in again counted wrong
+TYPED_TEST(EveryBalancedTree, TakesARemovedNodeAsItCameOut)
+{
+  using Node = typename TypeParam::Node;
+  Owner<TypeParam> t;
+  fill(t.tree, 40, 1, 1);
+
+  for (int round = 0; round < 3; ++round)
+    for (int key = 0; key < 40; ++key)
+      {
+        Node * p = t.tree.remove(key);
+        ASSERT_NE(p, nullptr);
+        ASSERT_EQ(LLINK(p), Node::NullPtr);
+        ASSERT_EQ(RLINK(p), Node::NullPtr);
+        if constexpr (RankedBinNodeLike<Node>)
+          ASSERT_EQ(COUNT(p), 1);
+
+        ASSERT_TRUE(t.tree.verify());
+        ASSERT_EQ(t.tree.insert(p), p);
+        ASSERT_TRUE(t.tree.verify()) << round << ' ' << key;
+      }
 }
 
 // Larger trees, until nothing is left, also with repeated keys

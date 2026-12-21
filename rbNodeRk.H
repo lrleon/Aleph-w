@@ -44,13 +44,11 @@
 # define RBNODERK_H
 
 # include <tpl_binNode.H>
+# include <rbNode.H>
 
 namespace Aleph {
 
 typedef unsigned char Color;
-# define COLOR(p) ((p)->getColor())
-# define RED      (0)
-# define BLACK    (1)
 
 /** Red-Black node data with color and subtree count.
 
@@ -94,21 +92,7 @@ DECLARE_BINNODE_SENTINEL(RbNodeRk, 128, RbNodeRk_Data);
 template <class Node>
 bool test_black_condition_rk(Node *p, int &max, int bh = 0)
 {
-  // A path ends at NullPtr, not at a leaf: a node with a single child
-  // also ends one, through its missing child.
-  if (p == Node::NullPtr)
-    {
-      if (max == -1)
-        max = bh;
-
-      return bh == max;
-    }
-
-  if (COLOR(p) == BLACK)
-    bh++;
-
-  return test_black_condition_rk(LLINK(p), max, bh) and
-         test_black_condition_rk(RLINK(p), max, bh);
+  return test_black_condition(p, max, bh);
 }
 
 /** Black height of a ranked red-black subtree, checking all its nodes.
@@ -126,31 +110,7 @@ bool test_black_condition_rk(Node *p, int &max, int bh = 0)
 template <class Node>
 int red_black_height_rk(Node *p) noexcept
 {
-  if (p == Node::NullPtr)
-    return 0;
-
-  if (p->getCount() != LLINK(p)->getCount() + RLINK(p)->getCount() + 1)
-    return -1;
-
-  if (not (COLOR(p) == RED or COLOR(p) == BLACK))
-    return -1;
-
-  if (COLOR(p) == RED)
-    {
-      if (LLINK(p) != Node::NullPtr and COLOR(LLINK(p)) == RED)
-        return -1;
-      if (RLINK(p) != Node::NullPtr and COLOR(RLINK(p)) == RED)
-        return -1;
-    }
-
-  const int left_height = red_black_height_rk(LLINK(p));
-  if (left_height < 0)
-    return -1;
-
-  if (red_black_height_rk(RLINK(p)) != left_height)
-    return -1;
-
-  return left_height + (COLOR(p) == BLACK ? 1 : 0);
+  return red_black_height<Node, true>(p);
 }
 
 /** Verify if tree rooted at node is a valid red-black tree.
@@ -161,19 +121,7 @@ int red_black_height_rk(Node *p) noexcept
 template <class Node>
 bool is_red_black_rk(Node * node)
 {
-  if (node == Node::NullPtr)
-    return true;
-
-  if (not (COLOR(node) == RED or COLOR(node) == BLACK))
-    return false;
-
-  if (COLOR(node) == RED)
-    if (COLOR(LLINK(node)) == RED or COLOR(RLINK(node)) == RED)
-      return false;
-
-  int max = -1;
-
-  return test_black_condition_rk(node, max, 0);
+  return is_red_black(node);
 }
 
 /** Verify if tree is a valid red-black tree with correct counters.

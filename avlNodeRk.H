@@ -44,6 +44,7 @@
 # define AVLNODERK_H
 
 # include <tpl_binNodeUtils.H>
+# include <avlNode.H>
 
 namespace Aleph {
 
@@ -78,8 +79,6 @@ public:
 /// Extended AVL node with subtree counter
 DECLARE_BINNODE_SENTINEL(AvlNodeRk, 40, AvlNodeRk_Data);
 
-# define DIFF(p) ((p)->getDiff())
-
 /** Height of a ranked AVL subtree, checking all its nodes.
 
     In one traversal, checks at every node of the subtree rooted at `p`
@@ -94,25 +93,7 @@ DECLARE_BINNODE_SENTINEL(AvlNodeRk, 40, AvlNodeRk_Data);
 template <class Node>
 int checked_avl_height_rk(Node* p) noexcept
 {
-  if (p == Node::NullPtr)
-    return 0;
-
-  if (p->getCount() != LLINK(p)->getCount() + RLINK(p)->getCount() + 1)
-    return -1;
-
-  const int hL = checked_avl_height_rk(LLINK(p));
-  if (hL < 0)
-    return -1;
-
-  const int hR = checked_avl_height_rk(RLINK(p));
-  if (hR < 0)
-    return -1;
-
-  const int diff = hR - hL;
-  if (diff > 1 or diff < -1 or static_cast<int>(DIFF(p)) != diff)
-    return -1;
-
-  return 1 + (hL > hR ? hL : hR);
+  return checked_avl_height<Node, true>(p);
 }
 
 /** Verify if tree rooted at p is a valid AVL tree with correct counters.
