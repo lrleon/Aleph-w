@@ -36,6 +36,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <functional>
 #include <new>
@@ -1064,6 +1065,7 @@ TEST(BinNodeUtils, DegenerateTreesAreMeasuredCopiedAndDestroyedWithoutRecursion)
   for (const auto & goes_left : shapes)
     {
       auto * root = build_chain(n, goes_left);
+      EXPECT_EQ(size(root), static_cast<size_t>(n));
       EXPECT_EQ(computeHeightRec(root), static_cast<size_t>(n));
 
       auto * copy = copyRec(root);
@@ -1098,6 +1100,7 @@ TEST(BinNodeUtils, CombTreeIsTallerThanTheBoundOfTheRecursions)
         }
     }
 
+  EXPECT_EQ(size(root), 2 * static_cast<size_t>(levels));
   EXPECT_EQ(computeHeightRec(root), static_cast<size_t>(levels) + 1);
 
   auto * copy = copyRec(root);
@@ -1119,6 +1122,72 @@ TEST(BinNodeUtils, CombTreeIsTallerThanTheBoundOfTheRecursions)
   destroyRec(root);
   EXPECT_EQ(copy, BinNode<int>::NullPtr);
   EXPECT_EQ(root, BinNode<int>::NullPtr);
+}
+
+namespace
+{
+  // Build the tree whose links, in preorder, are the bits of `links` from
+  // the lowest one: a 1 is a link to a node and a 0 an empty link. `length`
+  // counts the bits that were read.
+  BinNode<int> * tree_of_links(const unsigned links, int & length)
+  {
+    const bool is_node = (links >> length) & 1u;
+    ++length;
+    if (not is_node)
+      return BinNode<int>::NullPtr;
+
+    auto * p = new BinNode<int>(length);
+    LLINK(p) = tree_of_links(links, length);
+    RLINK(p) = tree_of_links(links, length);
+    return p;
+  }
+} // namespace
+
+// Every shape of up to 8 nodes. A tree of n nodes has 2n + 1 links in
+// preorder, counting that to its root; a number whose bits are not the
+// links of one tree gives, with fewer bits, one that was already counted
+TEST(BinNodeUtils, SizeCountsEveryShapeOfUpToEightNodes)
+{
+  const size_t shapes_of[] = {1, 1, 2, 5, 14, 42, 132, 429, 1430}; // Catalan
+  for (int n = 0; n <= 8; ++n)
+    {
+      size_t shapes = 0;
+      for (unsigned links = 0; links < (1u << (2 * n + 1)); ++links)
+        {
+          if (std::popcount(links) != n)
+            continue;
+
+          int length = 0;
+          auto * root = tree_of_links(links, length);
+          if (length == 2 * n + 1)
+            {
+              ++shapes;
+              EXPECT_EQ(size(root), static_cast<size_t>(n)) << "links " << links;
+            }
+          destroyRec(root);
+        }
+      EXPECT_EQ(shapes, shapes_of[n]) << n << " nodes";
+    }
+}
+
+// A left spine with a leaf on the right of every node leaves one subtree
+// pending per level: these are around the number that needs no heap
+TEST(BinNodeUtils, SizeCountsAroundTheSubtreesThatItKeepsInline)
+{
+  constexpr int bound = static_cast<int>(Bin_Tree_Depth_Bound);
+  for (int levels = bound - 2; levels <= 2 * bound + 2; ++levels)
+    {
+      auto * root = BinNode<int>::NullPtr;
+      for (int i = 0; i < levels; ++i)
+        {
+          auto * p = new BinNode<int>(i);
+          LLINK(p) = root;
+          RLINK(p) = new BinNode<int>(-i);
+          root = p;
+        }
+      EXPECT_EQ(size(root), 2 * static_cast<size_t>(levels));
+      destroyRec(root);
+    }
 }
 
 TEST(BinNodeUtils, CopyAndDestroyAccountForEveryNode)
