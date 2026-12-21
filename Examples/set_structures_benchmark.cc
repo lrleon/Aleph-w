@@ -183,6 +183,11 @@
 
 // Tree-based sets
 #include <tpl_dynSetTree.H>
+#include <tpl_hRbTree.H>
+#include <tpl_tdRbTree.H>
+#include <tpl_rbRk.H>
+#include <tpl_hRbTreeRk.H>
+#include <tpl_tdRbTreeRk.H>
 
 // Skip list
 #include <tpl_dynSkipList.H>
@@ -203,6 +208,11 @@ using namespace Aleph;
 using AvlSet     = DynSetTree<int, Avl_Tree>;
 using RbSet      = DynSetTree<int, Rb_Tree>;
 using SplaySet   = DynSetTree<int, Splay_Tree>;
+using HrbSet     = DynSetTree<int, HtdRbTree>;
+using TdRbSet    = DynSetTree<int, TdRbTree>;
+using RbRkSet    = DynSetTree<int, Rb_Tree_Rk>;
+using HrbRkSet   = DynSetTree<int, HtdRbTreeRk>;
+using TdRbRkSet  = DynSetTree<int, TdRbTreeRk>;
 using TreapSet   = DynSetTree<int, Treap>;
 using RandSet    = DynSetTree<int, Rand_Tree>;
 
@@ -568,6 +578,8 @@ void run_full_benchmark(size_t n, unsigned seed, bool include_ranked)
   results.push_back(benchmark_tree_set<RbSet>("Red-Black Tree", "Tree", data));
   cout << "  ✓ Red-Black Tree\n";
 
+  results.push_back(benchmark_tree_set<HrbSet>("RB hybrid", "Tree", data));
+  results.push_back(benchmark_tree_set<TdRbSet>("RB top-down", "Tree", data));
   results.push_back(benchmark_tree_set<SplaySet>("Splay Tree", "Tree", data));
   cout << "  ✓ Splay Tree\n";
 
@@ -582,6 +594,9 @@ void run_full_benchmark(size_t n, unsigned seed, bool include_ranked)
       results.push_back(benchmark_tree_set<AvlRkSet>("AVL Tree Rk", "Tree+Rank", data));
       cout << "  ✓ AVL Tree Rk\n";
 
+      results.push_back(benchmark_tree_set<RbRkSet>("Red-Black Rk", "Tree+Rank", data));
+      results.push_back(benchmark_tree_set<HrbRkSet>("RB hybrid Rk", "Tree+Rank", data));
+      results.push_back(benchmark_tree_set<TdRbRkSet>("RB top-down Rk", "Tree+Rank", data));
       results.push_back(benchmark_tree_set<TreapRkSet>("Treap Rk", "Tree+Rank", data));
       cout << "  ✓ Treap Rk\n";
     }
