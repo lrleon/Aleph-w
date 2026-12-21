@@ -393,6 +393,16 @@ namespace
       }
     return result.status;
   }
+
+  // A network whose flows fit: its result is Optimal, or Error if the
+  // rounding spoiled the solution
+  template <class Status>
+  void expect_optimal_or_error(const Status status)
+  {
+    using R = MCF_Result<double>;
+    EXPECT_TRUE(static_cast<int>(status) == static_cast<int>(R::Optimal)
+                or static_cast<int>(status) == static_cast<int>(R::Error)) << static_cast<int>(status);
+  }
 }
 
 // A demand that nothing can carry is not met, whatever goes around in the
@@ -444,7 +454,7 @@ TYPED_TEST(MulticommodityFlowType, TheCyclesDoNotHideALostDemand)
         const bool goes = demand == 0 or (demand < 0 and back);
         const auto status = solve_soundly(net);
         if (goes)
-          { EXPECT_NE(static_cast<int>(status), static_cast<int>(R::Infeasible)); }
+          expect_optimal_or_error(status);
         else
           { EXPECT_EQ(static_cast<int>(status), static_cast<int>(R::Infeasible)) << back << demand; }
       }
@@ -787,7 +797,7 @@ TYPED_TEST(MulticommodityFlowType, NoSolutionIsAboveTheCapacity)
           net.add_commodity(s, t, two ? capacity : capacity + excess);
           if (two)
             net.add_commodity(s, t, excess);
-          (void) solve_soundly(net);
+          expect_optimal_or_error(solve_soundly(net));
         }
 }
 
@@ -826,7 +836,7 @@ TYPED_TEST(MulticommodityFlowType, AnOptimalResultIsThatOfItsFlows)
         net.add_commodity(s, t, 2);
         if (code%2 == 1)
           net.add_commodity(t, s, 1);
-        (void) solve_soundly(net);
+        expect_optimal_or_error(solve_soundly(net));
       }
 }
 
