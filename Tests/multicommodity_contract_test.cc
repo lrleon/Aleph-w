@@ -686,6 +686,56 @@ TYPED_TEST(MulticommodityFlowType, TheCostsThatCancelOut)
 // The costs are added in the order of the arcs, loops among them, as
 // total_cost() of the network does: large ones that cancel out in pairs, and
 // two whose sum has no number
+// The total cost of a result is that of total_cost(), whatever the order of
+// the arcs, and nothing of it is lost in the type of the flows
+TYPED_TEST(MulticommodityFlowType, TheTotalCostOfTheResultIsThatOfTheNetwork)
+{
+  for (const bool large_first : {true, false})
+    {
+      Net_Of<TypeParam> net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      if (large_first)
+        net.insert_arc(s, s, std::ldexp(TypeParam(1), 24), -1);
+      for (int i = 0; i < 64; ++i)
+        net.insert_arc(s, s, 3, -1);
+      if (not large_first)
+        net.insert_arc(s, s, std::ldexp(TypeParam(1), 24), -1);
+      net.insert_arc(s, t, 1, 0);
+      net.add_commodity(s, t, 1);
+      const auto result = solve_multicommodity_flow(net);
+      ASSERT_TRUE(result.is_optimal()) << large_first;
+      EXPECT_EQ(result.total_cost, net.total_cost()) << large_first;
+      EXPECT_EQ(result.total_cost, TypeParam(-16777408)) << large_first;
+      EXPECT_EQ(result.commodity_costs[0], TypeParam(-16777408)) << large_first;
+    }
+
+  // The order tells: by arc, large - large - 1 is -1; by commodity, the 1 is
+  // lost beside the large cost of the first one
+  using Sum = std::common_type_t<TypeParam, double>;
+  const TypeParam large = std::ldexp(TypeParam(1), std::numeric_limits<Sum>::digits);
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto a = net.insert_arc(s, t, 1, 0);
+  auto b = net.insert_arc(s, s, 1, 0);
+  auto c = net.insert_arc(s, s, 1, 0);
+  net.add_commodity(t, t, 1);
+  net.add_commodity(s, t, 1);
+  a->set_cost(1, large);
+  b->set_cost(0, -large);
+  c->set_cost(0, -1);
+  const auto result = solve_multicommodity_flow(net);
+  ASSERT_TRUE(result.is_optimal());
+  EXPECT_EQ(result.total_cost, TypeParam(-1));
+  EXPECT_EQ(result.total_cost, net.total_cost());
+
+  // A flow of 0 costs nothing, whatever its cost
+  b->set_flow(0, 0);
+  b->set_cost(0, std::numeric_limits<TypeParam>::infinity());
+  EXPECT_EQ(net.total_cost(), static_cast<TypeParam>(static_cast<Sum>(large) - 1));
+}
+
 TYPED_TEST(MulticommodityFlowType, TheCostsGoInTheOrderOfTheArcs)
 {
   const TypeParam root = std::ldexp(TypeParam(1), 17);

@@ -621,17 +621,27 @@ namespace Aleph
       return node_to_idx.find(p);
     }
 
-    /// Total flow cost across all commodities
+    /** @brief Total flow cost across all commodities.
+     *
+     *  The cost of each flow that is not 0 is added in the order of the
+     *  arcs, and of the commodities in each arc, in `double` if the type
+     *  of the flows is less precise: `solve_multicommodity_flow()` gives
+     *  this sum as the `total_cost` of its result.
+     *
+     *  @return the sum, in the type of the flows.
+     */
     Flow_Type total_cost() const
     {
-      Flow_Type sum = 0;
+      using Sum = multicommodity_detail::Sum_Type<Flow_Type>;
+      Sum sum = 0;
       for (typename Base::Arc_Iterator it(*this); it.has_curr(); it.next_ne())
         {
           auto arc = it.get_curr();
           for (size_t k = 0; k < commodities.size(); ++k)
-            sum += arc->flow(k) * arc->cost(k);
+            if (const Flow_Type f = arc->flow(k); f != 0)
+              sum += static_cast<Sum>(f) * arc->cost(k);
         }
-      return sum;
+      return static_cast<Flow_Type>(sum);
     }
 
     /** @brief Check if all demands are satisfied.
@@ -1104,15 +1114,18 @@ namespace Aleph
             }
         }
 
-      // Write the solution, and add its costs, in the order of the arcs
+      // Write the solution, and add the costs of each commodity, in the
+      // order of the arcs. The total adds them as total_cost() does, in
+      // the order of the arcs and of the commodities in each one
       using Sum = multicommodity_detail::Sum_Type<Flow_Type>;
-      Sum total = 0;
+      Array<Sum> cost_at(net.get_num_arcs()*K, Sum{0}); // that of the arc a, commodity k: a*K + k
       for (size_t k = 0; k < K; ++k)
         {
           Sum sum = 0;
           size_t i = 0; // next one of arcs
           size_t j = 0; // next one of others
-          for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+          size_t a = 0; // the arc
+          for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne(), ++a)
             {
               auto arc = it.get_curr();
               Flow_Type f = 0;
@@ -1126,10 +1139,13 @@ namespace Aleph
                 continue;
               const Sum cost = static_cast<Sum>(f) * arc->cost(k);
               sum += cost;
-              total += cost;
+              cost_at(a*K + k) = cost;
             }
           result.commodity_costs.push_back(static_cast<Flow_Type>(sum));
         }
+      Sum total = 0;
+      for (size_t i = 0; i < cost_at.size(); ++i)
+        total += cost_at(i);
       result.total_cost = static_cast<Flow_Type>(total);
 
       auto end_time = std::chrono::high_resolution_clock::now();
