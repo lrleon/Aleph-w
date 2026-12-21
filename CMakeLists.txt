@@ -358,6 +358,7 @@ set(HLIST
     tpl_packed_matrix.H
     tpl_avl.H
     tpl_avlRk.H
+    tpl_balancedTree.H
     tpl_binNodeGenerators.H
     tpl_binNodeUtils.H
     tpl_binNodeXt.H
