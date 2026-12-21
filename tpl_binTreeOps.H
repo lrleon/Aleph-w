@@ -475,8 +475,10 @@ namespace Aleph
       Node *l = LLINK(t2);
       Node *r = RLINK(t2);
 
+      t2->reset();
+
       if (insert(t1, t2) == Node::NullPtr)
-        insert(dup, t2);
+        (void) insert(dup, t2);
 
       join_preorder(t1, l, dup);
       join_preorder(t1, r, dup);
@@ -487,8 +489,8 @@ namespace Aleph
     /** @brief Fast union of two binary search trees
 
         `join(t1, t2, dup)` joins the nodes of `t1` with the nodes
-        of `t2`. The duplicated keys of `t2` are copied in the binary
-        search tree `dup`.
+        of `t2`. If a key is in both trees, its node of `t2` goes to the
+        binary search tree `dup`.
 
         @param[in] t1 root of first tree
         @param[in] t2 root of second tree
@@ -513,13 +515,12 @@ namespace Aleph
 
       t1->reset();
 
-      while (insert_root(t2, t1) == Node::NullPtr)
+      if (insert_root(t2, t1) == Node::NullPtr)
         {
-          Node *p = remove(t1, KEY(t1));
-
-          assert(p != Node::NullPtr);
-
-          insert(dup, p);  // Insert the removed node, not t1
+          // The key is also in t2. Its node there goes to dup, and t1 takes
+          // its place: with that key in the root, l and r go each to its side
+          (void) insert(dup, remove(t2, KEY(t1)));
+          insert_root(t2, t1);
         }
 
       LLINK(t2) = join(l, LLINK(t2), dup);
