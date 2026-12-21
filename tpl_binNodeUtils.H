@@ -2770,11 +2770,12 @@ inline bool split_key_rec(Node *&root, const typename Node::key_type &key, Node 
     Split_Plan, which changes them at the end. So a comparison that throws
     leaves the tree as it was.
 
+    @tparam Equal_Goes_To_Ts where the keys equal to `key` go: to `ts`, or else
+    to `tg`
     @param[in] root of the subtree to split
     @param[in] key for splitting
     @param[out] ts where the subtree with the keys lesser than `key` goes
-    @param[out] tg where the subtree with the keys greater or equal than
-    `key` goes
+    @param[out] tg where the subtree with the keys greater than `key` goes
     @param[in] cmp comparison criteria
     @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
     cannot throw, so that what a comparison throws reaches the caller.
@@ -2783,18 +2784,23 @@ inline bool split_key_rec(Node *&root, const typename Node::key_type &key, Node 
     as it was; if the function is `noexcept`, it terminates the program.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare>
+template <bool Equal_Goes_To_Ts = false, BinNodeLike Node, class Compare>
 inline void split_key_dup_rec_helper(Node *root, const typename Node::key_type &key,
-                                            Node *&ts, Node *&tg, Compare &cmp)
+                                     Node *&ts, Node *&tg, Compare &cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   Split_Plan<Node> plan(ts, tg);
   Node *p = root;
   while (p != Node::NullPtr)
-    if (cmp(KEY(p), key))
-      p = plan.to_ts(p);
-    else
-      p = plan.to_tg(p); // also if the keys are equal
+    {
+      bool goes_to_ts;
+      if constexpr (Equal_Goes_To_Ts)
+        goes_to_ts = not static_cast<bool>(cmp(key, KEY(p))); // KEY(p) <= key
+      else
+        goes_to_ts = cmp(KEY(p), key);
+
+      p = goes_to_ts ? plan.to_ts(p) : plan.to_tg(p);
+    }
 
   plan.apply();
 }
