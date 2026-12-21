@@ -229,26 +229,30 @@ namespace Aleph
     {
       paint_min_spanning_tree(g);
 
-      // The cookies of the arcs go before the arcs of tree, to which they
-      // may point: an arc out of the new tree maps to nothing. The filter
-      // has already seen every arc, and is not called again: it may read
-      // the cookies
+      // The cookies go before the items of tree, to which they may point:
+      // an arc out of the new tree maps to nothing, and a node that a
+      // failure below leaves without its image, too. The filter has
+      // already seen every arc, and is not called again: it may read the
+      // cookies
       for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto ga = it.get_current_arc_ne();
           ARC_COOKIE(ga) = nullptr;
         }
+      for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
+        {
+          typename GT::Node * p = it.get_curr(); // it may give a view
+          NODE_COOKIE(p) = nullptr;
+        }
 
       clear_graph(tree); // clear destination graph
 
-      // A cookie left by an earlier mapping, perhaps to a tree that no
-      // longer exists, would be chained to the new one by map_nodes() and
-      // map_arcs(), so it is cleared first
+      // map_nodes() and map_arcs() would chain a cookie left by an earlier
+      // mapping to the new one: they are cleared above
       for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto gp = it.get_curr();
           auto tp = tree.insert_node(gp->get_info());
-          NODE_COOKIE(gp) = nullptr;
           GT::map_nodes(gp, tp);
         }
 

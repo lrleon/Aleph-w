@@ -374,9 +374,13 @@ public:
  * @endcode
  *
  * @note The algorithm uses the `Spanning_Tree` control bit on nodes and arcs.
- * @note The cookies of the arcs out of the tree are set to `nullptr` at the
- *       end: the filter sees, in an arc that is not yet of the tree, the
- *       cookie that it had before.
+ * @note At the end, the cookie of each node and arc of the graph leads to its
+ *       image in the tree, or is `nullptr` if it is out of the tree. During
+ *       the search, the filter sees in the items that the tree does not have
+ *       yet the cookies that they had before; what the target had is freed
+ *       at the end.
+ * @note If the search throws, the target stays as it was, and the cookies of
+ *       the items that the search had taken are set to `nullptr`.
  *
  * @tparam GT Graph type (must satisfy Aleph graph concept).
  * @tparam SA Arc filter type (default: `Dft_Show_Arc<GT>`).
@@ -392,36 +396,42 @@ class Find_Breadth_First_Spanning_Tree
 {
   SA sa;
 
-  // Sets to nullptr, at the end of a search or if it throws, the cookies
-  // of the arcs out of the tree: that of a former tree may point to an arc
-  // that clear_graph() freed. Not before, since the filter may read them
-  struct Unmap_Rest
+  // At the end of a search, sets to nullptr the cookies of the items out of
+  // the tree: that of a former tree in the same target may point to an item
+  // that is freed next. If the search throws, sets to nullptr those of the
+  // items that it took, which point to a tree that is not delivered
+  struct Unmap
   {
     GT & g;
+    bool whole = false;
 
-    ~Unmap_Rest()
+    ~Unmap()
     {
-      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
-        if (typename GT::Arc * a = it.get_curr_ne(); not IS_ARC_VISITED(a, Spanning_Tree))
+      for (typename GT::Node_Iterator it(g); it.has_curr(); it.next())
+        if (typename GT::Node * p = it.get_curr(); IS_NODE_VISITED(p, Spanning_Tree) != whole)
+          NODE_COOKIE(p) = nullptr;
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next())
+        if (typename GT::Arc * a = it.get_curr(); IS_ARC_VISITED(a, Spanning_Tree) != whole)
           ARC_COOKIE(a) = nullptr;
     }
   };
 
   // Main BFS algorithm to build spanning tree
-  void build_tree(GT & g, typename GT::Node * gp, GT & tree)
+  void build_tree(GT & g, typename GT::Node * gp, GT & target)
   {
     // Reset control bits for fresh traversal
     g.reset_bit_nodes(Spanning_Tree);
     g.reset_bit_arcs(Spanning_Tree);
 
-    const Unmap_Rest unmap_rest{g};
-
-    // Ensure output tree is empty
-    clear_graph(tree); 
+    // The tree is built apart, and what target had is freed at the end,
+    // after the cookies that pointed to it: the filter may follow them
+    GT tree;
+    Unmap unmap{g};
 
     // Create root node in tree and establish mapping; the cookie is
     // cleared, else the mapping would compose with a former tree
     auto tp = tree.insert_node(gp->get_info());
+    NODE_BITS(gp).set_bit(Spanning_Tree, true); // Mark as visited
     NODE_COOKIE(gp) = nullptr;
     GT::map_nodes(gp, tp);
 
@@ -429,9 +439,6 @@ class Find_Breadth_First_Spanning_Tree
     DynListQueue<typename GT::Arc*> q;
     for (Node_Arc_Iterator<GT, SA> i(gp, sa); i.has_curr(); i.next_ne())
       q.put(i.get_current_arc_ne());
-
-    // Mark starting node as visited
-    NODE_BITS(gp).set_bit(Spanning_Tree, true); 
 
     // BFS loop
     while (not q.is_empty()) 
@@ -482,6 +489,10 @@ class Find_Breadth_First_Spanning_Tree
             q.put(current_arc);
           }
       }
+
+    tree.get_cookie() = target.get_cookie();
+    target.swap(tree);
+    unmap.whole = true;
   }
 
 public:
@@ -501,14 +512,15 @@ public:
    * @param[in] g Source graph to compute spanning tree from.
    * @param[in] gnode Starting node for the BFS traversal.
    * @param[out] tree Output graph that will contain the spanning tree.
-   *             Will be cleared before construction.
+   *             What it had is freed at the end of the search.
    *
    * @throw std::bad_alloc If memory allocation fails.
    * @throw std::invalid_argument If `gnode` is `nullptr`.
    *
    * @note Uses the `Spanning_Tree` control bit on nodes and arcs.
    * @note After execution, nodes and arcs in `tree` are mapped to their
-   *       corresponding elements in `g` via cookies.
+   *       corresponding elements in `g` via cookies; the cookies of the
+   *       others of `g` are `nullptr`.
    */
   void operator () (GT & g, typename GT::Node * gnode, GT & tree) 
   {

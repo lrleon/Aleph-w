@@ -1465,7 +1465,8 @@ namespace Aleph {
    * @param[in,out] g Graph to traverse.
    * @param[in] gp Start node (must be non-null and belong to `g`).
    * @return A mapped spanning tree of the reachable component.
-   * @throw bad_alloc If there is not enough memory.
+   * @throw bad_alloc If there is not enough memory. Then the cookies of
+   *        the arcs, and those of the nodes reached, are `nullptr`.
    *
    * @ingroup Graphs
    * @see find_depth_first_spanning_tree()
@@ -1481,6 +1482,25 @@ namespace Aleph {
     g.reset_cookie_arcs();
 
     GT tree;
+
+    // If it fails, the cookies that point to tree, which is freed, are set
+    // to nullptr: those of the nodes reached and those of the arcs
+    struct Unmap_If_It_Fails
+    {
+      GT & g;
+      const int exceptions = std::uncaught_exceptions();
+
+      ~Unmap_If_It_Fails()
+      {
+        if (std::uncaught_exceptions() == exceptions)
+          return;
+
+        for (typename GT::Node_Iterator it(g); it.has_curr(); it.next())
+          if (typename GT::Node * p = it.get_curr(); IS_NODE_VISITED(p, Spanning_Tree))
+            NODE_COOKIE(p) = nullptr;
+        g.reset_cookie_arcs();
+      }
+    } const unmap_if_it_fails{g};
 
     // insert_node() frees the node if it cannot take it
     auto tp = tree.insert_node(new typename GT::Node(gp));
