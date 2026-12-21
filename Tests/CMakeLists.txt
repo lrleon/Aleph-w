@@ -263,6 +263,7 @@ set(TEST_PROGRAMS
     bin-node-utils
     ranked_tree_without_recursion_test
     treap_without_recursion_test
+    balanced_split_join_test
     tree_without_recursion_test
     bin-node-xt
     splay-tree

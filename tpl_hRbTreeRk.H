@@ -56,6 +56,7 @@
 # include <tpl_binNodeXt.H>
 # include <tpl_binTreeOps.H>
 # include <tpl_arrayStack.H>
+# include <tpl_balancedTree.H>
 # include <rbNodeRk.H>
 # include <ah-concepts.H>
 
@@ -500,7 +501,7 @@ private:
     Color tmp = COLOR(succ);
     COLOR(succ) = COLOR(p);
     COLOR(p) = tmp;
-    // Counts will be recalculated after removal completes
+    COUNT(succ) = COUNT(p);  // it has now what p had below; p goes out
   }
 
   void balanceDownAndColor(Node *p, Node *& fp, Node *& sp, Path & path) noexcept
@@ -596,21 +597,11 @@ private:
     COLOR(sp) = RED;
   }
 
-  /// Recursively update counts for entire subtree - O(n)
-  static void updateCountRec(Node * p) noexcept
-  {
-    if (p == Node::NullPtr)
-      return;
-    updateCountRec(LLINK(p));
-    updateCountRec(RLINK(p));
-    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-  }
-
   /** @brief Remove node and fix red-black violations.
-      
-      After BST deletion and red-black fixing, recalculates all counts.
-      The count update is O(n) due to the complexity of tracking all
-      affected nodes during deletion with swaps and rotations.
+
+      Once the node is out, the path has all the nodes that had it below:
+      each of them counts one node less. This goes before the rotations,
+      which keep the counters right if they find them right.
   */
   void removeAndFixBlackCondition(Node *q, Path & path) noexcept
   {
@@ -645,19 +636,18 @@ private:
         findSuccAndSwap(q, fq, path);
       }
 
+    for (size_t i = 1; path.top(i) != head; ++i)  // the top is q
+      --COUNT(path.top(i));
+
     if (COLOR(q) == RED)
       {
         assert(COLOR(p) == BLACK);
-        if (root != Node::NullPtr)
-          updateCountRec(root);
         return;
       }
 
     if (COLOR(p) == RED)
       {
         COLOR(p) = BLACK;
-        if (root != Node::NullPtr)
-          updateCountRec(root);
         return;
       }
 
@@ -711,10 +701,6 @@ private:
         p = fp;
         fp = path.pop();
       }
-    
-    // Update all counts after removal - O(n)
-    if (root != Node::NullPtr)
-      updateCountRec(root);
   }
 
   void init() noexcept
@@ -1082,11 +1068,8 @@ public:
       @param t1 Tree for left part
       @param t2 Tree for right part
       @throw std::out_of_range if `pos > size()`
-      @pre The comparison does not throw; if it does, the program ends
-      (`std::terminate()`).
-      @note The nodes move one by one, and their insertion in `t1` or
-      `t2` compares: a comparison that threw there would leave the node in
-      transit out of every tree, so the move is `noexcept`.
+      @note \f$O(\lg n)\f$, without any comparison. `t1` and `t2` are reset
+      first: the nodes that they had are not freed.
   */
   void split_pos(size_t pos, HtdRbTreeRk & t1, HtdRbTreeRk & t2)
   {
@@ -1095,19 +1078,7 @@ public:
     t1.reset();
     t2.reset();
     
-    // A comparison that threw between the removal of a node and its
-    // insertion would lose the node: the move ends the program instead
-    [&] () noexcept
-      {
-        while (root != Node::NullPtr)
-          {
-            Node * p = remove_pos(0);
-            if (t1.size() < pos)
-              t1.insert(p);
-            else
-              t2.insert(p);
-          }
-      } ();
+    split_balanced_by_pos<Rb_Subtree<Node>>(*this, pos, t1, t2);
   }
 
   /** @brief Verify red-black and rank invariants.
@@ -1117,28 +1088,7 @@ public:
   */
   bool verify() const
   {
-    if (root == Node::NullPtr)
-      return true;
-    
-    // Verify red-black properties
-    if (!is_red_black_bst_rk(root, cmp))
-      return false;
-    
-    // Verify counts
-    return verifyCountsRec(root);
-  }
-
-private:
-  static bool verifyCountsRec(Node * p) noexcept
-  {
-    if (p == Node::NullPtr)
-      return true;
-    
-    size_t expected = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-    if (COUNT(p) != expected)
-      return false;
-    
-    return verifyCountsRec(LLINK(p)) && verifyCountsRec(RLINK(p));
+    return is_red_black_bst_rk(root, cmp);
   }
 
 public:

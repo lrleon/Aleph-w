@@ -56,6 +56,7 @@
 #include <tpl_binNodeXt.H>
 #include <tpl_binTreeOps.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_balancedTree.H>
 #include <avlNodeRk.H>
 #include <ah-errors.H>
 #include <ah-concepts.H>
@@ -202,184 +203,13 @@ private:
   }
 
   // Rotate to left with counter update
-  [[gnu::always_inline]] static Node *rotateLeft(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2);
-    assert(RLINK(p) != Node::NullPtr);
-
-    Node *q = RLINK(p);
-    RLINK(p) = LLINK(q);
-    LLINK(q) = p;
-
-    // Update counters
-    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-    COUNT(q) = COUNT(LLINK(q)) + COUNT(RLINK(q)) + 1;
-
-    if (DIFF(q) == 0)
-      {
-        DIFF(q) = -1;
-        DIFF(p) = 1;
-      }
-    else
-      DIFF(q) = DIFF(p) = 0;
-
-    return q;
-  }
-
-  // Rotate to right with counter update
-  [[gnu::always_inline]] static Node *rotateRight(Node *p) noexcept
-  {
-    assert(DIFF(p) == -2);
-    assert(LLINK(p) != Node::NullPtr);
-
-    Node *q = LLINK(p);
-    LLINK(p) = RLINK(q);
-    RLINK(q) = p;
-
-    // Update counters
-    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-    COUNT(q) = COUNT(LLINK(q)) + COUNT(RLINK(q)) + 1;
-
-    if (DIFF(q) == 0)
-      {
-        DIFF(q) = 1;
-        DIFF(p) = -1;
-      }
-    else
-      DIFF(q) = DIFF(p) = 0;
-
-    return q;
-  }
-
-  // Double rotate left with counter update
-  [[gnu::always_inline]] static Node *doubleRotateLeft(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-    assert(RLINK(p) != Node::NullPtr and LLINK(RLINK(p)) != Node::NullPtr);
-
-    Node *q = RLINK(p);
-    Node *r = LLINK(q);
-    RLINK(p) = LLINK(r);
-    LLINK(q) = RLINK(r);
-    LLINK(r) = p;
-    RLINK(r) = q;
-
-    // Update counters
-    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-    COUNT(q) = COUNT(LLINK(q)) + COUNT(RLINK(q)) + 1;
-    COUNT(r) = COUNT(LLINK(r)) + COUNT(RLINK(r)) + 1;
-
-    unsigned char b, c;
-    if (DIFF(r) == 1)
-      {
-        c = 1;
-        b = 0;
-      }
-    else if (DIFF(r) == -1)
-      {
-        c = 0;
-        b = 1;
-      }
-    else
-      c = b = 1;
-
-    DIFF(r) = 0;
-    DIFF(p) = b - 1;
-    DIFF(q) = 1 - c;
-
-    return r;
-  }
-
-  // Double rotate right with counter update
-  [[gnu::always_inline]]
-  static Node *doubleRotateRight(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-    assert(LLINK(p) != Node::NullPtr and RLINK(LLINK(p)) != Node::NullPtr);
-
-    Node *q = LLINK(p);
-    Node *r = RLINK(q);
-    LLINK(p) = RLINK(r);
-    RLINK(q) = LLINK(r);
-    RLINK(r) = p;
-    LLINK(r) = q;
-
-    // Update counters
-    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-    COUNT(q) = COUNT(LLINK(q)) + COUNT(RLINK(q)) + 1;
-    COUNT(r) = COUNT(LLINK(r)) + COUNT(RLINK(r)) + 1;
-
-    unsigned char b, c;
-    if (DIFF(r) == 1)
-      {
-        c = 1;
-        b = 0;
-      }
-    else if (DIFF(r) == -1)
-      {
-        c = 0;
-        b = 1;
-      }
-    else
-      c = b = 1;
-
-    DIFF(r) = 0;
-    DIFF(p) = 1 - c;
-    DIFF(q) = b - 1;
-
-    return r;
-  }
-
-  enum Rotation_Type
-  {
-    ROTATE_LEFT,
-    ROTATE_RIGHT,
-    DOUBLE_ROTATE_LEFT,
-    DOUBLE_ROTATE_RIGHT
-  };
-
-  static Rotation_Type rotation_type(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-
-    Node *pc;
-    if (DIFF(p) == 2)
-      {
-        pc = RLINK(p);
-        if (DIFF(pc) == 1 or DIFF(pc) == 0)
-          return ROTATE_LEFT;
-        return DOUBLE_ROTATE_LEFT;
-      }
-
-    pc = LLINK(p);
-    if (DIFF(pc) == -1 or DIFF(pc) == 0)
-      return ROTATE_RIGHT;
-
-    return DOUBLE_ROTATE_RIGHT;
-  }
-
   static Node *restore_avl(Node *p, Node *pp) noexcept
   {
     assert(LLINK(pp) == p or RLINK(pp) == p);
     assert(DIFF(p) == -2 or DIFF(p) == 2);
 
     Node **link = LLINK(pp) == p ? &LLINK(pp) : &RLINK(pp);
-    switch (rotation_type(p))
-      {
-      case ROTATE_LEFT:
-        return *link = rotateLeft(p);
-      case ROTATE_RIGHT:
-        return *link = rotateRight(p);
-      case DOUBLE_ROTATE_LEFT:
-        return *link = doubleRotateLeft(p);
-      case DOUBLE_ROTATE_RIGHT:
-        return *link = doubleRotateRight(p);
-      default:
-        AH_ERROR("Invalid rotation type");
-        break;
-      }
-
-    return nullptr;
+    return *link = avl_rebalance(p);
   }
 
   void restore_avl_after_insertion(Node *p, Path &path) noexcept
@@ -892,511 +722,22 @@ public:
     return is_avl_rk(root) and check_rank_tree(root) and check_bst(root, cmp);
   }
 
-private:
-  // ---------------------------------------------------------------------
-  // O(log n) join/split machinery: NOT yet wired to the public interface.
-  //
-  // The public join_exclusive(), split_key(), split_key_dup() and
-  // split_pos() below still use the simple O(n) dismantle-and-reinsert
-  // route. These routines are the intended replacement (join/split by
-  // spine descent with a pivot) and are the authoritative algorithm once
-  // connected; until then they are unreachable and unexercised, so treat
-  // the O(n) versions as the ones in force.
-  //
-  // TODO: wire these into the public join/split and drop the O(n) paths.
-  // Requires dedicated tests: nothing currently instantiates this code.
-  // ---------------------------------------------------------------------
-
-  // Compute height of AVL tree in O(log n) using balance factors
-  static size_t avl_height(Node *p) noexcept
-  {
-    size_t h = 0;
-    while (p != Node::NullPtr)
-      {
-        ++h;
-        // Follow the taller subtree
-        if (DIFF(p) >= 0)
-          p = RLINK(p);  // right is taller or equal
-        else
-          p = LLINK(p);  // left is taller
-      }
-    return h;
-  }
-
-  // Extract and remove the minimum node from tree rooted at p
-  // Returns the extracted node and updates p to the new root
-  static Node *extract_min(Node *&p) noexcept
-  {
-    if (p == Node::NullPtr)
-      return Node::NullPtr;
-
-    if (LLINK(p) == Node::NullPtr)
-      {
-        Node *ret = p;
-        p = RLINK(p);
-        LLINK(ret) = RLINK(ret) = Node::NullPtr;
-        COUNT(ret) = 1;
-        DIFF(ret) = 0;
-        return ret;
-      }
-
-    // Stack for rebalancing
-    InlineStack<Node **, Node::MaxHeight> stack;
-    Node **pp = &p;
-
-    while (LLINK(*pp) != Node::NullPtr)
-      {
-        stack.push(pp);
-        pp = &LLINK(*pp);
-      }
-
-    Node *ret = *pp;
-    *pp = RLINK(ret);
-
-    // Update counts and rebalance going up
-    while (not stack.is_empty())
-      {
-        Node **parent_ptr = stack.pop();
-        Node *parent = *parent_ptr;
-        --COUNT(parent);
-        ++DIFF(parent);  // left subtree got shorter
-
-        if (DIFF(parent) == 2)
-          {
-            // Need to rebalance
-            Node *q = RLINK(parent);
-            if (DIFF(q) >= 0)
-              *parent_ptr = rotateLeft(parent);
-            else
-              *parent_ptr = doubleRotateLeft(parent);
-          }
-        else if (DIFF(parent) == 1)
-          break;  // height didn't change
-      }
-
-    LLINK(ret) = RLINK(ret) = Node::NullPtr;
-    COUNT(ret) = 1;
-    DIFF(ret) = 0;
-    return ret;
-  }
-
-  // Extract and remove the maximum node from tree rooted at p
-  static Node *extract_max(Node *&p) noexcept
-  {
-    if (p == Node::NullPtr)
-      return Node::NullPtr;
-
-    if (RLINK(p) == Node::NullPtr)
-      {
-        Node *ret = p;
-        p = LLINK(p);
-        LLINK(ret) = RLINK(ret) = Node::NullPtr;
-        COUNT(ret) = 1;
-        DIFF(ret) = 0;
-        return ret;
-      }
-
-    InlineStack<Node **, Node::MaxHeight> stack;
-    Node **pp = &p;
-
-    while (RLINK(*pp) != Node::NullPtr)
-      {
-        stack.push(pp);
-        pp = &RLINK(*pp);
-      }
-
-    Node *ret = *pp;
-    *pp = LLINK(ret);
-
-    while (not stack.is_empty())
-      {
-        Node **parent_ptr = stack.pop();
-        Node *parent = *parent_ptr;
-        --COUNT(parent);
-        --DIFF(parent);  // right subtree got shorter
-
-        if (DIFF(parent) == -2)
-          {
-            Node *q = LLINK(parent);
-            if (DIFF(q) <= 0)
-              *parent_ptr = rotateRight(parent);
-            else
-              *parent_ptr = doubleRotateRight(parent);
-          }
-        else if (DIFF(parent) == -1)
-          break;
-      }
-
-    LLINK(ret) = RLINK(ret) = Node::NullPtr;
-    COUNT(ret) = 1;
-    DIFF(ret) = 0;
-    return ret;
-  }
-
-  // Recursive join of two AVL trees where all keys in t1 < all keys in t2
-  // h1 and h2 are the heights of t1 and t2 respectively
-  static Node *join_exclusive_rec(Node *t1, size_t h1, Node *t2, size_t h2) noexcept
-  {
-    if (t1 == Node::NullPtr)
-      return t2;
-    if (t2 == Node::NullPtr)
-      return t1;
-
-    if (h1 >= h2)
-      {
-        // Extract max from t1 to use as pivot
-        Node *pivot = extract_max(t1);
-        if (t1 != Node::NullPtr)
-          h1 = avl_height(t1);
-        else
-          h1 = 0;
-
-        return join_with_pivot(t1, h1, pivot, t2, h2);
-      }
-    // Extract min from t2 to use as pivot
-    Node *pivot = extract_min(t2);
-    if (t2 != Node::NullPtr)
-      h2 = avl_height(t2);
-    else
-      h2 = 0;
-
-    return join_with_pivot(t1, h1, pivot, t2, h2);
-  }
-
-  // Join t1 and t2 using pivot as the connecting node
-  // All keys in t1 < pivot < all keys in t2
-  static Node *join_with_pivot(Node *t1, const size_t h1, Node *pivot, Node *t2,
-                               const size_t h2) noexcept
-  {
-    if (h1 <= h2 + 1 and h2 <= h1 + 1)
-      {
-        // Heights are close enough, pivot becomes root
-        LLINK(pivot) = t1;
-        RLINK(pivot) = t2;
-        DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(h2) - static_cast<std::ptrdiff_t>(h1));
-        COUNT(pivot) = COUNT(t1) + COUNT(t2) + 1;
-        return pivot;
-      }
-
-    if (h1 > h2)
-      {
-        // t1 is taller, descend into right spine of t1
-        Node *result = join_right(t1, h1, pivot, t2, h2);
-        return result;
-      }
-    // t2 is taller, descend into left spine of t2
-    Node *result = join_left(t1, h1, pivot, t2, h2);
-    return result;
-  }
-
-  // Join when h1 > h2 + 1: descend right spine of t1
-  static Node *join_right(Node *t1, const size_t h1, Node *pivot, Node *t2, const size_t h2) noexcept
-  {
-    InlineStack<Node **, Node::MaxHeight> stack;
-    Node **pp = &t1;
-    size_t curr_h = h1;
-
-    // Descend right spine until we find a subtree of appropriate height
-    while (curr_h > h2 + 1 and *pp != Node::NullPtr)
-      {
-        stack.push(pp);
-        if (DIFF(*pp) >= 0)
-          curr_h--;  // right child has height curr_h - 1
-        else
-          curr_h -= 2;  // right child has height curr_h - 2 (since left is curr_h - 1)
-
-        pp = &RLINK(*pp);
-      }
-
-    // Now *pp points to a subtree of height <= h2 + 1
-    // Join pivot with *pp and t2
-    LLINK(pivot) = *pp;
-    RLINK(pivot) = t2;
-    const size_t left_h = (*pp != Node::NullPtr) ? avl_height(*pp) : 0;
-    DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(h2) - static_cast<std::ptrdiff_t>(left_h));
-    COUNT(pivot) = COUNT(*pp) + COUNT(t2) + 1;
-    *pp = pivot;
-
-    // Rebalance going up
-    while (not stack.is_empty())
-      {
-        Node **parent_ptr = stack.pop();
-        Node *parent = *parent_ptr;
-        COUNT(parent) = COUNT(LLINK(parent)) + COUNT(RLINK(parent)) + 1;
-
-        const size_t new_right_h = avl_height(RLINK(parent));
-        const size_t new_left_h = avl_height(LLINK(parent));
-        DIFF(parent) = static_cast<signed char>(new_right_h) - static_cast<signed char>(new_left_h);
-
-        if (DIFF(parent) == 2)
-          {
-            if (Node *q = RLINK(parent); DIFF(q) >= 0)
-              *parent_ptr = rotateLeft(parent);
-            else
-              *parent_ptr = doubleRotateLeft(parent);
-          }
-      }
-
-    return t1;
-  }
-
-  // Join when h2 > h1 + 1: descend left spine of t2
-  static Node *join_left(Node *t1, const size_t h1, Node *pivot, Node *t2, const size_t h2) noexcept
-  {
-    InlineStack<Node **, Node::MaxHeight> stack;
-    Node **pp = &t2;
-    size_t curr_h = h2;
-
-    while (curr_h > h1 + 1 and *pp != Node::NullPtr)
-      {
-        stack.push(pp);
-        if (DIFF(*pp) <= 0)
-          curr_h--;
-        else
-          curr_h -= 2;
-
-        pp = &LLINK(*pp);
-      }
-
-    RLINK(pivot) = *pp;
-    LLINK(pivot) = t1;
-    const size_t right_h = (*pp != Node::NullPtr) ? avl_height(*pp) : 0;
-    DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(right_h) - static_cast<std::ptrdiff_t>(h1));
-    COUNT(pivot) = COUNT(t1) + COUNT(*pp) + 1;
-    *pp = pivot;
-
-    while (not stack.is_empty())
-      {
-        Node **parent_ptr = stack.pop();
-        Node *parent = *parent_ptr;
-        COUNT(parent) = COUNT(LLINK(parent)) + COUNT(RLINK(parent)) + 1;
-
-        const size_t new_right_h = avl_height(RLINK(parent));
-        const size_t new_left_h = avl_height(LLINK(parent));
-        DIFF(parent) = static_cast<signed char>(new_right_h) - static_cast<signed char>(new_left_h);
-
-        if (DIFF(parent) == -2)
-          {
-            if (Node *q = LLINK(parent); DIFF(q) <= 0)
-              *parent_ptr = rotateRight(parent);
-            else
-              *parent_ptr = doubleRotateRight(parent);
-          }
-      }
-
-    return t2;
-  }
-
-  // Split by key recursively
-  // Returns the node containing key (or NullPtr if not found)
-  // t1 gets all keys < key, t2 gets all keys > key
-  // It compares on the way down and relinks on the way back, so a
-  // comparison that throws leaves the tree as it was
-  Node *split_key_rec(Node *p, const Key &key, Node *&t1, Node *&t2)
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    if (p == Node::NullPtr)
-      {
-        t1 = t2 = Node::NullPtr;
-        return Node::NullPtr;
-      }
-
-    Node *found;
-    if (cmp(key, KEY(p)))
-      {
-        // key < p->key, go left
-        Node *left_t2;
-        found = split_key_rec(LLINK(p), key, t1, left_t2);
-
-        // p and its right subtree go to t2
-        LLINK(p) = Node::NullPtr;
-        const size_t left_t2_h = (left_t2 != Node::NullPtr) ? avl_height(left_t2) : 0;
-        const size_t right_h = (RLINK(p) != Node::NullPtr) ? avl_height(RLINK(p)) : 0;
-
-        Node *right_tree = RLINK(p);
-        RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t2 = join_with_pivot(left_t2, left_t2_h, p, right_tree, right_h);
-      }
-    else if (cmp(KEY(p), key))
-      {
-        // key > p->key, go right
-        Node *right_t1;
-        found = split_key_rec(RLINK(p), key, right_t1, t2);
-
-        // p and its left subtree go to t1
-        RLINK(p) = Node::NullPtr;
-        const size_t right_t1_h = (right_t1 != Node::NullPtr) ? avl_height(right_t1) : 0;
-        const size_t left_h = (LLINK(p) != Node::NullPtr) ? avl_height(LLINK(p)) : 0;
-
-        Node *left_tree = LLINK(p);
-        LLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t1 = join_with_pivot(left_tree, left_h, p, right_t1, right_t1_h);
-      }
-    else
-      {
-        // Found the key
-        t1 = LLINK(p);
-        t2 = RLINK(p);
-        LLINK(p) = RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-        found = p;
-      }
-
-    return found;
-  }
-
-  // Split by key for duplicates: keys <= key go to t1, keys > key go to t2
-  // It compares on the way down and relinks on the way back, as
-  // split_key_rec()
-  void split_key_dup_rec(Node *p, const Key &key, Node *&t1, Node *&t2)
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    if (p == Node::NullPtr)
-      {
-        t1 = t2 = Node::NullPtr;
-        return;
-      }
-
-    if (cmp(key, KEY(p)))
-      {
-        // key < p->key, p goes to t2
-        Node *left_t2;
-        split_key_dup_rec(LLINK(p), key, t1, left_t2);
-
-        LLINK(p) = Node::NullPtr;
-        const size_t left_t2_h = (left_t2 != Node::NullPtr) ? avl_height(left_t2) : 0;
-        const size_t right_h = (RLINK(p) != Node::NullPtr) ? avl_height(RLINK(p)) : 0;
-
-        Node *right_tree = RLINK(p);
-        RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t2 = join_with_pivot(left_t2, left_t2_h, p, right_tree, right_h);
-      }
-    else
-      {
-        // key >= p->key, p goes to t1
-        Node *right_t1;
-        split_key_dup_rec(RLINK(p), key, right_t1, t2);
-
-        RLINK(p) = Node::NullPtr;
-        const size_t right_t1_h = (right_t1 != Node::NullPtr) ? avl_height(right_t1) : 0;
-        const size_t left_h = (LLINK(p) != Node::NullPtr) ? avl_height(LLINK(p)) : 0;
-
-        Node *left_tree = LLINK(p);
-        LLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t1 = join_with_pivot(left_tree, left_h, p, right_t1, right_t1_h);
-      }
-  }
-
-  // Split by position recursively
-  // Nodes with position < pos go to t1, nodes with position >= pos go to t2
-  void split_pos_rec(Node *p, size_t pos, Node *&t1, Node *&t2) noexcept
-  {
-    if (p == Node::NullPtr)
-      {
-        t1 = t2 = Node::NullPtr;
-        return;
-      }
-
-    if (const size_t left_count = COUNT(LLINK(p)); pos <= left_count)
-      {
-        // Split point is in left subtree or at p
-        Node *left_t2;
-        split_pos_rec(LLINK(p), pos, t1, left_t2);
-
-        // p goes to t2
-        LLINK(p) = Node::NullPtr;
-        const size_t left_t2_h = (left_t2 != Node::NullPtr) ? avl_height(left_t2) : 0;
-        const size_t right_h = (RLINK(p) != Node::NullPtr) ? avl_height(RLINK(p)) : 0;
-
-        Node *right_tree = RLINK(p);
-        RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t2 = join_with_pivot(left_t2, left_t2_h, p, right_tree, right_h);
-      }
-    else
-      {
-        // Split point is in right subtree
-        Node *right_t1;
-        split_pos_rec(RLINK(p), pos - left_count - 1, right_t1, t2);
-
-        // p goes to t1
-        RLINK(p) = Node::NullPtr;
-        const size_t right_t1_h = (right_t1 != Node::NullPtr) ? avl_height(right_t1) : 0;
-        const size_t left_h = (LLINK(p) != Node::NullPtr) ? avl_height(LLINK(p)) : 0;
-
-        Node *left_tree = LLINK(p);
-        LLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        t1 = join_with_pivot(left_tree, left_h, p, right_t1, right_t1_h);
-      }
-  }
-
-public:
   /** @brief Join this tree exclusively with another tree.
 
-      All keys in this tree must be less than all keys in t.
+      All keys in this tree must be less than all keys in t, or equal to
+      its greatest one.
       After the operation, t becomes empty and this tree contains all nodes.
 
       @param[in,out] t tree to join with (will be empty after)
-      @pre The comparison does not throw; if it does, the program ends
-      (`std::terminate()`).
-      @note O(m log(n+m)) time complexity where m is size of t
-      @note It stays `noexcept` because it inserts the nodes of `t` one by
-      one: a comparison that threw in the middle would leave nodes out of
-      both trees.
+      @note \f$O(\lg n + \lg m)\f$, where n and m are the sizes of the two
+      trees. It makes no comparison: that the keys are in order is not
+      checked.
   */
   void join_exclusive(Gen_Avl_Tree_Rk &t) noexcept
   {
-    if (t.root == Node::NullPtr)
-      return;
-
-    if (root == Node::NullPtr)
-      {
-        root = t.root;
-        t.root = Node::NullPtr;
-        return;
-      }
-
-    // Collect nodes from t in preorder and insert them one by one
-    // This is O(m log(n+m)) but guarantees correctness
-    InlineStack<Node *, Node::MaxHeight> stack;
-    stack.push(t.root);
+    Node *all = join_balanced<Avl_Subtree<Node>>(root, t.root);
     t.root = Node::NullPtr;
-
-    while (not stack.is_empty())
-      {
-        Node *p = stack.pop();
-        Node *left = LLINK(p);
-        Node *right = RLINK(p);
-
-        // Reset node and insert
-        LLINK(p) = RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-        (void) insert(p);
-
-        if (right != Node::NullPtr)
-          stack.push(right);
-        if (left != Node::NullPtr)
-          stack.push(left);
-      }
+    root = all;
   }
 
   /** Split tree by key.
@@ -1406,54 +747,26 @@ public:
       - t2 contains all keys > key
       - This tree becomes empty
 
+      If several nodes have the key, one of them is returned, those before
+      it stay in t1 and those after it in t2.
+
       @param[in] key the splitting key
-      @param[out] t1 tree to receive keys < key
-      @param[out] t2 tree to receive keys > key
+      @param[in,out] t1 tree to receive keys < key
+      @param[in,out] t2 tree to receive keys > key
       @return pointer to node containing key, or nullptr if not found
-      @pre The comparison does not throw; if it does, the program ends
+      @throws anything that the comparison throws, if t1 and t2 are empty;
+      then no tree has changed.
+      @pre If t1 or t2 are not empty, the comparison does not throw when
+      their nodes are inserted; if it does, the program ends
       (`std::terminate()`).
-      @note Complexity: O(n log(n + m)), where n is the number of nodes
-            processed from this tree and m is the initial total size of t1
-            and t2. Each processed node is inserted into a destination tree.
-      @note It stays `noexcept` because it moves the nodes one by one: a
-      comparison that threw in the middle would leave nodes out of every
-      tree.
+      @note \f$O(\lg n)\f$, where n is the number of nodes of this tree, if
+      t1 and t2 are empty. If one of them is not, the nodes that it receives
+      are inserted into it one by one.
   */
-  Node *split_key(const Key &key, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2) noexcept
+  Node *split_key(const Key &key, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2)
+    noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return nullptr;
-
-    // Simple O(n) implementation: iterate through tree and partition
-    Node *found = nullptr;
-    InlineStack<Node *, Node::MaxHeight> stack;
-    stack.push(root);
-    root = Node::NullPtr;
-
-    while (not stack.is_empty())
-      {
-        Node *p = stack.pop();
-        Node *left = LLINK(p);
-        Node *right = RLINK(p);
-
-        if (right != Node::NullPtr)
-          stack.push(right);
-        if (left != Node::NullPtr)
-          stack.push(left);
-
-        LLINK(p) = RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        if (cmp(KEY(p), key))
-          (void) t1.insert(p);
-        else if (cmp(key, KEY(p)))
-          (void) t2.insert(p);
-        else
-          found = p;  // Found the key
-      }
-
-    return found;
+    return split_balanced_by_key<Avl_Subtree<Node>>(*this, key, t1, t2);
   }
 
   /** Split tree by key including duplicates.
@@ -1464,46 +777,19 @@ public:
       - This tree becomes empty
 
       @param[in] key the splitting key
-      @param[out] t1 tree to receive keys <= key
-      @param[out] t2 tree to receive keys > key
-      @pre The comparison does not throw; if it does, the program ends
+      @param[in,out] t1 tree to receive keys <= key
+      @param[in,out] t2 tree to receive keys > key
+      @throws anything that the comparison throws, if t1 and t2 are empty;
+      then no tree has changed.
+      @pre If t1 or t2 are not empty, the comparison does not throw when
+      their nodes are inserted; if it does, the program ends
       (`std::terminate()`).
-      @note Complexity: O(n log(n + m)), where n is the number of nodes
-            processed from this tree and m is the initial total size of t1
-            and t2. Each processed node is inserted into a destination tree.
-      @note It stays `noexcept` because it moves the nodes one by one: a
-      comparison that threw in the middle would leave nodes out of every
-      tree.
+      @note \f$O(\lg n)\f$ if t1 and t2 are empty, as split_key().
   */
-  void split_key_dup(const Key &key, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2) noexcept
+  void split_key_dup(const Key &key, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2)
+    noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return;
-
-    InlineStack<Node *, Node::MaxHeight> stack;
-    stack.push(root);
-    root = Node::NullPtr;
-
-    while (not stack.is_empty())
-      {
-        Node *p = stack.pop();
-        Node *left = LLINK(p);
-        Node *right = RLINK(p);
-
-        if (right != Node::NullPtr)
-          stack.push(right);
-        if (left != Node::NullPtr)
-          stack.push(left);
-
-        LLINK(p) = RLINK(p) = Node::NullPtr;
-        COUNT(p) = 1;
-        DIFF(p) = 0;
-
-        if (cmp(key, KEY(p)))
-          (void) t2.insert(p);
-        else
-          (void) t1.insert_dup(p);
-      }
+    split_balanced_by_dup_key<Avl_Subtree<Node>>(*this, key, t1, t2);
   }
 
   /** Split tree by inorder position.
@@ -1513,68 +799,19 @@ public:
       - t2 contains nodes at positions [pos, size)
       - This tree becomes empty
 
-      @param[in] pos the splitting position (0-based)
-      @param[out] t1 tree to receive positions [0, pos)
-      @param[out] t2 tree to receive positions [pos, size)
-      @pre The comparison does not throw; if it does, the program ends
-      (`std::terminate()`).
-      @note Complexity: O(n log(n + m)), where n is the number of nodes
-            processed from this tree and m is the initial total size of t1
-            and t2. Boundary positions transfer the root in O(1).
-      @note It stays `noexcept` because it inserts the nodes one by one in
-      `t1` and `t2`, which compares: a comparison that threw in the middle
-      would leave nodes out of every tree.
+      @param[in] pos the splitting position (0-based); if it is not less
+      than the size of the tree, all the nodes go to t1
+      @param[in,out] t1 tree to receive positions [0, pos)
+      @param[in,out] t2 tree to receive positions [pos, size)
+      @pre If t1 or t2 are not empty, the comparison does not throw; if it
+      does, the program ends (`std::terminate()`).
+      @note \f$O(\lg n)\f$, without any comparison, if t1 and t2 are empty.
+      If one of them is not, the nodes that it receives are inserted into it
+      one by one.
   */
-  void split_pos(const size_t pos, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2) noexcept
+  void split_pos(size_t pos, Gen_Avl_Tree_Rk &t1, Gen_Avl_Tree_Rk &t2) noexcept
   {
-    if (root == Node::NullPtr)
-      return;
-
-    if (pos == 0)
-      {
-        t2.root = root;
-        root = Node::NullPtr;
-        return;
-      }
-
-    if (pos >= size())
-      {
-        t1.root = root;
-        root = Node::NullPtr;
-        return;
-      }
-
-    // Simple O(n) implementation using inorder traversal
-    size_t count = 0;
-    InlineStack<Node *, Node::MaxHeight> stack;
-    Node *curr = root;
-    root = Node::NullPtr;
-
-    // Inorder traversal
-    while (curr != Node::NullPtr or not stack.is_empty())
-      {
-        while (curr != Node::NullPtr)
-          {
-            stack.push(curr);
-            Node *left = LLINK(curr);
-            LLINK(curr) = Node::NullPtr;  // Disconnect
-            curr = left;
-          }
-
-        curr = stack.pop();
-        Node *right = RLINK(curr);
-        RLINK(curr) = Node::NullPtr;
-        COUNT(curr) = 1;
-        DIFF(curr) = 0;
-
-        if (count < pos)
-          (void) t1.insert(curr);
-        else
-          (void) t2.insert(curr);
-
-        ++count;
-        curr = right;
-      }
+    split_balanced_by_pos<Avl_Subtree<Node>>(*this, pos, t1, t2);
   }
 
   /** @brief Iterator over the nodes.
