@@ -1826,7 +1826,7 @@ namespace Aleph
       /** @brief Return the 0-indexed current position.
        *  @return index of the current element or, at the end, the number
        *  of elements.
-       *  @throws bad_alloc as BinNodeInfixIterator::get_pos() does.
+       *  @throws none
        */
       [[nodiscard]] size_t get_pos() const { return it.get_pos(); }
     };

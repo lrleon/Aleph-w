@@ -566,29 +566,6 @@ DynList<Node *> suffix(Node *root)
   return ret_val;
 }
 
-/** Count the number of nodes of a binary tree
-
-    @param[in] root of tree
-    @return the number of nodes
-    @ingroup Trees
- */
-template <BinNodeLike Node>
-inline size_t compute_cardinality_rec(Node *root) noexcept
-{
-  assert_valid_tree_root(root);
-  if (root == Node::NullPtr)
-    return 0;
-
-  return compute_cardinality_rec(LLINK(root)) + 1 + compute_cardinality_rec(RLINK(root));
-}
-
-/// @brief See `compute_cardinality_rec(Node * root)`.
-template <BinNodeLike Node>
-inline size_t size(Node *root) noexcept
-{
-  return compute_cardinality_rec(root);
-}
-
 /** Depth up to which the traversals below work inside the call stack.
 
     A balanced tree is not taller than this, so these traversals handle it
@@ -599,6 +576,76 @@ inline size_t size(Node *root) noexcept
     @ingroup Trees
  */
 inline constexpr size_t Bin_Tree_Depth_Bound = 128;
+
+/** Count the number of nodes of a binary tree
+
+    The definition is recursive: a tree has one node, its root, and those
+    of its left and right subtrees. A function that calls itself says just
+    that, but its calls nest as deep as the tree, and a tree of a million
+    nodes as deep as a list exhausts the call stack.
+
+    So the tree is counted as one would do it by hand. Start at the root
+    and go down by the left, counting each node on the way. A node with a
+    right subtree leaves a task for later: to count that subtree. At the
+    bottom, take the last task noted down and do the same from the root of
+    its subtree. When no task is left, the tree is counted: each node was
+    reached once, either by going down from its parent or as a task.
+
+    For example, in this tree the way down counts 4, 2 and 1, and notes
+    down the subtrees of 6 and 3. Then the task of 3 counts it, and that of
+    6 counts 6 and 5, and notes down 7, the last one.
+
+    @verbatim
+            4
+          /   \
+         2     6
+        / \   / \
+       1   3 5   7
+    @endverbatim
+
+    @param[in] root of tree
+    @return the number of nodes
+    @note The name is that of its first version, which was recursive.
+    @note The tasks only take memory from the heap if more than
+    `Bin_Tree_Depth_Bound` are pending at once, which only a tree deeper
+    than that may need; a failure of that allocation terminates the program,
+    since the function is `noexcept`.
+    @ingroup Trees
+ */
+template <BinNodeLike Node>
+inline size_t compute_cardinality_rec(Node *root) noexcept
+{
+  assert_valid_tree_root(root);
+
+  size_t count = 0;
+  SmallVector<Node *, Bin_Tree_Depth_Bound> subtrees_to_count;
+  subtrees_to_count.append(root); // the first task is the whole tree
+
+  while (not subtrees_to_count.is_empty())
+    {
+      Node *p = subtrees_to_count.remove_last();
+
+      // go down by the left, and leave the right subtrees for later
+      while (p != Node::NullPtr)
+        {
+          ++count;
+
+          if (RLINK(p) != Node::NullPtr)
+            subtrees_to_count.append(RLINK(p));
+
+          p = LLINK(p);
+        }
+    }
+
+  return count;
+}
+
+/// @brief See `compute_cardinality_rec(Node * root)`.
+template <BinNodeLike Node>
+inline size_t size(Node *root) noexcept
+{
+  return compute_cardinality_rec(root);
+}
 
 /** Compute the height of a tree with an explicit stack of pending subtrees.
 
@@ -3040,33 +3087,12 @@ class BinNodeInfixIterator
   static constexpr int Pos_On_Last = -1; // left by reset_last()
   static constexpr int Pos_At_End = -2;  // left by end()
 
-  // The number of nodes of the tree `r`. The subtrees to visit wait in a
-  // stack of its own: a recursion as that of size() exhausts the call
-  // stack on a tree as deep as a list
-  static size_t count_nodes(Node *r)
-  {
-    if (r == Node::NullPtr)
-      return 0;
-
-    SmallVector<Node *, Inline_Depth> pending;
-    pending.append(r);
-    size_t n = 0;
-    while (not pending.is_empty())
-      for (Node *p = pending.remove_last(); p != Node::NullPtr; p = LLINK(p))
-        {
-          ++n;
-          if (RLINK(p) != Node::NullPtr)
-            pending.append(RLINK(p));
-        }
-    return n;
-  }
-
   void resolve_pos() const
   {
     if (pos >= 0)
       return;
 
-    const size_t n = count_nodes(root);
+    const size_t n = size(root);
     pos = static_cast<std::ptrdiff_t>(pos == Pos_On_Last ? n - 1 : n);
   }
 
@@ -3210,8 +3236,9 @@ public:
       which must be the one that the iterator was built on, without changes.
 
       @return the position, from 0 to the number of nodes.
-      @throws bad_alloc if that count needs more memory than the iterator has
-      inline, which only a deep tree may, and there is none.
+      @note As size(), which counts them, it terminates the program if that
+      count needs memory from the heap, which only a deep tree may, and there
+      is none.
   */
   size_t get_pos() const
   {
