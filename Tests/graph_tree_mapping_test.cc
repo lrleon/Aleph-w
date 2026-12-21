@@ -517,6 +517,8 @@ TYPED_TEST_SUITE(BellmanFordCookies, graph_harness::Directed_Kinds);
 // sanitizers see freed, and which are read and freed here
 TYPED_TEST(BellmanFordCookies, APaintingThatFailsDoesNotFreeWhatItFound)
 {
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
   using GT = TypeParam;
   // With 3 nodes, the array of the arcs has room from the beginning; with
   // 40, it needs memory before the data of the first node does

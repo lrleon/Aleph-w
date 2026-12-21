@@ -150,6 +150,8 @@ TYPED_TEST_SUITE(CopyMapping, graph_harness::All_Kinds);
 // cookies that it had, and the copy is empty
 TYPED_TEST(CopyMapping, ACopyThatFailsLeavesTheCookiesOfTheOriginal)
 {
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
   with_each_copy<TypeParam>([] (const char * name, auto copy)
     {
       for (const Before before : All_Before)
@@ -188,6 +190,8 @@ TYPED_TEST(CopyMapping, ACopyThatFailsLeavesTheCookiesOfTheOriginal)
 // A failure of each 7, and each one of the last ones
 TYPED_TEST(CopyMapping, ALongCopyThatFailsLeavesTheCookiesOfTheOriginal)
 {
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
   with_each_copy<TypeParam>([] (const char * name, auto copy)
     {
       for (const int n : {59, 60, 61, 120, 121})
@@ -296,6 +300,8 @@ namespace
 // its image, and a copy that fails leaves the cookies of the original
 TYPED_TEST(CopyMapping, ACopyToAnotherTypeMapsAndFailsAlike)
 {
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
   using GT = TypeParam;
   using To = Another<GT>;
   static_assert(not std::is_same_v<GT, To>);
