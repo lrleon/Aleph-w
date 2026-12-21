@@ -678,8 +678,10 @@ TEST(BinNodeUtils, UnionsOfEveryPairOfSmallTreesAreSearchTrees)
   Node first[num_keys], second[num_keys];
   const auto is_of = [] (Node * pool, Node * p) { return p == &pool[KEY(p)]; };
 
-  for (const auto & [name, unite] : unions)
+  for (const auto & entry : unions)
     {
+      const auto & name = entry.first; // Clang 14 does not capture a
+      const auto & unite = entry.second; // structured binding in a lambda
       size_t pairs = 0, wrong = 0;
       for_each_sequence([&] (const unsigned a)
         {
