@@ -1058,6 +1058,39 @@ template <BinNodeLike Node>
   return tgt_root;
 }
 
+/** Return `true` if a condition holds for every node of a tree.
+
+    It goes through the tree in preorder, as visit_in_preorder(), and stops
+    at the first node that does not meet the condition.
+
+    @param[in] root of tree
+    @param[in] holds called as `holds(p)` with each node
+    @return `true` if `holds` gives `true` for every node
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` subtrees wait
+    at once, which only a deep tree may need, and there is no memory for
+    them; and anything that `holds` throws
+    @ingroup Trees
+ */
+template <class Node, class Holds>
+[[nodiscard]] inline bool holds_for_every_node(Node *root, Holds &&holds)
+{
+  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+  tasks.append(root); // the first task is the whole tree
+
+  while (not tasks.is_empty())
+    // go down by the left, and leave the right subtrees for later
+    for (Node *p = tasks.remove_last(); p != Node::NullPtr; p = LLINK(p))
+      {
+        if (not holds(p))
+          return false;
+
+        if (RLINK(p) != Node::NullPtr)
+          tasks.append(RLINK(p));
+      }
+
+  return true;
+}
+
 /** Return `true` if both trees are similar
 
     Two binary tree are similar if they have the same topological
@@ -2322,6 +2355,13 @@ inline Node *search_rank_parent(Node *root, const typename Node::key_type &key,
       return root;
 }
 
+/** @brief The nodes that a search met on its way down, from the root.
+
+    @ingroup Trees
+ */
+template <class Node>
+using Node_Path = SmallVector<Node *, Bin_Tree_Depth_Bound>;
+
 /** Find the link of a search tree where a key hangs, or would hang.
 
     A link is a place where a subtree hangs: the root of the tree, or the
@@ -2337,16 +2377,19 @@ inline Node *search_rank_parent(Node *root, const typename Node::key_type &key,
     @param[in] root of tree
     @param[in] key to search
     @param[in] cmp comparison criteria
+    @param[in] visit called as `visit(p)` with each node that the search
+    leaves above the link, once it knows by which side it goes on
     @return a reference to the link, which is empty (`Node::NullPtr`) if
     `key` is not in the tree
-    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
-    cannot throw, so that what a comparison throws reaches the caller.
+    @throws anything that `cmp` or `visit` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare>
+template <BinNodeLike Node, class Compare, class Visit>
 [[nodiscard]] inline Node *&link_of_key(Node *&root, const typename Node::key_type &key,
-                                        Compare &cmp)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+                                        Compare &cmp, Visit &&visit)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
+           noexcept(visit(root)))
 {
   Node **link = &root;
   while (*link != Node::NullPtr)
@@ -2358,10 +2401,22 @@ template <BinNodeLike Node, class Compare>
         link = &RLINK(p);
       else
         break; // p has the key
+
+      visit(p);
     }
 
   return *link;
 }
+
+/// @brief See `link_of_key()`; nothing is done with the nodes on the way.
+template <BinNodeLike Node, class Compare>
+[[nodiscard]] inline Node *&link_of_key(Node *&root, const typename Node::key_type &key,
+                                        Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  return link_of_key(root, key, cmp, [] (Node *) noexcept {});
+}
+
 
 /** Find the empty link of a search tree where to hang a key that may be
     repeated.
@@ -2372,25 +2427,38 @@ template <BinNodeLike Node, class Compare>
     @param[in] root of tree
     @param[in] key to hang
     @param[in] cmp comparison criteria
+    @param[in] visit called as `visit(p)` with each node on the way
     @return a reference to the link, which is empty (`Node::NullPtr`)
-    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
-    cannot throw, so that what a comparison throws reaches the caller.
+    @throws anything that `cmp` or `visit` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare>
+template <BinNodeLike Node, class Compare, class Visit>
 [[nodiscard]] inline Node *&link_for_dup_key(Node *&root, const typename Node::key_type &key,
-                                             Compare &cmp)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+                                             Compare &cmp, Visit &&visit)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
+           noexcept(visit(root)))
 {
   Node **link = &root;
   while (*link != Node::NullPtr)
     {
       Node *p = *link;
       link = cmp(key, KEY(p)) ? &LLINK(p) : &RLINK(p);
+      visit(p);
     }
 
   return *link;
 }
+
+/// @brief See `link_for_dup_key()`; nothing is done with the nodes on the way.
+template <BinNodeLike Node, class Compare>
+[[nodiscard]] inline Node *&link_for_dup_key(Node *&root, const typename Node::key_type &key,
+                                             Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  return link_for_dup_key(root, key, cmp, [] (Node *) noexcept {});
+}
+
 
 /** Insert a node `p` in a binary search tree
 
@@ -2590,6 +2658,7 @@ inline bool split_key_rec_helper(Node *root, const typename Node::key_type &key,
 }
 
 
+
 /** @brief Split according to a key.
 
     `split_key_rec(root, key, ts, tg, cmp)` splits the tree with `root`
@@ -2689,6 +2758,56 @@ inline void split_key_dup_rec(Node *&root, const typename Node::key_type &key, N
   root = Node::NullPtr;
 }
 
+/** Join two trees whose keys do not overlap, choosing each root.
+
+    Every key of `s` goes before every one of `g`. The root of the union is
+    that of one of the two: if it is that of `s`, its left subtree stays, and
+    on its right goes the union of what it had there with `g`; if it is that
+    of `g`, on its left goes the union of `s` with what it had there. So each
+    choice hangs one node and leaves a smaller union, in the link where the
+    next node hangs. When one of the trees ends, what is left of the other
+    hangs there.
+
+    What tells a kind of tree from another is who is chosen: that of less
+    priority in a treap, one at random in a randomized tree.
+
+    @param[in] s root of the tree with the lesser keys
+    @param[in] g root of the tree with the greater keys
+    @param[in] s_wins called as `s_wins(s, g)` with the two roots, which are
+    not empty; it tells whether that of `s` is chosen
+    @param[in] absorb called as `absorb(winner, loser)` before the winner
+    hangs: the whole subtree `loser` will be below it, which a tree with
+    counters adds to its count
+    @return the root of the union
+    @throws anything that `s_wins` or `absorb` throw, and then nodes are lost
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class S_Wins, class Absorb>
+[[nodiscard]] inline Node *join_choosing(Node *s, Node *g, S_Wins &&s_wins, Absorb &&absorb)
+{
+  Node *root = Node::NullPtr;
+  Node **link = &root;
+  while (s != Node::NullPtr and g != Node::NullPtr)
+    if (s_wins(s, g))
+      {
+        absorb(s, g);
+        *link = s;
+        link = &RLINK(s);
+        s = *link; // what was on its right is still to be joined
+      }
+    else
+      {
+        absorb(g, s);
+        *link = g;
+        link = &LLINK(g);
+        g = *link; // what was on its left is still to be joined
+      }
+
+  *link = s != Node::NullPtr ? s : g; // what is left of the other tree
+
+  return root;
+}
+
 /** Exclusive join of two binary trees
 
     `join_exclusive(ts, tg)` joins `ts` and `ts`. The exclusive sense
@@ -2711,32 +2830,17 @@ inline Node *join_exclusive(Node *&ts, Node *&tg) noexcept
   if (tg == Node::NullPtr)
     return ts;
 
-  // Every key of ts is lesser than every one of tg, so what is on the right
-  // of ts and what is on the left of tg are the parts that meet. The nodes
-  // of both sides alternate on the way down: one of ts, on its right one of
-  // tg, on the left of this the next one of ts, and so on, until one of the
-  // sides ends. `link` is where the next node hangs.
-  Node *root = Node::NullPtr;
-  Node **link = &root;
-  Node *s = ts;
-  Node *g = tg;
-  while (s != Node::NullPtr and g != Node::NullPtr)
-    {
-      *link = s;
-      link = &RLINK(s);
-      s = *link; // what was on its right is still to be joined
-
-      *link = g;
-      link = &LLINK(g);
-      g = *link; // and so is what was on the left of this one
-    }
-
-  *link = s != Node::NullPtr ? s : g; // what is left of the other side
+  // the roots are taken by turns, first that of ts
+  bool turn_of_ts = false;
+  Node *root = join_choosing(ts, tg, [&turn_of_ts] (Node *, Node *) noexcept
+                             { return turn_of_ts = not turn_of_ts; },
+                             [] (Node *, Node *) noexcept {});
 
   ts = tg = Node::NullPtr; // empty the trees
 
   return root;
 }
+
 
 
 /** Remove a key from a binary search tree
