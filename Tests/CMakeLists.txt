@@ -261,6 +261,7 @@ set(TEST_PROGRAMS
     dynlistqueue
     bin-node
     bin-node-utils
+    ranked_tree_without_recursion_test
     tree_without_recursion_test
     bin-node-xt
     splay-tree
