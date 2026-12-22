@@ -951,3 +951,26 @@ TYPED_TEST(FlowCorners, TheCookiesOfTheArcsStay)
     });
 }
 
+// A network whose source is its sink, a node without arcs, beside a
+// node with a loop or alone: each algorithm ends with no flow
+TYPED_TEST(FlowCorners, TheSourceIsTheSink)
+{
+  using F = TypeParam;
+  using Net = Net_Of<F>;
+  with_each_max_flow<Net>([] (const char * name, auto max_flow)
+    {
+      for (const bool loop : {false, true})
+        {
+          Net net;
+          net.insert_node();
+          if (loop)
+            {
+              auto b = net.insert_node();
+              net.insert_arc(b, b, 1, 0);
+            }
+          ASSERT_EQ(net.get_source(), net.get_sink());
+          EXPECT_EQ(max_flow(net), F(0)) << name << ' ' << loop;
+        }
+    });
+}
+

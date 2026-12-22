@@ -582,6 +582,12 @@ typename Net::Flow_Type capacity_scaling_maximum_flow(Net &net)
   Node *source = net.get_source();
   Node *sink = net.get_sink();
 
+  // A node that is the source and the sink has no arcs: no flow, as in
+  // dinic_maximum_flow(). The search found the sink at its start and
+  // took an empty path again and again
+  if (source == sink)
+    return net.flow_value();
+
   // Find maximum capacity to determine starting Δ. An infinite one gives
   // no scale: Δ doubled up to it forever, also on a network whose
   // maximum flow is finite
