@@ -1335,6 +1335,8 @@ bool not_short(const Net &net, typename Net::Node *p)
 // floating flow that is left next to zero, or below it, relative to
 // the numbers of the subtraction, is zero, as the slack of the path
 // was computed on another arc, or the flow added up rounding errors.
+// An infinite flow stays infinite without a finite slack, and is zero
+// without an infinite one, whose difference is NaN.
 // The preflows do not take it: they push with push_excess().
 template <class Arc, typename Flow_Type>
 inline void subtract_flow(Arc *arc, const Flow_Type &slack) noexcept
@@ -1343,7 +1345,8 @@ inline void subtract_flow(Arc *arc, const Flow_Type &slack) noexcept
     {
       const Flow_Type before = arc->flow;
       arc->flow -= slack;
-      if (arc->flow <= 256 * std::numeric_limits<Flow_Type>::epsilon() * std::max(before, slack))
+      if (not (arc->flow > 256 * std::numeric_limits<Flow_Type>::epsilon() * std::max(before, slack))
+          and arc->flow != std::numeric_limits<Flow_Type>::infinity())
         arc->flow = 0;
     }
   else
@@ -1756,6 +1759,21 @@ void return_dust(Net &net, typename Net::Node *source, typename Net::Node *sink)
 }
 }  // namespace net_detail
 
+namespace net_detail
+{
+  /// The start of the search of a minimum of values of type F: infinity
+  /// if F has it, and else its largest number. max() was less than an
+  /// infinite slack, which was taken for it
+  template <class F>
+  constexpr F no_bound() noexcept
+  {
+    if constexpr (std::numeric_limits<F>::has_infinity)
+      return std::numeric_limits<F>::infinity();
+    else
+      return std::numeric_limits<F>::max();
+  }
+}  // namespace net_detail
+
 /** @brief Increase flow along an augmenting path.
  *
  * With a floating type of flow, a flow that rounding leaves next to the
@@ -1763,14 +1781,18 @@ void return_dust(Net &net, typename Net::Node *source, typename Net::Node *sink)
  *
  * @param[in,out] net Flow network to update.
  * @param[in] path Augmenting path.
- * @return Slack value used to increase the flow.
+ * @return Slack value used to increase the flow: infinite if every arc
+ *         of the path has an infinite slack, unless `net.Infinity` was
+ *         set below the largest number, which then bounds it.
  *
  * @ingroup Networks
  */
 template <class Net>
 typename Net::Flow_Type increase_flow(Net &net, const Path<Net> &path)
 {
-  typename Net::Flow_Type slack = net.Infinity;  // bottleneck
+  using Flow_Type = typename Net::Flow_Type;
+  Flow_Type slack = net.Infinity == std::numeric_limits<Flow_Type>::max()
+    ? net_detail::no_bound<Flow_Type>() : net.Infinity;  // bottleneck
   using Tuple = std::tuple<typename Net::Node *, typename Net::Arc *>;
 
   // Compute the bottleneck of the augmenting path.
@@ -1985,7 +2007,7 @@ class Find_Aumenting_Path
     assert(t == end);
 
     DynList<Parc<Net>> semi_path;
-    auto m = std::numeric_limits<typename Net::Flow_Type>::max();
+    auto m = net_detail::no_bound<typename Net::Flow_Type>();
     while (t != start)
       {
         auto a = static_cast<typename Net::Arc *>(NODE_COOKIE(t));

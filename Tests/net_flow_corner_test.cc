@@ -41,6 +41,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <string_view>
 
 #include <tpl_dynArray.H>
 #include <tpl_maxflow.H>
@@ -561,6 +562,51 @@ TEST(FlowCornersDouble, TheFlowOfANodeIsThatOfItsLargerSide)
     }
 }
 
+// Nodes without a limit do not limit the auxiliary network, whatever flow
+// the network has: neither by their capacity, nor by a sum that is above
+// the largest number
+TEST(FlowCornersDouble, ANodeWithoutALimitHasAnInfiniteArc)
+{
+  using Net = Cap_Net_Of<double>;
+  with_each_max_flow<Net::Aux_Net>([] (const char * name, auto max_flow)
+      {
+        for (const double flow : {0.0, 1.0})
+          {
+            Net net;
+            auto s = net.insert_node();
+            auto t = net.insert_node();
+            auto a = net.insert_arc(s, t, inf, flow);
+            auto aux = net.compute_aux_net();
+            EXPECT_EQ(static_cast<Net::Aux_Net::Arc *>(NODE_COOKIE(s))->cap, inf);
+            EXPECT_EQ(s->max_cap, std::numeric_limits<double>::max());
+            EXPECT_EQ(max_flow(*aux), inf) << name << ' ' << flow;
+            net.update();
+            EXPECT_EQ(a->flow, inf) << name << ' ' << flow;
+            EXPECT_NO_THROW(net.set_node_cap(s, s->max_cap)); // no limit still
+            EXPECT_THROW(net.set_node_cap(s, 1e300), std::overflow_error);
+          }
+        for (const double flow : {0.0, 1.0}) // two infinite arcs meet in m
+          {
+            Net net;
+            auto s = net.insert_node();
+            auto m = net.insert_node();
+            auto t = net.insert_node();
+            for (int i = 0; i < 2; ++i)
+              {
+                auto x = net.insert_node();
+                net.insert_arc(s, x, inf, flow);
+                net.insert_arc(x, m, inf, flow);
+              }
+            auto out = net.insert_arc(m, t, 3, 2 * flow);
+            auto aux = net.compute_aux_net();
+            EXPECT_EQ(max_flow(*aux), 3) << name << ' ' << flow;
+            net.update();
+            EXPECT_EQ(out->flow, 3) << name << ' ' << flow;
+            EXPECT_TRUE(net.check_network()) << name << ' ' << flow;
+          }
+      });
+}
+
 // Each allocation fails, with all those after it, also those of what
 // cleans: there is no auxiliary network, and another call makes one
 TEST(FlowCornersAux, ACompute_aux_netWithoutMemoryLeavesNone)
@@ -972,5 +1018,144 @@ TYPED_TEST(FlowCorners, TheSourceIsTheSink)
           EXPECT_EQ(max_flow(net), F(0)) << name << ' ' << loop;
         }
     });
+}
+
+// An infinite flow taken back by an infinite slack is zero, and by a finite
+// one stays infinite: a path backwards, a decrementing path, and an
+// augmenting one that is undone
+TEST(FlowCornersDouble, AnInfiniteFlowGoesBack)
+{
+  for (const double slack : {inf, 3.0})
+    {
+      Net_Of<double> net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      auto a = net.insert_arc(s, t, inf, inf);
+      const double left = slack == inf ? 0 : inf;
+
+      net.Infinity = slack == inf ? std::numeric_limits<double>::max() : slack;
+      Path<Net_Of<double>> back(net, t);
+      back.append(a);
+      EXPECT_EQ(increase_flow(net, back), slack);
+      EXPECT_EQ(a->flow, left);
+
+      a->flow = inf;
+      DynList<Parc<Net_Of<double>>> semi;
+      semi.append(std::make_tuple(a, false));
+      increase_flow(net, semi, slack);
+      EXPECT_EQ(a->flow, left);
+
+      a->flow = inf;
+      DynList<Parc<Net_Of<double>>> forward;
+      forward.append(std::make_tuple(a, true));
+      decrease_flow(net, forward, slack);
+      EXPECT_EQ(a->flow, left);
+    }
+}
+
+// Networks of infinite capacities whose augmenting paths go back through an
+// arc: with an infinite circulation before, or without any flow. The
+// preflows do not take an infinite flow before
+TEST(FlowCornersDouble, AugmentingBackThroughInfiniteArcs)
+{
+  using Net = Net_Of<double>;
+  for (const int kind : {0, 1, 2, 3})
+    with_each_max_flow<Net>([kind] (const char * name, auto max_flow)
+      {
+        const std::string_view algorithm(name);
+        if (kind != 3 and (algorithm == "hlpp" or algorithm.ends_with("preflow")))
+          return;
+        Net net;
+        auto s = net.insert_node();
+        auto t = net.insert_node();
+        auto x = net.insert_node();
+        auto y = net.insert_node();
+        if (kind == 3) // two routes that cross
+          {
+            auto w = net.insert_node();
+            auto z = net.insert_node();
+            net.insert_arc(s, x, inf, 0);
+            net.insert_arc(x, y, inf, 0);
+            net.insert_arc(y, t, inf, 0);
+            net.insert_arc(s, w, inf, 0);
+            net.insert_arc(w, y, inf, 0);
+            net.insert_arc(x, z, inf, 0);
+            net.insert_arc(z, t, inf, 0);
+          }
+        else
+          {
+            const double cap = kind == 2 ? 3 : inf;
+            net.insert_arc(s, x, cap, 0);
+            net.insert_arc(y, x, inf, inf);
+            net.insert_arc(x, y, inf, inf);
+            if (kind == 1)
+              net.insert_arc(x, y, inf, 0);
+            net.insert_arc(y, t, cap, 0);
+          }
+        ASSERT_TRUE(net.check_network());
+        EXPECT_EQ(max_flow(net), kind == 2 ? 3 : inf) << name << ' ' << kind;
+        EXPECT_TRUE(net.check_network()) << name << ' ' << kind;
+      });
+}
+
+// An arc of infinite capacity has an infinite slack, which is not the
+// largest number: the searches of a semi-path and increase_flow() give
+// it, unless a finite arc bounds it, or the network bounds it by its
+// Infinity
+TEST(FlowCornersDouble, AnInfiniteSlack)
+{
+  for (const bool depth : {false, true})
+    for (const double other : {inf, 3.0})
+      {
+        Net_Of<double> net;
+        auto s = net.insert_node();
+        auto m = net.insert_node();
+        auto t = net.insert_node();
+        net.insert_arc(s, m, inf, 0);
+        net.insert_arc(m, t, other, 0);
+        for (const double slack : {0.0, 3.0, inf})
+          {
+            auto path = depth ? find_aumenting_semi_path_dfs(net, slack)
+                              : find_aumenting_semi_path_bfs(net, slack);
+            EXPECT_EQ(std::get<0>(path), slack <= other) << depth << ' ' << other << ' ' << slack;
+            EXPECT_TRUE(not std::get<0>(path) or std::get<1>(path) == other)
+              << depth << ' ' << other << ' ' << slack << ' ' << std::get<1>(path);
+          }
+      }
+
+  for (const double bound : {std::numeric_limits<double>::max(), 10.0})
+    for (const double other : {inf, 3.0})
+      {
+        Net_Of<double> net;
+        auto s = net.insert_node();
+        auto m = net.insert_node();
+        auto t = net.insert_node();
+        auto a = net.insert_arc(s, m, inf, 0);
+        auto b = net.insert_arc(m, t, other, 0);
+        net.Infinity = bound;
+        Path<Net_Of<double>> path(net, s);
+        path.append(a);
+        path.append(b);
+        const double expected = std::min(other, bound == 10.0 ? 10.0 : inf);
+        EXPECT_EQ(increase_flow(net, path), expected) << bound << ' ' << other;
+        EXPECT_EQ(a->flow, expected);
+        EXPECT_EQ(b->flow, expected);
+      }
+}
+
+// An integer flow has no infinity: its largest number is the bound
+TEST(FlowCornersInt, TheLargestNumberIsTheSlack)
+{
+  constexpr int max = std::numeric_limits<int>::max();
+  Net_Of<int> net;
+  auto s = net.insert_node();
+  auto t = net.insert_node();
+  auto a = net.insert_arc(s, t, max, 0);
+  auto found = find_aumenting_semi_path_bfs(net, max);
+  EXPECT_TRUE(std::get<0>(found));
+  EXPECT_EQ(std::get<1>(found), max);
+  Path<Net_Of<int>> path(net, s);
+  path.append(a);
+  EXPECT_EQ(increase_flow(net, path), max);
 }
 
