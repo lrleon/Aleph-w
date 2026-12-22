@@ -403,6 +403,49 @@ def throw_failures(before, files_details)
 end
 
 
+# The files of C++, in any folder, whose comparisons of __cplusplus are
+# checked: headers and sources
+CPLUSPLUS_CHECKED_EXTS = (HEADER_EXTS + %w[.C .cc .cpp .cxx]).freeze
+
+# The lines, from 1, where the code of content compares __cplusplus, as in
+# `#if __cplusplus >= 202002L` or `202002L <= __cplusplus`. MSVC keeps
+# __cplusplus at 199711L unless it is given /Zc:__cplusplus, so such a test
+# gives the same there whatever the standard: a feature-test macro, as
+# __cpp_lib_ranges or __cpp_impl_coroutine, says what there is. Asking
+# whether __cplusplus is defined, or taking its value, does not compare it.
+# The rule is coarse: a `>` that closes a template argument after it counts
+def cplusplus_comparisons(content)
+  tokens, lines, = cpp_scan(content)
+  tokens.each_index.filter_map do |i|
+    next unless tokens[i] == '__cplusplus'
+
+    after = %w[< >].include?(tokens[i + 1]) || (%w[= !].include?(tokens[i + 1]) && tokens[i + 2] == '=')
+    before = i >= 1 && (%w[< >].include?(tokens[i - 1]) ||
+                        (i >= 2 && tokens[i - 1] == '=' && %w[= ! < >].include?(tokens[i - 2])))
+    lines[i] + 1 if after || before
+  end
+end
+
+
+# A failure for each file of C++ among files_details that compares
+# __cplusplus (cplusplus_comparisons()). The repository has none left, so
+# there is no count from before: one in a file that a change touches for
+# something else fails too
+def cplusplus_failures(files_details)
+  files_details.filter_map do |detail|
+    path = detail[:path]
+    next unless CPLUSPLUS_CHECKED_EXTS.include?(File.extname(path)) && !vendored_path?(path) && File.exist?(path)
+
+    found = cplusplus_comparisons(File.read(path))
+    next if found.empty?
+
+    "#{path} compares __cplusplus (#{found.size == 1 ? 'line' : 'lines'} #{found.join(', ')}), which MSVC " \
+      'keeps at 199711L unless it is given /Zc:__cplusplus: test a feature-test macro instead, as ' \
+      '`defined(__cpp_lib_ranges) && __cpp_lib_ranges >= 202106L` or `__cpp_impl_coroutine >= 201902L`'
+  end
+end
+
+
 def mit_license_header?(path)
   begin
     head = path.read.lines.first(80)
@@ -534,6 +577,7 @@ def main
 
   failures.concat(long_failures(before, files_details))
   failures.concat(throw_failures(before, files_details))
+  failures.concat(cplusplus_failures(files_details))
   failures.concat(moved_from_failures(before, files_details)) unless files_details.empty?
 
   unless failures.empty?

@@ -705,6 +705,90 @@ class TestCiPolicyChecks < Minitest::Test
     end
   end
 
+  def test_cplusplus_comparisons_finds_each_form
+    cases = {
+      '#if __cplusplus >= 202002L' => [1],
+      '#if __cplusplus > 201703L' => [1],
+      '#if __cplusplus < 202002L' => [1],
+      '#if __cplusplus <= 201703L' => [1],
+      '#if __cplusplus == 202002L' => [1],
+      '#if __cplusplus != 199711L' => [1],
+      '#if 202002L <= __cplusplus' => [1],
+      '#if 201703L < __cplusplus' => [1],
+      '#if 202002L >= __cplusplus' => [1],
+      '#if 202302L > __cplusplus' => [1],
+      '#if 202002L == __cplusplus' => [1],
+      '#if 199711L != __cplusplus' => [1],
+      'static_assert(__cplusplus>=202002L);' => [1],
+      "#if X && \\\n    __cplusplus >= 202002L && \\\n    Y" => [2],
+      "#if __cplusplus >= 202302L\n#elif __cplusplus > 201703L\n#endif" => [1, 2],
+      '__cplusplus' => [],
+      '#if __cplusplus' => []
+    }
+    cases.each { |code, lines| assert_equal lines, cplusplus_comparisons(code), code }
+  end
+
+  def test_cplusplus_comparisons_leaves_what_does_not_compare_it
+    [
+      "#ifdef __cplusplus\nextern \"C\" {\n#endif",
+      '#ifndef __cplusplus',
+      '#if defined(__cplusplus) && X',
+      '#if defined __cplusplus',
+      'constexpr long standard = __cplusplus;',
+      '#if defined(_MSVC_LANG) && _MSVC_LANG >= 202002L',
+      '#if __cpp_lib_ranges >= 202106L && __cpp_impl_coroutine >= 201902L',
+      '// #if __cplusplus >= 202002L',
+      '/* #if __cplusplus >= 202002L */',
+      'const char * s = "__cplusplus >= 202002L";',
+      "__cplusplus\n#include <vector>",       # no token before the first
+      "= __cplusplus;\n#include <vector>"  # nor two before the second
+    ].each { |code| assert_empty cplusplus_comparisons(code), code }
+  end
+
+  # One failure for each file of C++ that compares __cplusplus, in any
+  # folder: not for a file that does not, one that is gone, one of
+  # third_party, nor one that is not C++
+  def test_cplusplus_failures_names_each_file_of_cpp_that_compares_it
+    bad = "#if __cplusplus >= 202002L\n#endif\n"
+    files = { 'tpl_x.H' => "int a;\n#{bad}#if __cplusplus < 202002L\n#endif\n", 'Tests/x_test.cc' => bad,
+              'Examples/y.cc' => "int b;\n#{bad}", 'hash-fct.C' => bad,
+              'tpl_good.H' => "#if defined(__cpp_lib_ranges)\n#endif\n", 'third_party/v.h' => bad,
+              'notes.md' => bad, 'scripts/x.rb' => bad }
+    details = (files.keys + ['tpl_gone.H']).map { |path| { status: 'M', path: path, old_path: path } }
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p(%w[Tests Examples third_party scripts])
+        files.each { |path, text| File.write(path, text) }
+        failures = cplusplus_failures(details)
+        assert_equal 4, failures.size, failures.inspect
+        assert_match(/\Atpl_x\.H compares __cplusplus \(lines 2, 4\), which MSVC keeps at 199711L /, failures[0])
+        assert_match(%r{\ATests/x_test\.cc compares __cplusplus \(line 1\), }, failures[1])
+        assert_match(%r{\AExamples/y\.cc compares __cplusplus \(line 2\), }, failures[2])
+        assert_match(/\Ahash-fct\.C compares __cplusplus \(line 1\), /, failures[3])
+        failures.each { |f| assert_includes f, '`__cpp_impl_coroutine >= 201902L`' }
+      end
+    end
+  end
+
+  # The check looks only at the files that a change touches: this keeps
+  # the rest of the repository without any
+  def test_no_file_of_cpp_of_the_repository_compares_cplusplus
+    root = File.expand_path('..', __dir__)
+    paths = Dir.chdir(root) { `git ls-files -z`.split("\0") }
+    skip 'not in a git checkout' if paths.empty?
+
+    found = paths.filter_map do |path|
+      next unless CPLUSPLUS_CHECKED_EXTS.include?(File.extname(path)) && !vendored_path?(path)
+
+      full = File.join(root, path)
+      next unless File.file?(full)
+
+      lines = cplusplus_comparisons(File.read(full, encoding: 'UTF-8'))
+      "#{path}: #{lines.join(', ')}" unless lines.empty?
+    end
+    assert_empty found
+  end
+
   private
 
   # A test with two std::vector, a and b, apart from the assertion that a
