@@ -1159,3 +1159,51 @@ TEST(FlowCornersInt, TheLargestNumberIsTheSlack)
   EXPECT_EQ(increase_flow(net, path), max);
 }
 
+// A cycle of infinite flow apart from the path, of one arc or two, or on
+// the path; a path of infinite flow; and a finite cycle: the
+// decomposition ends, with each of them
+TEST(FlowCornersDouble, TheDecompositionOfInfiniteFlows)
+{
+  struct Case
+  {
+    int kind;
+    size_t paths, cycles;
+    double path_flow, cycle_flow;
+  };
+  for (const Case c : {Case{0, 1, 1, 1, inf}, Case{1, 1, 1, 1, inf}, Case{2, 1, 1, 1, inf},
+                       Case{3, 1, 0, inf, 0}, Case{4, 1, 1, 1, 2}})
+    {
+      Net_Of<double> net;
+      auto s = net.insert_node();
+      auto a = net.insert_node();
+      auto t = net.insert_node();
+      net.insert_arc(s, a, c.kind == 3 ? inf : 1, c.kind == 3 ? inf : 1);
+      net.insert_arc(a, t, c.kind == 3 ? inf : 1, c.kind == 3 ? inf : 1);
+      if (c.kind == 0) // a loop apart
+        {
+          auto x = net.insert_node();
+          net.insert_arc(x, x, inf, inf);
+        }
+      else if (c.kind == 1 or c.kind == 4) // two arcs apart
+        {
+          auto x = net.insert_node();
+          auto y = net.insert_node();
+          const double flow = c.kind == 1 ? inf : 2;
+          net.insert_arc(x, y, flow, flow);
+          net.insert_arc(y, x, flow, flow);
+        }
+      else if (c.kind == 2) // on the path
+        {
+          auto x = net.insert_node();
+          net.insert_arc(a, x, inf, inf);
+          net.insert_arc(x, a, inf, inf);
+        }
+
+      const auto result = decompose_flow(net);
+      ASSERT_EQ(result.paths.size(), c.paths) << c.kind;
+      ASSERT_EQ(result.cycles.size(), c.cycles) << c.kind;
+      EXPECT_EQ(result.paths.get_first().flow, c.path_flow) << c.kind;
+      EXPECT_TRUE(c.cycles == 0 or result.cycles.get_first().flow == c.cycle_flow) << c.kind;
+    }
+}
+

@@ -889,6 +889,12 @@ struct FlowDecomposition
  *         than it sends. What a floating flow keeps within that tolerance
  *         is a residue of rounding and is left out of the paths.
  *
+ *  @note A path or a cycle whose arcs carry an infinite flow has flow
+ *        infinity, and takes all the flow of its arcs, which cannot be
+ *        split: no path or cycle found after it uses them, while one of
+ *        finite flow leaves an infinite arc infinite. The paths may then
+ *        give less than the value of the flow, which net.flow_value() gives.
+ *
  *  @par Example
  *  ```cpp
  *  Net_Graph<> net;
@@ -1102,7 +1108,7 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
                 {
                   // Found a cycle starting at 'curr'
                   const size_t cycle_start = visited[curr];
-                  cycle.flow = std::numeric_limits<Flow_Type>::max();
+                  cycle.flow = net_detail::no_bound<Flow_Type>(); // inf - max() was inf
 
                   // Skip to cycle start in path
                   auto node_it = path_nodes.get_it();
@@ -1153,9 +1159,11 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
 
           if (found_cycle and cycle.flow > Flow_Type{0})
             {
-              // Subtract cycle flow from all cycle arcs
+              // Subtract cycle flow from all cycle arcs; an infinite one
+              // leaves inf - inf, NaN, that is no flow
               for (auto cit = cycle.arcs.get_it(); cit.has_curr(); cit.next_ne())
-                remaining_flow[cit.get_curr()] -= cycle.flow;
+                if (Flow_Type & r = remaining_flow[cit.get_curr()]; not ((r -= cycle.flow) > Flow_Type{0}))
+                  r = Flow_Type{0};
               result.cycles.append(std::move(cycle));
             }
           else
