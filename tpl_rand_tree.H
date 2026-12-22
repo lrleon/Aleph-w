@@ -396,7 +396,7 @@ namespace Aleph
     Node * insert(Node *p) noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
       assert(p != Node::NullPtr);
-      assert((LLINK(p) == Node::NullPtr) and (RLINK(p) == Node::NullPtr));
+      assert(LLINK(p) == Node::NullPtr and (RLINK(p) == Node::NullPtr));
       assert(COUNT(p) == 1);
 
       return random_search_or_insert(tree_root, p) == p ? p : nullptr;
@@ -418,7 +418,7 @@ namespace Aleph
     Node * insert_dup(Node *p) noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
       assert(p != Node::NullPtr);
-      assert((LLINK(p) == Node::NullPtr) and (RLINK(p) == Node::NullPtr));
+      assert((LLINK(p) == Node::NullPtr) and RLINK(p) == Node::NullPtr);
       assert(COUNT(p) == 1);
 
       return random_insert_dup(tree_root, p);
