@@ -396,7 +396,7 @@ inline long load_number(std::ifstream &input_stream)
               return std::strtol(buffer, nullptr, 10);
             }
 
-          ah_domain_error_if(true) << "Invalid number format";
+          ah_domain_error() << "Invalid number format";
         }
     }
   catch (const std::out_of_range &)

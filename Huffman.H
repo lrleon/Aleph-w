@@ -496,6 +496,9 @@ public:
 
       @param[in] str Symbol.
       @param[in] freq Symbol frequency.
+      @throw std::domain_error if the encoding tree has already been
+      generated, if `str` is the end symbol, or if `str` already has a
+      frequency.
       @throw std::bad_alloc if there is not enough memory.
    */
   void set_freq(const std::string &str, const size_t &freq)
@@ -503,13 +506,8 @@ public:
     ah_domain_error_if(root_ != nullptr) << "Huffman encoding tree has already been generated";
     ah_domain_error_if(test_end(str)) << "End symbol has already been inserted";
 
-    // Search symbol str
-    auto huffman_node_ptr = symbol_map_.search(str);
-    if (huffman_node_ptr != nullptr)  // already defined?
-      {
-        std::string msg = "Frequency for symbol " + str + " has already set";
-        ah_domain_error() << msg;  // Yes ==> this is an error!
-      }
+    ah_domain_error_if(symbol_map_.search(str) != nullptr)
+      << "Frequency for symbol " << str << " has already set";
 
     insert_symbol_node(str, freq);
   }

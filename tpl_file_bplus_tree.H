@@ -398,25 +398,23 @@ namespace Aleph
       const std::string & source_path,
       const std::uint32_t version)
     {
-      if constexpr (not std::is_trivially_copyable_v<Key>)
-        ah_runtime_error()
-          << "File_BPlus_Tree: file " << source_path
-          << " uses legacy native format version " << version
-          << ", which requires trivially copyable keys; reopen or rewrite it "
-          << "with portable format version " << PortableFormatVersion
-          << " or newer";
+      ah_runtime_error_if_constexpr(not std::is_trivially_copyable_v<Key>)
+        << "File_BPlus_Tree: file " << source_path
+        << " uses legacy native format version " << version
+        << ", which requires trivially copyable keys; reopen or rewrite it "
+        << "with portable format version " << PortableFormatVersion
+        << " or newer";
     }
 
     static void ensure_legacy_native_wal_supported(
       const std::string & source_path,
       const std::uint32_t wal_version)
     {
-      if constexpr (not std::is_trivially_copyable_v<Key>)
-        ah_runtime_error()
-          << "File_BPlus_Tree: WAL " << source_path
-          << " uses legacy native format version " << wal_version
-          << ", which requires trivially copyable keys; recover it with a "
-          << "trivially copyable instantiation or discard the stale WAL";
+      ah_runtime_error_if_constexpr(not std::is_trivially_copyable_v<Key>)
+        << "File_BPlus_Tree: WAL " << source_path
+        << " uses legacy native format version " << wal_version
+        << ", which requires trivially copyable keys; recover it with a "
+        << "trivially copyable instantiation or discard the stale WAL";
     }
 
     [[nodiscard]] static constexpr bool is_leaf(const Page & page) noexcept

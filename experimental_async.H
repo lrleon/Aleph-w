@@ -181,6 +181,18 @@ namespace Aleph
         }
       };
 
+      /** @brief Whether a coroutine waits already on a registration.
+
+          @param[in] continuation the registration of the coroutine
+          @return `true` if it is still registered and active
+      */
+      [[nodiscard]] inline bool
+      is_waiting(const std::weak_ptr<ContinuationRegistration> & continuation) noexcept
+      {
+        const auto registered = continuation.lock();
+        return registered != nullptr and registered->is_active();
+      }
+
       template <typename F, typename... Args>
       auto make_invocable(F && f, Args && ... args)
       {
@@ -261,10 +273,8 @@ namespace Aleph
           std::lock_guard<std::mutex> lock(mutex_);
           if (ready_)
             return false;
-          if (auto registered = continuation_.lock();
-              registered != nullptr and registered->is_active())
-            ah_logic_error_if(true)
-              << "scheduled_operation already has a waiting coroutine";
+          ah_logic_error_if(is_waiting(continuation_))
+            << "scheduled_operation already has a waiting coroutine";
           continuation_ = continuation;
           return true;
         }
@@ -351,10 +361,8 @@ namespace Aleph
           std::lock_guard<std::mutex> lock(mutex_);
           if (ready_)
             return false;
-          if (auto registered = continuation_.lock();
-              registered != nullptr and registered->is_active())
-            ah_logic_error_if(true)
-              << "scheduled_operation already has a waiting coroutine";
+          ah_logic_error_if(is_waiting(continuation_))
+            << "scheduled_operation already has a waiting coroutine";
           continuation_ = continuation;
           return true;
         }
