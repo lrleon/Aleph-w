@@ -38,7 +38,9 @@
 
 #if ALEPH_HAS_EXPERIMENTAL_ASYNC
 #  include <coroutine>
+#  include <exception>
 #  include <future>
+#  include <optional>
 #endif
 
 using namespace Aleph;
@@ -106,6 +108,29 @@ namespace
     struct promise_type
     {
       std::promise<T> promise_;
+      std::optional<T> value_;
+      std::exception_ptr error_;
+
+      // Gives the result to get() once the coroutine is suspended at its end.
+      // Given before, as in return_value(), get() could return and
+      // ~sync_task() destroy the frame while the thread of the pool that
+      // resumed the coroutine still ran it (ThreadSanitizer saw it)
+      struct give_the_result
+      {
+        [[nodiscard]] bool await_ready() const noexcept { return false; }
+
+        void await_suspend(std::coroutine_handle<promise_type> handle) noexcept
+        {
+          promise_type & self = handle.promise();
+          std::promise<T> result = std::move(self.promise_); // out of the frame
+          if (self.error_ != nullptr)
+            result.set_exception(self.error_);
+          else
+            result.set_value(std::move(*self.value_));
+        }
+
+        void await_resume() const noexcept {}
+      };
 
       sync_task get_return_object()
       {
@@ -114,16 +139,16 @@ namespace
       }
 
       std::suspend_never initial_suspend() noexcept { return {}; }
-      std::suspend_always final_suspend() noexcept { return {}; }
+      give_the_result final_suspend() noexcept { return {}; }
 
       void return_value(T value)
       {
-        promise_.set_value(std::move(value));
+        value_.emplace(std::move(value));
       }
 
       void unhandled_exception()
       {
-        promise_.set_exception(std::current_exception());
+        error_ = std::current_exception();
       }
     };
 
@@ -182,11 +207,15 @@ namespace
                                std::promise<void> started,
                                std::atomic<bool> & resumed)
   {
-    co_await experimental::schedule(pool, [gate, started = std::move(started)]() mutable {
+    // A named lambda, and not a temporary of the co_await: GCC 11 destroys
+    // such a temporary twice, the second time from a copy taken before
+    // schedule() moved it, and so it freed the promise twice
+    auto work = [gate, started = std::move(started)]() mutable {
       started.set_value();
       gate.wait();
       return 11;
-    });
+    };
+    co_await experimental::schedule(pool, std::move(work));
     resumed.store(true, std::memory_order_release);
   }
 } // namespace
