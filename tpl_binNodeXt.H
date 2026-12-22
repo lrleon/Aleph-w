@@ -423,17 +423,19 @@ std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
   // that is not p: until then, p can only be on the way, and nothing waits
   std::ptrdiff_t num_before = 0; // the nodes before the subtree of r
   while (r != p)
-    if (r == Node::NullPtr)
-      return -1;
-    else if (cmp(key, KEY(r)))
-      r = LLINK(r);
-    else if (cmp(KEY(r), key))
-      {
-        num_before += static_cast<std::ptrdiff_t>(COUNT(LLINK(r))) + 1;
-        r = RLINK(r);
-      }
-    else
-      break;
+    {
+      if (r == Node::NullPtr)
+        return -1;
+      if (cmp(key, KEY(r)))
+        r = LLINK(r);
+      else if (cmp(KEY(r), key))
+        {
+          num_before += static_cast<std::ptrdiff_t>(COUNT(LLINK(r))) + 1;
+          r = RLINK(r);
+        }
+      else
+        break;
+    }
 
   const std::ptrdiff_t pos_of_r = num_before + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
   if (r == p)
