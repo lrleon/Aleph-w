@@ -1207,3 +1207,36 @@ TEST(FlowCornersDouble, TheDecompositionOfInfiniteFlows)
     }
 }
 
+// The lists of the arcs and of the nodes next to a node allocate: they
+// let a failure out, which their noexcept turned into the end of the
+// program
+TEST(FlowCornersLists, TheListsOfANodeMayFail)
+{
+  using Net = Net_Of<double>;
+  Net net;
+  auto s = net.insert_node();
+  auto m = net.insert_node();
+  auto t = net.insert_node();
+  net.insert_arc(s, m, 1, 0);
+  net.insert_arc(m, t, 1, 0);
+  EXPECT_FALSE(noexcept(net.out_arcs(m)));
+  EXPECT_FALSE(noexcept(net.in_arcs(m)));
+  EXPECT_FALSE(noexcept(net.out_nodes(m)));
+  EXPECT_FALSE(noexcept(net.in_nodes(m)));
+
+  EXPECT_EQ(net.out_arcs(m).size(), 1u);
+  EXPECT_EQ(net.in_arcs(m).size(), 1u);
+  EXPECT_EQ(net.out_nodes(m).get_first(), t);
+  EXPECT_EQ(net.in_nodes(m).get_first(), s);
+
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  {
+    Fail_At fail(1);
+    EXPECT_THROW((void) net.out_arcs(m), std::bad_alloc);
+  }
+  {
+    Fail_At fail(1);
+    EXPECT_THROW((void) net.in_nodes(m), std::bad_alloc);
+  }
+}

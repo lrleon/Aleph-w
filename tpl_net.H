@@ -337,13 +337,15 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
   mutable Flow_Type Infinity;
 
   /// Return arcs outgoing from `p` (as a DynList).
-  DynList<Arc *> out_arcs(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Arc *> out_arcs(Node *p) const
   {
     return Aleph::out_arcs<Net_Graph>(p);
   }
 
   /// Return nodes reachable from `p` through outgoing arcs.
-  DynList<Node *> out_nodes(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Node *> out_nodes(Node *p) const
   {
     return out_pairs<Net_Graph>(p).template maps<Node *>([](const ArcPair<Net_Graph> &p)
       {
@@ -352,13 +354,15 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
   }
 
   /// Return arcs incoming to `p` (as a DynList).
-  DynList<Arc *> in_arcs(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Arc *> in_arcs(Node *p) const
   {
     return Aleph::in_arcs<Net_Graph>(p);
   }
 
   /// Return nodes that can reach `p` through incoming arcs.
-  DynList<Node *> in_nodes(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Node *> in_nodes(Node *p) const
   {
     return in_pairs<Net_Graph>(p).template maps<Node *>([](const ArcPair<Net_Graph> &p)
       {
