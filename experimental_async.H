@@ -50,9 +50,12 @@
  *
  *  - GCC 11+ with `-std=c++20` provides the coroutine support needed here
  *  - Clang 14+ with `-std=c++20` likewise supports this limited bridge
- *  - below C++20 this header simply stays disabled; it does not introduce a
- *    new coroutine requirement for code that does not opt into the bridge
- *  - MSVC remains outside Aleph-w's documented support matrix
+ *  - MSVC with `/std:c++20` likewise: the header tests
+ *    `__cpp_impl_coroutine`, and not `__cplusplus`, which MSVC keeps at
+ *    `199711L` unless it is given `/Zc:__cplusplus`
+ *  - without coroutines (`__cpp_impl_coroutine`) this header simply stays
+ *    disabled; it does not introduce a new coroutine requirement for code
+ *    that does not opt into the bridge
  *
  *  Design constraints:
  *
@@ -94,7 +97,9 @@
 #  define ALEPH_ENABLE_EXPERIMENTAL_ASYNC 0
 #endif
 
-#if ALEPH_ENABLE_EXPERIMENTAL_ASYNC && __cplusplus >= 202002L
+// The feature-test macros say what the compiler has, and not __cplusplus,
+// which MSVC keeps at 199711L unless it is given /Zc:__cplusplus
+#if ALEPH_ENABLE_EXPERIMENTAL_ASYNC
 #  if defined(__has_include)
 #    if __has_include(<coroutine>)
 #      include <coroutine>
@@ -110,7 +115,6 @@
 #endif
 
 #if ALEPH_ENABLE_EXPERIMENTAL_ASYNC && \
-    __cplusplus >= 202002L && \
     ALEPH_DETAIL_HAS_COROUTINE_HEADER && \
     defined(__cpp_impl_coroutine) && \
     __cpp_impl_coroutine >= 201902L

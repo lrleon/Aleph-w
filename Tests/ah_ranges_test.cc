@@ -72,6 +72,20 @@ TEST(RangesFeatureDetection, CompileTimeChecks) {
     #endif
 }
 
+// The ranges of Aleph are on when the standard library has std::ranges, also
+// with MSVC, which keeps __cplusplus at 199711L unless it is given
+// /Zc:__cplusplus. They are off only when asked to be (ALEPH_NO_RANGES) and
+// with the std::views of libc++ before 16
+TEST(RangesFeatureDetection, OnWhenTheStandardLibraryHasRanges) {
+#if defined(ALEPH_NO_RANGES) || !defined(__cpp_lib_ranges) || \
+    __cpp_lib_ranges < 202106L || \
+    (defined(_LIBCPP_VERSION) && _LIBCPP_VERSION < 160000)
+    EXPECT_EQ(ALEPH_HAS_RANGES, 0);
+#else
+    EXPECT_EQ(ALEPH_HAS_RANGES, 1);
+#endif
+}
+
 #if ALEPH_HAS_RANGES
 
 TEST(RangesFeatureDetection, MacrosAreDefined) {

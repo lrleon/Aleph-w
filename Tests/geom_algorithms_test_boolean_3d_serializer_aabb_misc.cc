@@ -797,8 +797,6 @@ TEST_F(GeomAlgorithmsTest, AABBTreeLargeDebugSnapshotKeepsValidChildIndices)
 // GeomNumberType Concept Test (compile-time)
 // ============================================================================
 
-#if __cplusplus >= 202002L
-
 TEST_F(GeomAlgorithmsTest, GeomNumberConceptSatisfied)
 {
   // These are compile-time checks; if we get here, the static_asserts passed.
@@ -807,14 +805,12 @@ TEST_F(GeomAlgorithmsTest, GeomNumberConceptSatisfied)
   EXPECT_TRUE((GeomNumberType<long long>));
 }
 
-#endif
-
 
 // ============================================================================
 // std::format Tests
 // ============================================================================
 
-#if __cplusplus >= 202002L && __has_include(<format>)
+#if __has_include(<format>)
 
 # include <format>
 
@@ -912,7 +908,7 @@ TEST_F(GeomAlgorithmsTest, StdFormatUnavailableInStdlib)
 
 # endif
 
-#endif // C++20 format
+#endif // __has_include(<format>)
 
 
 // ============================================================================
