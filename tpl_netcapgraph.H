@@ -445,6 +445,8 @@ private:
   static bool flow_fits(Node *p) noexcept
   {
     const Flow_Type cap = limit_of(p->max_cap);
+    if (not (cap >= Flow_Type{0})) // negative, or not a number
+      return false;
     const auto side_fits = [&cap] (auto it)
       {
         if constexpr (std::is_integral_v<Flow_Type>)

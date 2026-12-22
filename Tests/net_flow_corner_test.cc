@@ -189,6 +189,24 @@ TEST(FlowCornersDouble, TheSuperNodesRefuseANotANumberUntouched)
 // network without sinks, and capacities whose sum does not fit in the type
 TEST(FlowCornersInt, TheSuperNodesRefuseBeforeTheyInsert)
 {
+  for (const bool sink : {false, true}) // a negative flow, set by hand
+    for (const bool both : {false, true})
+      {
+        Cap_Net_Of<int> net;
+        auto x = net.insert_node();
+        Cap_Net_Of<int>::Arc * bad = nullptr;
+        for (int i = 0; i < 2; ++i)
+          bad = sink ? net.insert_arc(x, net.insert_node(), 3, 1) : net.insert_arc(net.insert_node(), x, 3, 1);
+        sink ? net.insert_arc(net.insert_node(), x, 3, 2) : net.insert_arc(x, net.insert_node(), 3, 2);
+        (void) net.compute_aux_net();
+        const size_t nodes = net.vsize();
+        bad->flow = -1;
+        EXPECT_THROW(both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source(),
+                     std::overflow_error) << sink << both;
+        EXPECT_EQ(net.vsize(), nodes);
+        bad->flow = 1;
+        EXPECT_NO_THROW(net.update()) << sink << both;
+      }
   {
     Cap_Net_Of<int> net;
     auto a = net.insert_node(), b = net.insert_node();
@@ -286,6 +304,11 @@ TYPED_TEST(FlowCorners, CheckNodeCapacitiesReadsTheArcs)
 // they do not wrap into its capacity
 TEST(FlowCornersInt, TheSumOfTheFlowsOfANodeMayNotFit)
 {
+  {
+    Cap_Net_Of<int> net; // a negative capacity, set by hand, in a node alone
+    net.insert_node()->max_cap = -1;
+    EXPECT_FALSE(net.check_node_capacities());
+  }
   const auto check = [] (auto flow, const int arcs, const bool fits)
     {
       using F = decltype(flow);
@@ -327,7 +350,8 @@ TEST(FlowCornersDouble, CheckNodeCapacitiesOfNotFiniteFlows)
          Case{0, inf, inf, false}, {5, inf, inf, false}, {inf, inf, inf, true}, {inf, 1, 1, true},
          {5, inf, 1, false}, {5, 1, inf, false}, {1, nan, 4, false}, {1, 4, nan, false},
          {5, nan, 1, false}, {5, 1, nan, false}, {inf, nan, 1, false}, {nan, 1, 1, false},
-         {5, -inf, 1, false}, {5, 1, -inf, false}, {inf, -inf, 1, false}, {inf, inf, 1, true}})
+         {5, -inf, 1, false}, {5, 1, -inf, false}, {inf, -inf, 1, false}, {inf, inf, 1, true},
+         {-inf, 0, 0, false}, {-1, 0, 0, false}})
     {
       Cap_Net_Of<double> net;
       auto s = net.insert_node();

@@ -572,8 +572,8 @@ private:
   }
 
   // Throws overflow_error if the flow out of a source, or into one of
-  // several sinks, is not a number or does not fit in the sum of the
-  // capacities, which may not fit in its type: insert_arc() would refuse
+  // several sinks, is negative, is not a number or does not fit in the sum
+  // of the capacities, which may not fit in its type: insert_arc() would refuse
   // the arc of the super node. Only make_super_source() calls the first
   // one, with several sources. Nothing is inserted yet, which a
   // Net_Cap_Graph would take for a change of the network after
@@ -581,16 +581,22 @@ private:
   void check_src_flows() const
   {
     for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
-      ah_overflow_error_if(not (get_out_flow(it.get_curr()) <= get_out_cap(it.get_curr())))
-        << "The flow out of a source is not a number, or is above its capacity";
+      {
+        const Flow_Type flow = get_out_flow(it.get_curr());
+        ah_overflow_error_if(not (Flow_Type{0} <= flow and flow <= get_out_cap(it.get_curr())))
+          << "The flow out of a source is negative, not a number, or above its capacity";
+      }
   }
 
   void check_sink_flows() const
   {
     if (sink_nodes.size() > 1)
       for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
-        ah_overflow_error_if(not (get_in_flow(it.get_curr()) <= get_in_cap(it.get_curr())))
-          << "The flow into a sink is not a number, or is above its capacity";
+        {
+          const Flow_Type flow = get_in_flow(it.get_curr());
+          ah_overflow_error_if(not (Flow_Type{0} <= flow and flow <= get_in_cap(it.get_curr())))
+            << "The flow into a sink is negative, not a number, or above its capacity";
+        }
   }
 
   /// Insert `p` into source/sink sets with rollback on failure.
@@ -635,7 +641,7 @@ public:
       @throw domain_error if the network has no source node.
       @throw bad_alloc if there is not enough memory.
       @throw overflow_error if the flow out of one of several sources is
-      not a number, or is above the sum of the capacities of its arcs in
+      negative, not a number, or is above the sum of the capacities of its arcs in
       the type of the flow, before anything is inserted.
       In each case the network is as it was. With a single source, nothing is
       done.
@@ -702,7 +708,7 @@ public:
       @throw domain_error if the network has no sink node.
       @throw bad_alloc if there is not enough memory.
       @throw overflow_error if the flow into one of several sinks is
-      not a number, or is above the sum of the capacities of its arcs in
+      negative, not a number, or is above the sum of the capacities of its arcs in
       the type of the flow, before anything is inserted.
       In each case the network is as it was. With a single sink, nothing is
       done.
