@@ -257,6 +257,108 @@ TEST(FlowCornersDouble, TheSuperNodesWithInfiniteAndNotANumberFlows)
     }
 }
 
+// The flow through a node, of each kind, below, at and above its
+// capacity, set in its arcs: the fields that update() writes are not
+// read
+TYPED_TEST(FlowCorners, CheckNodeCapacitiesReadsTheArcs)
+{
+  using F = TypeParam;
+  for (const int where : {0, 1, 2}) // the source, a node between, the sink
+    for (int cap = 0; cap <= 3; ++cap)
+      for (int flow = 0; flow <= 3; ++flow)
+        for (const int fields : {0, 1, 2}) // as the arcs, 0, 1000
+          {
+            Cap_Net_Of<F> net;
+            typename Cap_Net_Of<F>::Node * p[3];
+            for (int i = 0; i < 3; ++i)
+              p[i] = net.insert_node(i == where ? F(cap) : F(10));
+            net.insert_arc(p[0], p[1], 5, flow);
+            net.insert_arc(p[1], p[2], 5, flow);
+            const F field = fields == 0 ? F(flow) : fields == 1 ? F(0) : F(1000);
+            p[where]->in_flow = p[where]->out_flow = field;
+            EXPECT_EQ(net.check_node_capacities(), flow <= cap)
+              << where << ' ' << cap << ' ' << flow << ' ' << fields;
+          }
+}
+
+// Flows whose sum does not fit in their type, on each side of the node:
+// they do not wrap into its capacity
+TEST(FlowCornersInt, TheSumOfTheFlowsOfANodeMayNotFit)
+{
+  const auto check = [] (auto flow, const int arcs, const bool fits)
+    {
+      using F = decltype(flow);
+      for (const int where : {0, 1, 2})
+        {
+          Cap_Net_Of<F> net;
+          typename Cap_Net_Of<F>::Node * p[3];
+          for (int i = 0; i < 3; ++i)
+            p[i] = net.insert_node(i == where ? F(3) : std::numeric_limits<F>::max());
+          for (int i = 0; i < arcs; ++i)
+            {
+              net.insert_arc(p[0], p[1], where == 2 ? F(0) : flow, where == 2 ? F(0) : flow);
+              net.insert_arc(p[1], p[2], where == 0 ? F(0) : flow, where == 0 ? F(0) : flow);
+            }
+          EXPECT_EQ(net.check_node_capacities(), fits) << where << ' ' << arcs << ' ' << +flow;
+        }
+    };
+  check(static_cast<unsigned>(1u << 31), 2, false); // the sum wraps to 0
+  check(static_cast<unsigned short>(1u << 15), 2, false);
+  check(static_cast<short>(16384), 4, false);
+  check(static_cast<unsigned>(1), 3, true);
+  check(static_cast<unsigned>(1), 4, false);
+}
+
+// Flows and capacities that are not finite, on each side of the node
+TEST(FlowCornersDouble, CheckNodeCapacitiesOfNotFiniteFlows)
+{
+  const double nan = std::nan("");
+  struct Case
+  {
+    double cap, in, out;
+    bool fits;
+  };
+  for (const auto & [cap, in, out, fits] : {
+         Case{0, inf, inf, false}, {5, inf, inf, false}, {inf, inf, inf, true}, {inf, 1, 1, true},
+         {5, inf, 1, false}, {5, 1, inf, false}, {1, nan, 4, false}, {1, 4, nan, false},
+         {5, nan, 1, false}, {5, 1, nan, false}, {inf, nan, 1, false}, {nan, 1, 1, false},
+         {5, -inf, 1, false}, {5, 1, -inf, false}, {inf, -inf, 1, false}, {inf, inf, 1, true}})
+    {
+      Cap_Net_Of<double> net;
+      auto s = net.insert_node();
+      auto m = net.insert_node(7.0);
+      auto t = net.insert_node();
+      auto a = net.insert_arc(s, m, inf, 0);
+      auto b = net.insert_arc(m, t, inf, 0);
+      a->flow = in;
+      b->flow = out;
+      m->max_cap = cap;
+      EXPECT_EQ(net.check_node_capacities(), fits) << cap << ' ' << in << ' ' << out;
+    }
+}
+
+// A floating flow above the capacity by rounding, within the tolerance
+// of check_node(), and beyond it; an infinite capacity
+TEST(FlowCornersDouble, CheckNodeCapacitiesWithItsTolerance)
+{
+  for (const double over : {0.0, 1e-12, 1e-6})
+    {
+      Cap_Net_Of<double> net;
+      auto a = net.insert_node();
+      auto b = net.insert_node(1.0);
+      auto t = net.insert_node();
+      net.insert_arc(a, b, 5, 1 + over);
+      net.insert_arc(b, t, 5, 1 + over);
+      EXPECT_EQ(net.check_node_capacities(), over < 1e-9) << over;
+    }
+
+  Cap_Net_Of<double> net;
+  auto a = net.insert_node();
+  auto t = net.insert_node();
+  net.insert_arc(a, t, inf, inf);
+  EXPECT_TRUE(net.check_node_capacities());
+}
+
 // Every digraph of 4 nodes: the height of each node that the search
 // reaches is its distance to the sink, through the arcs in either
 // direction

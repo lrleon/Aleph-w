@@ -426,6 +426,49 @@ private:
     size_t num_arcs = 0;
   } aux_stamp;
 
+  // The limit that a capacity of a node sets: the default one, the largest
+  // number, sets none, so that it is infinite if the type has infinity
+  static Flow_Type limit_of(const Flow_Type & cap) noexcept
+  {
+    using Limits = std::numeric_limits<Flow_Type>;
+    return Limits::has_infinity and cap == Limits::max() ? Limits::infinity() : cap;
+  }
+
+  // Whether the flows of the arcs into p and out of it, each side, are
+  // within its capacity: floating ones, but for node_tolerance() of the
+  // capacity. A side that is not a number, or is infinite beside a finite
+  // capacity, is not, nor is any with a capacity that is not a number.
+  // The default capacity, the largest number, is no limit: it takes also
+  // an infinite flow.
+  // Integer ones are taken from the capacity one by one, as their sum may
+  // not fit in their type
+  static bool flow_fits(Node *p) noexcept
+  {
+    const Flow_Type cap = limit_of(p->max_cap);
+    const auto side_fits = [&cap] (auto it)
+      {
+        if constexpr (std::is_integral_v<Flow_Type>)
+          {
+            Flow_Type left = cap;
+            for (; it.has_curr(); it.next_ne())
+              if (const Flow_Type flow = it.get_curr()->flow; flow > left)
+                return false;
+              else if (flow > Flow_Type{0})
+                left -= flow;
+            return true;
+          }
+        else
+          {
+            Flow_Type sum{0};
+            for (; it.has_curr(); it.next_ne())
+              sum += it.get_curr()->flow;
+            return sum >= std::numeric_limits<Flow_Type>::lowest() // not -inf
+              and (sum <= cap or sum - cap <= Net_Class::node_tolerance(cap, cap));
+          }
+      };
+    return side_fits(_In_Iterator<Net_Class>(p)) and side_fits(_Out_Iterator<Net_Class>(p));
+  }
+
   // The swap(), a move or an assignment of Net_Graph, through a reference
   // to it, exchanged the nodes and the arcs, and not the auxiliary
   // network, which maps to those that went. Final: an override in a
@@ -742,19 +785,23 @@ public:
 
   /** @brief Check if all node capacity constraints are satisfied.
    *
-   * Verifies that for each node, the flow through it does not
-   * exceed its maximum capacity.
+   * Verifies that for each node, the flows of the arcs into it and of
+   * those out of it, each sum, do not exceed its maximum capacity: for a
+   * floating flow, by more than node_tolerance() of the capacity. A flow
+   * or a capacity that is not a number, or an infinite flow with a finite
+   * capacity, does not satisfy it; the default capacity, the largest
+   * number, is no limit, also for an infinite flow. The fields `in_flow`
+   * and `out_flow` of the node, which update() and reset_flows() write, are
+   * not read.
+   * O(V + E).
    *
    * @return true if all node capacities are respected, false otherwise.
    */
   [[nodiscard]] bool check_node_capacities() const noexcept
   {
     for (Node_Iterator<Net_Cap_Graph> it(*this); it.has_curr(); it.next_ne())
-    {
-      Node* p = it.get_curr();
-      if (p->in_flow > p->max_cap || p->out_flow > p->max_cap)
+      if (not flow_fits(it.get_curr()))
         return false;
-    }
     return true;
   }
 
@@ -792,13 +839,16 @@ public:
    * @param node Pointer to the node.
    * @param cap New capacity value.
    * @throw std::domain_error if cap is negative.
-   * @throw std::overflow_error if current flow exceeds new capacity.
+   * @throw std::overflow_error if current flow, that of the fields
+   *        `in_flow` and `out_flow` that update() writes, exceeds new
+   *        capacity. The default capacity, the largest number, is no
+   *        limit.
    */
   static void set_node_cap(Node* node, const Flow_Type& cap)
   {
     ah_domain_error_if(cap < Flow_Type{0})
       << "Node capacity cannot be negative";
-    ah_overflow_error_if(node->in_flow > cap || node->out_flow > cap)
+    ah_overflow_error_if(node->in_flow > limit_of(cap) or node->out_flow > limit_of(cap))
       << "Current flow exceeds new capacity";
     node->max_cap = cap;
   }
