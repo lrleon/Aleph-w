@@ -71,6 +71,26 @@ namespace
 
   constexpr Before All_Before[] = {Before::null, Before::own, Before::apart, Before::mapped};
 
+/// Whether an item is the one looked for: the predicate of
+/// exists_node() and exists_arc(). A named type, not a lambda: MSVC
+/// stopped with an internal error on a generic lambda within those of a
+/// typed test
+template <class T>
+struct Is_Item
+{
+  T * item;  ///< The item looked for
+
+  /// Whether `r` is the item looked for
+  bool operator () (const T * r) const noexcept { return r == item; }
+};
+
+/// The predicate of whether an item is `item`
+template <class T>
+Is_Item<T> is_item(T * item) noexcept
+{
+  return Is_Item<T>{item};
+}
+
   /// A graph with a loop, two parallel arcs and a cycle; from its first node
   /// the others are reached, also if it is directed
   template <class GT>
@@ -262,7 +282,7 @@ TYPED_TEST(CopyMapping, ACopyMapsEachItemWithItsImage)
             {
               auto q = mapped_node<TypeParam>(p);
               void * had = s.nodes(i++);
-              ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; })) << where(name, before);
+              ASSERT_TRUE(c.exists_node(is_item(q))) << where(name, before);
               EXPECT_EQ(q->get_info(), p->get_info()) << where(name, before);
               EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had) << where(name, before);
             });
@@ -270,7 +290,7 @@ TYPED_TEST(CopyMapping, ACopyMapsEachItemWithItsImage)
             {
               auto b = mapped_arc<TypeParam>(a);
               void * had = s.arcs(j++);
-              ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; })) << where(name, before);
+              ASSERT_TRUE(c.exists_arc(is_item(b))) << where(name, before);
               EXPECT_EQ(b->get_info(), a->get_info()) << where(name, before);
               EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had) << where(name, before);
               EXPECT_EQ(c.get_src_node(b), mapped_node<TypeParam>(s.g.get_src_node(a))) << where(name, before);
@@ -338,7 +358,7 @@ TYPED_TEST(CopyMapping, ACopyToAnotherTypeMapsAndFailsAlike)
             {
               auto q = mapped_node<GT, To>(p);
               void * had = s.nodes(i++);
-              ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; })) << where("to another type", before);
+              ASSERT_TRUE(c.exists_node(is_item(q))) << where("to another type", before);
               EXPECT_EQ(q->get_info(), p->get_info()) << where("to another type", before);
               EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had)
                 << where("to another type", before);
@@ -347,7 +367,7 @@ TYPED_TEST(CopyMapping, ACopyToAnotherTypeMapsAndFailsAlike)
             {
               auto b = mapped_arc<GT, To>(a);
               void * had = s.arcs(j++);
-              ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; })) << where("to another type", before);
+              ASSERT_TRUE(c.exists_arc(is_item(b))) << where("to another type", before);
               EXPECT_EQ(b->get_info(), a->get_info()) << where("to another type", before);
               EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had)
                 << where("to another type", before);
@@ -444,14 +464,14 @@ TYPED_TEST(CopyMapping, BuildSubgraphDoesNotTakeTheCookiesOfAnotherForItsOwn)
       s.g.for_each_node([&] (auto p)
         {
           auto q = mapped_node<TypeParam>(p);
-          ASSERT_TRUE(sg.exists_node([q] (auto r) { return r == q; })) << where("build_subgraph()", before);
+          ASSERT_TRUE(sg.exists_node(is_item(q))) << where("build_subgraph()", before);
           EXPECT_EQ(q->get_info(), p->get_info());
           EXPECT_EQ(mapped_node<TypeParam>(q), p);
         });
       s.g.for_each_arc([&] (auto a)
         {
           auto b = mapped_arc<TypeParam>(a);
-          ASSERT_TRUE(sg.exists_arc([b] (auto r) { return r == b; })) << where("build_subgraph()", before);
+          ASSERT_TRUE(sg.exists_arc(is_item(b))) << where("build_subgraph()", before);
           EXPECT_EQ(b->get_info(), a->get_info());
           EXPECT_EQ(mapped_arc<TypeParam>(b), a);
         });
@@ -517,7 +537,7 @@ TYPED_TEST(CopyMapping, BuildSubgraphGivesAnImageToANodeMarkedByAnotherVisit)
       for (auto p : {u, v})
         {
           auto q = mapped_node<GT>(p);
-          ASSERT_TRUE(sg.exists_node([q] (auto r) { return r == q; }));
+          ASSERT_TRUE(sg.exists_node(is_item(q)));
           EXPECT_EQ(q->get_info(), p->get_info());
           EXPECT_EQ(mapped_node<GT>(q), p);
         }
@@ -596,13 +616,13 @@ TYPED_TEST(CopyMapping, TheFunctorOfTheArcsSeesTheNodesMapped)
   s.g.for_each_node([&] (auto p)
     {
       auto q = mapped_node<GT>(p);
-      ASSERT_TRUE(c.exists_node([q] (auto r) { return r == q; }));
+      ASSERT_TRUE(c.exists_node(is_item(q)));
       EXPECT_EQ(NODE_COOKIE(q), &Labeler::label);
     });
   s.g.for_each_arc([&] (auto a)
     {
       auto b = mapped_arc<GT>(a);
-      ASSERT_TRUE(c.exists_arc([b] (auto r) { return r == b; }));
+      ASSERT_TRUE(c.exists_arc(is_item(b)));
       EXPECT_EQ(ARC_COOKIE(b), a);
     });
 }
