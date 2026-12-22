@@ -300,25 +300,22 @@ inline Balanced_Path_End search_with_path(Node *root, const Key &key, Compare &c
   Node *p = root;
   do
     {
+      // Both children are read before the comparison, so that the next node
+      // is chosen without a jump and without waiting for one more read
+      Node *const left = LLINK(p);
+      Node *const right = RLINK(p);
       if constexpr (Prefetch)
         {
-          __builtin_prefetch(LLINK(p));
-          __builtin_prefetch(RLINK(p));
+          __builtin_prefetch(left);
+          __builtin_prefetch(right);
         }
 
       path.push(p);
-      if (cmp(key, KEY(p)))
-        {
-          end = Balanced_Path_End::Left;
-          p = LLINK(p);
-        }
-      else
-        {
-          candidate = p;
-          candidate_size = path.size();
-          end = Balanced_Path_End::Right;
-          p = RLINK(p);
-        }
+      const bool goes_left = cmp(key, KEY(p));
+      candidate = goes_left ? candidate : p;
+      candidate_size = goes_left ? candidate_size : path.size();
+      end = goes_left ? Balanced_Path_End::Left : Balanced_Path_End::Right;
+      p = goes_left ? left : right;
     }
   while (p != Node::NullPtr);
 
@@ -354,23 +351,25 @@ inline Balanced_Path_End search_dup_with_path(Node *root, const Key &key, Compar
   Node *p = root;
   do
     {
+      // With the children asked for ahead, both are read already, and the next
+      // node is chosen without a jump; without that, GCC is faster with one
+      Node *const left = LLINK(p);
+      Node *const right = RLINK(p);
       if constexpr (Prefetch)
         {
-          __builtin_prefetch(LLINK(p));
-          __builtin_prefetch(RLINK(p));
+          __builtin_prefetch(left);
+          __builtin_prefetch(right);
         }
 
       path.push(p);
-      if (cmp(key, KEY(p)))
-        {
-          end = Balanced_Path_End::Left;
-          p = LLINK(p);
-        }
+      const bool goes_left = cmp(key, KEY(p));
+      end = goes_left ? Balanced_Path_End::Left : Balanced_Path_End::Right;
+      if constexpr (Prefetch)
+        p = goes_left ? left : right;
+      else if (goes_left)
+        p = LLINK(p);
       else
-        {
-          end = Balanced_Path_End::Right;
-          p = RLINK(p);
-        }
+        p = RLINK(p);
     }
   while (p != Node::NullPtr);
 
@@ -800,33 +799,6 @@ Node *rb_remove_last(Node *const &root, Balanced_Path<Node> &path) noexcept
 
   p->reset();
   return p;
-}
-
-/** @brief Searches for a key in a red-black tree.
-
-    @param[in] p the root of the tree
-    @param[in] key the key
-    @param[in] cmp the comparison
-    @return the node with the key, or `nullptr` if there is none
-    @throws anything that the comparison throws
-    @note It stops at the node with the key, and it asks for no node ahead
-    of time, unlike searchInBinTree().
-    @ingroup Trees
-*/
-template <BinNodeLike Node, class Compare>
-[[nodiscard]] inline Node *rb_search(Node *p, const typename Node::key_type &key,
-                                     const Compare &cmp)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
-{
-  while (p != Node::NullPtr)
-    if (cmp(key, KEY(p)))
-      p = LLINK(p);
-    else if (cmp(KEY(p), key))
-      p = RLINK(p);
-    else
-      return p;
-
-  return nullptr;
 }
 
 /** @brief Repairs two red nodes in a row that the insertion from the top down
