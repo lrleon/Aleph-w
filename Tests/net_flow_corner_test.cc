@@ -81,6 +81,182 @@ class FlowCorners : public ::testing::Test
 using Flow_Types = ::testing::Types<int, double>;
 TYPED_TEST_SUITE(FlowCorners, Flow_Types);
 
+// Sources, or sinks, whose arcs have no flow, part of it or all of it:
+// the arc that joins each to the super node carries the flow out of it,
+// or into it, so that the flow stays valid, with its value
+TYPED_TEST(FlowCorners, TheSuperNodesKeepTheFlow)
+{
+  using F = TypeParam;
+  for (const bool sinks : {false, true})
+    for (int many = 1; many <= 3; ++many)
+      for (int code = 0, codes = many == 1 ? 3 : many == 2 ? 9 : 27; code < codes; ++code)
+        {
+          Net_Of<F> net;
+          auto hub = net.insert_node();
+          F sum = 0;
+          for (int i = 0, digit = code; i < many; ++i, digit /= 3)
+            {
+              const F flow = 2*(digit%3); // 0, 2 or 4 of 4
+              auto p = net.insert_node();
+              if (sinks)
+                net.insert_arc(hub, p, 4, flow);
+              else
+                net.insert_arc(p, hub, 4, flow);
+              sum += flow;
+            }
+          ASSERT_TRUE(net.check_network());
+          ASSERT_EQ(net.flow_value(), sum);
+
+          if (sinks)
+            net.make_super_sink();
+          else
+            net.make_super_source();
+          EXPECT_TRUE(net.check_network()) << sinks << ' ' << many << ' ' << code;
+          EXPECT_EQ(net.flow_value(), sum) << sinks << ' ' << many << ' ' << code;
+
+          // each arc of the super node, with the capacity and the flow of
+          // its end; with one end, there is none
+          EXPECT_EQ(net.vsize(), static_cast<size_t>(many + 1 + (many > 1)));
+          auto super = sinks ? net.get_sink() : net.get_source();
+          size_t arcs = 0;
+          if (many > 1)
+          for (typename Net_Of<F>::Node_Arc_Iterator it(super); it.has_curr(); it.next_ne(), ++arcs)
+            {
+              auto arc = it.get_curr();
+              auto end = net.get_connected_node(arc, super);
+              EXPECT_EQ(arc->flow, sinks ? net.get_in_flow(end) : net.get_out_flow(end));
+              EXPECT_EQ(arc->cap, F(4));
+            }
+          EXPECT_EQ(arcs, many > 1 ? static_cast<size_t>(many) : 0u) << sinks << ' ' << many;
+
+          // a maximum flow goes on from it, and unmaking the super node
+          // keeps it
+          EXPECT_EQ(dinic_maximum_flow(net), F(4*many)) << sinks << ' ' << many << ' ' << code;
+          sinks ? net.unmake_super_sink() : net.unmake_super_source();
+          EXPECT_TRUE(net.check_network());
+          EXPECT_EQ(net.flow_value(), F(4*many));
+        }
+}
+
+// A flow that is not a number is refused before anything is inserted: the
+// auxiliary network of node capacities, made before, still maps to the
+// network. With a single source or sink there is nothing to do, nor to
+// refuse
+TEST(FlowCornersDouble, TheSuperNodesRefuseANotANumberUntouched)
+{
+  for (const bool sink : {false, true})
+    for (const bool both : {false, true})
+      for (const int ends : {1, 2, 3})
+        for (int bad = 0; bad < ends; ++bad)
+          {
+            Cap_Net_Of<double> net;
+            auto x = net.insert_node();
+            DynArray<Cap_Net_Of<double>::Arc *> arcs;
+            for (int i = 0; i < ends; ++i)
+              arcs.append(sink ? net.insert_arc(x, net.insert_node(), 3, 1)
+                               : net.insert_arc(net.insert_node(), x, 3, 1));
+            for (int i = 0; i < 2; ++i) // two of the other end, of right flows
+              sink ? net.insert_arc(net.insert_node(), x, 3, ends / 2.0)
+                   : net.insert_arc(x, net.insert_node(), 3, ends / 2.0);
+            auto aux = net.compute_aux_net();
+            const size_t nodes = net.vsize(), num_arcs = net.esize();
+            arcs(bad)->flow = std::nan("");
+            const auto make = [&] { both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source(); };
+            if (ends > 1)
+              {
+                EXPECT_THROW(make(), std::overflow_error) << sink << both << ends << bad;
+              }
+            else
+              {
+                make(); // it makes the super node of the other end, if both
+                EXPECT_EQ(net.with_super_source, both and sink);
+                EXPECT_EQ(net.with_super_sink, both and not sink);
+                if (both)
+                  continue;
+              }
+            EXPECT_EQ(net.vsize(), nodes);
+            EXPECT_EQ(net.esize(), num_arcs);
+            EXPECT_FALSE(net.with_super_source or net.with_super_sink);
+            arcs(bad)->flow = 1;
+            EXPECT_EQ(net.get_aux_net(), aux);
+            EXPECT_NO_THROW(net.update()) << sink << both << ends << bad;
+            EXPECT_TRUE(net.check_network());
+          }
+}
+
+// What a super node cannot take is refused before anything is inserted: a
+// network without sinks, and capacities whose sum does not fit in the type
+TEST(FlowCornersInt, TheSuperNodesRefuseBeforeTheyInsert)
+{
+  {
+    Cap_Net_Of<int> net;
+    auto a = net.insert_node(), b = net.insert_node();
+    net.insert_arc(a, b, 3, 0);
+    net.insert_arc(b, a, 3, 0);
+    for (int i = 0; i < 2; ++i)
+      net.insert_arc(net.insert_node(), a, 3, 0);
+    (void) net.compute_aux_net();
+    EXPECT_THROW(net.make_super_nodes(), std::domain_error);
+    EXPECT_NO_THROW(net.update());
+  }
+  using F = unsigned short;
+  for (const bool sink : {false, true})
+    for (const bool both : {false, true})
+      {
+        Cap_Net_Of<F> net;
+        auto x = net.insert_node(), y = net.insert_node();
+        for (const F flow : {F(1), F(0)}) // 2^15 twice: 0 in 16 bits
+          sink ? net.insert_arc(y, x, F(32768), flow) : net.insert_arc(x, y, F(32768), flow);
+        auto z = net.insert_node();
+        sink ? net.insert_arc(y, z, F(3), F(1)) : net.insert_arc(z, y, F(3), F(1));
+        auto w = net.insert_node();
+        sink ? net.insert_arc(w, y, F(3), F(2)) : net.insert_arc(y, w, F(3), F(2));
+        ASSERT_TRUE(net.check_network());
+        (void) net.compute_aux_net();
+        const size_t nodes = net.vsize();
+        EXPECT_THROW(both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source(),
+                     std::overflow_error) << sink << both;
+        EXPECT_EQ(net.vsize(), nodes);
+        EXPECT_NO_THROW(net.update()) << sink << both;
+      }
+}
+
+// Infinite flows go to the super source; a flow that is not a number is
+// refused, and the network stays as it was
+TEST(FlowCornersDouble, TheSuperNodesWithInfiniteAndNotANumberFlows)
+{
+  Net_Of<double> net;
+  auto t = net.insert_node();
+  auto a = net.insert_node();
+  auto b = net.insert_node();
+  net.insert_arc(a, t, inf, inf);
+  net.insert_arc(b, t, 3, 1);
+  net.make_super_source();
+  EXPECT_TRUE(net.check_network());
+  EXPECT_EQ(net.flow_value(), inf);
+  net.unmake_super_source();
+
+  for (const bool sink : {false, true})
+    {
+      Net_Of<double> other;
+      auto x = other.insert_node();
+      auto y = other.insert_node();
+      auto z = other.insert_node();
+      auto arc = sink ? other.insert_arc(x, y, 3, 0) : other.insert_arc(y, x, 3, 0);
+      sink ? other.insert_arc(x, z, 3, 1) : other.insert_arc(z, x, 3, 1);
+      arc->flow = std::nan("");
+      const size_t nodes = other.vsize(), arcs = other.esize();
+      if (sink)
+        EXPECT_THROW(other.make_super_sink(), std::overflow_error);
+      else
+        EXPECT_THROW(other.make_super_source(), std::overflow_error);
+      EXPECT_EQ(other.vsize(), nodes);
+      EXPECT_EQ(other.esize(), arcs);
+      EXPECT_FALSE(other.with_super_source or other.with_super_sink);
+      EXPECT_EQ((sink ? other.get_sink_nodes() : other.get_src_nodes()).size(), 2u);
+    }
+}
+
 // Every digraph of 4 nodes: the height of each node that the search
 // reaches is its distance to the sink, through the arcs in either
 // direction

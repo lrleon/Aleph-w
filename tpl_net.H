@@ -566,6 +566,28 @@ private:
     return sum;
   }
 
+  // Throws overflow_error if the flow out of a source, or into one of
+  // several sinks, is not a number or does not fit in the sum of the
+  // capacities, which may not fit in its type: insert_arc() would refuse
+  // the arc of the super node. Only make_super_source() calls the first
+  // one, with several sources. Nothing is inserted yet, which a
+  // Net_Cap_Graph would take for a change of the network after
+  // compute_aux_net()
+  void check_src_flows() const
+  {
+    for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
+      ah_overflow_error_if(not (get_out_flow(it.get_curr()) <= get_out_cap(it.get_curr())))
+        << "The flow out of a source is not a number, or is above its capacity";
+  }
+
+  void check_sink_flows() const
+  {
+    if (sink_nodes.size() > 1)
+      for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
+        ah_overflow_error_if(not (get_in_flow(it.get_curr()) <= get_in_cap(it.get_curr())))
+          << "The flow into a sink is not a number, or is above its capacity";
+  }
+
   /// Insert `p` into source/sink sets with rollback on failure.
   Node *register_node(Node *p)
   {
@@ -598,14 +620,29 @@ public:
   }
 
 public:
-  /// Convert a multi-source network into a single super-source network.
-  /// Throws if there is no source node or on allocation failure.
+  /** @brief Convert a multi-source network into a single super-source
+      network.
+
+      Each arc from the super source to a source has the capacity and the
+      flow out of that source, so that a valid flow stays valid, with the
+      same value.
+
+      @throw domain_error if the network has no source node.
+      @throw bad_alloc if there is not enough memory.
+      @throw overflow_error if the flow out of one of several sources is
+      not a number, or is above the sum of the capacities of its arcs in
+      the type of the flow, before anything is inserted.
+      In each case the network is as it was. With a single source, nothing is
+      done.
+  */
   void make_super_source()
   {
     if (src_nodes.size() == 1)
       return;
 
     ah_domain_error_if(src_nodes.size() == 0) << "network has no source nodes (it has cycles)";
+
+    check_src_flows();
 
     DynList<Node *> sources;
     for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
@@ -615,7 +652,8 @@ public:
     try
       {
         for (auto it = sources.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(super_source, it.get_curr(), get_out_cap(it.get_curr()));
+          insert_arc(super_source, it.get_curr(), get_out_cap(it.get_curr()),
+                     get_out_flow(it.get_curr()));
       }
     catch (...)
       {
@@ -651,14 +689,27 @@ public:
     remove_node(super_source_node);  // which clears it and the flag
   }
 
-  /// Convert a multi-sink network into a single super-sink network.
-  /// Throws if there is no sink node or on allocation failure.
+  /** @brief Convert a multi-sink network into a single super-sink network.
+
+      Each arc from a sink to the super sink has the capacity and the flow
+      into that sink, as make_super_source() does with the sources.
+
+      @throw domain_error if the network has no sink node.
+      @throw bad_alloc if there is not enough memory.
+      @throw overflow_error if the flow into one of several sinks is
+      not a number, or is above the sum of the capacities of its arcs in
+      the type of the flow, before anything is inserted.
+      In each case the network is as it was. With a single sink, nothing is
+      done.
+  */
   void make_super_sink()
   {
     if (sink_nodes.size() == 1)
       return;
 
     ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
+
+    check_sink_flows();
 
     DynList<Node *> sinks;
     for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
@@ -668,7 +719,8 @@ public:
     try
       {
         for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(it.get_curr(), super_sink, get_in_cap(it.get_curr()));
+          insert_arc(it.get_curr(), super_sink, get_in_cap(it.get_curr()),
+                     get_in_flow(it.get_curr()));
       }
     catch (...)
       {
@@ -703,12 +755,16 @@ public:
       super-source/super-sink.
 
       @throw domain_error if the network has no source or no sink.
-      @throw bad_alloc if there is not enough memory. Then the network is
-      as it was.
+      @throw bad_alloc if there is not enough memory.
+      @throw overflow_error as make_super_source() and make_super_sink(),
+      before anything is inserted.
+      In each case the network is as it was.
   */
   void make_super_nodes()
   {
     const bool had_super_source = with_super_source;
+    ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
+    check_sink_flows();
     make_super_source();
     try
       {
