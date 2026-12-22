@@ -269,6 +269,26 @@ TEST(ExperimentalAsync, DestroyedAwaiterUnregistersContinuation)
 
   EXPECT_FALSE(resumed.load(std::memory_order_acquire));
 }
+
+// A second coroutine cannot wait on an operation that one waits on, with
+// or without a value; the first one stays registered
+TEST(ExperimentalAsync, ASecondCoroutineCannotWaitOnTheSameOperation)
+{
+  ThreadPool pool(1);
+  std::promise<void> gate; // destroyed before the pool: it frees its tasks
+  const std::shared_future<void> opened = gate.get_future().share();
+  auto value = experimental::schedule(pool, [opened] { opened.wait(); return 5; });
+  auto nothing = experimental::schedule(pool, [opened] { opened.wait(); });
+
+  EXPECT_TRUE(value.await_suspend(std::noop_coroutine()));
+  EXPECT_THROW((void) value.await_suspend(std::noop_coroutine()), std::logic_error);
+  EXPECT_TRUE(nothing.await_suspend(std::noop_coroutine()));
+  EXPECT_THROW((void) nothing.await_suspend(std::noop_coroutine()), std::logic_error);
+
+  gate.set_value();
+  EXPECT_EQ(value.get(), 5);
+  EXPECT_NO_THROW(nothing.get());
+}
 #else
 TEST(ExperimentalAsync, DisabledWithoutOptIn)
 {

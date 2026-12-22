@@ -679,6 +679,9 @@ namespace Aleph
           // Prefetch next bucket for better cache performance
           __builtin_prefetch(&table[(i + 1 < len) ? i + 1 : 0], 0, 1);
 
+          // An if with [[unlikely]], and not ah_domain_error_if(): Clang does
+          // not take the throw of the macro as unlikely (AH_ERROR_UNLIKELY),
+          // and it would test each bucket for empty before testing it for busy
           if (table[i].status == EMPTY) [[unlikely]]
             ah_domain_error() << "Key not in hash table";
 

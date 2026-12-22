@@ -13066,13 +13066,10 @@ namespace Aleph
     {
       const Array<PoleZeroPair> pairs = pair_poles_and_zeros(zeros, poles);
       for (size_t i = 0; i < pairs.size(); ++i)
-        if (pairs[i].is_cancellation(tolerance))
-          {
-            ah_domain_error_if(true)
-              << "FFT::validate_no_near_pole_zero_cancellation: zero "
-              << pairs[i].zero << " and pole " << pairs[i].pole
-              << " are only " << pairs[i].distance << " apart";
-          }
+        ah_domain_error_if(pairs[i].is_cancellation(tolerance))
+          << "FFT::validate_no_near_pole_zero_cancellation: zero "
+          << pairs[i].zero << " and pole " << pairs[i].pole
+          << " are only " << pairs[i].distance << " apart";
     }
 
     static void

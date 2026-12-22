@@ -442,7 +442,7 @@ public:
         break;
 
       default:
-        ah_invalid_argument_if(true)
+        ah_invalid_argument()
           << "Branch_And_Bound received an unsupported exploration strategy";
       }
 
