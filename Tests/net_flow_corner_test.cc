@@ -659,6 +659,147 @@ TEST(FlowCornersAux, TheCookiesOfACompute_aux_netThatFails)
     }
 }
 
+namespace
+{
+  /// A network of a user: a graph with its own source and sink, without the
+  /// sets of sources and sinks, nor the residual arcs, of those of Aleph
+  struct Own_Net : public Array_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, double>>
+  {
+    using Flow_Type = double;
+    Node * s = insert_node();
+    Node * t = insert_node();
+    Node * get_source() const { return s; }
+    Node * get_sink() const { return t; }
+    bool is_single_source() const { return true; }
+    bool is_single_sink() const { return true; }
+    double flow_value() const { return search_arc(s, t)->flow; }
+  };
+  static_assert(FlowNetwork<Own_Net>);
+
+  /// The same with the sets of its source and sink, and no get_out_flow()
+  struct Own_Net_With_Sets : public Own_Net
+  {
+    DynList<Node *> sources, sinks;
+    Own_Net_With_Sets() { sources.append(s); sinks.append(t); }
+    const DynList<Node *> & get_src_nodes() const { return sources; }
+    const DynList<Node *> & get_sink_nodes() const { return sinks; }
+  };
+  static_assert(FlowNetwork<Own_Net_With_Sets>);
+
+  /// An arc of a user whose is_residual() is no condition
+  struct Own_Arc : public Net_Arc<Empty_Class, double>
+  {
+    using Net_Arc<Empty_Class, double>::Net_Arc;
+    enum class State { No, Yes, Unknown };
+    State is_residual() const { return State::Yes; }
+    Own_Arc * dup = nullptr;
+  };
+}
+
+TEST(FlowCornersDouble, TheStatisticsOfANetworkOfAUser)
+{
+  Own_Net net;
+  auto a = net.insert_arc(net.s, net.t);
+  a->cap = 2;
+  a->flow = 1;
+  const auto stats = compute_flow_statistics(net);
+  EXPECT_EQ(stats.total_flow, 1);
+  EXPECT_EQ(stats.utilization, 0.5);
+
+  Own_Net_With_Sets other;
+  auto b = other.insert_arc(other.s, other.t);
+  b->cap = 2;
+  b->flow = 1;
+  EXPECT_EQ(compute_flow_statistics(other).total_flow, 1);
+}
+
+// A flow of two sources, or to two sinks, that has not reached the sinks
+// yet: what leaves the sources
+TYPED_TEST(FlowCorners, TheStatisticsOfAFlowThatIsNotComplete)
+{
+  using F = TypeParam;
+  for (const bool sinks : {false, true})
+    {
+      Net_Of<F> net;
+      auto m = net.insert_node();
+      net.insert_arc(net.insert_node(), m, 2, 1);
+      if (not sinks)
+        net.insert_arc(net.insert_node(), m, 2, 1);
+      net.insert_arc(m, net.insert_node(), 4, 0);
+      if (sinks)
+        net.insert_arc(m, net.insert_node(), 4, 0);
+      EXPECT_FALSE(net.check_network());
+      EXPECT_EQ(compute_flow_statistics(net).total_flow, sinks ? F(1) : F(2));
+    }
+}
+
+// A sink without a source: a cycle with an arc to it, of no flow
+TYPED_TEST(FlowCorners, TheStatisticsWithoutASource)
+{
+  using F = TypeParam;
+  Net_Of<F> net;
+  auto x = net.insert_node();
+  auto y = net.insert_node();
+  net.insert_arc(x, y, 2, 1);
+  net.insert_arc(y, x, 2, 1);
+  net.insert_arc(y, net.insert_node(), 2, 0);
+  ASSERT_TRUE(net.get_src_nodes().is_empty());
+  EXPECT_EQ(compute_flow_statistics(net).total_flow, F(0));
+}
+
+// The statistics of a network of several sources or sinks, of one of
+// each, and of cycles alone
+TYPED_TEST(FlowCorners, TheStatisticsOfAnyNetwork)
+{
+  using F = TypeParam;
+  {
+    Net_Of<F> net;
+    auto a = net.insert_node();
+    auto b = net.insert_node();
+    auto t = net.insert_node();
+    net.insert_arc(a, t, 3, 2);
+    net.insert_arc(b, t, 5, 1);
+    const auto stats = compute_flow_statistics(net);
+    EXPECT_EQ(stats.total_flow, F(3));
+    EXPECT_DOUBLE_EQ(stats.utilization, 3.0/8);
+  }
+  {
+    Net_Of<F> net;
+    auto s = net.insert_node();
+    auto a = net.insert_node();
+    auto b = net.insert_node();
+    net.insert_arc(s, a, 3, 2);
+    net.insert_arc(s, b, 5, 1);
+    const auto stats = compute_flow_statistics(net);
+    EXPECT_EQ(stats.total_flow, F(3));
+  }
+  {
+    Net_Of<F> net;
+    auto s = net.insert_node();
+    auto t = net.insert_node();
+    net.insert_arc(s, t, 4, 1);
+    EXPECT_EQ(compute_flow_statistics(net).total_flow, F(1));
+  }
+  {
+    Net_Of<F> net; // a source, and no sink: it feeds a cycle
+    auto s = net.insert_node();
+    auto a = net.insert_node();
+    auto b = net.insert_node();
+    net.insert_arc(s, a, 2, 1);
+    net.insert_arc(a, b, 2, 1);
+    net.insert_arc(b, a, 2, 1);
+    EXPECT_EQ(compute_flow_statistics(net).total_flow, F(0));
+  }
+  {
+    Net_Of<F> net; // no source, no sink
+    auto a = net.insert_node();
+    auto b = net.insert_node();
+    net.insert_arc(a, b, 2, 1);
+    net.insert_arc(b, a, 2, 1);
+    EXPECT_EQ(compute_flow_statistics(net).total_flow, F(0));
+  }
+}
+
 // Every digraph of 4 nodes: the height of each node that the search
 // reaches is its distance to the sink, through the arcs in either
 // direction

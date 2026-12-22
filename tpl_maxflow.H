@@ -1639,7 +1639,20 @@ FlowStatistics<typename Net::Flow_Type> compute_flow_statistics(const Net &net)
         ++stats.num_partial_arcs;
     }
 
-  if (net.is_single_source())
+  // The flow out of every source, that of net.flow_value(), which has none
+  // to take in a network of cycles alone, and asks that the flow of several
+  // sources reaches the sinks, as a flow that is not complete does not. A
+  // network of a user may not have these sets, or get_out_flow()
+  if constexpr (requires { net.get_src_nodes().get_it(); net.get_sink_nodes().is_empty();
+                           net.get_out_flow(net.get_source()); })
+    {
+      if (net.is_single_source() and net.is_single_sink())
+        stats.total_flow = net.flow_value();
+      else if (not net.get_sink_nodes().is_empty())
+        for (auto it = net.get_src_nodes().get_it(); it.has_curr(); it.next_ne())
+          stats.total_flow += net.get_out_flow(it.get_curr());
+    }
+  else if (net.is_single_source())
     stats.total_flow = net.flow_value();
 
   if (stats.total_capacity > Flow_Type{0})
