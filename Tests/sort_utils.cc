@@ -357,7 +357,7 @@ TEST(SortUtilsHelpers, select_pivot_op_dynarray_median_of_three)
 {
   auto a = make_dynarray({5, 99, 0, 99, 99, 3, 99});
   // l=0 => 5, m=3 => 99, r=6 => 99 => median is 99 => either m or r
-  long p = select_pivot_op<int>(a, 0, 6);
+  std::ptrdiff_t p = select_pivot_op<int>(a, 0, 6);
   EXPECT_TRUE(p == 3 || p == 6);
 
   auto b = make_dynarray({10, 99, 5, 99, 99, 99, 0});
@@ -387,14 +387,14 @@ TEST(SortUtilsHelpers, partition_op_dynarray_invariants)
   for (size_t i = 0; i < a.size(); ++i)
     before.push_back(a(i));
 
-  long p = partition_op<int>(a, 0, static_cast<long>(a.size() - 1));
+  std::ptrdiff_t p = partition_op<int>(a, 0, static_cast<std::ptrdiff_t>(a.size() - 1));
   ASSERT_GE(p, 0);
   ASSERT_LT(static_cast<size_t>(p), a.size());
 
   const int pivot = a(p);
-  for (long i = 0; i < p; ++i)
+  for (std::ptrdiff_t i = 0; i < p; ++i)
     ASSERT_FALSE(Aleph::less<int>()(pivot, a(i)));
-  for (long i = p + 1; i < static_cast<long>(a.size()); ++i)
+  for (std::ptrdiff_t i = p + 1; i < static_cast<std::ptrdiff_t>(a.size()); ++i)
     ASSERT_FALSE(Aleph::less<int>()(a(i), pivot));
 
   std::vector<int> after;
@@ -417,14 +417,14 @@ TEST(SortUtilsHelpers, partition_op_array_invariants)
   for (size_t i = 0; i < a.size(); ++i)
     before.push_back(a(i));
 
-  long p = partition_op<int>(a, 0, static_cast<long>(a.size() - 1));
+  std::ptrdiff_t p = partition_op<int>(a, 0, static_cast<std::ptrdiff_t>(a.size() - 1));
   ASSERT_GE(p, 0);
   ASSERT_LT(static_cast<size_t>(p), a.size());
 
   const int pivot = a(p);
-  for (long i = 0; i < p; ++i)
+  for (std::ptrdiff_t i = 0; i < p; ++i)
     ASSERT_FALSE(Aleph::less<int>()(pivot, a(i)));
-  for (long i = p + 1; i < static_cast<long>(a.size()); ++i)
+  for (std::ptrdiff_t i = p + 1; i < static_cast<std::ptrdiff_t>(a.size()); ++i)
     ASSERT_FALSE(Aleph::less<int>()(a(i), pivot));
 
   std::vector<int> after;
@@ -472,11 +472,11 @@ TEST(SortUtilsHelpers, select_pivot_and_partition_raw)
 {
   int a[] = {4, 1, 3, 2, 0, 2};
   Aleph::less<int> cmp;
-  int p = select_pivot<int, Aleph::less<int>>(a, 0, 5, cmp);
+  std::ptrdiff_t p = select_pivot<int, Aleph::less<int>>(a, 0, 5, cmp);
   EXPECT_GE(p, 0);
   EXPECT_LE(p, 5);
 
-  int q = partition<int, Aleph::less<int>>(a, 0, 5, cmp);
+  std::ptrdiff_t q = partition<int, Aleph::less<int>>(a, 0, 5, cmp);
   EXPECT_GE(q, 0);
   EXPECT_LE(q, 5);
 }
@@ -2283,16 +2283,16 @@ TEST(SortUtilsDlinkPath, sequential_search_and_selection_sort_on_dlink)
 TEST(SortUtilsRandomSearch, random_search_raw_and_dynarray)
 {
   int a[] = {4, 1, 3, 2, 0, 2};
-  int idx = random_search(a, 3, 0, 5);
+  std::ptrdiff_t idx = random_search(a, 3, 0, 5);
   ASSERT_NE(idx, Not_Found);
   EXPECT_EQ(a[idx], 3);
   EXPECT_EQ(random_search(a, 99, 0, 5), Not_Found);
 
   auto d = make_dynarray({4, 1, 3, 2, 0, 2});
-  idx = random_search(d, 3, 0, static_cast<long>(d.size() - 1));
+  idx = random_search(d, 3, 0, static_cast<std::ptrdiff_t>(d.size() - 1));
   ASSERT_NE(idx, Not_Found);
   EXPECT_EQ(d(idx), 3);
-  EXPECT_EQ(random_search(d, 99, 0, static_cast<long>(d.size() - 1)), Not_Found);
+  EXPECT_EQ(random_search(d, 99, 0, static_cast<std::ptrdiff_t>(d.size() - 1)), Not_Found);
 }
 
 TEST(SortUtilsRandomSelect, random_select_array_container)
