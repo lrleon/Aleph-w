@@ -620,7 +620,9 @@ public:
    *
    * The transformation:
    * - Each node v is split into v_in and v_out
-   * - Arc (v_in, v_out) with capacity = v.max_cap is added
+   * - Arc (v_in, v_out) with capacity = v.max_cap is added; for the
+   *   default capacity, which is no limit, it is infinite if the type of
+   *   the flow has infinity
    * - Original arcs are remapped accordingly
    *
    * Cookie mappings are established for update():
@@ -628,9 +630,19 @@ public:
    * - ARC_COOKIE(node_arc) -> original node p
    * - ARC_COOKIE(edge_arc) -> original arc
    *
+   * The arc of each node starts with the flow through it, the larger of
+   * the flows of its arcs into it and out of it, or the capacity if
+   * rounding left the flow above it, and that of each arc
+   * with its flow: a maximum flow of the auxiliary network goes on from
+   * the flow of this one.
+   *
    * @return Pointer to the computed auxiliary network.
    * @throw std::domain_error if auxiliary network already exists.
    * @throw std::bad_alloc if memory allocation fails.
+   * @throw std::overflow_error if check_node_capacities() is false, as
+   *        the flow through a node exceeds its capacity; then
+   *        reset_flows() first. In these three cases the network, with its
+   *        cookies, is as it was.
    *
    * @note Call update() after running max flow on the auxiliary network
    *       to transfer flow values back to this network, before any
@@ -654,12 +666,23 @@ public:
         typename Aux_Net::Node* src = aux_net->insert_node();
         typename Aux_Net::Node* tgt = aux_net->insert_node();
         
-        // Create arc representing node capacity
-        // info = true means this arc represents a node
-        typename Aux_Net::Arc* arc = 
-          aux_net->insert_arc(src, tgt, p->max_cap, Flow_Type{0}, true);
+        // Create arc representing node capacity, with the flow through
+        // the node, so that the auxiliary network has the flow of this one
+        // (info = true means this arc represents a node). What rounding
+        // leaves above the capacity is set to it
+        ah_overflow_error_if(not flow_fits(p))
+          << "The flow through a node exceeds its capacity, " << p->max_cap
+          << ", or is not a number: reset_flows() before compute_aux_net()";
+        const Flow_Type flow = std::max(this->get_in_flow(p), this->get_out_flow(p));
+        const Flow_Type cap = limit_of(p->max_cap);
+        const Flow_Type through = std::min(flow, cap);
+        typename Aux_Net::Arc* arc =
+          aux_net->insert_arc(src, tgt, cap, through, true);
         
-        // Establish bidirectional mapping
+        // Establish bidirectional mapping. The cookie of p waits in that
+        // of src, which nothing reads, until the auxiliary network is
+        // built: if it fails, it goes back to p
+        NODE_COOKIE(src) = NODE_COOKIE(p);
         NODE_COOKIE(p) = arc;
         ARC_COOKIE(arc) = p;
       }
@@ -682,21 +705,30 @@ public:
                               aux_net->get_src_node(tgt_arc),
                               arc->cap, arc->flow, false);
         
-        // Establish bidirectional mapping
-        ARC_COOKIE(arc) = a;
-        ARC_COOKIE(a) = arc;
+        ARC_COOKIE(a) = arc; // and the cookie of arc, once nothing can fail
       }
+
+      for (typename Aux_Net::Arc_Iterator it(*aux_net); it.has_curr(); it.next_ne())
+        {
+          typename Aux_Net::Arc* a = it.get_curr();
+          if (a->get_info())
+            NODE_COOKIE(aux_net->get_src_node(a)) = nullptr;
+          else
+            ARC_COOKIE(static_cast<Arc*>(ARC_COOKIE(a))) = a;
+        }
 
       aux_stamp = {false, this->get_num_nodes(), this->get_num_arcs()};
       return aux_net;
     }
     catch (...)
     {
-      // Clean up on failure
+      // Clean up on failure, with the cookies of the nodes as they were
       if (aux_net != nullptr)
       {
-        clear_graph(*aux_net);
-        delete aux_net;
+        for (typename Aux_Net::Arc_Iterator it(*aux_net); it.has_curr(); it.next_ne())
+          if (typename Aux_Net::Arc* a = it.get_curr(); a->get_info())
+            NODE_COOKIE(static_cast<Node*>(ARC_COOKIE(a))) = NODE_COOKIE(aux_net->get_src_node(a));
+        delete aux_net; // ~Array_Graph() frees without allocating
         aux_net = nullptr;
       }
       throw;
@@ -712,6 +744,9 @@ public:
    * Updates:
    * - Node in_flow and out_flow from node-representing arcs
    * - Arc flow values from edge-representing arcs
+   *
+   * If the auxiliary network got a super source or a super sink, call its
+   * unmake_super_nodes() first: their arcs map to nothing of this network.
    *
    * @throw std::domain_error if auxiliary network has not been computed,
    *        or if, after compute_aux_net(), a node or an arc was inserted

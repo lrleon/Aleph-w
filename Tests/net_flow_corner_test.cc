@@ -300,6 +300,10 @@ TEST(FlowCornersInt, TheSumOfTheFlowsOfANodeMayNotFit)
               net.insert_arc(p[1], p[2], where == 0 ? F(0) : flow, where == 0 ? F(0) : flow);
             }
           EXPECT_EQ(net.check_node_capacities(), fits) << where << ' ' << arcs << ' ' << +flow;
+          if (not fits)
+            {
+              EXPECT_THROW((void) net.compute_aux_net(), std::overflow_error);
+            }
         }
     };
   check(static_cast<unsigned>(1u << 31), 2, false); // the sum wraps to 0
@@ -334,6 +338,10 @@ TEST(FlowCornersDouble, CheckNodeCapacitiesOfNotFiniteFlows)
       b->flow = out;
       m->max_cap = cap;
       EXPECT_EQ(net.check_node_capacities(), fits) << cap << ' ' << in << ' ' << out;
+      if (not fits)
+        {
+          EXPECT_THROW((void) net.compute_aux_net(), std::overflow_error) << cap << ' ' << in << ' ' << out;
+        }
     }
 }
 
@@ -357,6 +365,298 @@ TEST(FlowCornersDouble, CheckNodeCapacitiesWithItsTolerance)
   auto t = net.insert_node();
   net.insert_arc(a, t, inf, inf);
   EXPECT_TRUE(net.check_node_capacities());
+}
+
+// Solve a network of node capacities, update it, free the auxiliary
+// network and solve it again, as it was, after a node gets more
+// capacity, or from a flow that it had: each algorithm
+TYPED_TEST(FlowCorners, TheAuxiliaryNetworkGoesOnFromTheFlow)
+{
+  using F = TypeParam;
+  using Aux = typename Cap_Net_Of<F>::Aux_Net;
+  with_each_max_flow<Aux>([] (const char * name, auto max_flow)
+    {
+      const auto solve = [&] (Cap_Net_Of<F> & net)
+        {
+          auto aux = net.compute_aux_net();
+          const F value = max_flow(*aux);
+          net.update();
+          net.free_aux_net();
+          EXPECT_TRUE(net.check_network()) << name;
+          EXPECT_TRUE(net.check_node_capacities()) << name;
+          return value;
+        };
+
+      {
+        Cap_Net_Of<F> net;
+        auto s = net.insert_node(F(5));
+        auto t = net.insert_node(F(5));
+        net.insert_arc(s, t, 5, 0);
+        EXPECT_EQ(solve(net), F(5)) << name;
+        EXPECT_EQ(solve(net), F(5)) << name << ", again";
+      }
+      {
+        Cap_Net_Of<F> net;
+        auto s = net.insert_node(F(100));
+        auto m = net.insert_node(F(3));
+        auto t = net.insert_node(F(100));
+        net.insert_arc(s, m, 10, 0);
+        net.insert_arc(m, t, 10, 0);
+        EXPECT_EQ(solve(net), F(3)) << name;
+        net.set_node_cap(m, F(8));
+        EXPECT_EQ(solve(net), F(8)) << name << ", with more capacity";
+      }
+      {
+        Cap_Net_Of<F> net;
+        auto s = net.insert_node(F(5));
+        auto m = net.insert_node(F(5));
+        auto t = net.insert_node(F(5));
+        net.insert_arc(s, m, 5, 2);
+        net.insert_arc(m, t, 5, 2);
+        EXPECT_EQ(solve(net), F(5)) << name << ", from a flow of 2";
+      }
+    });
+}
+
+// Random networks of node capacities, solved, with a node that gets
+// another capacity, not below its flow, and solved again: the value of a
+// network with the same capacities and no flow
+TYPED_TEST(FlowCorners, TheAuxiliaryNetworkAgainstAFreshOne)
+{
+  using F = TypeParam;
+  using Net = Cap_Net_Of<F>;
+  std::mt19937 random(2026);
+  const auto number = [&] (int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+
+  for (int round = 0; round < 300; ++round)
+    {
+      const int n = 3 + number(4);
+      DynArray<int> node_cap;
+      DynArray<int> from, to, arc_cap;
+      for (int i = 0; i < n; ++i)
+        node_cap.append(number(5));
+      for (int i = 1; i + 1 < n; ++i) // every node between the two ends
+        {
+          from.append(0), to.append(i), arc_cap.append(number(5));
+          from.append(i), to.append(n - 1), arc_cap.append(number(5));
+        }
+      for (int k = number(5); k > 0; --k)
+        if (const int i = 1 + number(n - 2), j = 1 + number(n - 2); i < j)
+          from.append(i), to.append(j), arc_cap.append(number(5));
+
+      const auto build = [&] (Net & net, DynArray<typename Net::Node *> & p)
+        {
+          for (int i = 0; i < n; ++i)
+            p.append(net.insert_node(F(node_cap(i))));
+          for (size_t k = 0; k < from.size(); ++k)
+            net.insert_arc(p(from(k)), p(to(k)), F(arc_cap(k)), 0);
+        };
+      const auto solve = [] (Net & net)
+        {
+          auto aux = net.compute_aux_net();
+          const F value = dinic_maximum_flow(*aux);
+          net.update();
+          net.free_aux_net();
+          return value;
+        };
+
+      Net net;
+      DynArray<typename Net::Node *> p;
+      build(net, p);
+      (void) solve(net);
+      const int changed = number(n);
+      const F through = std::max(net.get_in_flow(p(changed)), net.get_out_flow(p(changed)));
+      node_cap(changed) = std::max(static_cast<int>(through), number(6));
+      net.set_node_cap(p(changed), F(node_cap(changed)));
+
+      Net fresh;
+      DynArray<typename Net::Node *> q;
+      build(fresh, q);
+      EXPECT_EQ(solve(net), solve(fresh)) << round;
+      EXPECT_TRUE(net.check_network() or net.esize() == 0) << round;
+      EXPECT_TRUE(net.check_node_capacities()) << round;
+    }
+}
+
+// A flow through a node above its capacity is refused, and the network
+// stays as it was, with its cookies; one above it only by rounding takes
+// the capacity
+TYPED_TEST(FlowCorners, AFlowAboveTheCapacityOfANode)
+{
+  using F = TypeParam;
+  Cap_Net_Of<F> net;
+  auto s = net.insert_node();
+  auto m = net.insert_node();
+  auto t = net.insert_node();
+  auto a = net.insert_arc(s, m, 5, 2);
+  auto b = net.insert_arc(m, t, 5, 2);
+  m->max_cap = 1; // after its arcs got their flow
+  for (auto p : {s, m, t})
+    NODE_COOKIE(p) = p;
+  ARC_COOKIE(a) = a;
+  ARC_COOKIE(b) = b;
+  EXPECT_THROW((void) net.compute_aux_net(), std::overflow_error);
+  EXPECT_FALSE(net.has_aux_net());
+  for (auto p : {s, m, t})
+    EXPECT_EQ(NODE_COOKIE(p), p);
+  EXPECT_EQ(ARC_COOKIE(a), a);
+  EXPECT_EQ(ARC_COOKIE(b), b);
+
+  net.reset_flows();
+  auto aux = net.compute_aux_net();
+  EXPECT_EQ(dinic_maximum_flow(*aux), F(1));
+}
+
+// An infinite flow through nodes without a limit, by default or by an
+// infinite capacity: the auxiliary network has it, and gives it back
+TEST(FlowCornersDouble, AnInfiniteFlowThroughNodesWithoutALimit)
+{
+  for (const bool by_default : {false, true})
+    with_each_max_flow<Cap_Net_Of<double>::Aux_Net>([by_default] (const char * name, auto max_flow)
+      {
+        Cap_Net_Of<double> net;
+        auto s = net.insert_node();
+        auto m = by_default ? net.insert_node() : net.insert_node(inf);
+        auto t = net.insert_node();
+        auto a = net.insert_arc(s, m, inf, inf);
+        auto b = net.insert_arc(m, t, inf, inf);
+        ASSERT_TRUE(net.check_network() and net.check_node_capacities());
+        auto aux = net.compute_aux_net();
+        EXPECT_TRUE(aux->check_network()) << name;
+        EXPECT_EQ(max_flow(*aux), inf) << name;
+        net.update();
+        EXPECT_EQ(a->flow, inf) << name;
+        EXPECT_EQ(b->flow, inf) << name;
+        EXPECT_EQ(m->in_flow, inf) << name;
+        EXPECT_TRUE(net.check_network()) << name;
+      });
+}
+
+TEST(FlowCornersDouble, AFlowAboveTheCapacityOfANodeByRounding)
+{
+  Cap_Net_Of<double> net;
+  auto s = net.insert_node();
+  auto m = net.insert_node(1.0);
+  auto t = net.insert_node();
+  net.insert_arc(s, m, 5, 1 + 1e-12);
+  net.insert_arc(m, t, 5, 1 + 1e-12);
+  ASSERT_NE(net.compute_aux_net(), nullptr);
+  auto node_arc = static_cast<Cap_Net_Of<double>::Aux_Net::Arc *>(NODE_COOKIE(m));
+  EXPECT_EQ(node_arc->flow, 1.0);
+  EXPECT_EQ(node_arc->cap, 1.0);
+}
+
+// The flow of the node is the larger of its two sides, which rounding may
+// leave apart
+TEST(FlowCornersDouble, TheFlowOfANodeIsThatOfItsLargerSide)
+{
+  for (const bool larger_in : {false, true})
+    {
+      Cap_Net_Of<double> net;
+      auto m = net.insert_node(3.0);
+      net.insert_arc(net.insert_node(), m, 5, larger_in ? 1 + 1e-12 : 1.0);
+      net.insert_arc(m, net.insert_node(), 5, larger_in ? 1.0 : 1 + 1e-12);
+      (void) net.compute_aux_net();
+      EXPECT_EQ(static_cast<Cap_Net_Of<double>::Aux_Net::Arc *>(NODE_COOKIE(m))->flow, 1 + 1e-12) << larger_in;
+    }
+}
+
+// Each allocation fails, with all those after it, also those of what
+// cleans: there is no auxiliary network, and another call makes one
+TEST(FlowCornersAux, ACompute_aux_netWithoutMemoryLeavesNone)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  size_t failures = 0;
+  for (bool thrown = true; thrown; )
+    {
+      Cap_Net_Of<double> net;
+      auto s = net.insert_node();
+      auto m = net.insert_node(2.0);
+      auto t = net.insert_node();
+      net.insert_arc(s, m, 5, 1);
+      net.insert_arc(m, t, 5, 1);
+      net.insert_arc(s, t, 5, 1);
+      NODE_COOKIE(m) = &failures;
+      thrown = false;
+      try
+        {
+          const Fail_From fail(failures + 1);
+          (void) net.compute_aux_net();
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++failures;
+        }
+      if (not thrown)
+        break;
+      EXPECT_FALSE(net.has_aux_net()) << failures;
+      EXPECT_EQ(NODE_COOKIE(m), &failures) << failures;
+      if (not net.has_aux_net())
+        {
+          EXPECT_NO_THROW((void) net.compute_aux_net()) << failures;
+        }
+    }
+  EXPECT_GE(failures, 10u);
+}
+
+// A compute_aux_net() that fails at each of its allocations leaves the
+// cookies of the network as they were; one that ends maps each node to
+// the arc of its capacity and each arc to its image, and back
+TEST(FlowCornersAux, TheCookiesOfACompute_aux_netThatFails)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  for (const int size : {1, 3, 8})
+    {
+      size_t failure = 1;
+      for (;; ++failure)
+        {
+          Cap_Net_Of<double> net;
+          DynArray<Cap_Net_Of<double>::Node *> p;
+          DynArray<Cap_Net_Of<double>::Arc *> arcs;
+          for (int i = 0; i <= size; ++i)
+            p.append(net.insert_node(4.0));
+          for (int i = 0; i < size; ++i)
+            arcs.append(net.insert_arc(p(i), p(i + 1), 5, 1));
+          p.for_each([] (auto q) { NODE_COOKIE(q) = q; });
+          arcs.for_each([] (auto a) { ARC_COOKIE(a) = a; });
+
+          Cap_Net_Of<double>::Aux_Net * aux = nullptr;
+          try
+            {
+              Fail_At fail(failure);
+              aux = net.compute_aux_net();
+            }
+          catch (const std::bad_alloc &)
+            {
+              EXPECT_FALSE(net.has_aux_net());
+              p.for_each([&] (auto q) { EXPECT_EQ(NODE_COOKIE(q), q) << size << ' ' << failure; });
+              arcs.for_each([&] (auto a) { EXPECT_EQ(ARC_COOKIE(a), a) << size << ' ' << failure; });
+              continue;
+            }
+
+          using Aux_Arc = Cap_Net_Of<double>::Aux_Net::Arc;
+          p.for_each([&] (auto q)
+            {
+              auto arc = static_cast<Aux_Arc *>(NODE_COOKIE(q));
+              EXPECT_TRUE(arc->get_info());
+              EXPECT_EQ(ARC_COOKIE(arc), q);
+              EXPECT_EQ(arc->flow, 1.0);
+              EXPECT_EQ(NODE_COOKIE(aux->get_src_node(arc)), nullptr);
+            });
+          arcs.for_each([&] (auto a)
+            {
+              auto arc = static_cast<Aux_Arc *>(ARC_COOKIE(a));
+              EXPECT_FALSE(arc->get_info());
+              EXPECT_EQ(ARC_COOKIE(arc), a);
+              EXPECT_EQ(arc->flow, 1.0);
+            });
+          break;
+        }
+      EXPECT_GT(failure, static_cast<size_t>(3*size)) << size;
+    }
 }
 
 // Every digraph of 4 nodes: the height of each node that the search
