@@ -441,7 +441,9 @@ private:
   // The default capacity, the largest number, is no limit: it takes also
   // an infinite flow.
   // Integer ones are taken from the capacity one by one, as their sum may
-  // not fit in their type
+  // not fit in their type; a negative one, which no arc carries, is not
+  // within it: left out, two of INT_MIN went on to the sums of
+  // compute_aux_net(), which overflowed
   static bool flow_fits(Node *p) noexcept
   {
     const Flow_Type cap = limit_of(p->max_cap);
@@ -453,9 +455,9 @@ private:
           {
             Flow_Type left = cap;
             for (; it.has_curr(); it.next_ne())
-              if (const Flow_Type flow = it.get_curr()->flow; flow > left)
+              if (const Flow_Type flow = it.get_curr()->flow; flow < Flow_Type{0} or flow > left)
                 return false;
-              else if (flow > Flow_Type{0})
+              else
                 left -= flow;
             return true;
           }
@@ -673,7 +675,7 @@ public:
         // (info = true means this arc represents a node). What rounding
         // leaves above the capacity is set to it
         ah_overflow_error_if(not flow_fits(p))
-          << "The flow through a node exceeds its capacity, " << p->max_cap
+          << "The flow through a node is negative, exceeds its capacity, " << p->max_cap
           << ", or is not a number: reset_flows() before compute_aux_net()";
         const Flow_Type flow = std::max(this->get_in_flow(p), this->get_out_flow(p));
         const Flow_Type cap = limit_of(p->max_cap);
@@ -825,8 +827,9 @@ public:
    * Verifies that for each node, the flows of the arcs into it and of
    * those out of it, each sum, do not exceed its maximum capacity: for a
    * floating flow, by more than node_tolerance() of the capacity. A flow
-   * or a capacity that is not a number, or an infinite flow with a finite
-   * capacity, does not satisfy it; the default capacity, the largest
+   * or a capacity that is not a number, an infinite flow with a finite
+   * capacity, or, for an integer flow, the negative flow of an arc, does
+   * not satisfy it; the default capacity, the largest
    * number, is no limit, also for an infinite flow. The fields `in_flow`
    * and `out_flow` of the node, which update() and reset_flows() write, are
    * not read.

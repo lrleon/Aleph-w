@@ -571,19 +571,42 @@ private:
     return sum;
   }
 
+  /// The sum of the flows of the arcs that `it` gives, in `sum`: false if
+  /// it is negative or not a number, or, for an integer flow, if the flow
+  /// of one of them is negative, or if the sum does not fit in its type.
+  /// An integer flow is looked at before it counts: two arcs of flow
+  /// INT_MIN overflowed the sum before its sign was seen. A floating one
+  /// may be a residue of rounding below zero, which the sum takes.
+  template <class It>
+  static bool flow_sum(It it, Flow_Type & sum) noexcept
+  {
+    sum = Flow_Type{0};
+    for (; it.has_curr(); it.next_ne())
+      {
+        const Flow_Type flow = it.get_curr()->flow;
+        if constexpr (std::is_integral_v<Flow_Type>)
+          if (flow < Flow_Type{0} or flow > std::numeric_limits<Flow_Type>::max() - sum)
+            return false;
+        sum += flow;
+      }
+    return Flow_Type{0} <= sum;  // false if negative or not a number
+  }
+
   // Throws overflow_error if the flow out of a source, or into one of
-  // several sinks, is negative, is not a number or does not fit in the sum
-  // of the capacities, which may not fit in its type: insert_arc() would refuse
-  // the arc of the super node. Only make_super_source() calls the first
-  // one, with several sources. Nothing is inserted yet, which a
-  // Net_Cap_Graph would take for a change of the network after
-  // compute_aux_net()
+  // several sinks, is negative or is not a number, or, for an integer
+  // flow, that of one of its arcs is negative, or if it does not fit in
+  // its type or in the sum of the capacities, which may not fit in its
+  // type: insert_arc() would refuse the arc of the super node. Only
+  // make_super_source() calls the first one, with several sources.
+  // Nothing is inserted yet, which a Net_Cap_Graph would take for a
+  // change of the network after compute_aux_net()
   void check_src_flows() const
   {
     for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
       {
-        const Flow_Type flow = get_out_flow(it.get_curr());
-        ah_overflow_error_if(not (Flow_Type{0} <= flow and flow <= get_out_cap(it.get_curr())))
+        Flow_Type flow;
+        ah_overflow_error_if(not flow_sum(_Out_Iterator<Net_Graph>(it.get_curr()), flow)
+                             or not (flow <= get_out_cap(it.get_curr())))
           << "The flow out of a source is negative, not a number, or above its capacity";
       }
   }
@@ -593,8 +616,9 @@ private:
     if (sink_nodes.size() > 1)
       for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
         {
-          const Flow_Type flow = get_in_flow(it.get_curr());
-          ah_overflow_error_if(not (Flow_Type{0} <= flow and flow <= get_in_cap(it.get_curr())))
+          Flow_Type flow;
+          ah_overflow_error_if(not flow_sum(_In_Iterator<Net_Graph>(it.get_curr()), flow)
+                               or not (flow <= get_in_cap(it.get_curr())))
             << "The flow into a sink is negative, not a number, or above its capacity";
         }
   }
@@ -639,12 +663,16 @@ public:
       same value.
 
       @throw domain_error if the network has no source node.
-      @throw bad_alloc if there is not enough memory.
       @throw overflow_error if the flow out of one of several sources is
-      negative, not a number, or is above the sum of the capacities of its arcs in
-      the type of the flow, before anything is inserted.
-      In each case the network is as it was. With a single source, nothing is
-      done.
+      negative or not a number, or, for an integer flow, that of one of its
+      arcs is negative, or if it does not fit in the type of the flow or is
+      above the sum of the capacities of its arcs in that type.
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super source
+      is removed, with the arcs that it got, unless that removal, which
+      allocates, fails too.
+      With a single source, nothing is done.
   */
   void make_super_source()
   {
@@ -706,12 +734,16 @@ public:
       into that sink, as make_super_source() does with the sources.
 
       @throw domain_error if the network has no sink node.
-      @throw bad_alloc if there is not enough memory.
       @throw overflow_error if the flow into one of several sinks is
-      negative, not a number, or is above the sum of the capacities of its arcs in
-      the type of the flow, before anything is inserted.
-      In each case the network is as it was. With a single sink, nothing is
-      done.
+      negative or not a number, or, for an integer flow, that of one of its
+      arcs is negative, or if it does not fit in the type of the flow or is
+      above the sum of the capacities of its arcs in that type.
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super sink is
+      removed, with the arcs that it got, unless that removal, which
+      allocates, fails too.
+      With a single sink, nothing is done.
   */
   void make_super_sink()
   {
@@ -766,10 +798,12 @@ public:
       super-source/super-sink.
 
       @throw domain_error if the network has no source or no sink.
-      @throw bad_alloc if there is not enough memory.
-      @throw overflow_error as make_super_source() and make_super_sink(),
-      before anything is inserted.
-      In each case the network is as it was.
+      @throw overflow_error as make_super_source() and make_super_sink().
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super nodes
+      that this call inserted are removed, with their arcs, unless that
+      removal, which allocates, fails too.
   */
   void make_super_nodes()
   {

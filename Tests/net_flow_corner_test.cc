@@ -40,6 +40,7 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <random>
 #include <string_view>
 
@@ -238,6 +239,51 @@ TEST(FlowCornersInt, TheSuperNodesRefuseBeforeTheyInsert)
         EXPECT_EQ(net.vsize(), nodes);
         EXPECT_NO_THROW(net.update()) << sink << both;
       }
+
+  // Each integer flow is looked at before it counts: the sum of two of
+  // INT_MIN, or of the largest int, overflows, and that of 5 and -3 hides
+  // the negative one
+  constexpr int least = std::numeric_limits<int>::min(), most = std::numeric_limits<int>::max();
+  for (const auto & [f1, f2] : {std::pair{least, least}, std::pair{most, most}, std::pair{5, -3}})
+    for (const bool sink : {false, true})
+      for (const bool both : {false, true})
+        {
+          Net_Of<int> net;
+          auto x = net.insert_node(), y = net.insert_node(), z = net.insert_node();
+          const int cap = f1 == most ? most : 10; // whose sum fits, but for the largest flows
+          auto a1 = sink ? net.insert_arc(y, x, cap, 0) : net.insert_arc(x, y, cap, 0);
+          auto a2 = sink ? net.insert_arc(y, x, cap, 0) : net.insert_arc(x, y, cap, 0);
+          sink ? net.insert_arc(y, z, 3, 0) : net.insert_arc(z, y, 3, 0);
+          a1->flow = f1;
+          a2->flow = f2;
+          const size_t nodes = net.vsize(), arcs = net.esize();
+          EXPECT_THROW(both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source(),
+                       std::overflow_error) << f1 << ' ' << f2 << ' ' << sink << both;
+          EXPECT_EQ(net.vsize(), nodes) << f1 << ' ' << f2 << ' ' << sink << both;
+          EXPECT_EQ(net.esize(), arcs) << f1 << ' ' << f2 << ' ' << sink << both;
+          EXPECT_FALSE(net.with_super_source or net.with_super_sink);
+        }
+}
+
+// The flows of the arcs of a node of a capacity are each looked at before
+// compute_aux_net() adds them up: two of INT_MIN overflowed the sum, and
+// a negative one beside a larger one hid itself
+TEST(FlowCornersInt, ANegativeFlowDoesNotFitANode)
+{
+  constexpr int least = std::numeric_limits<int>::min();
+  for (const auto & [f1, f2] : {std::pair{least, least}, std::pair{5, -3}})
+    for (const bool out : {false, true})
+      {
+        Cap_Net_Of<int> net;
+        auto p = net.insert_node(), q = net.insert_node();
+        auto a1 = out ? net.insert_arc(p, q, 10, 0) : net.insert_arc(q, p, 10, 0);
+        auto a2 = out ? net.insert_arc(p, q, 10, 0) : net.insert_arc(q, p, 10, 0);
+        a1->flow = f1;
+        a2->flow = f2;
+        EXPECT_FALSE(net.check_node_capacities()) << f1 << ' ' << f2 << ' ' << out;
+        EXPECT_THROW((void) net.compute_aux_net(), std::overflow_error) << f1 << ' ' << f2 << ' ' << out;
+        EXPECT_EQ(net.get_aux_net(), nullptr);
+      }
 }
 
 // Infinite flows go to the super source; a flow that is not a number is
@@ -273,6 +319,48 @@ TEST(FlowCornersDouble, TheSuperNodesWithInfiniteAndNotANumberFlows)
       EXPECT_EQ(other.esize(), arcs);
       EXPECT_FALSE(other.with_super_source or other.with_super_sink);
       EXPECT_EQ((sink ? other.get_sink_nodes() : other.get_src_nodes()).size(), 2u);
+    }
+
+  // A floating flow is judged by its sum, which takes a residue of
+  // rounding below zero on one of the arcs
+  for (const bool sink : {false, true})
+    {
+      Net_Of<double> other;
+      auto x = other.insert_node(), y = other.insert_node(), z = other.insert_node();
+      sink ? other.insert_arc(y, x, 3, 2) : other.insert_arc(x, y, 3, 2);
+      auto dust = sink ? other.insert_arc(y, x, 3, 0) : other.insert_arc(x, y, 3, 0);
+      sink ? other.insert_arc(y, z, 3, 1) : other.insert_arc(z, y, 3, 1);
+      dust->flow = -1e-17;
+      if (sink)
+        EXPECT_NO_THROW(other.make_super_sink());
+      else
+        EXPECT_NO_THROW(other.make_super_source());
+      EXPECT_TRUE(sink ? other.with_super_sink : other.with_super_source);
+    }
+
+  // and a sum below zero is refused before anything is inserted: the
+  // auxiliary network of node capacities, made before, still maps to the
+  // network
+  for (const bool sink : {false, true})
+    {
+      Cap_Net_Of<double> other;
+      auto x = other.insert_node(), y = other.insert_node(), z = other.insert_node();
+      sink ? other.insert_arc(y, x, 3, 0) : other.insert_arc(x, y, 3, 0);
+      auto below = sink ? other.insert_arc(y, x, 3, 0) : other.insert_arc(x, y, 3, 0);
+      sink ? other.insert_arc(y, z, 3, 1) : other.insert_arc(z, y, 3, 1);
+      auto aux = other.compute_aux_net();
+      below->flow = -1;
+      const size_t nodes = other.vsize(), arcs = other.esize();
+      if (sink)
+        EXPECT_THROW(other.make_super_sink(), std::overflow_error);
+      else
+        EXPECT_THROW(other.make_super_source(), std::overflow_error);
+      EXPECT_EQ(other.vsize(), nodes);
+      EXPECT_EQ(other.esize(), arcs);
+      EXPECT_FALSE(other.with_super_source or other.with_super_sink);
+      below->flow = 0;
+      EXPECT_EQ(other.get_aux_net(), aux);
+      EXPECT_NO_THROW(other.update()) << sink;
     }
 }
 
