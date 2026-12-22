@@ -735,3 +735,123 @@ TEST(DeepRankedTrees, VerifyOfASplayTree)
     }
   EXPECT_TRUE(tree.verify());
 }
+
+// ---- Ways down around the stack of a split by key
+
+namespace
+{
+  // A new tree of `depth` nodes, one per level, with the keys 0, 2, 4...
+  // in order and the shape of DeepRankedTree; `deepest` is the key of the
+  // node at the bottom
+  Node * list_tree(const int depth, const Shape shape, int & deepest)
+  {
+    Node * root = nil;
+    int low = 0, high = 2 * (depth - 1);
+    Node ** link = &root;
+    for (int i = 0; i < depth; ++i)
+      {
+        Node * p = *link = new Node(0);
+        COUNT(p) = size_t(depth - i);
+        if (shape == Left or (shape == Zigzag and i % 2 == 0))
+          {
+            KEY(p) = high; // the others are lesser
+            high -= 2;
+            link = &LLINK(p);
+          }
+        else
+          {
+            KEY(p) = low; // the others are greater
+            low += 2;
+            link = &RLINK(p);
+          }
+        deepest = KEY(p);
+      }
+    return root;
+  }
+} // namespace
+
+// A split by key goes down once while its way fits in a stack of
+// Bin_Tree_Depth_Bound nodes. With one more, it puts the tree back and
+// splits it going down twice. Either way the trees are those of the
+// definition, and a key that is in the tree or a comparison that throws
+// leave it as it was
+TEST(RankedTreeWithoutRecursion, WaysDownAroundTheStackOfTheSplit)
+{
+  constexpr int bound = int(Bin_Tree_Depth_Bound);
+  for (const int depth : {bound - 1, bound, bound + 1})
+    for (const Shape shape : {Left, Right, Zigzag})
+      {
+        int deepest = 0;
+        const Make make = [depth, shape, &deepest] { return list_tree(depth, shape, deepest); };
+        Node * t = make();
+        const std::string same = image(t);
+        free_tree(t);
+        SCOPED_TRACE("depth " + std::to_string(depth) + ", shape " + std::to_string(int(shape)));
+
+        for (int key = -1; key <= 2 * depth - 1; ++key)
+          for (const bool dup : {false, true})
+            {
+              Node * root = make(), * s = nil, * g = nil;
+              const size_t num = how_many(root, [key, dup] (const int k) { return dup ? k <= key : k < key; });
+              const bool done = dup ? (split_key_dup_rec_xt(root, key, s, g), true) : split_key_rec_xt(root, key, s, g);
+              if (not done)
+                {
+                  ASSERT_TRUE(key % 2 == 0) << "key " << key;
+                  EXPECT_EQ(image(root), same) << "key " << key;
+                  EXPECT_TRUE(check_rank_tree(root)) << "key " << key;
+                  EXPECT_TRUE(s == nil and g == nil) << "written by a split that failed";
+                  free_tree(root);
+                  continue;
+                }
+              ASSERT_TRUE(dup or key % 2 != 0) << "key " << key;
+              EXPECT_EQ(root, nil);
+              EXPECT_EQ(image(s) + image(g), parts_of(make, num)) << "key " << key << (dup ? " dup" : "");
+              EXPECT_TRUE(check_rank_tree(s) and check_rank_tree(g)) << "key " << key;
+              free_tree(s);
+              free_tree(g);
+            }
+
+        // the deepest key is in the tree, and the gaps beside it are not
+        Node * root = make();
+        Node p(deepest);
+        EXPECT_EQ(insert_root_xt(root, &p), nil);
+        EXPECT_EQ(image(root), same);
+        EXPECT_TRUE(check_rank_tree(root));
+        free_tree(root);
+
+        for (const int key : {deepest - 1, deepest, deepest + 1})
+          for (const bool dup : {false, true})
+            for (int k = 0; ; ++k) // it throws in the k-th comparison
+              {
+                root = make();
+                Node * const mark = &p, * s = mark, * g = mark;
+                Throwing_Less cmp{k};
+                bool thrown = false;
+                try
+                  {
+                    if (dup)
+                      split_key_dup_rec_xt(root, key, s, g, cmp);
+                    else
+                      (void) split_key_rec_xt(root, key, s, g, cmp);
+                  }
+                catch (const std::domain_error &)
+                  {
+                    thrown = true;
+                  }
+                if (thrown)
+                  {
+                    ASSERT_EQ(image(root), same) << "key " << key << ", comparison " << k;
+                    ASSERT_TRUE(check_rank_tree(root)) << "key " << key << ", comparison " << k;
+                    ASSERT_TRUE(s == mark and g == mark) << "key " << key << ", comparison " << k;
+                    free_tree(root);
+                    continue;
+                  }
+                free_tree(root);
+                if (s != mark)
+                  free_tree(s);
+                if (g != mark)
+                  free_tree(g);
+                break;
+              }
+      }
+}

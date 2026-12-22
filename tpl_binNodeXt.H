@@ -386,7 +386,8 @@ std::ptrdiff_t find_position(Node * r, const typename Node::key_type & key,
     inorder_position() finds a node by its key: among equivalent keys it
     may find another node. This one finds `p` itself: it descends by the
     key of `p` and, at a node with an equivalent key that is not `p`,
-    looks for `p` on both of its sides.
+    looks for `p` on both of its sides. Until it finds such a node it
+    keeps nothing aside.
 
     @param[in] r root of the tree
     @param[in] p a node of the tree
@@ -417,8 +418,32 @@ std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
   };
 
   const typename Node::key_type & key = KEY(p);
+
+  // First down by the key, as far as p or a node with an equivalent key
+  // that is not p: until then, p can only be on the way, and nothing waits
+  std::ptrdiff_t num_before = 0; // the nodes before the subtree of r
+  while (r != p)
+    if (r == Node::NullPtr)
+      return -1;
+    else if (cmp(key, KEY(r)))
+      r = LLINK(r);
+    else if (cmp(KEY(r), key))
+      {
+        num_before += static_cast<std::ptrdiff_t>(COUNT(LLINK(r))) + 1;
+        r = RLINK(r);
+      }
+    else
+      break;
+
+  const std::ptrdiff_t pos_of_r = num_before + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
+  if (r == p)
+    return pos_of_r;
+
+  // r has a key equivalent to that of p, which is on one of its sides: the
+  // left one goes first, and the right one waits
   SmallVector<Place, Bin_Tree_Depth_Bound> places;
-  places.append({r, 0});
+  places.append({RLINK(r), pos_of_r + 1});
+  places.append({LLINK(r), num_before});
 
   while (not places.is_empty())
     {
@@ -640,6 +665,147 @@ void split_first_nodes(Node * root, size_t num, Node *& ts, Node *& tg) noexcept
   *loose_in_tg = num != 0 ? Node::NullPtr : p;
 }
 
+/// Where a node goes in a split by key.
+enum class Split_Side : unsigned char
+{
+  Lesser,  ///< to the first tree
+  Greater, ///< to the second tree
+  Equal    ///< it has the key, which cannot be repeated
+};
+
+/** @brief Split a tree with counters by the side that `where` gives to
+    each node, going down only once.
+
+    It is the way down of a split by key, without the recursion: each node
+    hangs from its side as soon as `where` gives it, as the recursion did
+    on its way back up. `ts` grows down by its right links and `tg` by its
+    left ones. The counters are set at the end, from the top down along
+    the two new borders.
+
+    For example, in the tree of the keys 10 to 50 whose root is 40, with
+    20 on its left and 10 and 30 below 20, a split by 35 hangs 40 from
+    `tg` and 20 from `ts`, and then 30 from the right link of 20. At the
+    end, 20 counts the three lesser keys, and 30 those three less 20 and
+    its left subtree: one. On the other side, 40 counts the two greater.
+
+    The path waits in a stack only to put the tree back as it was, if a
+    node has the key or `where` throws: each node of the path gets back
+    its child on the way, and no counter was changed yet.
+
+    @param[in,out] root the tree, which is left empty if it is split
+    @param[out] ts the tree of the lesser nodes
+    @param[out] tg the tree of the greater nodes
+    @param[in] where called as `where(p)` with each node on the way down;
+    it gives the side of `p`, and it may throw
+    @return 1 if it split the tree; 0 if a node has the key, and -1 if the
+    way down is longer than `Bin_Tree_Depth_Bound`. In these two cases
+    nothing changes.
+    @throws anything that `where` throws; then nothing changes
+    @ingroup Trees
+*/
+template <RankedBinNodeLike Node, class Where>
+[[gnu::always_inline]] inline // without it, GCC calls it and is slower
+int split_in_one_way_down(Node *& root, Node *& ts, Node *& tg, Where && where)
+  noexcept(noexcept(where(root)))
+{
+  struct Step
+  {
+    Node * node;
+    bool to_tg; // it went to tg, and so down by its left link
+  };
+  InlineStack<Step, Bin_Tree_Depth_Bound> path;
+
+  Node ** loose_in_ts = &ts;
+  Node ** loose_in_tg = &tg;
+  size_t num_lesser = 0;
+  const size_t num_nodes = COUNT(root); // before the counters change
+  Node * p = root;
+
+  // Each node of the path gets back its child on the way, and ts and tg
+  // their old values
+  auto put_back = [&path, &p, &ts, &tg, ts_before = ts, tg_before = tg] () noexcept
+    {
+      for (Node * child = p; not path.is_empty(); /* nothing */)
+        {
+          const Step s = path.pop();
+          (s.to_tg ? LLINK(s.node) : RLINK(s.node)) = child;
+          child = s.node;
+        }
+      ts = ts_before;
+      tg = tg_before;
+    };
+
+  auto go_down = [&] ()
+    {
+      while (p != Node::NullPtr)
+        {
+          if (path.size() == path.capacity())
+            return -1;
+
+          const Split_Side side = where(p);
+          if (side == Split_Side::Equal)
+            return 0;
+
+          if (side == Split_Side::Greater)
+            {
+              path.push({p, true});
+              *loose_in_tg = p;
+              loose_in_tg = &LLINK(p);
+              p = LLINK(p);
+            }
+          else
+            {
+              path.push({p, false});
+              num_lesser += COUNT(LLINK(p)) + 1;
+              *loose_in_ts = p;
+              loose_in_ts = &RLINK(p);
+              p = RLINK(p);
+            }
+        }
+      return 1;
+    };
+
+  int done;
+  if constexpr (noexcept(where(root)))
+    done = go_down();
+  else
+    try
+      {
+        done = go_down();
+      }
+    catch (...)
+      {
+        put_back();
+        throw;
+      }
+
+  if (done != 1)
+    {
+      put_back();
+      return done;
+    }
+
+  *loose_in_ts = Node::NullPtr;
+  *loose_in_tg = Node::NullPtr;
+
+  size_t num = num_lesser;
+  for (Node * q = ts; q != Node::NullPtr; q = RLINK(q))
+    {
+      COUNT(q) = num;
+      num -= COUNT(LLINK(q)) + 1;
+    }
+
+  num = num_nodes - num_lesser;
+  for (Node * q = tg; q != Node::NullPtr; q = LLINK(q))
+    {
+      COUNT(q) = num;
+      num -= COUNT(RLINK(q)) + 1;
+    }
+
+  root = Node::NullPtr;
+  return 1;
+}
+
 /** @brief Split an extended binary search tree according to a key
 
     `split_key_rec_xt(root, key, l, r, cmp)` splits a tree according a
@@ -652,8 +818,8 @@ void split_first_nodes(Node * root, size_t num, Node *& ts, Node *& tg) noexcept
     @param[in,out] cmp comparison function
     @return `true` if tree was split; that is if `key` is not in the
     tree. Otherwise, if `key` is in the tree, `false` is returned
-    @throws anything that `cmp` throws; every comparison comes before the
-    first change, so `root`, `l` and `r` are left as they were.
+    @throws anything that `cmp` throws; then `root`, `l` and `r` are put
+    back as they were.
     @note It is `noexcept` only if `cmp` cannot throw, so that what a
     comparison throws reaches the caller.
 
@@ -664,7 +830,17 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
                       Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  // First, how many keys are lesser: nothing changes while it compares
+  const int done = split_in_one_way_down(root, l, r, [&key, &cmp] (Node * p)
+    noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+    {
+      if (cmp(key, KEY(p)))
+        return Split_Side::Greater;
+      return cmp(KEY(p), key) ? Split_Side::Lesser : Split_Side::Equal;
+    });
+  if (done != -1)
+    return done == 1;
+
+  // Deeper than the stack: first, how many keys are lesser, and then the split
   size_t num_lesser = 0;
   Node * p = root;
   while (p != Node::NullPtr)
@@ -718,8 +894,8 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
     @param[out] l tree with keys lesser or equal than `key`
     @param[out] r tree with keys greater than `key`
     @param[in] cmp comparison criteria
-    @throws anything that `cmp` throws; every comparison comes before the
-    first change, so `root`, `l` and `r` are left as they were.
+    @throws anything that `cmp` throws; then `root`, `l` and `r` are put
+    back as they were.
     @note It is `noexcept` only if `cmp` cannot throw, so that what a
     comparison throws reaches the caller.
 
@@ -730,7 +906,15 @@ void split_key_dup_rec_xt(Node *& root, const typename Node::key_type & key,
                           Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  // First, how many keys are not greater: nothing changes while it compares
+  if (split_in_one_way_down(root, l, r, [&key, &cmp] (Node * p)
+        noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+        {
+          return cmp(key, KEY(p)) ? Split_Side::Greater : Split_Side::Lesser;
+        }) == 1)
+    return;
+
+  // Deeper than the stack: first, how many keys are not greater, and then
+  // the split
   size_t num = 0;
   Node * p = root;
   while (p != Node::NullPtr)
@@ -1149,9 +1333,8 @@ Node * rotate_to_left_xt(Node* p) noexcept
     way down, from the root; `true` if `p` goes above `q`
     @return `p` if it was inserted; otherwise, the node of the tree that has
     its key
-    @throws anything that `cmp` throws; every comparison comes before the
-    first change, so the tree is left as it was. It is `noexcept` only if
-    `cmp` cannot throw.
+    @throws anything that `cmp` throws; then the tree is put back as it
+    was. It is `noexcept` only if `cmp` cannot throw.
     @ingroup Trees
  */
 template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
@@ -1184,9 +1367,8 @@ Node * search_or_insert_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Abo
     @param[in] goes_above called as `goes_above(q)` with each node on the
     way down, from the root; `true` if `p` goes above `q`
     @return `p`
-    @throws anything that `cmp` throws; every comparison comes before the
-    first change, so the tree is left as it was. It is `noexcept` only if
-    `cmp` cannot throw.
+    @throws anything that `cmp` throws; then the tree is put back as it
+    was. It is `noexcept` only if `cmp` cannot throw.
     @ingroup Trees
  */
 template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline

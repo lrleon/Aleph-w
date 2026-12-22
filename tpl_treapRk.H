@@ -385,8 +385,7 @@ public:
 
 private:
 
-  // Every comparison of these comes before the first change, so one that
-  // throws leaves the tree as it was
+  // If a comparison of these throws, the tree is put back as it was
 
   // Insert p, or give the node that already has its key
   Node * search_or_insert(Node *& root, Node * p)
@@ -668,8 +667,8 @@ public:
       @param[out] t2 tree with keys greater than `key`
       @return `true` if tree was split; that is if `key` is not in the
       tree. Otherwise, if `key` is in the tree, `false` is returned
-      @throws anything that the comparison throws; every comparison comes
-      before the first change, so the three trees are left as they were.
+      @throws anything that the comparison throws; then the three trees
+      are put back as they were.
       @note It is `noexcept` only if the comparison cannot throw, so that
       what it throws reaches the caller.
   */
@@ -691,8 +690,8 @@ public:
       @param[in] key for splitting
       @param[out] t1 resulting tree with the keys lesser than `key`
       @param[out] t2 resulting tree with the keys greater or equal than `key`
-      @throws anything that the comparison throws; every comparison comes
-      before the first change, so the three trees are left as they were.
+      @throws anything that the comparison throws; then the three trees
+      are put back as they were.
       @note It is `noexcept` only if the comparison cannot throw, so that
       what it throws reaches the caller.
   */
