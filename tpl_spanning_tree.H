@@ -468,10 +468,11 @@ class Find_Breadth_First_Spanning_Tree
           std::swap(gsrc, gtgt);
 
         auto tsrc = mapped_node<GT>(gsrc);
-        NODE_BITS(gtgt).set_bit(Spanning_Tree, true);
 
-        // Create new node in tree and establish mapping
+        // Create new node in tree and establish mapping. It is marked only
+        // then: if the insertion throws, the guard clears its cookie
         auto ttgt = tree.insert_node(gtgt->get_info());
+        NODE_BITS(gtgt).set_bit(Spanning_Tree, true);
         NODE_COOKIE(gtgt) = nullptr;
         GT::map_nodes(gtgt, ttgt);
 

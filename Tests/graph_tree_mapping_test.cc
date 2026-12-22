@@ -433,6 +433,45 @@ TYPED_TEST(TreeMapping, TheFilterOfTheClassMayFollowTheCookies)
   g.for_each_arc([&] (auto a) { EXPECT_TRUE(to_nothing_or_into(tree, ARC_COOKIE(a))) << a->get_info(); });
 }
 
+// A search into an empty target that fails: each cookie leads to the part of
+// the tree that the target keeps, or is nullptr, whatever it had before
+TYPED_TEST(TreeMapping, AClassThatFailsIntoAnEmptyTargetLeavesNoCookieOfBefore)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  using GT = TypeParam;
+  GT g;
+  typename GT::Node * p[4];
+  for (int i = 0; i < 4; ++i)
+    p[i] = g.insert_node(i);
+  for (int i = 0; i < 4; ++i)
+    g.insert_arc(p[i], p[(i + 1) % 4], i);
+  int before = 0;
+  size_t failures = 0;
+  for (bool thrown = true; thrown; )
+    {
+      g.for_each_node([&before] (auto q) { NODE_COOKIE(q) = &before; });
+      g.for_each_arc([&before] (auto a) { ARC_COOKIE(a) = &before; });
+      GT tree;
+      thrown = false;
+      try
+        {
+          const Fail_At fail(failures + 1);
+          Find_Breadth_First_Spanning_Tree<GT>()(g, p[0], tree);
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++failures;
+        }
+      g.for_each_node([&] (auto q) { EXPECT_TRUE(to_nothing_or_into(tree, NODE_COOKIE(q))) << failures; });
+      g.for_each_arc([&] (auto a) { EXPECT_TRUE(to_nothing_or_into(tree, ARC_COOKIE(a))) << failures; });
+      if (::testing::Test::HasFailure())
+        return;
+    }
+  EXPECT_GE(failures, 4u); // at least one for each node of the tree
+}
+
 // If the function fails, no cookie points to its tree, which is freed: each
 // one points to the former tree, which is alive, or to nothing
 TYPED_TEST(TreeMapping, AFunctionThatFailsLeavesNoCookieTowardItsTree)
