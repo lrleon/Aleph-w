@@ -271,10 +271,9 @@ namespace
   }
 
   /// A second tree over the target of the first one, with each allocation
-  /// failing in turn: no arc or node keeps a cookie to one that was freed.
-  /// With `stays`, the target has the former tree after a call that fails
+  /// failing in turn: no arc or node keeps a cookie to one that was freed
   template <class GT, class Make>
-  void check_failures(Make make, const bool stays = false)
+  void check_failures(Make make)
   {
     GT g;
     typename GT::Node * p[4];
@@ -292,7 +291,6 @@ namespace
         make(g, Dft_Show_Arc<GT>(), tree);
         ASSERT_EQ(tree.get_num_arcs(), 3u);
         thrown = false;
-        const auto root = tree.get_first_node();
         try
           {
             const Fail_At fail(failures + 1);
@@ -302,12 +300,6 @@ namespace
           {
             thrown = true;
             ++failures;
-            if (stays)
-              {
-                EXPECT_EQ(tree.get_first_node(), root) << failures;
-                EXPECT_EQ(tree.get_num_nodes(), 4u) << failures;
-                EXPECT_EQ(tree.get_num_arcs(), 3u) << failures;
-              }
           }
         g.for_each_arc([&] (auto a)
           {
@@ -358,7 +350,7 @@ TYPED_TEST(TreeMapping, AClassThatFailsLeavesNoArcTowardAFreedOne)
   if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
     GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
   check_failures<TypeParam>([] (TypeParam & g, auto, TypeParam & tree)
-    { Find_Breadth_First_Spanning_Tree<TypeParam>()(g, g.get_first_node(), tree); }, true);
+    { Find_Breadth_First_Spanning_Tree<TypeParam>()(g, g.get_first_node(), tree); });
 }
 
 TYPED_TEST(TreeMapping, TheFunctionOfTheBreadthFirstTree)
@@ -404,8 +396,8 @@ namespace
   };
 }
 
-// A former tree in the same target is freed after the search: the filter of
-// the class may follow the cookies toward it. At the end, a node or an arc
+// A former tree in the same target is freed before the search, and no cookie
+// leads to it: the filter of the class may follow them. At the end, a node or an arc
 // that the new search does not take has no cookie, whatever it had
 TYPED_TEST(TreeMapping, TheFilterOfTheClassMayFollowTheCookies)
 {
@@ -614,16 +606,52 @@ TEST(TreeOfAUser, TheIteratorOfTheArcsMayGiveAView)
   EXPECT_EQ(find_breadth_first_spanning_tree(g, p).get_num_arcs(), 1u);
 }
 
-TEST(TreeOfAUser, TheBreadthFirstTreesNeedNoUncheckedIteratorOfTheArcs)
+TEST(TreeOfAUser, TheFunctionOfTheBreadthFirstTreeNeedsNoUncheckedIterator)
 {
-  Own_Checked_Arcs g, tree;
+  Own_Checked_Arcs g;
   auto p = g.insert_node(1);
   g.insert_arc(p, g.insert_node(2), 3);
   EXPECT_EQ(find_breadth_first_spanning_tree(g, p).get_num_arcs(), 1u);
+}
+
+namespace
+{
+  /// A graph of a user that cannot be made without an argument
+  struct Own_Without_Default : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    Own_Without_Default() = delete;
+    explicit Own_Without_Default(int) {}
+  };
+
+  /// A graph of a user that counts its nodes, which swap() of the graph does
+  /// not know
+  struct Own_Count : public List_Graph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Base = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+    int count = 0;
+    Node * insert_node(const int & i) { ++count; return Base::insert_node(i); }
+    void remove_node(Node * p) override { --count; Base::remove_node(p); }
+  };
+}
+
+// The tree is built in the target that the user gives: no other graph of its
+// type is made, and what the type adds goes with the tree
+TEST(TreeOfAUser, TheClassOfTheBreadthFirstTreeBuildsInItsTarget)
+{
+  Own_Without_Default g(0), tree(0);
+  auto p = g.insert_node(1);
+  g.insert_arc(p, g.insert_node(2), 3);
+  Own_Count h, counted;
+  auto q = h.insert_node(1);
+  h.insert_arc(q, h.insert_node(2), 3);
+  h.insert_node(4);
   for (int i = 0; i < 2; ++i)
     {
-      Find_Breadth_First_Spanning_Tree<Own_Checked_Arcs>()(g, p, tree);
+      Find_Breadth_First_Spanning_Tree<Own_Without_Default>()(g, p, tree);
       EXPECT_EQ(tree.get_num_arcs(), 1u);
+      Find_Breadth_First_Spanning_Tree<Own_Count>()(h, q, counted);
+      EXPECT_EQ(counted.get_num_nodes(), 2u);
+      EXPECT_EQ(counted.count, 2);
     }
 }
 
