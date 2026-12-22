@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -452,6 +453,54 @@ namespace
     out.write(buffer.data(), buffer.size());
     ASSERT_TRUE(out.good());
   }
+
+  // Write over the format version that follows the magic of the file of a tree
+  void rewrite_format_version(const fs::path & path, const std::uint32_t version)
+  {
+    std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+    ASSERT_TRUE(file.good());
+    file.seekp(Aleph::detail::Ordered_Tree_Snapshot_Magic_Size);
+    file.write(reinterpret_cast<const char *>(&version), sizeof(version));
+    ASSERT_TRUE(file.good());
+  }
+
+  // Write a WAL that ends after its version: what a tree reads of it before
+  // it checks the version
+  void write_wal_head(
+    const fs::path & path,
+    const std::array<char, Aleph::detail::Ordered_Tree_Snapshot_Magic_Size> & magic,
+    const std::uint32_t version)
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out.write(magic.data(), magic.size());
+    out.write(reinterpret_cast<const char *>(&version), sizeof(version));
+    ASSERT_TRUE(out.good());
+  }
+
+  // Build in path a tree of one key, and close it
+  template <class Tree, class Key>
+  void make_tree_of_one_key(const fs::path & path, const Key & key)
+  {
+    Tree tree(path.string(), false);
+    ASSERT_TRUE(tree.insert(key));
+    tree.sync();
+  }
+
+  // The message with which a tree refuses to open path, or "" if it opens it
+  template <class Tree>
+  std::string error_on_opening(const fs::path & path)
+  {
+    try
+      {
+        Tree tree(path.string(), false);
+      }
+    catch (const std::runtime_error & e)
+      {
+        return e.what();
+      }
+    return "";
+  }
 }
 
 TEST(FileBPlusTree, ReopensAndPreservesRangeQueries)
@@ -523,6 +572,62 @@ TEST(FileBPlusTree, LazyIteratorsTraverseLeafChain)
     band.push_back(band_it.get_curr());
 
   EXPECT_EQ(band, (std::vector<int>{120, 125, 130, 135, 140}));
+}
+
+// A file in a native format of before the portable one (versions 1 to 4),
+// or a WAL in one (versions 1 to 3), holds its keys as their bytes were in
+// memory: a tree reads one only if its keys are trivially copyable
+TEST(FileBPlusTree, LegacyNativeFormatsNeedTriviallyCopyableKeys)
+{
+  using codec_type = Aleph::detail::Paged_Bounded_String_Codec<24>;
+  using String_Tree = File_BPlus_Tree<std::string, Aleph::less<std::string>, 3, codec_type>;
+  using Int_Tree = File_BPlus_Tree<int, Aleph::less<int>, 3>;
+  const auto wal_magic = Aleph::detail::ordered_tree_snapshot_magic("AlephBPTWalv1");
+  const auto legacy = [] (const std::string & what, const std::uint32_t version)
+  {
+    return "File_BPlus_Tree: " + what + " uses legacy native format version "
+           + std::to_string(version) + ",";
+  };
+
+  for (const std::uint32_t version : {1u, 4u}) // the ends of those of a file
+    {
+      TempFile tmp(make_temp_path());
+      make_tree_of_one_key<String_Tree>(tmp.path, std::string("alfa"));
+      rewrite_format_version(tmp.path, version);
+      const std::string error = error_on_opening<String_Tree>(tmp.path);
+      EXPECT_NE(error.find(legacy("file " + tmp.path.string(), version)),
+                std::string::npos) << error;
+    }
+
+  for (const std::uint32_t version : {1u, 3u}) // and those of a WAL
+    {
+      TempFile tmp(make_temp_path());
+      make_tree_of_one_key<String_Tree>(tmp.path, std::string("alfa"));
+      const std::string wal = tmp.path.string() + ".wal";
+      write_wal_head(wal, wal_magic, version);
+      const std::string error = error_on_opening<String_Tree>(tmp.path);
+      EXPECT_NE(error.find(legacy("WAL " + wal, version)), std::string::npos)
+        << error;
+    }
+
+  // With int keys the version passes, and the tree goes on to what follows
+  // it: the encoding of the file, or the key size that the WAL lacks
+  {
+    TempFile tmp(make_temp_path());
+    make_tree_of_one_key<Int_Tree>(tmp.path, 1);
+    rewrite_format_version(tmp.path, 4);
+    const std::string error = error_on_opening<Int_Tree>(tmp.path);
+    EXPECT_NE(error.find("was created with an incompatible encoding"),
+              std::string::npos) << error;
+  }
+  {
+    TempFile tmp(make_temp_path());
+    make_tree_of_one_key<Int_Tree>(tmp.path, 1);
+    write_wal_head(tmp.path.string() + ".wal", wal_magic, 3);
+    const std::string error = error_on_opening<Int_Tree>(tmp.path);
+    EXPECT_NE(error.find("cannot read WAL key size"), std::string::npos)
+      << error;
+  }
 }
 
 TEST(FileBPlusTree, SupportsBoundedStringCodec)

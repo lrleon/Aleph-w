@@ -879,6 +879,28 @@ if(TARGET planarity_test)
         ALEPH_TEST_SOURCE_DIR="${_ALEPH_TEST_SOURCE_DIR}")
 endif()
 
+# experimental_async.H offers its API only if ALEPH_ENABLE_EXPERIMENTAL_ASYNC
+# is 1, which no build sets: experimental_async_test checks that it is off,
+# and experimental_async_on_test runs the tests of the API, under a prefix of
+# their own
+if(TARGET experimental_async_test)
+    add_executable(experimental_async_on_test experimental_async_test.cc)
+    list(APPEND _ALEPH_TEST_EXECUTABLE_TARGETS experimental_async_on_test)
+    target_link_libraries(experimental_async_on_test PRIVATE
+        Aleph
+        GTest::gtest_main
+        GTest::gtest
+        ${ALEPH_SYSTEM_LIBS}
+    )
+    target_compile_definitions(experimental_async_on_test PRIVATE
+        ALEPH_ENABLE_EXPERIMENTAL_ASYNC=1)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(experimental_async_on_test PRIVATE -Wno-unused-result)
+    endif()
+    gtest_discover_tests(experimental_async_on_test
+        TEST_PREFIX "async_on." DISCOVERY_MODE PRE_TEST)
+endif()
+
 # ah-convert.H and ah-stl-utils.H, included in opposite orders by two
 # translation units of the same program.
 if(TARGET ah_convert_composition_test)

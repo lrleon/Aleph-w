@@ -776,6 +776,26 @@ TEST(BranchAndBoundFramework, ArtificialMinimizationWorksWithBestFirst)
   EXPECT_GT(result.stats.pruned_by_bound, 0u);
 }
 
+// A strategy that is none of those of ExplorationPolicy, as a cast makes one
+TEST(BranchAndBoundFramework, UnknownStrategyIsRejected)
+{
+  ArtificialMaxDomain domain;
+  ExplorationPolicy policy = Branch_And_Bound<ArtificialMaxDomain>::default_policy();
+  policy.strategy = static_cast<ExplorationPolicy::Strategy>(2);
+
+  Branch_And_Bound<ArtificialMaxDomain> engine(domain, policy);
+  try
+    {
+      (void) engine.search(ArtificialState{});
+      ADD_FAILURE() << "search() took a strategy that it does not know";
+    }
+  catch (const std::invalid_argument & e)
+    {
+      EXPECT_NE(std::string(e.what()).find("unsupported exploration strategy"),
+                std::string::npos) << e.what();
+    }
+}
+
 TEST(BranchAndBoundFramework, BoundOrderedDepthFirstAndBestFirstBeatPlainBadOrder)
 {
   ArtificialMaxBadOrderDomain domain;
