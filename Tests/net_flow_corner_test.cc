@@ -800,6 +800,88 @@ TYPED_TEST(FlowCorners, TheStatisticsOfAnyNetwork)
   }
 }
 
+TEST(FlowCornersDouble, TheResidualFilterOfANetworkOfAUser)
+{
+  Own_Net net;
+  auto a = net.insert_arc(net.s, net.t);
+  a->cap = 2;
+  for (const double flow : {0.0, 1.0, 2.0})
+    {
+      a->flow = flow;
+      EXPECT_EQ(Res_F<Own_Net>()(a), flow < 2);
+    }
+
+  using Net = Net_Graph<Net_Node<Empty_Class>, Own_Arc>;
+  Net other;
+  auto s = other.insert_node(), t = other.insert_node();
+  auto b = other.insert_arc(s, t, 2, 2);
+  b->dup = other.insert_arc(t, s, 2, 1);
+  EXPECT_FALSE(Res_F<Net>()(b)); // by its own capacity and flow
+  EXPECT_TRUE(Res_F<Net>()(b->dup));
+}
+
+// An arc of a residual network that is not the reverse one goes by its own
+// slack, whatever its `dup` carries
+TEST(FlowCornersDouble, TheResidualFilterOfAnArcWithDup)
+{
+  using Rnet = PP_Res_Net<Net_Of<double>>;
+  Net_Of<double> net;
+  auto image = net.insert_arc(net.insert_node(), net.insert_node(), 2, 1);
+  Rnet rnet;
+  auto s = rnet.insert_node(), t = rnet.insert_node();
+  auto a = rnet.insert_arc(s, t);
+  auto dup = rnet.insert_arc(t, s);
+  a->img = image;
+  a->cap = dup->cap = 2;
+  a->dup = dup;
+  dup->dup = a;
+  for (const double flow : {0.0, 1.0, 2.0})
+    for (const double other : {0.0, 1.0})
+      {
+        a->flow = flow;
+        dup->flow = other;
+        EXPECT_EQ(Res_F<Rnet>()(a), flow < 2) << other;
+        EXPECT_EQ(Res_F<Rnet>()(dup), flow > 0) << other;
+      }
+}
+
+// The reverse arc of the residual network of the preflows has what its
+// arc carries, also for an infinite capacity; the arc, what it has left
+TYPED_TEST(FlowCorners, TheResidualFilterOfThePreflows)
+{
+  using F = TypeParam;
+  using Net = Net_Of<F>;
+  using Rnet = PP_Res_Net<Net>;
+  DynArray<std::pair<F, F>> arcs;
+  for (const int flow : {0, 1, 3})
+    arcs.append({F(3), F(flow)});
+  if constexpr (std::numeric_limits<F>::has_infinity)
+    for (const F flow : {F(0), F(1), std::numeric_limits<F>::infinity()})
+      arcs.append({std::numeric_limits<F>::infinity(), flow});
+
+  for (const auto & [cap, flow] : arcs)
+    {
+      Net net;
+      auto s = net.insert_node();
+      auto t = net.insert_node();
+      net.insert_arc(s, t, cap, flow);
+      auto [rnet, rs, rt] = preflow_create_residual_net(net);
+      Res_F<Rnet> filter;
+      size_t seen = 0;
+      for (typename Rnet::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+        {
+          auto r = it.get_curr();
+          ++seen;
+          if (r->is_residual())
+            EXPECT_EQ(filter(r), flow > F(0)) << cap << ' ' << flow;
+          else
+            EXPECT_EQ(filter(r), cap > flow) << cap << ' ' << flow;
+        }
+      EXPECT_EQ(seen, 2u);
+      (void) rs, (void) rt;
+    }
+}
+
 // Every digraph of 4 nodes: the height of each node that the search
 // reaches is its distance to the sink, through the arcs in either
 // direction

@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <set>
 #include <tuple>
@@ -2229,7 +2230,11 @@ inline void create_residual_arc(const Net &net, PP_Res_Net<Net> &rnet, typename 
   dup->dup = arc;
 }
 
-/// Residual arc filter: keep arcs with residual capacity.
+/** Residual arc filter: keep arcs with residual capacity. What the
+    reverse arc of an arc has left is the flow of that arc, which its
+    `dup` has: its own flow, cap - flow, does not give it back for an
+    infinite capacity, as inf - 1 is inf. An arc of a network of a user
+    without `dup`, or whose is_residual() is not a condition, is taken by its own capacity and flow. */
 template <class Rnet>
 struct Res_F
 {
@@ -2238,6 +2243,10 @@ struct Res_F
 
   bool operator () (typename Rnet::Arc *a) const
   {
+    if constexpr (requires { { a->is_residual() } -> std::convertible_to<bool>;
+                             { a->dup->flow > 0 } -> std::convertible_to<bool>; })
+      if (a->is_residual())
+        return a->dup->flow > 0;
     return a->cap > a->flow;
   }
 };
