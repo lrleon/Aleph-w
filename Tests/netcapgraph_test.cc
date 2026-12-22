@@ -751,14 +751,10 @@ TEST_F(NetCapGraphValidation, CheckNodeCapacities_Invalid)
 {
   auto n1 = net.insert_node(10.0);
   auto n2 = net.insert_node(5.0);
-  net.insert_arc(n1, n2, 8.0, 0.0);
-  
-  // Set invalid flows (exceeds n2 capacity)
-  n1->in_flow = 8.0;
-  n1->out_flow = 8.0;
-  n2->in_flow = 8.0;  // Exceeds capacity of 5
-  n2->out_flow = 8.0;
-  
+  // The flow of the arc exceeds the capacity of n2; the check reads it
+  // from the arcs, not from the fields of the nodes
+  net.insert_arc(n1, n2, 8.0, 8.0);
+
   EXPECT_FALSE(net.check_node_capacities());
 }
 

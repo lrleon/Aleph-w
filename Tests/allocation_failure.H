@@ -70,6 +70,7 @@ namespace
   size_t allocations = 0;
   [[maybe_unused]] size_t allocated_bytes = 0; // those asked for and not refused, freed or not
   size_t fail_at = 0; // the number of the allocation that throws; 0 for none
+  size_t fail_from = 0; // that of the first one from which all throw; 0 for none
   [[maybe_unused]] size_t watched_size = 0; // the size to count in allocations_of_size; 0 for none
   [[maybe_unused]] size_t allocations_of_size = 0;
 
@@ -98,13 +99,26 @@ namespace
     ~Fail_At() { fail_at = 0; }
   };
 
+  // While it lives, the allocation number n from now on, counted from 1,
+  // fails, and all those after it
+  struct [[maybe_unused]] Fail_From
+  {
+    explicit Fail_From(const size_t n) noexcept
+    {
+      refused_allocations = 0;
+      fail_from = allocations + n;
+    }
+
+    ~Fail_From() { fail_from = 0; }
+  };
+
 #if !ALEPH_ALLOCATION_FAILURE_UNDER_TSAN
   void * allocate(const std::size_t size)
   {
     ++allocations;
     if (size == watched_size and size != 0)
       ++allocations_of_size;
-    if (fail_allocations or allocations == fail_at)
+    if (fail_allocations or allocations == fail_at or (fail_from != 0 and allocations >= fail_from))
       {
         ++refused_allocations;
         throw std::bad_alloc();

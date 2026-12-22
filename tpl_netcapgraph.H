@@ -426,6 +426,53 @@ private:
     size_t num_arcs = 0;
   } aux_stamp;
 
+  // The limit that a capacity of a node sets: the default one, the largest
+  // number, sets none, so that it is infinite if the type has infinity
+  static Flow_Type limit_of(const Flow_Type & cap) noexcept
+  {
+    using Limits = std::numeric_limits<Flow_Type>;
+    return Limits::has_infinity and cap == Limits::max() ? Limits::infinity() : cap;
+  }
+
+  // Whether the flows of the arcs into p and out of it, each side, are
+  // within its capacity: floating ones, but for node_tolerance() of the
+  // capacity. A side that is not a number, or is infinite beside a finite
+  // capacity, is not, nor is any with a capacity that is not a number.
+  // The default capacity, the largest number, is no limit: it takes also
+  // an infinite flow.
+  // Integer ones are taken from the capacity one by one, as their sum may
+  // not fit in their type; a negative one, which no arc carries, is not
+  // within it: left out, two of INT_MIN went on to the sums of
+  // compute_aux_net(), which overflowed
+  static bool flow_fits(Node *p) noexcept
+  {
+    const Flow_Type cap = limit_of(p->max_cap);
+    if (not (cap >= Flow_Type{0})) // negative, or not a number
+      return false;
+    const auto side_fits = [&cap] (auto it)
+      {
+        if constexpr (std::is_integral_v<Flow_Type>)
+          {
+            Flow_Type left = cap;
+            for (; it.has_curr(); it.next_ne())
+              if (const Flow_Type flow = it.get_curr()->flow; flow < Flow_Type{0} or flow > left)
+                return false;
+              else
+                left -= flow;
+            return true;
+          }
+        else
+          {
+            Flow_Type sum{0};
+            for (; it.has_curr(); it.next_ne())
+              sum += it.get_curr()->flow;
+            return sum >= std::numeric_limits<Flow_Type>::lowest() // not -inf
+              and (sum <= cap or sum - cap <= Net_Class::node_tolerance(cap, cap));
+          }
+      };
+    return side_fits(_In_Iterator<Net_Class>(p)) and side_fits(_Out_Iterator<Net_Class>(p));
+  }
+
   // The swap(), a move or an assignment of Net_Graph, through a reference
   // to it, exchanged the nodes and the arcs, and not the auxiliary
   // network, which maps to those that went. Final: an override in a
@@ -577,7 +624,9 @@ public:
    *
    * The transformation:
    * - Each node v is split into v_in and v_out
-   * - Arc (v_in, v_out) with capacity = v.max_cap is added
+   * - Arc (v_in, v_out) with capacity = v.max_cap is added; for the
+   *   default capacity, which is no limit, it is infinite if the type of
+   *   the flow has infinity
    * - Original arcs are remapped accordingly
    *
    * Cookie mappings are established for update():
@@ -585,9 +634,19 @@ public:
    * - ARC_COOKIE(node_arc) -> original node p
    * - ARC_COOKIE(edge_arc) -> original arc
    *
+   * The arc of each node starts with the flow through it, the larger of
+   * the flows of its arcs into it and out of it, or the capacity if
+   * rounding left the flow above it, and that of each arc
+   * with its flow: a maximum flow of the auxiliary network goes on from
+   * the flow of this one.
+   *
    * @return Pointer to the computed auxiliary network.
    * @throw std::domain_error if auxiliary network already exists.
    * @throw std::bad_alloc if memory allocation fails.
+   * @throw std::overflow_error if check_node_capacities() is false, as
+   *        the flow through a node exceeds its capacity; then
+   *        reset_flows() first. In these three cases the network, with its
+   *        cookies, is as it was.
    *
    * @note Call update() after running max flow on the auxiliary network
    *       to transfer flow values back to this network, before any
@@ -611,12 +670,23 @@ public:
         typename Aux_Net::Node* src = aux_net->insert_node();
         typename Aux_Net::Node* tgt = aux_net->insert_node();
         
-        // Create arc representing node capacity
-        // info = true means this arc represents a node
-        typename Aux_Net::Arc* arc = 
-          aux_net->insert_arc(src, tgt, p->max_cap, Flow_Type{0}, true);
+        // Create arc representing node capacity, with the flow through
+        // the node, so that the auxiliary network has the flow of this one
+        // (info = true means this arc represents a node). What rounding
+        // leaves above the capacity is set to it
+        ah_overflow_error_if(not flow_fits(p))
+          << "The flow through a node is negative, exceeds its capacity, " << p->max_cap
+          << ", or is not a number: reset_flows() before compute_aux_net()";
+        const Flow_Type flow = std::max(this->get_in_flow(p), this->get_out_flow(p));
+        const Flow_Type cap = limit_of(p->max_cap);
+        const Flow_Type through = std::min(flow, cap);
+        typename Aux_Net::Arc* arc =
+          aux_net->insert_arc(src, tgt, cap, through, true);
         
-        // Establish bidirectional mapping
+        // Establish bidirectional mapping. The cookie of p waits in that
+        // of src, which nothing reads, until the auxiliary network is
+        // built: if it fails, it goes back to p
+        NODE_COOKIE(src) = NODE_COOKIE(p);
         NODE_COOKIE(p) = arc;
         ARC_COOKIE(arc) = p;
       }
@@ -639,21 +709,30 @@ public:
                               aux_net->get_src_node(tgt_arc),
                               arc->cap, arc->flow, false);
         
-        // Establish bidirectional mapping
-        ARC_COOKIE(arc) = a;
-        ARC_COOKIE(a) = arc;
+        ARC_COOKIE(a) = arc; // and the cookie of arc, once nothing can fail
       }
+
+      for (typename Aux_Net::Arc_Iterator it(*aux_net); it.has_curr(); it.next_ne())
+        {
+          typename Aux_Net::Arc* a = it.get_curr();
+          if (a->get_info())
+            NODE_COOKIE(aux_net->get_src_node(a)) = nullptr;
+          else
+            ARC_COOKIE(static_cast<Arc*>(ARC_COOKIE(a))) = a;
+        }
 
       aux_stamp = {false, this->get_num_nodes(), this->get_num_arcs()};
       return aux_net;
     }
     catch (...)
     {
-      // Clean up on failure
+      // Clean up on failure, with the cookies of the nodes as they were
       if (aux_net != nullptr)
       {
-        clear_graph(*aux_net);
-        delete aux_net;
+        for (typename Aux_Net::Arc_Iterator it(*aux_net); it.has_curr(); it.next_ne())
+          if (typename Aux_Net::Arc* a = it.get_curr(); a->get_info())
+            NODE_COOKIE(static_cast<Node*>(ARC_COOKIE(a))) = NODE_COOKIE(aux_net->get_src_node(a));
+        delete aux_net; // ~Array_Graph() frees without allocating
         aux_net = nullptr;
       }
       throw;
@@ -669,6 +748,9 @@ public:
    * Updates:
    * - Node in_flow and out_flow from node-representing arcs
    * - Arc flow values from edge-representing arcs
+   *
+   * If the auxiliary network got a super source or a super sink, call its
+   * unmake_super_nodes() first: their arcs map to nothing of this network.
    *
    * @throw std::domain_error if auxiliary network has not been computed,
    *        or if, after compute_aux_net(), a node or an arc was inserted
@@ -742,19 +824,24 @@ public:
 
   /** @brief Check if all node capacity constraints are satisfied.
    *
-   * Verifies that for each node, the flow through it does not
-   * exceed its maximum capacity.
+   * Verifies that for each node, the flows of the arcs into it and of
+   * those out of it, each sum, do not exceed its maximum capacity: for a
+   * floating flow, by more than node_tolerance() of the capacity. A flow
+   * or a capacity that is not a number, an infinite flow with a finite
+   * capacity, or, for an integer flow, the negative flow of an arc, does
+   * not satisfy it; the default capacity, the largest
+   * number, is no limit, also for an infinite flow. The fields `in_flow`
+   * and `out_flow` of the node, which update() and reset_flows() write, are
+   * not read.
+   * O(V + E).
    *
    * @return true if all node capacities are respected, false otherwise.
    */
   [[nodiscard]] bool check_node_capacities() const noexcept
   {
     for (Node_Iterator<Net_Cap_Graph> it(*this); it.has_curr(); it.next_ne())
-    {
-      Node* p = it.get_curr();
-      if (p->in_flow > p->max_cap || p->out_flow > p->max_cap)
+      if (not flow_fits(it.get_curr()))
         return false;
-    }
     return true;
   }
 
@@ -792,13 +879,16 @@ public:
    * @param node Pointer to the node.
    * @param cap New capacity value.
    * @throw std::domain_error if cap is negative.
-   * @throw std::overflow_error if current flow exceeds new capacity.
+   * @throw std::overflow_error if current flow, that of the fields
+   *        `in_flow` and `out_flow` that update() writes, exceeds new
+   *        capacity. The default capacity, the largest number, is no
+   *        limit.
    */
   static void set_node_cap(Node* node, const Flow_Type& cap)
   {
     ah_domain_error_if(cap < Flow_Type{0})
       << "Node capacity cannot be negative";
-    ah_overflow_error_if(node->in_flow > cap || node->out_flow > cap)
+    ah_overflow_error_if(node->in_flow > limit_of(cap) or node->out_flow > limit_of(cap))
       << "Current flow exceeds new capacity";
     node->max_cap = cap;
   }

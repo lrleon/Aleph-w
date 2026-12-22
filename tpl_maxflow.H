@@ -582,6 +582,12 @@ typename Net::Flow_Type capacity_scaling_maximum_flow(Net &net)
   Node *source = net.get_source();
   Node *sink = net.get_sink();
 
+  // A node that is the source and the sink has no arcs: no flow, as in
+  // dinic_maximum_flow(). The search found the sink at its start and
+  // took an empty path again and again
+  if (source == sink)
+    return net.flow_value();
+
   // Find maximum capacity to determine starting Δ. An infinite one gives
   // no scale: Δ doubled up to it forever, also on a network whose
   // maximum flow is finite
@@ -883,6 +889,12 @@ struct FlowDecomposition
  *         than it sends. What a floating flow keeps within that tolerance
  *         is a residue of rounding and is left out of the paths.
  *
+ *  @note A path or a cycle whose arcs carry an infinite flow has flow
+ *        infinity, and takes all the flow of its arcs, which cannot be
+ *        split: no path or cycle found after it uses them, while one of
+ *        finite flow leaves an infinite arc infinite. The paths may then
+ *        give less than the value of the flow, which net.flow_value() gives.
+ *
  *  @par Example
  *  ```cpp
  *  Net_Graph<> net;
@@ -1096,7 +1108,7 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
                 {
                   // Found a cycle starting at 'curr'
                   const size_t cycle_start = visited[curr];
-                  cycle.flow = std::numeric_limits<Flow_Type>::max();
+                  cycle.flow = net_detail::no_bound<Flow_Type>(); // inf - max() was inf
 
                   // Skip to cycle start in path
                   auto node_it = path_nodes.get_it();
@@ -1147,9 +1159,11 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
 
           if (found_cycle and cycle.flow > Flow_Type{0})
             {
-              // Subtract cycle flow from all cycle arcs
+              // Subtract cycle flow from all cycle arcs; an infinite one
+              // leaves inf - inf, NaN, that is no flow
               for (auto cit = cycle.arcs.get_it(); cit.has_curr(); cit.next_ne())
-                remaining_flow[cit.get_curr()] -= cycle.flow;
+                if (Flow_Type & r = remaining_flow[cit.get_curr()]; not ((r -= cycle.flow) > Flow_Type{0}))
+                  r = Flow_Type{0};
               result.cycles.append(std::move(cycle));
             }
           else
@@ -1639,7 +1653,20 @@ FlowStatistics<typename Net::Flow_Type> compute_flow_statistics(const Net &net)
         ++stats.num_partial_arcs;
     }
 
-  if (net.is_single_source())
+  // The flow out of every source, that of net.flow_value(), which has none
+  // to take in a network of cycles alone, and asks that the flow of several
+  // sources reaches the sinks, as a flow that is not complete does not. A
+  // network of a user may not have these sets, or get_out_flow()
+  if constexpr (requires { net.get_src_nodes().get_it(); net.get_sink_nodes().is_empty();
+                           net.get_out_flow(net.get_source()); })
+    {
+      if (net.is_single_source() and net.is_single_sink())
+        stats.total_flow = net.flow_value();
+      else if (not net.get_sink_nodes().is_empty())
+        for (auto it = net.get_src_nodes().get_it(); it.has_curr(); it.next_ne())
+          stats.total_flow += net.get_out_flow(it.get_curr());
+    }
+  else if (net.is_single_source())
     stats.total_flow = net.flow_value();
 
   if (stats.total_capacity > Flow_Type{0})

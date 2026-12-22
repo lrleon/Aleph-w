@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <set>
 #include <tuple>
@@ -336,13 +337,15 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
   mutable Flow_Type Infinity;
 
   /// Return arcs outgoing from `p` (as a DynList).
-  DynList<Arc *> out_arcs(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Arc *> out_arcs(Node *p) const
   {
     return Aleph::out_arcs<Net_Graph>(p);
   }
 
   /// Return nodes reachable from `p` through outgoing arcs.
-  DynList<Node *> out_nodes(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Node *> out_nodes(Node *p) const
   {
     return out_pairs<Net_Graph>(p).template maps<Node *>([](const ArcPair<Net_Graph> &p)
       {
@@ -351,13 +354,15 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
   }
 
   /// Return arcs incoming to `p` (as a DynList).
-  DynList<Arc *> in_arcs(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Arc *> in_arcs(Node *p) const
   {
     return Aleph::in_arcs<Net_Graph>(p);
   }
 
   /// Return nodes that can reach `p` through incoming arcs.
-  DynList<Node *> in_nodes(Node *p) const noexcept
+  /// @throw bad_alloc if there is not enough memory for the list.
+  DynList<Node *> in_nodes(Node *p) const
   {
     return in_pairs<Net_Graph>(p).template maps<Node *>([](const ArcPair<Net_Graph> &p)
       {
@@ -566,6 +571,58 @@ private:
     return sum;
   }
 
+  /// The sum of the flows of the arcs that `it` gives, in `sum`: false if
+  /// it is negative or not a number, or, for an integer flow, if the flow
+  /// of one of them is negative, or if the sum does not fit in its type.
+  /// An integer flow is looked at before it counts: two arcs of flow
+  /// INT_MIN overflowed the sum before its sign was seen. A floating one
+  /// may be a residue of rounding below zero, which the sum takes.
+  template <class It>
+  static bool flow_sum(It it, Flow_Type & sum) noexcept
+  {
+    sum = Flow_Type{0};
+    for (; it.has_curr(); it.next_ne())
+      {
+        const Flow_Type flow = it.get_curr()->flow;
+        if constexpr (std::is_integral_v<Flow_Type>)
+          if (flow < Flow_Type{0} or flow > std::numeric_limits<Flow_Type>::max() - sum)
+            return false;
+        sum += flow;
+      }
+    return Flow_Type{0} <= sum;  // false if negative or not a number
+  }
+
+  // Throws overflow_error if the flow out of a source, or into one of
+  // several sinks, is negative or is not a number, or, for an integer
+  // flow, that of one of its arcs is negative, or if it does not fit in
+  // its type or in the sum of the capacities, which may not fit in its
+  // type: insert_arc() would refuse the arc of the super node. Only
+  // make_super_source() calls the first one, with several sources.
+  // Nothing is inserted yet, which a Net_Cap_Graph would take for a
+  // change of the network after compute_aux_net()
+  void check_src_flows() const
+  {
+    for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
+      {
+        Flow_Type flow;
+        ah_overflow_error_if(not flow_sum(_Out_Iterator<Net_Graph>(it.get_curr()), flow)
+                             or not (flow <= get_out_cap(it.get_curr())))
+          << "The flow out of a source is negative, not a number, or above its capacity";
+      }
+  }
+
+  void check_sink_flows() const
+  {
+    if (sink_nodes.size() > 1)
+      for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
+        {
+          Flow_Type flow;
+          ah_overflow_error_if(not flow_sum(_In_Iterator<Net_Graph>(it.get_curr()), flow)
+                               or not (flow <= get_in_cap(it.get_curr())))
+            << "The flow into a sink is negative, not a number, or above its capacity";
+        }
+  }
+
   /// Insert `p` into source/sink sets with rollback on failure.
   Node *register_node(Node *p)
   {
@@ -598,14 +655,33 @@ public:
   }
 
 public:
-  /// Convert a multi-source network into a single super-source network.
-  /// Throws if there is no source node or on allocation failure.
+  /** @brief Convert a multi-source network into a single super-source
+      network.
+
+      Each arc from the super source to a source has the capacity and the
+      flow out of that source, so that a valid flow stays valid, with the
+      same value.
+
+      @throw domain_error if the network has no source node.
+      @throw overflow_error if the flow out of one of several sources is
+      negative or not a number, or, for an integer flow, that of one of its
+      arcs is negative, or if it does not fit in the type of the flow or is
+      above the sum of the capacities of its arcs in that type.
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super source
+      is removed, with the arcs that it got, unless that removal, which
+      allocates, fails too.
+      With a single source, nothing is done.
+  */
   void make_super_source()
   {
     if (src_nodes.size() == 1)
       return;
 
     ah_domain_error_if(src_nodes.size() == 0) << "network has no source nodes (it has cycles)";
+
+    check_src_flows();
 
     DynList<Node *> sources;
     for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
@@ -615,7 +691,8 @@ public:
     try
       {
         for (auto it = sources.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(super_source, it.get_curr(), get_out_cap(it.get_curr()));
+          insert_arc(super_source, it.get_curr(), get_out_cap(it.get_curr()),
+                     get_out_flow(it.get_curr()));
       }
     catch (...)
       {
@@ -651,14 +728,31 @@ public:
     remove_node(super_source_node);  // which clears it and the flag
   }
 
-  /// Convert a multi-sink network into a single super-sink network.
-  /// Throws if there is no sink node or on allocation failure.
+  /** @brief Convert a multi-sink network into a single super-sink network.
+
+      Each arc from a sink to the super sink has the capacity and the flow
+      into that sink, as make_super_source() does with the sources.
+
+      @throw domain_error if the network has no sink node.
+      @throw overflow_error if the flow into one of several sinks is
+      negative or not a number, or, for an integer flow, that of one of its
+      arcs is negative, or if it does not fit in the type of the flow or is
+      above the sum of the capacities of its arcs in that type.
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super sink is
+      removed, with the arcs that it got, unless that removal, which
+      allocates, fails too.
+      With a single sink, nothing is done.
+  */
   void make_super_sink()
   {
     if (sink_nodes.size() == 1)
       return;
 
     ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
+
+    check_sink_flows();
 
     DynList<Node *> sinks;
     for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
@@ -668,7 +762,8 @@ public:
     try
       {
         for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(it.get_curr(), super_sink, get_in_cap(it.get_curr()));
+          insert_arc(it.get_curr(), super_sink, get_in_cap(it.get_curr()),
+                     get_in_flow(it.get_curr()));
       }
     catch (...)
       {
@@ -703,12 +798,18 @@ public:
       super-source/super-sink.
 
       @throw domain_error if the network has no source or no sink.
-      @throw bad_alloc if there is not enough memory. Then the network is
-      as it was.
+      @throw overflow_error as make_super_source() and make_super_sink().
+      These two are thrown before anything is inserted, and the network is
+      then as it was.
+      @throw bad_alloc if there is not enough memory. Then the super nodes
+      that this call inserted are removed, with their arcs, unless that
+      removal, which allocates, fails too.
   */
   void make_super_nodes()
   {
     const bool had_super_source = with_super_source;
+    ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
+    check_sink_flows();
     make_super_source();
     try
       {
@@ -1278,6 +1379,8 @@ bool not_short(const Net &net, typename Net::Node *p)
 // floating flow that is left next to zero, or below it, relative to
 // the numbers of the subtraction, is zero, as the slack of the path
 // was computed on another arc, or the flow added up rounding errors.
+// An infinite flow stays infinite without a finite slack, and is zero
+// without an infinite one, whose difference is NaN.
 // The preflows do not take it: they push with push_excess().
 template <class Arc, typename Flow_Type>
 inline void subtract_flow(Arc *arc, const Flow_Type &slack) noexcept
@@ -1286,7 +1389,8 @@ inline void subtract_flow(Arc *arc, const Flow_Type &slack) noexcept
     {
       const Flow_Type before = arc->flow;
       arc->flow -= slack;
-      if (arc->flow <= 256 * std::numeric_limits<Flow_Type>::epsilon() * std::max(before, slack))
+      if (not (arc->flow > 256 * std::numeric_limits<Flow_Type>::epsilon() * std::max(before, slack))
+          and arc->flow != std::numeric_limits<Flow_Type>::infinity())
         arc->flow = 0;
     }
   else
@@ -1699,6 +1803,21 @@ void return_dust(Net &net, typename Net::Node *source, typename Net::Node *sink)
 }
 }  // namespace net_detail
 
+namespace net_detail
+{
+  /// The start of the search of a minimum of values of type F: infinity
+  /// if F has it, and else its largest number. max() was less than an
+  /// infinite slack, which was taken for it
+  template <class F>
+  constexpr F no_bound() noexcept
+  {
+    if constexpr (std::numeric_limits<F>::has_infinity)
+      return std::numeric_limits<F>::infinity();
+    else
+      return std::numeric_limits<F>::max();
+  }
+}  // namespace net_detail
+
 /** @brief Increase flow along an augmenting path.
  *
  * With a floating type of flow, a flow that rounding leaves next to the
@@ -1706,14 +1825,18 @@ void return_dust(Net &net, typename Net::Node *source, typename Net::Node *sink)
  *
  * @param[in,out] net Flow network to update.
  * @param[in] path Augmenting path.
- * @return Slack value used to increase the flow.
+ * @return Slack value used to increase the flow: infinite if every arc
+ *         of the path has an infinite slack, unless `net.Infinity` was
+ *         set below the largest number, which then bounds it.
  *
  * @ingroup Networks
  */
 template <class Net>
 typename Net::Flow_Type increase_flow(Net &net, const Path<Net> &path)
 {
-  typename Net::Flow_Type slack = net.Infinity;  // bottleneck
+  using Flow_Type = typename Net::Flow_Type;
+  Flow_Type slack = net.Infinity == std::numeric_limits<Flow_Type>::max()
+    ? net_detail::no_bound<Flow_Type>() : net.Infinity;  // bottleneck
   using Tuple = std::tuple<typename Net::Node *, typename Net::Arc *>;
 
   // Compute the bottleneck of the augmenting path.
@@ -1928,7 +2051,7 @@ class Find_Aumenting_Path
     assert(t == end);
 
     DynList<Parc<Net>> semi_path;
-    auto m = std::numeric_limits<typename Net::Flow_Type>::max();
+    auto m = net_detail::no_bound<typename Net::Flow_Type>();
     while (t != start)
       {
         auto a = static_cast<typename Net::Arc *>(NODE_COOKIE(t));
@@ -2173,7 +2296,11 @@ inline void create_residual_arc(const Net &net, PP_Res_Net<Net> &rnet, typename 
   dup->dup = arc;
 }
 
-/// Residual arc filter: keep arcs with residual capacity.
+/** Residual arc filter: keep arcs with residual capacity. What the
+    reverse arc of an arc has left is the flow of that arc, which its
+    `dup` has: its own flow, cap - flow, does not give it back for an
+    infinite capacity, as inf - 1 is inf. An arc of a network of a user
+    without `dup`, or whose is_residual() is not a condition, is taken by its own capacity and flow. */
 template <class Rnet>
 struct Res_F
 {
@@ -2182,6 +2309,10 @@ struct Res_F
 
   bool operator () (typename Rnet::Arc *a) const
   {
+    if constexpr (requires { { a->is_residual() } -> std::convertible_to<bool>;
+                             { a->dup->flow > 0 } -> std::convertible_to<bool>; })
+      if (a->is_residual())
+        return a->dup->flow > 0;
     return a->cap > a->flow;
   }
 };
@@ -2373,17 +2504,37 @@ static inline long &node_height(typename Net::Node *p)
   return NODE_COUNTER(p);
 }
 
-/// Initialize node heights with BFS distance to the sink.
+/** Initialize node heights with BFS distance to the sink, through the
+    arcs in either direction: each node takes one more than the node from
+    which the search reached it.
+
+    The nodes must have been reset by reset_nodes(), which leaves their
+    counters, the heights, at zero. The search marks them with the bit
+    Breadth_First and touches nothing of the arcs: a traversal of the
+    graph reset them, with their cookies, which update() of a
+    Net_Cap_Graph needs in its auxiliary network.
+*/
 template <class Net>
 static inline void init_height_in_nodes(Net &net)
 {
-  Graph_Traverse_BFS<Net, Node_Arc_Iterator<Net>>(net).exec(
-    net.get_sink(), [&net](typename Net::Node *p, typename Net::Arc *a)
+  using Node = typename Net::Node;
+  Node *sink = net.get_sink();
+  DynListQueue<Node *> queue;
+  NODE_BITS(sink).set_bit(Aleph::Breadth_First, true);
+  queue.put(sink);
+  while (not queue.is_empty())
     {
-      if (a)
-        node_height<Net>(p) = node_height<Net>(net.get_tgt_node(a)) + 1;
-      return true;
-    });
+      Node *p = queue.get();
+      for (Node_Arc_Iterator<Net> it(p); it.has_curr(); it.next_ne())
+        {
+          Node *q = net.get_connected_node(it.get_curr_ne(), p);
+          if (NODE_BITS(q).get_bit(Aleph::Breadth_First))
+            continue;
+          NODE_BITS(q).set_bit(Aleph::Breadth_First, true);
+          node_height<Net>(q) = node_height<Net>(p) + 1;
+          queue.put(q);
+        }
+    }
 }
 
 /// Enqueue an active node if it is not already enqueued.
