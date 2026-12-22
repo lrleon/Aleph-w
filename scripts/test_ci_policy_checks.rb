@@ -619,6 +619,92 @@ class TestCiPolicyChecks < Minitest::Test
     end
   end
 
+  # The macros that the check knows are those that ah-errors.H defines to
+  # throw: a new one would be missed
+  def test_error_macros_are_those_of_ah_errors
+    defined = File.read(File.join(__dir__, '..', 'ah-errors.H'))
+                  .scan(/^\s*#\s*define\s+(ah_\w+)\(/).flatten
+                  .map { |name| name.sub(/_(?:if|unless)(?:_constexpr)?\z/, '') }.uniq
+    assert_equal ERROR_MACROS.sort, (defined - ['ah_warning']).sort
+  end
+
+  def test_misplaced_error_conditions_finds_each_form
+    cases = {
+      'if (c) ah_domain_error() << "x";' => [1],
+      'if (c) { ah_domain_error() << "x"; }' => [1],
+      'if (c) [[unlikely]] ah_domain_error() << "x";' => [1],
+      'if (c) [[unlikely]] { ah_domain_error() << "x"; }' => [1],
+      'else if (c) ah_range_error() << "x";' => [1],
+      'if constexpr (c) ah_runtime_error() << "x";' => [1],
+      'if (f(a, (b)) and g[0]) ah_length_error() << "x";' => [1],
+      "if (auto r = w.lock();\n    r != nullptr and r->on())\n  ah_logic_error_if(true)\n    << \"x\";" => [3],
+      'if (c) { ah_out_of_range_error_if(true) << ""; }' => [1],
+      "default:\n  ah_invalid_argument_if(true) << \"x\";" => [2],
+      'ah_overflow_error_unless(false) << "x";' => [1],
+      'ah_underflow_error_if(1) << "x"; ah_bad_alloc_if(0) << "x";' => [1, 1],
+      'ah_fatal_error_if_constexpr(true) << "x";' => [1],
+      "if (a)\n  ah_domain_error() << 1;\nif (b)\n  ah_domain_error() << 2;" => [2, 4]
+    }
+    cases.each { |code, lines| assert_equal lines, misplaced_error_conditions(code), code }
+  end
+
+  def test_misplaced_error_conditions_leaves_the_throws_that_have_no_condition_to_take
+    [
+      'ah_domain_error_if(c) << "x";',
+      'ah_domain_error_unless(c) << "x"; ah_runtime_error_if_constexpr(not T) << "x";',
+      'ah_domain_error_if(true_value) << "x"; ah_domain_error_if(true and c) << "x";',
+      "switch (s) { case 1: break; default: ah_invalid_argument() << \"x\"; }",
+      "if (c) f(); else ah_domain_error() << \"x\";",
+      "if (c) { failed = true; ah_domain_error() << \"x\"; }",
+      "if (c) return 0;\nah_domain_error() << \"x\";",
+      "if (c) { f(); }\nah_domain_error() << \"x\";",
+      "while (c) ah_domain_error() << \"x\";",
+      "#if (ALEPH_X)\nah_domain_error() << \"x\";\n#endif",
+      "[[noreturn]] void fail() { ah_domain_error() << \"x\"; }",
+      "// if (c) ah_domain_error_if(true) << \"x\";\nconst char * s = \"if (c) ah_domain_error() << x\";",
+      "/* if (c) { ah_range_error_if(true); } */"
+    ].each { |code| assert_empty misplaced_error_conditions(code), code }
+  end
+
+  def test_throw_checked_library_files
+    assert throw_checked_library_file?('tpl_olhash.H')
+    assert throw_checked_library_file?('hash-fct.C')
+    refute throw_checked_library_file?('ah-errors.H')
+    refute throw_checked_library_file?('Tests/olhash.cc')
+    refute throw_checked_library_file?('Examples/huffman_example.cc')
+    refute throw_checked_library_file?('scripts/ci_policy_checks.rb')
+  end
+
+  # One failure for each file of the library that throws more errors with
+  # their condition out of the macro than before: not for ah-errors.H, the
+  # tests, a file that is gone, one that has fewer, nor one renamed or
+  # moved with what it had
+  def test_throw_failures_names_each_file_of_the_library_that_adds_one
+    before = 'origin/main'
+    bad = "if (c) ah_domain_error() << \"x\";\n"
+    good = "ah_domain_error_if(c) << \"x\";\n"
+    olds = { 'tpl_x.H' => bad, 'tpl_y.H' => bad * 2, 'tpl_moved.H' => "int a;\n#{bad}", 'tpl_old.H' => bad }
+    news = { 'tpl_x.H' => "#{bad}int b;\nif (d) { ah_range_error_if(true) << 1; }\n", 'tpl_y.H' => good + bad,
+             'tpl_moved.H' => "#{bad}int a;\n", 'ah-errors.H' => bad, 'Tests/x_test.cc' => bad,
+             'tpl_new.H' => bad, 'tpl_renamed.H' => bad }
+    details = (news.keys + ['tpl_gone.H']).map { |p| { status: 'M', path: p, old_path: p } }
+    details.find { |d| d[:path] == 'tpl_renamed.H' }.merge!(status: 'R', old_path: 'tpl_old.H')
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p('Tests')
+        news.each { |path, text| File.write(path, text) }
+        def_mock_git_show(olds.transform_keys { |path| "#{before}:#{path}" }) do
+          failures = throw_failures(before, details)
+          assert_equal 2, failures.size, failures.inspect
+          assert_match(/\Atpl_x\.H throws 1 more error than before with the condition out of the macro \(lines 1, 3\): /,
+                       failures[0])
+          assert_match(/\Atpl_new\.H throws 1 more error than before with the condition out of the macro \(line 1\): /, failures[1])
+          failures.each { |f| assert_includes f, '`ah_domain_error_if(c) << "f(): " << value`' }
+        end
+      end
+    end
+  end
+
   private
 
   # A test with two std::vector, a and b, apart from the assertion that a

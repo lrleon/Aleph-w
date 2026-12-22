@@ -317,6 +317,92 @@ def long_failures(before, files_details)
 end
 
 
+# The macros of ah-errors.H that throw an error: each one throws as it is,
+# and with _if, _unless, _if_constexpr or _unless_constexpr it throws
+# under its condition. A test checks the list against ah-errors.H
+ERROR_MACROS = %w[ah_bad_alloc ah_domain_error ah_fatal_error ah_invalid_argument ah_length_error
+                  ah_logic_error ah_out_of_range_error ah_overflow_error ah_range_error
+                  ah_runtime_error ah_underflow_error].freeze
+
+ERROR_MACRO_WITH_CONDITION = /\A(?:#{ERROR_MACROS.join('|')})_(?:if|unless)(?:_constexpr)?\z/.freeze
+
+# Whether the token at i ends the condition of an if, an attribute such as
+# [[unlikely]] and an opening brace aside: in `if (c) { ah_X() ...`, the
+# token before ah_X()
+def ends_the_condition_of_an_if?(tokens, i)
+  i -= 1 if i >= 0 && tokens[i] == '{'
+  while i >= 1 && tokens[i] == ']' && tokens[i - 1] == ']'
+    i -= 2
+    i -= 1 while i >= 1 && !(tokens[i] == '[' && tokens[i - 1] == '[')
+    i -= 2
+  end
+  return false unless i >= 0 && tokens[i] == ')'
+
+  depth = 0
+  i.downto(0) do |j|
+    depth += 1 if tokens[j] == ')'
+    depth -= 1 if tokens[j] == '('
+    next unless depth.zero?
+
+    k = j - 1
+    k -= 1 if k >= 0 && tokens[k] == 'constexpr'
+    return k >= 0 && tokens[k] == 'if' && (k.zero? || tokens[k - 1] != '#') # not an #if
+  end
+  false
+end
+
+
+# The lines, from 1, where the code of content throws an error of
+# ah-errors.H with its condition out of the macro: under an if, as in
+# `if (c) ah_domain_error() << ...`, or with a constant one, as in
+# `if (c) { ah_domain_error_if(true) << ...; }` or a lone
+# `ah_domain_error_if(true)`. The condition goes in the macro,
+# `ah_domain_error_if(c) << ...`, and a throw without one is
+# `ah_domain_error() << ...`. A macro after something else that the if does
+# first, or after an else or a case, has no condition to take
+def misplaced_error_conditions(content)
+  tokens, lines, = cpp_scan(content)
+  tokens.each_index.filter_map do |i|
+    t = tokens[i]
+    next unless tokens[i + 1] == '('
+
+    constant = t.match?(ERROR_MACRO_WITH_CONDITION) && %w[true false 0 1].include?(tokens[i + 2]) &&
+               tokens[i + 3] == ')'
+    under_an_if = ERROR_MACROS.include?(t) && tokens[i + 2] == ')' && ends_the_condition_of_an_if?(tokens, i - 1)
+    lines[i] + 1 if constant || under_an_if
+  end
+end
+
+
+# Whether path is a file of the library, in the root of the repository,
+# whose throws are checked: all but ah-errors.H, which defines the macros
+def throw_checked_library_file?(path)
+  !path.include?('/') && (HEADER_EXTS + ['.C']).include?(File.extname(path)) && path != 'ah-errors.H'
+end
+
+
+# A failure for each file of the library among files_details that throws
+# more errors with their condition out of the macro than before, in the
+# revision that the changes start from (merge_base()). Counting by file,
+# moving code adds none
+def throw_failures(before, files_details)
+  files_details.filter_map do |detail|
+    path = detail[:path]
+    next unless throw_checked_library_file?(path) && File.exist?(path)
+
+    current = misplaced_error_conditions(File.read(path))
+    previous = misplaced_error_conditions(git_show_optional("#{before}:#{detail[:old_path] || path}") || '')
+    added = current.size - previous.size
+    next unless added.positive?
+
+    "#{path} throws #{added} more #{added == 1 ? 'error' : 'errors'} than before with the condition " \
+      "out of the macro (#{current.size == 1 ? 'line' : 'lines'} #{current.join(', ')}): write `ah_domain_error_if(c) << \"f(): \" << value`, " \
+      'not an if around `ah_domain_error()` or `ah_domain_error_if(true)`, and `ah_domain_error()` ' \
+      'where there is no condition'
+  end
+end
+
+
 def mit_license_header?(path)
   begin
     head = path.read.lines.first(80)
@@ -447,6 +533,7 @@ def main
   end
 
   failures.concat(long_failures(before, files_details))
+  failures.concat(throw_failures(before, files_details))
   failures.concat(moved_from_failures(before, files_details)) unless files_details.empty?
 
   unless failures.empty?
