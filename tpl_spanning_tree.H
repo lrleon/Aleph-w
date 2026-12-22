@@ -374,6 +374,15 @@ public:
  * @endcode
  *
  * @note The algorithm uses the `Spanning_Tree` control bit on nodes and arcs.
+ * @note At the end, the cookie of each node and arc of the graph leads to its
+ *       image in the tree, or is `nullptr` if it is out of the tree. During
+ *       the search, the filter sees in the items that the tree does not have
+ *       yet the cookies that they had before; or `nullptr` if the target was
+ *       not empty, as what it had, to which they may point, is freed before
+ *       the search.
+ * @note If the search throws, the target keeps the part of the tree that was
+ *       built, which the cookies of the items that the search had taken lead
+ *       to; those of the others are `nullptr`.
  *
  * @tparam GT Graph type (must satisfy Aleph graph concept).
  * @tparam SA Arc filter type (default: `Dft_Show_Arc<GT>`).
@@ -389,19 +398,48 @@ class Find_Breadth_First_Spanning_Tree
 {
   SA sa;
 
-  // Main BFS algorithm to build spanning tree
+  // At the end of a search, also if it throws, sets to nullptr the cookies
+  // of the items out of the tree, which the target keeps
+  struct Unmap
+  {
+    GT & g;
+
+    // Sets to nullptr the cookies of the items without the mark
+    void clear() const
+    {
+      for (typename GT::Node_Iterator it(g); it.has_curr(); it.next())
+        if (typename GT::Node * p = it.get_curr(); not IS_NODE_VISITED(p, Spanning_Tree))
+          NODE_COOKIE(p) = nullptr;
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next())
+        if (typename GT::Arc * a = it.get_curr(); not IS_ARC_VISITED(a, Spanning_Tree))
+          ARC_COOKIE(a) = nullptr;
+    }
+
+    ~Unmap() { clear(); }
+  };
+
+  // Main BFS algorithm to build spanning tree. It is built in the target
+  // itself: a graph of a user may have no default constructor, or data of
+  // its own that swap() does not exchange
   void build_tree(GT & g, typename GT::Node * gp, GT & tree)
   {
     // Reset control bits for fresh traversal
     g.reset_bit_nodes(Spanning_Tree);
     g.reset_bit_arcs(Spanning_Tree);
 
-    // Ensure output tree is empty
-    clear_graph(tree); 
+    Unmap unmap{g};
+    if (tree.get_num_nodes() > 0)
+      {
+        // The cookies of g may point to what the target has, and the filter
+        // may follow them. Nothing has the mark yet, so all are cleared
+        unmap.clear();
+        clear_graph(tree);
+      }
 
     // Create root node in tree and establish mapping; the cookie is
     // cleared, else the mapping would compose with a former tree
     auto tp = tree.insert_node(gp->get_info());
+    NODE_BITS(gp).set_bit(Spanning_Tree, true); // Mark as visited
     NODE_COOKIE(gp) = nullptr;
     GT::map_nodes(gp, tp);
 
@@ -410,37 +448,36 @@ class Find_Breadth_First_Spanning_Tree
     for (Node_Arc_Iterator<GT, SA> i(gp, sa); i.has_curr(); i.next_ne())
       q.put(i.get_current_arc_ne());
 
-    // Mark starting node as visited
-    NODE_BITS(gp).set_bit(Spanning_Tree, true); 
-
     // BFS loop
     while (not q.is_empty()) 
       {
         auto garc = q.get(); 
-        ARC_BITS(garc).set_bit(Spanning_Tree, true); 
         auto gsrc = g.get_src_node(garc);  
         auto gtgt = g.get_tgt_node(garc);
 
         // Skip if both endpoints already visited
         if (IS_NODE_VISITED(gsrc, Spanning_Tree) and 
             IS_NODE_VISITED(gtgt, Spanning_Tree))
-          continue;
+          continue; // not an arc of the tree: it stays without the mark
+
+        ARC_BITS(garc).set_bit(Spanning_Tree, true);
+        ARC_COOKIE(garc) = nullptr; // else it would compose with a former tree
 
         // Ensure gsrc is the visited node and gtgt is the new one
         if (IS_NODE_VISITED(gtgt, Spanning_Tree))
           std::swap(gsrc, gtgt);
 
         auto tsrc = mapped_node<GT>(gsrc);
-        NODE_BITS(gtgt).set_bit(Spanning_Tree, true);
 
-        // Create new node in tree and establish mapping
+        // Create new node in tree and establish mapping. It is marked only
+        // then: if the insertion throws, the guard clears its cookie
         auto ttgt = tree.insert_node(gtgt->get_info());
+        NODE_BITS(gtgt).set_bit(Spanning_Tree, true);
         NODE_COOKIE(gtgt) = nullptr;
         GT::map_nodes(gtgt, ttgt);
 
         // Create new arc in tree and establish mapping
         auto tarc = tree.insert_arc(tsrc, ttgt, garc->get_info());
-        ARC_COOKIE(garc) = nullptr;
         GT::map_arcs(garc, tarc);
         
         // Check if spanning tree is complete
@@ -461,6 +498,7 @@ class Find_Breadth_First_Spanning_Tree
             q.put(current_arc);
           }
       }
+
   }
 
 public:
@@ -480,14 +518,15 @@ public:
    * @param[in] g Source graph to compute spanning tree from.
    * @param[in] gnode Starting node for the BFS traversal.
    * @param[out] tree Output graph that will contain the spanning tree.
-   *             Will be cleared before construction.
+   *             What it had is freed before the search.
    *
    * @throw std::bad_alloc If memory allocation fails.
    * @throw std::invalid_argument If `gnode` is `nullptr`.
    *
    * @note Uses the `Spanning_Tree` control bit on nodes and arcs.
    * @note After execution, nodes and arcs in `tree` are mapped to their
-   *       corresponding elements in `g` via cookies.
+   *       corresponding elements in `g` via cookies; the cookies of the
+   *       others of `g` are `nullptr`.
    */
   void operator () (GT & g, typename GT::Node * gnode, GT & tree) 
   {

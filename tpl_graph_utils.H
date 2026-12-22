@@ -1150,7 +1150,13 @@ namespace Aleph {
    * (useful when building all components).
    *
    * @note Uses the `Build_Subtree` control bit on both nodes and arcs.
-   * @note Uses cookies to map nodes/arcs between `g` and `sg`.
+   * @note Uses cookies to map nodes/arcs between `g` and `sg`. What the
+   *       cookies of the copied items of `g` had before is lost.
+   * @note The marks are not reset, so that several calls build a component
+   *       each. The cookie of a node that has the mark on entry, if it is
+   *       not `nullptr`, is taken for its image; its arcs are not copied
+   *       again, and neither is an arc that has the mark. Reset the marks
+   *       before the first call.
    *
    * @param[in] g Original graph.
    * @param[out] sg Destination graph (expected to be initially empty).
@@ -1182,21 +1188,23 @@ namespace Aleph {
       [[gnu::always_inline]] ALEPH_FLATTEN
       void next_arc() noexcept(noexcept(it.next_ne())) { it.next_ne(); }
 
-      // Marks p, counts it and gives its frame, with its image in sg,
-      // which it inserts if p has none
+      // Inserts in sg the image of p, which has none, and maps them. The
+      // cookie of p is its image only if p has the mark of the visit:
+      // another algorithm may have left something in it
+      [[gnu::always_inline]] static void insert_image(GT & sgr, typename GT::Node * p)
+      {
+        typename GT::Node * sg_p = sgr.insert_node(p->get_info());
+        NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
+        GT::map_nodes(p, sg_p);
+      }
+
+      // Marks p, which has its image, counts it and gives its frame
       [[gnu::always_inline]] static Frame
-      visit(const GT & gr, GT & sgr, typename GT::Node * p, size_t & count)
+      visit(const GT & gr, typename GT::Node * p, size_t & count)
       {
         NODE_BITS(p).set_bit(Build_Subtree, true);
         ++count;
-
-        auto sg_p = mapped_node<GT>(p);
-        if (sg_p == nullptr) // not mapped yet
-          {
-            sg_p = sgr.insert_node(p->get_info());
-            GT::map_nodes(p, sg_p);
-          }
-        return Frame(gr, p, sg_p);
+        return Frame(gr, p, mapped_node<GT>(p));
       }
 
       // Copies into sg the arcs that were not visited, with their targets,
@@ -1215,17 +1223,18 @@ namespace Aleph {
             // store that could change the iterator
             auto g_tgt  = it.get_tgt_node_ne();
             ARC_BITS(arc).set_bit(Build_Subtree, true);
-            auto sg_tgt = mapped_node<GT>(g_tgt);
-            if (sg_tgt == nullptr) // sg_tgt mapped in sg?
-              {
-                sg_tgt = sgr.insert_node(g_tgt->get_info());
-                GT::map_nodes(g_tgt, sg_tgt);
-              }
+            // a visit that only made a list marks a node without an image:
+            // it gets one, but is not visited again
+            const bool visited = IS_NODE_VISITED(g_tgt, Build_Subtree);
+            if (not visited or mapped_node<GT>(g_tgt) == nullptr)
+              insert_image(sgr, g_tgt);
 
+            auto sg_tgt = mapped_node<GT>(g_tgt);
             auto sg_arc = sgr.insert_arc(sg_src, sg_tgt, arc->get_info());
+            ARC_COOKIE(arc) = nullptr; // else map_arcs() would compose with it
             GT::map_arcs(arc, sg_arc);
 
-            if (not IS_NODE_VISITED(g_tgt, Build_Subtree))
+            if (not visited)
               return g_tgt;
           }
         return nullptr;
@@ -1238,13 +1247,15 @@ namespace Aleph {
     // here until it visits a node; then it waits in frames, where it goes
     // on when it comes back.
     Dfs_Stack<Frame> frames;
-    Frame here = Frame::visit(g, sg, g_src, node_count);
+    NODE_BITS(g_src).set_bit(Build_Subtree, true); // before its map_nodes(), as always
+    Frame::insert_image(sg, g_src);
+    Frame here = Frame::visit(g, g_src, node_count);
     while (true)
       {
         if (auto g_tgt = here.next_to_visit(sg))
           { // the iterator stays on the arc to g_tgt, as in a recursion
             frames.push(std::move(here));
-            here = Frame::visit(g, sg, g_tgt, node_count);
+            here = Frame::visit(g, g_tgt, node_count);
             continue;
           }
 
@@ -1257,7 +1268,7 @@ namespace Aleph {
             f.next_arc(); // past the arc to the node that was visited
             if (auto g_tgt = f.next_to_visit(sg))
               {
-                here = Frame::visit(g, sg, g_tgt, node_count);
+                here = Frame::visit(g, g_tgt, node_count);
                 break;
               }
             frames.pop();
@@ -1449,11 +1460,13 @@ namespace Aleph {
    * - Resets the `Spanning_Tree` control bit on all nodes and arcs.
    * - Uses the `Spanning_Tree` control bit on both nodes and arcs.
    * - Maps nodes and arcs between `g` and the returned tree via cookies.
+   * - Sets to `nullptr` the cookies of the arcs out of the tree.
    *
    * @param[in,out] g Graph to traverse.
    * @param[in] gp Start node (must be non-null and belong to `g`).
    * @return A mapped spanning tree of the reachable component.
-   * @throw bad_alloc If there is not enough memory.
+   * @throw bad_alloc If there is not enough memory. Then the cookies of
+   *        the arcs, and those of the nodes reached, are `nullptr`.
    *
    * @ingroup Graphs
    * @see find_depth_first_spanning_tree()
@@ -1464,7 +1477,30 @@ namespace Aleph {
     g.reset_bit_nodes(Spanning_Tree);
     g.reset_bit_arcs(Spanning_Tree);
 
+    // An arc out of the tree maps to nothing: the cookie that a former
+    // tree left may point to an arc that was freed with it
+    g.reset_cookie_arcs();
+
     GT tree;
+
+    // If it fails, the cookies that point to tree, which is freed, are set
+    // to nullptr: those of the nodes reached and those of the arcs
+    struct Unmap_If_It_Fails
+    {
+      GT & g;
+      const int exceptions = std::uncaught_exceptions();
+
+      ~Unmap_If_It_Fails()
+      {
+        if (std::uncaught_exceptions() == exceptions)
+          return;
+
+        for (typename GT::Node_Iterator it(g); it.has_curr(); it.next())
+          if (typename GT::Node * p = it.get_curr(); IS_NODE_VISITED(p, Spanning_Tree))
+            NODE_COOKIE(p) = nullptr;
+        g.reset_cookie_arcs();
+      }
+    } const unmap_if_it_fails{g};
 
     // insert_node() frees the node if it cannot take it
     auto tp = tree.insert_node(new typename GT::Node(gp));
@@ -1479,13 +1515,14 @@ namespace Aleph {
     while (not q.is_empty()) 
       {
         auto garc = q.get(); 
-        ARC_BITS(garc).set_bit(Spanning_Tree, true);
         auto gsrc = g.get_src_node(garc);  
         auto gtgt = g.get_tgt_node(garc);
 
         if (IS_NODE_VISITED(gsrc, Spanning_Tree) and 
             IS_NODE_VISITED(gtgt, Spanning_Tree))
-          continue;
+          continue; // not an arc of the tree: it stays without the mark
+
+        ARC_BITS(garc).set_bit(Spanning_Tree, true);
 
         if (IS_NODE_VISITED(gtgt, Spanning_Tree)) // gtgt visited?
           std::swap(gsrc, gtgt); // make gsrc the visited endpoint
@@ -1500,7 +1537,6 @@ namespace Aleph {
 
         // Insert and map the new tree arc.
         auto tarc = tree.insert_arc(tsrc, ttgt, garc->get_info());
-        ARC_COOKIE(garc) = nullptr;
         GT::map_arcs(garc, tarc);
         if (tree.get_num_nodes() == g.get_num_nodes())
           break; 

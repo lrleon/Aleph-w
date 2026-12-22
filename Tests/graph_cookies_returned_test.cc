@@ -60,8 +60,8 @@
  *   with each allocation failing;
  * - on networks that take the canceling of cycles through each of its
  *   exits, with each algorithm of maximum flow, with one of a user that
- *   writes in every cookie of the network, and with each allocation of
- *   the maximum flow failing.
+ *   writes in every cookie of the network, and with each allocation
+ *   failing.
  *
  * The algorithms that gave the cookies back before go through the same
  * check: the colorings of Graph_Coloring.H, the matchings of Blossom.H and
@@ -81,11 +81,7 @@
  *   counts badly, throws and loses memory, and with an allocation that
  *   fails, with which it loses the arcs that it has out of its network;
  * - the matching of the flow on a digraph, where it reads a null pointer
- *   on some;
- * - the canceling of cycles with an allocation of the search of a cycle
- *   failing: Bellman_Ford deletes then what the cookies of the residual
- *   network point to, which is not its own: a node of the network of the
- *   caller, or what the maximum flow left in the cookie of one.
+ *   on some.
  */
 
 #include <algorithm>
@@ -1617,27 +1613,6 @@ namespace
     }
   };
 
-  /// The allocation of a starved maximum flow that fails, counted from 1
-  size_t starved_at = 0;
-
-  /// The maximum flows of the library, with one of their allocations
-  /// failing: the one of number starved_at of each call. The allocations
-  /// of the rest of the canceling do not fail
-  template <template <class> class Algo>
-  struct Starved
-  {
-    /// Algo, with its allocation of number starved_at failing
-    template <class Net>
-    struct Maximum_Flow
-    {
-      typename Net::Flow_Type operator () (Net & net) const
-      {
-        const Fail_At fail(starved_at);
-        return Algo<Net>()(net);
-      }
-    };
-  };
-
   /// A maximum flow that throws when it has its flow, and has written in
   /// every cookie of the network
   template <class Net>
@@ -1702,32 +1677,6 @@ namespace
     add_canceling<Net, Capacity_Scaling_Maximum_Flow>(r, "Capacity_Scaling_Maximum_Flow");
     add_canceling<Net, HLPP_Maximum_Flow>(r, "HLPP_Maximum_Flow");
     add_canceling<Net, Scribbling_Maximum_Flow>(r, "Scribbling_Maximum_Flow");
-    return r;
-  }
-
-  template <class Net, template <class> class Max_Flow>
-  void add_starved(DynList<Canceling<Net>> & r, const std::string & max_flow)
-  {
-    r.append(Canceling<Net>{"max_flow_min_cost_by_cycle_canceling<" + max_flow + ">()", [] (Net & net)
-      {
-        (void) max_flow_min_cost_by_cycle_canceling<Net, Starved<Max_Flow>::template Maximum_Flow>(net);
-        return flow_of(net);
-      }});
-  }
-
-  /// The canceling with each maximum flow of the library, starved
-  template <class Net>
-  DynList<Canceling<Net>> starved_cancelings()
-  {
-    DynList<Canceling<Net>> r;
-    add_starved<Net, Ford_Fulkerson_Maximum_Flow>(r, "Ford_Fulkerson_Maximum_Flow");
-    add_starved<Net, Edmonds_Karp_Maximum_Flow>(r, "Edmonds_Karp_Maximum_Flow");
-    add_starved<Net, Fifo_Preflow_Maximum_Flow>(r, "Fifo_Preflow_Maximum_Flow");
-    add_starved<Net, Heap_Preflow_Maximum_Flow>(r, "Heap_Preflow_Maximum_Flow");
-    add_starved<Net, Random_Preflow_Maximum_Flow>(r, "Random_Preflow_Maximum_Flow");
-    add_starved<Net, Dinic_Maximum_Flow>(r, "Dinic_Maximum_Flow");
-    add_starved<Net, Capacity_Scaling_Maximum_Flow>(r, "Capacity_Scaling_Maximum_Flow");
-    add_starved<Net, HLPP_Maximum_Flow>(r, "HLPP_Maximum_Flow");
     return r;
   }
 
@@ -1809,15 +1758,11 @@ TYPED_TEST(CancelingReturnsCookies, EveryExitWithEveryMaximumFlowGivesBackTheCoo
                             << kept.first;
 }
 
-// Each allocation of the maximum flow of the canceling fails in turn, with
-// each maximum flow of the library, which change the cookies in their own
-// ways, and a maximum flow throws when it has written in them all.
-//
-// The allocations of the search of the cycles do not fail here: with one
-// of them failing, Bellman_Ford deletes what the cookies of the residual
-// network point to, which is not its own: a node of the network that the
-// canceling is given, or what the maximum flow left in the cookie of one
-TYPED_TEST(CancelingReturnsCookies, AMaximumFlowThatThrowsLeavesTheCookies)
+// Each allocation of the canceling fails in turn, those of the maximum flow
+// and those of the search of the cycles, with each maximum flow of the
+// library, which change the cookies in their own ways, and with that of a
+// user; and a maximum flow throws when it has written in them all
+TYPED_TEST(CancelingReturnsCookies, AnAllocationThatFailsLeavesTheCookies)
 {
   using Net = TypeParam;
 
@@ -1838,48 +1783,50 @@ TYPED_TEST(CancelingReturnsCookies, AMaximumFlowThatThrowsLeavesTheCookies)
   if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
     return; // ThreadSanitizer replaces the global operator new
 
-  const auto all = starved_cancelings<Net>();
+  const auto all = cancelings<Net>();
   Failures kept;
   for (auto it = all.get_it(); it.has_curr(); it.next_ne())
     {
       const Canceling<Net> & c = it.get_curr();
+      if (c.name.starts_with("Max_Flow"))
+        continue; // the class only calls the function
       size_t failed = 0;
-      for (const Net_Case net_case : {Net_Case::two_routes, Net_Case::two_cycles})
-        for (const Before before : {Before::null, Before::marks})
-          for (starved_at = 1; ; ++starved_at)
-            {
-              ASSERT_LT(starved_at, 100000U) << c.name << " never ends";
-              Built_Net<Net> b(net_case);
-              Array<char> marks;
-              set_cookies(b.net, before, marks);
-              const Cookies<Net> was(b.net);
-              bool threw = false;
-              std::string got;
-              try
-                {
-                  got = result_of(c, b.net);
-                }
-              catch (const std::bad_alloc &)
-                {
-                  threw = true;
-                }
-              const size_t refused = refused_allocations; // of the Fail_At of the maximum flow
-              ++kept.runs;
-              failed += threw ? 1 : 0;
-              if (const auto e = was.differ_from(b.net); not e.empty())
-                kept.add(c.name + " on " + result_of(net_case).name + ", cookies " + name_of(before)
-                         + ", at the allocation " + std::to_string(starved_at) + (threw ? ", which it threw: " : ": ")
-                         + e);
-              if (refused == 0)
-                {
-                  // The maximum flow did not reach the allocation: the canceling went to its end
-                  EXPECT_EQ(got, result_of(net_case).result) << c.name << " on " << result_of(net_case).name;
-                  break;
-                }
-            }
+      for (const auto & [net_case, before] : {std::pair{Net_Case::two_routes, Before::null},
+                                              std::pair{Net_Case::two_cycles, Before::marks}})
+        for (size_t at = 1; ; ++at)
+          {
+            ASSERT_LT(at, 100000U) << c.name << " never ends";
+            Built_Net<Net> b(net_case);
+            Array<char> marks;
+            set_cookies(b.net, before, marks);
+            const Cookies<Net> was(b.net);
+            bool threw = false;
+            std::string got;
+            try
+              {
+                const Fail_At fail(at);
+                got = result_of(c, b.net);
+              }
+            catch (const std::bad_alloc &)
+              {
+                threw = true;
+              }
+            const size_t refused = refused_allocations;
+            ++kept.runs;
+            failed += threw ? 1 : 0;
+            if (const auto e = was.differ_from(b.net); not e.empty())
+              kept.add(c.name + " on " + result_of(net_case).name + ", cookies " + name_of(before)
+                       + ", at the allocation " + std::to_string(at) + (threw ? ", which it threw: " : ": ")
+                       + e);
+            if (refused == 0)
+              {
+                // It did not reach the allocation: the canceling went to its end
+                EXPECT_EQ(got, result_of(net_case).result) << c.name << " on " << result_of(net_case).name;
+                break;
+              }
+          }
       EXPECT_GT(failed, 0U) << c.name << " threw no bad_alloc";
     }
-  starved_at = 0;
 
   EXPECT_EQ(kept.count, 0U) << kept.count << " of " << kept.runs << " calls do not give back the cookies:"
                             << kept.first;
