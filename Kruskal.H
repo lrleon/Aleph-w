@@ -167,7 +167,8 @@ namespace Aleph
         has been painted.
 
         The arcs are sorted in an array of their own, so the order of the
-        arcs of g does not change.
+        arcs of g does not change. It maps nothing, and does not touch the
+        cookies of g.
 
         @param[in] g The graph for which to compute the minimum spanning tree.
         @throw domain_error If g is a digraph.
@@ -213,38 +214,57 @@ namespace Aleph
     /** @brief Paints the MST on g and copies it to a separate tree graph.
 
         First paints the spanning tree arcs on g, then creates a copy of
-        the MST in the tree parameter.
+        the MST in the tree parameter, mapped through the cookies. The
+        cookie of an arc out of the tree is set to `nullptr`.
 
         @param[in] g The graph for which to compute the minimum spanning tree.
         @param[out] tree The graph where the resulting minimum spanning tree
-               will be stored. This graph is cleared before the algorithm starts.
+               will be stored. This graph is cleared once the tree is painted,
+               so that the filter, which is called once for each arc, sees
+               what it had before.
         @throw bad_alloc If there is not enough memory to construct the tree.
         @throw domain_error If g is a digraph.
     */
     void paint_min_spanning_tree(const GT & g, GT & tree)
     {
       paint_min_spanning_tree(g);
+
+      // The cookies go before the items of tree, to which they may point:
+      // an arc out of the new tree maps to nothing, and a node that a
+      // failure below leaves without its image, too. The filter has
+      // already seen every arc, and is not called again: it may read the
+      // cookies
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
+        {
+          auto ga = it.get_current_arc_ne();
+          ARC_COOKIE(ga) = nullptr;
+        }
+      for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
+        {
+          typename GT::Node * p = it.get_curr(); // it may give a view
+          NODE_COOKIE(p) = nullptr;
+        }
+
       clear_graph(tree); // clear destination graph
 
-      // A cookie left by an earlier mapping, perhaps to a tree that no
-      // longer exists, would be chained to the new one by map_nodes() and
-      // map_arcs(), so it is cleared first
+      // map_nodes() and map_arcs() would chain a cookie left by an earlier
+      // mapping to the new one: they are cleared above
       for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto gp = it.get_curr();
           auto tp = tree.insert_node(gp->get_info());
-          NODE_COOKIE(gp) = nullptr;
           GT::map_nodes(gp, tp);
         }
 
-      typedef Paint_Filt<GT, SA> F;
-      for (Arc_Iterator<GT, F> it(g, F(sa)); it.has_curr(); it.next_ne())
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto ga = it.get_current_arc_ne();
+          if (not IS_ARC_VISITED(ga, Aleph::Spanning_Tree))
+            continue;
+
           auto tsrc = mapped_node<GT>(g.get_src_node(ga));
           auto ttgt = mapped_node<GT>(g.get_tgt_node(ga));
           auto ta = tree.insert_arc(tsrc, ttgt, ga->get_info());
-          ARC_COOKIE(ga) = nullptr;
           GT::map_arcs(ga, ta);
         }
     }
@@ -253,7 +273,7 @@ namespace Aleph
 
         @param[in] g The graph for which to compute the minimum spanning tree.
         @param[out] tree The graph where the resulting minimum spanning tree
-               will be stored. This graph is cleared before the algorithm starts.
+               will be stored. This graph is cleared once the tree is painted.
         @throw bad_alloc If there is not enough memory to construct the tree.
                In this case, the value of tree is indeterminate and not clean.
         @throw domain_error If g is a digraph.
