@@ -2373,17 +2373,37 @@ static inline long &node_height(typename Net::Node *p)
   return NODE_COUNTER(p);
 }
 
-/// Initialize node heights with BFS distance to the sink.
+/** Initialize node heights with BFS distance to the sink, through the
+    arcs in either direction: each node takes one more than the node from
+    which the search reached it.
+
+    The nodes must have been reset by reset_nodes(), which leaves their
+    counters, the heights, at zero. The search marks them with the bit
+    Breadth_First and touches nothing of the arcs: a traversal of the
+    graph reset them, with their cookies, which update() of a
+    Net_Cap_Graph needs in its auxiliary network.
+*/
 template <class Net>
 static inline void init_height_in_nodes(Net &net)
 {
-  Graph_Traverse_BFS<Net, Node_Arc_Iterator<Net>>(net).exec(
-    net.get_sink(), [&net](typename Net::Node *p, typename Net::Arc *a)
+  using Node = typename Net::Node;
+  Node *sink = net.get_sink();
+  DynListQueue<Node *> queue;
+  NODE_BITS(sink).set_bit(Aleph::Breadth_First, true);
+  queue.put(sink);
+  while (not queue.is_empty())
     {
-      if (a)
-        node_height<Net>(p) = node_height<Net>(net.get_tgt_node(a)) + 1;
-      return true;
-    });
+      Node *p = queue.get();
+      for (Node_Arc_Iterator<Net> it(p); it.has_curr(); it.next_ne())
+        {
+          Node *q = net.get_connected_node(it.get_curr_ne(), p);
+          if (NODE_BITS(q).get_bit(Aleph::Breadth_First))
+            continue;
+          NODE_BITS(q).set_bit(Aleph::Breadth_First, true);
+          node_height<Net>(q) = node_height<Net>(p) + 1;
+          queue.put(q);
+        }
+    }
 }
 
 /// Enqueue an active node if it is not already enqueued.
