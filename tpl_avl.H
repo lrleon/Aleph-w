@@ -350,19 +350,8 @@ public:
   [[nodiscard]] Node *search(const Key &key) const
     noexcept(nothrow_compare_v<Compare, Key>)
   {
-    Node *p = root;
-    while (p != Node::NullPtr)
-      {
-        __builtin_prefetch(LLINK(p));
-        __builtin_prefetch(RLINK(p));
-        if (cmp(key, KEY(p)))
-          p = LLINK(p);
-        else if (cmp(KEY(p), key))
-          p = RLINK(p);
-        else
-          return p;
-      }
-    return nullptr;
+    Node *p = searchInBinTree(root, key, cmp);
+    return p == Node::NullPtr ? nullptr : p;
   }
 
   /** Insert the node pointed by `p` in the tree.
