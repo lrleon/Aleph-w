@@ -279,7 +279,7 @@ private:
         get_neighbors_by_side(SE_CHILD(node), side, neighbors);
         break;
       default:
-        ah_domain_error_if(true) << "Invalid side value";
+        ah_domain_error() << "Invalid side value";
     }
 }
 
