@@ -356,6 +356,26 @@ TEST(CACheckpointSafety, AsyncWriterPersistsAllSubmitted)
 }
 
 // =====================================================================
+// flush() throws the first write failure of the worker, and only once
+// =====================================================================
+
+TEST(CACheckpointSafety, AsyncWriterFlushThrowsAWriteFailureOnce)
+{
+  const auto dir = tmp_dir("async_failure");
+  const auto plain = dir / "plain";
+  std::ofstream(plain) << "a file, not a directory";
+
+  Engine eng(random_grid(8, 3), make_game_of_life_rule(), Moore<2, 1>{});
+  Async_Checkpoint_Writer<Engine> writer;
+  writer.submit(eng, plain / "never.bin"); // its directory is a file
+  EXPECT_THROW(writer.flush(), std::runtime_error);
+  EXPECT_NO_THROW(writer.flush());
+  EXPECT_EQ(writer.total_written(), 0u);
+
+  std::filesystem::remove_all(dir);
+}
+
+// =====================================================================
 // Drop_Oldest policy actually drops queued tasks under back-pressure
 // =====================================================================
 
