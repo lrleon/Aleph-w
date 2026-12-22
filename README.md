@@ -455,7 +455,7 @@ The repository ships two complementary workflows:
   `ubuntu-24.04` × `gcc`, `clang` × `Debug`, `Release`) plus the
   `coverage`, `sanitizers`, `tsan`, `ubsan` and `without-gsl` jobs.
 * `.github/workflows/ci-platform.yml` — Phase 16's multi-platform fan-out:
-  `build-macos` (`macos-13`/`macos-14`), `build-arm64-linux`
+  `build-macos` (`macos-15-intel`/`macos-15`), `build-arm64-linux`
   (`ubuntu-24.04-arm`) and `build-windows` (`windows-2022` × `msvc` with
   GSL, `clang-cl` without it). The Windows leg runs on `workflow_dispatch`, the weekly
   cron and `master` pushes; the others gate every PR. A dispatch may run the
