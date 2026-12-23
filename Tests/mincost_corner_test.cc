@@ -1244,6 +1244,33 @@ TEST(MinCostCornersWide, TheCostOfTheFlowDoesNotHangOnTheOrder)
     net.insert_arc(a, t, 10, -e18);
     solve(net, 10, false);
   }
+  // A sum beyond 128 bits on the way: along a path of 64 arcs of flow
+  // 2^60, of costs 2^62 and -2^62 in turn, the 32 of 2^62 first added up
+  // to 2^127, and threw, and not interleaved; in long long, their
+  // products do not fit
+  for (const bool interleaved : {false, true})
+    {
+      constexpr int length = 64;
+      Cost_Net<long long> net;
+      Array<Cost_Net<long long>::Node *> nodes;
+      for (int i = 0; i <= length; ++i)
+        nodes.append(net.insert_node());
+      auto insert = [&] (int i)
+        {
+          net.insert_arc(nodes(i), nodes(i + 1), 1LL << 60, i % 2 == 0 ? 1LL << 62 : -(1LL << 62));
+        };
+      if (interleaved)
+        for (int i = 0; i < length; ++i)
+          insert(i);
+      else
+        {
+          for (int i = 0; i < length; i += 2)
+            insert(i);
+          for (int i = 1; i < length; i += 2)
+            insert(i);
+        }
+      solve(net, 1LL << 60, false);
+    }
   {
     Cost_Net<long long> net;
     net.insert_arc(net.insert_node(), net.insert_node(), 10, e18);

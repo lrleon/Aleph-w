@@ -471,7 +471,11 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  @param[in,out] net Flow network with costs (flow values are modified in place).
  *  @return Pair of (max_flow, min_cost), of the whole flow, with what the
  *          network had: on a second run, the same. With a floating flow,
- *          a cost beyond the type is infinity.
+ *          the cost adds up arc by arc in the type: a product or a sum on
+ *          the way beyond it is infinite, and then the cost is infinite,
+ *          or NaN if it meets one of the other sign, as flows of 2
+ *          through arcs of costs -0.75 DBL_MAX and 0.75 DBL_MAX, whose
+ *          cost is 0.
  *
  *  @throws std::domain_error If the network does not have a single source and
  *          single sink, if the initial residual graph has a negative-cost
@@ -838,10 +842,13 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   // back to those of the entry. In an int, a flow of 3 through an arc of
   // cost 1e9 overflowed it. An integer cost adds up in 128 bits, where
   // the compiler has them: a product of two numbers of 64 bits fits
-  // there, and so the sum, as with 2^62 arcs of the largest product it
-  // would not; so it throws only if the cost does not fit, whatever the
-  // order of the arcs. In long long, costs of 3e18, 3e18, -3e18 and -3e18
-  // along a path of flow 2 overflowed in that order, and not in another
+  // there, but not always a sum of two of them, which wraps around; the
+  // sum counts how many times it does, up or down, and the cost fits only
+  // if those cancel and what is left fits in the type. The count and the
+  // sum, modulo 2^128, do not hang on the order of the arcs: 32 arcs of
+  // flow 2^60 and cost 2^62 before 32 of cost -2^62 overflowed, and not
+  // interleaved. In long long, costs of 3e18, 3e18, -3e18 and -3e18 along
+  // a path of flow 2 overflowed in that order, and not in another
   Sum total{0};
   bool fits = true;
 #if ALEPH_MINCOST_INT128
@@ -849,9 +856,14 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
     {
       __extension__ typedef __int128 Exact;
       Exact exact = 0;
-      for (Arc_Iterator<Net> it(net); fits and it.has_curr(); it.next_ne())
-        fits = not __builtin_add_overflow(exact, Exact(it.get_curr_ne()->flow) * Exact(it.get_curr_ne()->cost), &exact);
-      fits = fits and exact >= Exact(std::numeric_limits<Flow_Type>::min())
+      std::ptrdiff_t wraps = 0;  // the cost is exact + wraps * 2^128
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          const Exact product = Exact(it.get_curr_ne()->flow) * Exact(it.get_curr_ne()->cost);
+          if (__builtin_add_overflow(exact, product, &exact))
+            wraps += product > 0 ? 1 : -1;
+        }
+      fits = wraps == 0 and exact >= Exact(std::numeric_limits<Flow_Type>::min())
              and exact <= Exact(std::numeric_limits<Flow_Type>::max());
       if (fits)
         total = Sum(exact);
