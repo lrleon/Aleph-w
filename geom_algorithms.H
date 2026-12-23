@@ -207,6 +207,7 @@
 #include <memory>
 #include <limits>
 #include <cmath>
+#include <concepts>
 
 #include <ah-unique.H>
 #include <tpl_dynBinHeap.H>
@@ -13516,10 +13517,6 @@ public:
 // GeomNumber Concept (C++20)
 // ============================================================================
 
-#if __cplusplus >= 202002L
-
-#include <concepts>
-
 /**
  * @brief C++20 concept for types usable as geometry numeric types.
  *
@@ -13561,8 +13558,6 @@ concept GeomNumberType = requires(T a, T b, int i) {
 static_assert(GeomNumberType<Geom_Number>, "Geom_Number must satisfy GeomNumberType");
 static_assert(GeomNumberType<double>, "double must satisfy GeomNumberType");
 static_assert(GeomNumberType<long long>, "long long must satisfy GeomNumberType");
-
-#endif  // C++20
 }  // namespace Aleph
 
 #endif  // GEOM_ALGORITHMS_H

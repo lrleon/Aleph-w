@@ -324,3 +324,16 @@ TEST(ExperimentalAsync, DisabledWithoutOptIn)
   EXPECT_EQ(ALEPH_HAS_EXPERIMENTAL_ASYNC, 0);
 }
 #endif
+
+// The bridge is there when it is asked for, as experimental_async_on_test
+// does, and the compiler has coroutines: also with MSVC, which keeps
+// __cplusplus at 199711L unless it is given /Zc:__cplusplus
+TEST(ExperimentalAsync, OnWhenAskedForAndTheCompilerHasCoroutines)
+{
+#if ALEPH_ENABLE_EXPERIMENTAL_ASYNC && defined(__cpp_impl_coroutine) && \
+    __cpp_impl_coroutine >= 201902L
+  EXPECT_EQ(ALEPH_HAS_EXPERIMENTAL_ASYNC, 1);
+#else
+  EXPECT_EQ(ALEPH_HAS_EXPERIMENTAL_ASYNC, 0);
+#endif
+}
