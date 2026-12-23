@@ -541,27 +541,50 @@ namespace Aleph
                                         long long, F>;
 
     /// a + b in `r`, if an integer sum fits in its type; a floating one
-    /// always does.
+    /// always does. If not, `r` stays. GCC and Clang check with their
+    /// builtin, which the hot loops of the paths of least cost need; other
+    /// compilers compare with the bounds.
     template <typename T>
     [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
     {
       if constexpr (std::is_integral_v<T>)
-        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
-            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
-          return false;
+        {
+#if defined(__GNUC__)
+          T s;
+          if (__builtin_add_overflow(a, b, &s))
+            return false;
+          r = s;
+          return true;
+#else
+          if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+              or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+            return false;
+#endif
+        }
       r = a + b;
       return true;
     }
 
     /// a - b in `r`, if an integer difference fits in its type; a
-    /// floating one always does.
+    /// floating one always does. If not, `r` stays; as add_fits(), with
+    /// the builtin of GCC and Clang.
     template <typename T>
     [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
     {
       if constexpr (std::is_integral_v<T>)
-        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
-            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
-          return false;
+        {
+#if defined(__GNUC__)
+          T s;
+          if (__builtin_sub_overflow(a, b, &s))
+            return false;
+          r = s;
+          return true;
+#else
+          if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+              or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+            return false;
+#endif
+        }
       r = a - b;
       return true;
     }

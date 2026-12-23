@@ -172,22 +172,13 @@ namespace mincost_detail
     return b > Sum{0} ? std::numeric_limits<Sum>::max() : std::numeric_limits<Sum>::lowest();
   }
 
-  /// a - b in Sum. For an integer Sum, a difference beyond it throws
-  /// overflow_error.
-  template <typename Sum>
-  Sum subtract_costs(const Sum & a, const Sum & b)
-  {
-    Sum r = Sum{0};
-    ah_overflow_error_if(not netcost_detail::sub_fits(a, b, r))
-      << "successive_shortest_paths: a difference of costs does not fit in its type";
-    return r;
-  }
-
   /// reduced_cost(), computed in Sum. For an integer Sum, each sum is
   /// checked, from the left, and one beyond Sum throws overflow_error: in
   /// the residual of an arc of cost LLONG_MIN, its opposite overflowed,
-  /// and so the cost is subtracted last. A floating one is as
-  /// reduced_cost() gives it, with its rounding.
+  /// and so the cost is subtracted last. The two sums are checked at once,
+  /// with one exception, as Dijkstra computes one for each arc that it
+  /// looks at. A floating one is as reduced_cost() gives it, with its
+  /// rounding.
   template <typename Sum, class Net>
   Sum checked_reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
   {
@@ -198,9 +189,13 @@ namespace mincost_detail
         const Sum cost = arc->cost;
         const Sum pi_src = info<Sum>(net.get_src_node(arc)).potential;
         const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
-        if (forward)
-          return subtract_costs(add_costs<true>(cost, pi_src), pi_tgt);
-        return subtract_costs(subtract_costs(pi_tgt, pi_src), cost);
+        Sum partial = Sum{0}, r = Sum{0};
+        const bool fits = forward
+          ? netcost_detail::add_fits(cost, pi_src, partial) and netcost_detail::sub_fits(partial, pi_tgt, r)
+          : netcost_detail::sub_fits(pi_tgt, pi_src, partial) and netcost_detail::sub_fits(partial, cost, r);
+        ah_overflow_error_if(not fits)
+          << "successive_shortest_paths: a reduced cost does not fit in its type";
+        return r;
       }
   }
 
