@@ -1063,6 +1063,48 @@ TEST_F(CirculationTest, FloatingSumsBeyondTheTypeThrow)
                                     [] (Net::Arc * a) { return a->cap; }));
 }
 
+// The cookies of the nodes are those of the user when a circulation ends,
+// also when it throws, and while it reads the demands: the sums of the
+// lower bounds of each node use them for a while, without code of the
+// user between
+TEST_F(CirculationTest, TheCookiesOfTheNodesStayTheirs)
+{
+  using Net = Plain_Net<short>;
+  for (const bool fits : {true, false})
+    {
+      Net net;
+      Array<Net::Node *> nodes;
+      int marks[3];
+      for (int i = 0; i < 3; ++i)
+        {
+          nodes.append(net.insert_node());
+          NODE_COOKIE(nodes(i)) = &marks[i];
+        }
+      const short bound = fits ? 10 : 20000;
+      net.insert_arc(nodes(0), nodes(1), bound);
+      net.insert_arc(nodes(0), nodes(2), bound);
+      net.insert_arc(nodes(1), nodes(0), bound);
+      net.insert_arc(nodes(2), nodes(0), bound);
+      size_t seen = 0, theirs = 0;
+      auto demand = [&] (Net::Node * p)
+        {
+          ++seen;
+          for (int i = 0; i < 3; ++i)
+            if (p == nodes(i) and NODE_COOKIE(p) == &marks[i])
+              ++theirs;
+          return short(0);
+        };
+      auto lower = [] (Net::Arc * a) { return a->cap; };
+      if (fits)
+        EXPECT_TRUE(solve_circulation(net, demand, lower).feasible);
+      else
+        EXPECT_THROW(solve_circulation(net, demand, lower), std::range_error);
+      EXPECT_EQ(theirs, seen) << fits;
+      for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(NODE_COOKIE(nodes(i)), &marks[i]) << fits << ' ' << i;
+    }
+}
+
 // An infinite demand is no residue of rounding: within an epsilon of its
 // own infinite scale, it went to 0, and an infinite supply and demand
 // over an arc of capacity 5 were a circulation. There is none, nor

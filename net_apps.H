@@ -240,7 +240,11 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // Neumann), so that the two sides of a node subtract as the numbers
   // they add up: bounds of 1e9 in and out of a node beside one of 1e-5
   // that leaves it gave 1.0013580322265625e-05 as its adjusted demand,
-  // and the 1e-5 that another node took did not balance it
+  // and the 1e-5 that another node took did not balance it. The sums of
+  // each node are in an array, whose items the cookies of the nodes point
+  // to while the arcs add up, without code of the user between: then the
+  // cookies get back what they had, which the sums keep. In a map of the
+  // nodes, the sums cost the circulation half again of what it did
   if (not bounded)
     return result;
   struct Lower_Sums
@@ -250,6 +254,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     size_t arcs = 0;   // how many arcs it has, twice a loop
     Flow_Type out_lost{0};  // for a floating flow, what rounding took from out
     Flow_Type in_lost{0};   // and from in
+    void *cookie = nullptr;  // what the cookie of the node had
   };
   // sum += x, if it fits; with a floating flow, what the rounding of a
   // finite sum takes goes to lost
@@ -268,30 +273,43 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       else
         return netcost_detail::add_fits(sum, x, sum);
     };
-  DynMapTree<Node *, Lower_Sums> lower_sums;
-  for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
+  // reserved, the array does not move its items as they go in
+  auto lower_sums = Array<Lower_Sums>::create_reserved(original_nodes.size());
+  for (Node *v : original_nodes)
+    {
+      Lower_Sums &sums = lower_sums.append(Lower_Sums{});
+      sums.cookie = NODE_COOKIE(v);
+      NODE_COOKIE(v) = &sums;
+    }
+  bool bounds_fit = true;
+  for (auto it = original_arcs.get_it(); bounds_fit and it.has_curr(); it.next_ne())
     {
       const Arc_Bounds &b = it.get_curr();
-      Lower_Sums &from = lower_sums[net.get_src_node(b.arc)];
-      Lower_Sums &to = lower_sums[net.get_tgt_node(b.arc)];
-      const bool fits = add_bound(from.out, from.out_lost, b.lower)
-                        and add_bound(to.in, to.in_lost, b.lower);
-      ah_range_error_if(not fits)
-        << "solve_circulation: the lower bounds of the arcs that leave a node, or of those that "
-        << "enter it, add up beyond its type";
+      Lower_Sums &from = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_src_node(b.arc)));
+      Lower_Sums &to = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_tgt_node(b.arc)));
+      bounds_fit = add_bound(from.out, from.out_lost, b.lower) and add_bound(to.in, to.in_lost, b.lower);
       ++from.arcs;
       ++to.arcs;
     }
+  {
+    size_t i = 0;
+    for (Node *v : original_nodes)
+      NODE_COOKIE(v) = lower_sums(i++).cookie;
+  }
+  ah_range_error_if(not bounds_fit)
+    << "solve_circulation: the lower bounds of the arcs that leave a node, or of those that "
+    << "enter it, add up beyond its type";
   constexpr bool signed_integer = std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>;
   DynMapTree<Node *, Flow_Type> adjusted;
   Flow_Type need{0}, give{0};  // what the nodes need, and what they give
+  size_t node_index = 0;
   for (Node *v : original_nodes)
     {
+      const Lower_Sums &sums = lower_sums(node_index++);
       Flow_Type d = get_demand(v);
       if constexpr (signed_integer)
         ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
           << "solve_circulation: the demand of a node is the least number of its type";
-      const Lower_Sums &sums = lower_sums[v];
       [[maybe_unused]] Flow_Type scale{0};
       if constexpr (std::is_floating_point_v<Flow_Type>)
         scale = std::abs(d) + sums.out + sums.in;
