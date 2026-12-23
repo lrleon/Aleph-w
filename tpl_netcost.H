@@ -572,12 +572,13 @@ namespace Aleph
     /// a + b in `r`, if an integer sum fits in its type; a floating one
     /// always does. If not, `r` stays. GCC and Clang check with their
     /// builtin, which the hot loops of the paths of least cost need; other
-    /// compilers compare with the bounds (portable_add_fits()).
+    /// compilers, and a bool, which GCC does not let the builtin take,
+    /// compare with the bounds (portable_add_fits()).
     template <typename T>
     [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
     {
 #if defined(__GNUC__)
-      if constexpr (std::is_integral_v<T>)
+      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
         {
           T s;
           if (__builtin_add_overflow(a, b, &s))
@@ -597,7 +598,7 @@ namespace Aleph
     [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
     {
 #if defined(__GNUC__)
-      if constexpr (std::is_integral_v<T>)
+      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
         {
           T s;
           if (__builtin_sub_overflow(a, b, &s))

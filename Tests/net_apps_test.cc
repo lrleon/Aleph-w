@@ -941,6 +941,21 @@ TEST_F(CirculationTest, ANetWithAnArcIteratorOfItsOwnCirculates)
   EXPECT_TRUE(r.feasible);
 }
 
+// A flow of bool circulates: GCC does not let the builtins that check a
+// sum take a bool, and a circulation of one did not compile
+TEST_F(CirculationTest, ABoolFlowCirculates)
+{
+  Plain_Net<bool> net;
+  auto u = net.insert_node(), v = net.insert_node();
+  auto uv = net.insert_arc(u, v, true);
+  auto vu = net.insert_arc(v, u, true);
+  const auto r = solve_circulation(net, [] (Plain_Net<bool>::Node *) { return false; },
+                                   [] (Plain_Net<bool>::Arc *) { return false; });
+  EXPECT_TRUE(r.feasible);
+  EXPECT_FALSE(r.flow.find(uv));
+  EXPECT_FALSE(r.flow.find(vu));
+}
+
 // An infinite demand is no residue of rounding: within an epsilon of its
 // own infinite scale, it went to 0, and an infinite supply and demand
 // over an arc of capacity 5 were a circulation. There is none, nor
