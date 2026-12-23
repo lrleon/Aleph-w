@@ -160,6 +160,52 @@ Is_Item<T> is_item(T * item) noexcept
     return std::string(name) + ", cookies " + std::to_string(static_cast<int>(before))
       + ", failure " + std::to_string(n);
   }
+
+  /// Checks that `c`, a copy of the graph of `s` that ended, maps each
+  /// item with its image, which has the information of the original, and
+  /// in its cookie what the original had, or the original if it had
+  /// nothing. A function with loops, and not lambdas: within the generic
+  /// lambda of with_each_copy(), the lambdas of each node and each arc
+  /// stopped MSVC with an internal error
+  template <class GT>
+  void expect_mapped_images(Sample<GT> & s, GT & c, const char * name, const Before before)
+  {
+    ASSERT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where(name, before);
+    ASSERT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where(name, before);
+    size_t i = 0;
+    for (Node_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
+      {
+        auto p = it.get_curr_ne();
+        auto q = mapped_node<GT>(p);
+        void * had = s.nodes(i++);
+        ASSERT_TRUE(c.exists_node(is_item(q))) << where(name, before);
+        EXPECT_EQ(q->get_info(), p->get_info()) << where(name, before);
+        EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had) << where(name, before);
+      }
+    size_t j = 0;
+    for (Arc_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
+      {
+        auto a = it.get_curr_ne();
+        auto b = mapped_arc<GT>(a);
+        void * had = s.arcs(j++);
+        ASSERT_TRUE(c.exists_arc(is_item(b))) << where(name, before);
+        EXPECT_EQ(b->get_info(), a->get_info()) << where(name, before);
+        EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had) << where(name, before);
+        EXPECT_EQ(c.get_src_node(b), mapped_node<GT>(s.g.get_src_node(a))) << where(name, before);
+        EXPECT_EQ(c.get_tgt_node(b), mapped_node<GT>(s.g.get_tgt_node(a))) << where(name, before);
+      }
+  }
+
+  /// Checks that the cookies of the items of `c`, a copy without a
+  /// mapping, are null: a function with loops, as expect_mapped_images()
+  template <class GT>
+  void expect_null_cookies(GT & c, const char * name, const Before before)
+  {
+    for (Node_Iterator<GT> it(c); it.has_curr(); it.next_ne())
+      EXPECT_EQ(NODE_COOKIE(it.get_curr_ne()), nullptr) << where(name, before);
+    for (Arc_Iterator<GT> it(c); it.has_curr(); it.next_ne())
+      EXPECT_EQ(ARC_COOKIE(it.get_curr_ne()), nullptr) << where(name, before);
+  }
 }
 
 template <class GT>
@@ -275,27 +321,7 @@ TYPED_TEST(CopyMapping, ACopyMapsEachItemWithItsImage)
           s.set(before);
           TypeParam c;
           copy(c, s.g);
-          ASSERT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where(name, before);
-          ASSERT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where(name, before);
-          size_t i = 0, j = 0;
-          s.g.for_each_node([&] (auto p)
-            {
-              auto q = mapped_node<TypeParam>(p);
-              void * had = s.nodes(i++);
-              ASSERT_TRUE(c.exists_node(is_item(q))) << where(name, before);
-              EXPECT_EQ(q->get_info(), p->get_info()) << where(name, before);
-              EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had) << where(name, before);
-            });
-          s.g.for_each_arc([&] (auto a)
-            {
-              auto b = mapped_arc<TypeParam>(a);
-              void * had = s.arcs(j++);
-              ASSERT_TRUE(c.exists_arc(is_item(b))) << where(name, before);
-              EXPECT_EQ(b->get_info(), a->get_info()) << where(name, before);
-              EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had) << where(name, before);
-              EXPECT_EQ(c.get_src_node(b), mapped_node<TypeParam>(s.g.get_src_node(a))) << where(name, before);
-              EXPECT_EQ(c.get_tgt_node(b), mapped_node<TypeParam>(s.g.get_tgt_node(a))) << where(name, before);
-            });
+          expect_mapped_images(s, c, name, before);
         }
     });
 }
@@ -354,24 +380,26 @@ TYPED_TEST(CopyMapping, ACopyToAnotherTypeMapsAndFailsAlike)
           ASSERT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where("to another type", before);
           ASSERT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where("to another type", before);
           size_t i = 0, j = 0;
-          s.g.for_each_node([&] (auto p)
+          for (Node_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
             {
+              auto p = it.get_curr_ne();
               auto q = mapped_node<GT, To>(p);
               void * had = s.nodes(i++);
               ASSERT_TRUE(c.exists_node(is_item(q))) << where("to another type", before);
               EXPECT_EQ(q->get_info(), p->get_info()) << where("to another type", before);
               EXPECT_EQ(NODE_COOKIE(q), had == nullptr ? static_cast<void *>(p) : had)
                 << where("to another type", before);
-            });
-          s.g.for_each_arc([&] (auto a)
+            }
+          for (Arc_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
             {
+              auto a = it.get_curr_ne();
               auto b = mapped_arc<GT, To>(a);
               void * had = s.arcs(j++);
               ASSERT_TRUE(c.exists_arc(is_item(b))) << where("to another type", before);
               EXPECT_EQ(b->get_info(), a->get_info()) << where("to another type", before);
               EXPECT_EQ(ARC_COOKIE(b), had == nullptr ? static_cast<void *>(a) : had)
                 << where("to another type", before);
-            });
+            }
         }
       EXPECT_GE(failures, s.g.get_num_nodes() + s.g.get_num_arcs()) << where("to another type", before);
     }
@@ -461,20 +489,22 @@ TYPED_TEST(CopyMapping, BuildSubgraphDoesNotTakeTheCookiesOfAnotherForItsOwn)
       ASSERT_EQ(sg.get_num_arcs(), m) << where("build_subgraph()", before);
       ASSERT_EQ(s.g.get_num_nodes(), n) << where("build_subgraph()", before);
       ASSERT_EQ(s.g.get_num_arcs(), m) << where("build_subgraph()", before);
-      s.g.for_each_node([&] (auto p)
+      for (Node_Iterator<TypeParam> it(s.g); it.has_curr(); it.next_ne())
         {
+          auto p = it.get_curr_ne();
           auto q = mapped_node<TypeParam>(p);
           ASSERT_TRUE(sg.exists_node(is_item(q))) << where("build_subgraph()", before);
           EXPECT_EQ(q->get_info(), p->get_info());
           EXPECT_EQ(mapped_node<TypeParam>(q), p);
-        });
-      s.g.for_each_arc([&] (auto a)
+        }
+      for (Arc_Iterator<TypeParam> it(s.g); it.has_curr(); it.next_ne())
         {
+          auto a = it.get_curr_ne();
           auto b = mapped_arc<TypeParam>(a);
           ASSERT_TRUE(sg.exists_arc(is_item(b))) << where("build_subgraph()", before);
           EXPECT_EQ(b->get_info(), a->get_info());
           EXPECT_EQ(mapped_arc<TypeParam>(b), a);
-        });
+        }
     }
 }
 
@@ -493,8 +523,7 @@ TYPED_TEST(CopyMapping, ACopyWithoutAMappingTouchesNoCookie)
           EXPECT_TRUE(s.untouched()) << where(name, before);
           EXPECT_EQ(c.get_num_nodes(), s.g.get_num_nodes()) << where(name, before);
           EXPECT_EQ(c.get_num_arcs(), s.g.get_num_arcs()) << where(name, before);
-          c.for_each_node([&] (auto p) { EXPECT_EQ(NODE_COOKIE(p), nullptr) << where(name, before); });
-          c.for_each_arc([&] (auto a) { EXPECT_EQ(ARC_COOKIE(a), nullptr) << where(name, before); });
+          expect_null_cookies(c, name, before);
         };
       check(GT(), "copy_graph()", [] (auto & c, GT & g) { copy_graph(c, g, false); });
       check(GT(), "inter_copy_graph()", [] (auto & c, GT & g) { inter_copy_graph(c, g, false); });
@@ -613,18 +642,19 @@ TYPED_TEST(CopyMapping, TheFunctorOfTheArcsSeesTheNodesMapped)
   GT c;
   inter_copy_graph<GT, GT, Dft_Copy_Node<GT, GT>, Labeler>(c, s.g, true);
   EXPECT_EQ(Labeler::found, 2 * s.g.get_num_arcs());
-  s.g.for_each_node([&] (auto p)
+  for (Node_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
     {
-      auto q = mapped_node<GT>(p);
+      auto q = mapped_node<GT>(it.get_curr_ne());
       ASSERT_TRUE(c.exists_node(is_item(q)));
       EXPECT_EQ(NODE_COOKIE(q), &Labeler::label);
-    });
-  s.g.for_each_arc([&] (auto a)
+    }
+  for (Arc_Iterator<GT> it(s.g); it.has_curr(); it.next_ne())
     {
+      auto a = it.get_curr_ne();
       auto b = mapped_arc<GT>(a);
       ASSERT_TRUE(c.exists_arc(is_item(b)));
       EXPECT_EQ(ARC_COOKIE(b), a);
-    });
+    }
 }
 
 namespace
