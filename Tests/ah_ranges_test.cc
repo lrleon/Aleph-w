@@ -41,6 +41,16 @@
 #include <string>
 #include <type_traits>
 
+// ALEPH_HAS_RANGES given before ah-ranges.H skips its detection, as the header
+// says: OnWhenTheStandardLibraryHasRanges then checks that the value stays
+#ifdef ALEPH_HAS_RANGES
+#  if ALEPH_HAS_RANGES
+#    define AH_RANGES_TEST_GIVEN 1
+#  else
+#    define AH_RANGES_TEST_GIVEN 0
+#  endif
+#endif
+
 #include <ah-ranges.H>
 #include <htlist.H>
 #include <tpl_dynArray.H>
@@ -76,10 +86,14 @@ TEST(RangesFeatureDetection, CompileTimeChecks) {
 // The ranges of Aleph are on when the standard library has std::ranges, also
 // with MSVC, which keeps __cplusplus at 199711L unless it is given
 // /Zc:__cplusplus. They are off only when asked to be (ALEPH_NO_RANGES) and
-// with the std::views of libc++ before 16
+// with the std::views of libc++ before 16; an ALEPH_HAS_RANGES given before
+// the header stays as it was given
 TEST(RangesFeatureDetection, OnWhenTheStandardLibraryHasRanges) {
-#if defined(ALEPH_NO_RANGES) || !defined(__cpp_lib_ranges) || \
-    __cpp_lib_ranges < 202106L || \
+#if defined(ALEPH_NO_RANGES)
+    EXPECT_EQ(ALEPH_HAS_RANGES, 0);
+#elif defined(AH_RANGES_TEST_GIVEN)
+    EXPECT_EQ(ALEPH_HAS_RANGES, AH_RANGES_TEST_GIVEN);
+#elif !defined(__cpp_lib_ranges) || __cpp_lib_ranges < 202106L || \
     (defined(_LIBCPP_VERSION) && _LIBCPP_VERSION < 160000)
     EXPECT_EQ(ALEPH_HAS_RANGES, 0);
 #else
