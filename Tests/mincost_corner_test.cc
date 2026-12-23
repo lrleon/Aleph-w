@@ -535,3 +535,212 @@ TEST(MinCostCornersWide, TheCostOfALongLongFlowIsChecked)
         }
     }
 }
+
+// A cycle of negative cost apart from the paths: one of -1.1e9 in an int,
+// whose potentials went below INT_MIN, and one of -2^62 in a long long,
+// below LLONG_MIN, saturated, and the cycle passed. The first is a
+// negative cycle; the sums of the second do not fit in its type. The
+// flows stay those of the entry
+TEST(MinCostCornersWide, ALargeNegativeCycleIsSeen)
+{
+  {
+    Cost_Net<int> net;
+    auto s = net.insert_node(), t = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+    net.insert_arc(s, t, 1, 1);
+    net.insert_arc(u, v, 1, -1'100'000'000);
+    net.insert_arc(v, u, 1, 0);
+    EXPECT_THROW(successive_shortest_paths(net), std::domain_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+  {
+    constexpr long long half = std::numeric_limits<long long>::max() / 2;
+    Cost_Net<long long> net;
+    auto s = net.insert_node(), t = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+    net.insert_arc(s, t, 1, 1);
+    net.insert_arc(u, v, 1, -half);
+    net.insert_arc(v, u, 1, 0);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+}
+
+// The distances of the paths, sums of costs, do not saturate: one beyond
+// the type throws overflow_error, and one within it is taken. A distance
+// that saturated to max() was taken for a node that the source does not
+// reach, and the flow of a path of 2^63 was 0. A cycle apart, whose
+// potentials are those of nodes not reached, above the type, does not
+// throw
+TEST(MinCostCornersWide, TheDistancesOfThePathsAreChecked)
+{
+  constexpr long long quarter = std::numeric_limits<long long>::max() / 4 + 1;  // 2^61
+  for (const int arcs : {3, 4, 5})
+    {
+      // a chain of arcs of 2^61, or of -2^61, from the source to the sink:
+      // 3 add up to 1.5 2^62, 4 to 2^63, beyond the type, and 5 more
+      for (const long long sign : {1LL, -1LL})
+        {
+          Cost_Net<long long> net;
+          auto p = net.insert_node();
+          {
+            auto z = net.insert_node(), w = net.insert_node();  // apart
+            net.insert_arc(z, w, 1, 1);
+            net.insert_arc(w, z, 1, 1);
+          }
+          for (int i = 0; i < arcs; ++i)
+            {
+              auto q = net.insert_node();
+              net.insert_arc(p, q, 1, sign * quarter);
+              p = q;
+            }
+          if (arcs == 3)
+            {
+              const auto [flow, cost] = successive_shortest_paths(net);
+              EXPECT_EQ(flow, 1) << sign;
+              EXPECT_EQ(cost, sign * 3 * quarter) << sign;
+            }
+          else if (sign > 0 or arcs > 4)
+            {
+              EXPECT_THROW(successive_shortest_paths(net), std::overflow_error) << arcs << ' ' << sign;
+              EXPECT_TRUE(without_flow(net)) << arcs << ' ' << sign;
+            }
+          else
+            {
+              // -2^63 is the least long long
+              const auto [flow, cost] = successive_shortest_paths(net);
+              EXPECT_EQ(flow, 1);
+              EXPECT_EQ(cost, std::numeric_limits<long long>::min());
+            }
+        }
+    }
+}
+
+// ssp_init_potentials() and ssp_shortest_path(), public, add up in the
+// type of the flow as before: a sum beyond it stops at the bound that it
+// passes, and they do not throw
+TEST(MinCostCornersWide, ThePublicHelpersSaturateAsBefore)
+{
+  using Net = Cost_Net<long long>;
+  constexpr long long half = std::numeric_limits<long long>::max() / 2;
+  constexpr long long quarter = std::numeric_limits<long long>::max() / 4 + 1;
+  Net net;
+  auto s = net.insert_node(), t = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+  net.insert_arc(s, t, 1, 1);
+  net.insert_arc(u, v, 1, -half);
+  net.insert_arc(v, u, 1, 0);
+  // the residual of an arc with flow lowers w below the least number
+  auto w = net.insert_node();
+  net.insert_arc(w, v, 1, half)->flow = 1;
+  Array<SSP_Node_Info<long long>> info(net.vsize(), SSP_Node_Info<long long>{});
+  size_t i = 0;
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    NODE_COOKIE(it.get_curr_ne()) = &info(i++);
+
+  EXPECT_NO_THROW(ssp_init_potentials(net, s));
+  EXPECT_EQ(ssp_info<Net>(v).potential, std::numeric_limits<long long>::min());
+  EXPECT_EQ(ssp_info<Net>(w).potential, std::numeric_limits<long long>::min());
+
+  // a chain of four arcs of 2^61 from s, with the potentials at 0: the
+  // distance of its end, 2^63, stops at the largest number, as that of a
+  // node not reached
+  auto p = s;
+  for (int k = 0; k < 4; ++k)
+    {
+      auto q = net.insert_node();
+      net.insert_arc(p, q, 1, quarter);
+      p = q;
+    }
+  Array<SSP_Node_Info<long long>> more(net.vsize(), SSP_Node_Info<long long>{});
+  i = 0;
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    NODE_COOKIE(it.get_curr_ne()) = &more(i++);
+  bool reached = true;
+  EXPECT_NO_THROW(reached = ssp_shortest_path(net, s, p));
+  EXPECT_FALSE(reached);
+  EXPECT_EQ(ssp_info<Net>(p).distance, std::numeric_limits<long long>::max());
+
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    NODE_COOKIE(it.get_curr_ne()) = nullptr;
+}
+
+// A distance at the largest number is that of a node not reached: one
+// that adds up to it exactly throws, and one below it is taken
+TEST(MinCostCornersWide, ADistanceAtTheLargestNumberThrows)
+{
+  constexpr long long half = std::numeric_limits<long long>::max() / 2;  // 2^62 - 1
+  for (const long long last : {half, half + 1})
+    {
+      Cost_Net<long long> net;
+      auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, m, 1, half);
+      net.insert_arc(m, t, 1, last);
+      if (last == half)
+        {
+          const auto [flow, cost] = successive_shortest_paths(net);
+          EXPECT_EQ(flow, 1);
+          EXPECT_EQ(cost, std::numeric_limits<long long>::max() - 1);
+        }
+      else
+        {
+          EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+          EXPECT_TRUE(without_flow(net));
+        }
+    }
+}
+
+// An arc of cost LLONG_MIN: alone, its flow costs that, and its reduced
+// cost, LLONG_MIN + 0 - LLONG_MIN, does not overflow on the way; with a
+// flow of the entry, its residual, of cost -LLONG_MIN, overflowed; and in
+// a cycle apart, the residual gives a potential beyond the largest
+// number, which does not improve any and does not throw; a reduced cost
+// beyond the type throws
+TEST(MinCostCornersWide, AnArcOfTheLeastCost)
+{
+  using Net = Cost_Net<long long>;
+  constexpr long long least = std::numeric_limits<long long>::min();
+  {
+    Net net;
+    net.insert_arc(net.insert_node(), net.insert_node(), 1, least);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, least);
+  }
+  {
+    // the cost of the whole flow, LLONG_MIN - 2, does not fit
+    Net net;
+    auto s = net.insert_node(), x = net.insert_node(), y = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, y, 1, -2);
+    net.insert_arc(s, x, 1, 0)->flow = 1;
+    net.insert_arc(x, y, 1, least)->flow = 1;
+    net.insert_arc(y, t, 2, 0)->flow = 1;
+    Array<long long> before;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      before.append(it.get_curr_ne()->flow);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    size_t i = 0;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      EXPECT_EQ(it.get_curr_ne()->flow, before(i++));
+  }
+  {
+    Net net;
+    auto s = net.insert_node(), t = net.insert_node(), x = net.insert_node(), y = net.insert_node();
+    net.insert_arc(s, t, 1, 1);
+    net.insert_arc(x, y, 1, least)->flow = 1;
+    net.insert_arc(y, x, 1, 0)->flow = 1;
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, least + 1);
+  }
+  {
+    // the reduced cost of a -> t, 0 + 0 - LLONG_MIN, does not fit: it
+    // throws, though the cost of the flow, LLONG_MIN, fits, as the sums
+    // within must fit too
+    Net net;
+    auto s = net.insert_node(), a = net.insert_node(), c = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, a, 1, 0);
+    net.insert_arc(a, t, 1, 0);
+    net.insert_arc(s, c, 1, least);
+    net.insert_arc(c, t, 1, 0);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+}

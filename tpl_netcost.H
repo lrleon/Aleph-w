@@ -1165,6 +1165,19 @@ namespace Aleph
       return true;
     }
 
+    /// a - b in `r`, if an integer difference fits in its type; a
+    /// floating one always does.
+    template <typename T>
+    [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+          return false;
+      r = a - b;
+      return true;
+    }
+
     /// a * b in `r`, if an integer product fits in its type; a floating
     /// one always does.
     template <typename T>

@@ -138,6 +138,72 @@ namespace mincost_detail
     const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
     return forward ? cost + pi_src - pi_tgt : -cost + pi_tgt - pi_src;
   }
+
+  /// a + b in Sum. For an integer Sum, a sum beyond it throws
+  /// overflow_error if Checked, as within successive_shortest_paths(),
+  /// and else goes to the bound that it passes, as the public helpers
+  /// did.
+  template <bool Checked, typename Sum>
+  Sum add_costs(const Sum & a, const Sum & b)
+  {
+    Sum r = Sum{0};
+    const bool fits = netcost_detail::add_fits(a, b, r);
+    ah_overflow_error_if(Checked and not fits)
+      << "successive_shortest_paths: a sum of costs does not fit in its type";
+    if (fits)
+      return r;
+    return b > Sum{0} ? std::numeric_limits<Sum>::max() : std::numeric_limits<Sum>::lowest();
+  }
+
+  /// a - b in Sum. For an integer Sum, a difference beyond it throws
+  /// overflow_error.
+  template <typename Sum>
+  Sum subtract_costs(const Sum & a, const Sum & b)
+  {
+    Sum r = Sum{0};
+    ah_overflow_error_if(not netcost_detail::sub_fits(a, b, r))
+      << "successive_shortest_paths: a difference of costs does not fit in its type";
+    return r;
+  }
+
+  /// reduced_cost(), computed in Sum. For an integer Sum, each sum is
+  /// checked, from the left, and one beyond Sum throws overflow_error: in
+  /// the residual of an arc of cost LLONG_MIN, its opposite overflowed,
+  /// and so the cost is subtracted last. A floating one is as
+  /// reduced_cost() gives it, with its rounding.
+  template <typename Sum, class Net>
+  Sum checked_reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
+  {
+    if constexpr (not std::is_integral_v<Sum>)
+      return reduced_cost<Sum>(net, arc, forward);
+    else
+      {
+        const Sum cost = arc->cost;
+        const Sum pi_src = info<Sum>(net.get_src_node(arc)).potential;
+        const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
+        if (forward)
+          return subtract_costs(add_costs<true>(cost, pi_src), pi_tgt);
+        return subtract_costs(subtract_costs(pi_tgt, pi_src), cost);
+      }
+  }
+
+  /// A relaxation of Bellman-Ford, a + b, or a - b if `minus`, in Sum. A
+  /// potential is never above 0, so a sum beyond the largest number does
+  /// not improve it: it saturates, as the potential of a node whose arc of
+  /// cost LLONG_MIN has a flow. One below the least number throws
+  /// overflow_error if Checked, as within successive_shortest_paths(),
+  /// and saturates else, as ssp_init_potentials() did.
+  template <bool Checked, typename Sum>
+  Sum relax_sum(const Sum & a, const Sum & b, bool minus)
+  {
+    Sum r = Sum{0};
+    if (minus ? netcost_detail::sub_fits(a, b, r) : netcost_detail::add_fits(a, b, r))
+      return r;
+    const bool above = minus ? b < Sum{0} : b > Sum{0};
+    ah_overflow_error_if(Checked and not above)
+      << "successive_shortest_paths: a potential does not fit in its type";
+    return above ? std::numeric_limits<Sum>::max() : std::numeric_limits<Sum>::lowest();
+  }
 } // namespace mincost_detail
 
 /** @brief Compute reduced cost of an arc.
@@ -177,8 +243,10 @@ namespace mincost_detail
 
 namespace mincost_detail
 {
-/// ssp_shortest_path(), with the distances in Sum.
-template <typename Sum, class Net>
+/// ssp_shortest_path(), with the distances in Sum. If Checked, a sum
+/// beyond Sum throws overflow_error, and if not, it saturates, as the
+/// public helper did.
+template <typename Sum, bool Checked, class Net>
 bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
 {
   using Node = typename Net::Node;
@@ -223,17 +291,29 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
           // negative but for rounding, which, with costs that are not
           // exact in binary, as tenths, could take a distance down by an
           // ulp around a cycle forever
-          Sum rc = mincost_detail::reduced_cost<Sum>(net, arc, forward);
+          Sum rc;
+          if constexpr (Checked)
+            rc = mincost_detail::checked_reduced_cost<Sum>(net, arc, forward);
+          else
+            rc = mincost_detail::reduced_cost<Sum>(net, arc, forward);
           if constexpr (std::is_floating_point_v<Flow_Type>)
             if (rc < Flow_Type{0})
               rc = Flow_Type{0};
 
-          // Relaxation (saturate to avoid integer overflow)
+          // Relaxation. A distance that reaches the largest number is that
+          // of a node not reached: if Checked, it throws, and it does not
+          // saturate, as a path of arcs of cost 2^61 in a long long that
+          // ended at 2^63 was not taken
           const Sum INF_D = std::numeric_limits<Sum>::max();
           const Sum ud = info<Sum>(u).distance;
           Sum new_dist;
           if constexpr (std::is_integral_v<Flow_Type>)
-            new_dist = (rc > 0 and ud > INF_D - rc) ? INF_D : ud + rc;
+            {
+              const bool beyond = rc > 0 and ud >= INF_D - rc;
+              ah_overflow_error_if(Checked and beyond)
+                << "successive_shortest_paths: a distance does not fit in its type";
+              new_dist = beyond ? INF_D : ud + rc;
+            }
           else
             new_dist = ud + rc;
           if (new_dist < info<Sum>(v).distance)
@@ -257,7 +337,8 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
  *
  *  @return true if sink is reachable, false otherwise.
  *  @note It adds up the distances in Flow_Type: with an integer flow,
- *  a sum of reduced costs beyond it overflows.
+ *  a distance beyond it is the largest number, as that of a node that it
+ *  does not reach, and a reduced cost beyond it overflows.
  *  successive_shortest_paths() adds them up in long long within, for an
  *  integer flow of fewer bits.
  *  @ingroup Networks
@@ -265,7 +346,7 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
 template <class Net>
 bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
 {
-  return mincost_detail::shortest_path<typename Net::Flow_Type>(net, source, sink);
+  return mincost_detail::shortest_path<typename Net::Flow_Type, false>(net, source, sink);
 }
 
 /** @brief Compute minimum cost maximum flow using Successive Shortest Paths.
@@ -312,9 +393,17 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *
  *  @throws std::overflow_error If the cost of the flow does not fit in
  *          Flow_Type, as that of a flow of 3 through an arc of cost 1e9
- *          in an int. The sums of costs within, of the potentials and
- *          the distances, are in long long for an integer flow of fewer
- *          bits, so that they do not overflow with costs that fit.
+ *          in an int, or if a sum of costs within, a potential below
+ *          the least number, a reduced cost or a distance, does not fit
+ *          in long long, or in Flow_Type if it is not an integer of
+ *          fewer bits; so it may throw though the cost of the flow fits,
+ *          as with an arc of cost LLONG_MIN beside one of cost 0. They
+ *          saturated: a path of arcs of cost 2^61 in a long long was not
+ *          taken, and a negative cycle whose sums passed the least
+ *          number was not seen; such a cycle throws overflow_error, and
+ *          not domain_error. The sums are in long long for an integer
+ *          flow of fewer bits, so that they do not overflow with costs
+ *          that fit.
  *
  *  @note **Exception safety:** strong guarantee — if the function throws,
  *        the network's flow values are not modified.
@@ -355,30 +444,18 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
 
 namespace mincost_detail
 {
-/// ssp_init_potentials(), with the potentials in Sum.
-template <typename Sum, class Net>
+/// ssp_init_potentials(), with the potentials in Sum. If Checked, a sum
+/// beyond Sum throws overflow_error: it saturated, and a negative cycle
+/// whose sums passed the least number was not seen.
+template <typename Sum, bool Checked, class Net>
 bool init_potentials(Net &net)
 {
-
   const Sum INF    = std::numeric_limits<Sum>::max();
-  const Sum LOWEST = std::numeric_limits<Sum>::lowest();
   const size_t n = net.vsize();
 
-  // Overflow-safe addition/subtraction clamped to [LOWEST, INF].
-  auto sat_add = [INF, LOWEST](Sum a, Sum b) noexcept -> Sum {
-    if constexpr (std::is_integral_v<Sum>) {
-      if (b > 0 and a > INF - b)    return INF;
-      if (b < 0 and a < LOWEST - b) return LOWEST;
-    }
-    return a + b;
-  };
-  auto sat_sub = [INF, LOWEST](Sum a, Sum b) noexcept -> Sum {
-    if constexpr (std::is_integral_v<Sum>) {
-      if (b < 0 and a > INF + b)    return INF;
-      if (b > 0 and a < LOWEST + b) return LOWEST;
-    }
-    return a - b;
-  };
+  // A sum below Sum throws if Checked; else, and above it, it saturates
+  auto sat_add = [](Sum a, Sum b) { return relax_sum<Checked>(a, b, false); };
+  auto sat_sub = [](Sum a, Sum b) { return relax_sum<Checked>(a, b, true); };
 
   // With floating costs, a relaxation must win more than the rounding of
   // the sums: a cycle of cost zero, as an arc with a partial flow and its
@@ -496,13 +573,16 @@ bool init_potentials(Net &net)
  *  @return true if no negative cycle detected, false otherwise.
  *  @note It adds up the potentials in Flow_Type, as
  *  successive_shortest_paths() does in long long, for an integer flow
- *  of fewer bits.
+ *  of fewer bits. With an integer flow, a potential beyond it is the
+ *  bound that it passes, and a negative cycle whose sums pass the least
+ *  number may not be seen; successive_shortest_paths() throws
+ *  overflow_error there.
  *  @ingroup Networks
  */
 template <class Net>
 bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
 {
-  return mincost_detail::init_potentials<typename Net::Flow_Type>(net);
+  return mincost_detail::init_potentials<typename Net::Flow_Type, false>(net);
 }
 
 template <FlowNetwork Net>
@@ -538,7 +618,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   } cookie_clearer{net};
 
   // Initialize potentials using Bellman-Ford to handle possible negative costs
-  ah_domain_error_if(not mincost_detail::init_potentials<Sum>(net))
+  ah_domain_error_if(not (mincost_detail::init_potentials<Sum, true>(net)))
     << "successive_shortest_paths: negative-cost cycle detected in residual graph";
 
   // The flows, which go back if something throws, for the strong
@@ -566,7 +646,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   // Main loop: find shortest augmenting paths. A source that is the sink
   // has none: the empty path from it to itself, which it took, augmented
   // nothing, and the loop did not end
-  while (source != sink and mincost_detail::shortest_path<Sum>(net, source, sink))
+  while (source != sink and mincost_detail::shortest_path<Sum, true>(net, source, sink))
     {
       // Find minimum residual capacity on path. One of arcs of infinite
       // capacity has none: the maximum flow is infinite, and the flows go
@@ -614,7 +694,9 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
             mincost_detail::info<Sum>(p).distance < std::numeric_limits<Sum>::max())
           {
             max_distance  = std::max(max_distance, mincost_detail::info<Sum>(p).distance);
-            mincost_detail::info<Sum>(p).potential += mincost_detail::info<Sum>(p).distance;
+            mincost_detail::info<Sum>(p).potential =
+              mincost_detail::add_costs<true>(mincost_detail::info<Sum>(p).potential,
+                                              mincost_detail::info<Sum>(p).distance);
             max_potential = std::max(max_potential, mincost_detail::info<Sum>(p).potential);
           }
 
@@ -622,18 +704,14 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
       // This ensures that for any residual arc (u→v) with u unreachable and v
       // reachable, the reduced cost remains non-negative: the shift by
       // max_distance dominates the largest finite d(v) seen in Dijkstra.
-      // Saturate to avoid integer overflow when both terms are large.
-      Sum unreachable_potential;
-      if constexpr (std::is_integral_v<Sum>)
-        {
-          const Sum INF_P = std::numeric_limits<Sum>::max();
-          unreachable_potential =
-            (max_distance > 0 and max_potential > INF_P - max_distance)
-            ? INF_P
-            : max_potential + max_distance;
-        }
-      else
-        unreachable_potential = max_potential + max_distance;
+      // Saturate to avoid integer overflow when both terms are large: no
+      // reduced cost reads it. Such a node is not reached again, as a path
+      // adds residual arcs only between the nodes that it goes through,
+      // which were reached, and Dijkstra skips an arc without residual
+      // before it reads a potential. Checked, a node apart threw for a
+      // path of arcs of cost 2^61 in a long long
+      const Sum unreachable_potential =
+        mincost_detail::add_costs<false>(max_potential, max_distance);
 
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
         if (auto p = it.get_curr_ne();
