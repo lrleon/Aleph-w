@@ -1286,6 +1286,27 @@ TEST(MinCostCornersWide, TheCostOfTheFlowDoesNotHangOnTheOrder)
   }
 }
 
+// An unsigned cost of 64 bits that does not fit throws overflow_error, and
+// one that fits is exact: with a sign, the product of a flow and a cost of
+// 2^64 - 1 overflowed 128 bits, and in the type it wrapped around to 1
+TEST(MinCostCornersWide, AnUnsignedCostOf64BitsFitsOrThrows)
+{
+  using Net = Cost_Net<unsigned long long>;
+  constexpr unsigned long long largest = std::numeric_limits<unsigned long long>::max();
+  for (const unsigned long long q : {largest, 1ULL << 63, 1ULL << 32})
+    {
+      Net net;
+      net.insert_arc(net.insert_node(), net.insert_node(), q, q);
+      EXPECT_THROW(successive_shortest_paths(net), std::overflow_error) << q;
+      EXPECT_TRUE(without_flow(net)) << q;
+    }
+  Net net;
+  net.insert_arc(net.insert_node(), net.insert_node(), 1ULL << 32, (1ULL << 32) - 1);
+  const auto [flow, cost] = successive_shortest_paths(net);
+  EXPECT_EQ(flow, 1ULL << 32);
+  EXPECT_EQ(cost, (1ULL << 32) * ((1ULL << 32) - 1));
+}
+
 namespace
 {
   /// A network of the user with a member all_arcs() of its own, without

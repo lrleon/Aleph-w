@@ -848,13 +848,17 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   // sum, modulo 2^128, do not hang on the order of the arcs: 32 arcs of
   // flow 2^60 and cost 2^62 before 32 of cost -2^62 overflowed, and not
   // interleaved. In long long, costs of 3e18, 3e18, -3e18 and -3e18 along
-  // a path of flow 2 overflowed in that order, and not in another
+  // a path of flow 2 overflowed in that order, and not in another. An
+  // unsigned cost of 64 bits adds up in 128 bits without a sign, where
+  // the product of two of them fits: with a sign, (2^64 - 1)^2 did not
   Sum total{0};
   bool fits = true;
 #if ALEPH_MINCOST_INT128
   if constexpr (std::is_integral_v<Sum>)
     {
-      __extension__ typedef __int128 Exact;
+      __extension__ typedef __int128 Signed_Exact;
+      __extension__ typedef unsigned __int128 Unsigned_Exact;
+      using Exact = std::conditional_t<std::is_signed_v<Sum>, Signed_Exact, Unsigned_Exact>;
       Exact exact = 0;
       std::ptrdiff_t wraps = 0;  // the cost is exact + wraps * 2^128
       for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
