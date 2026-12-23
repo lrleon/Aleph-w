@@ -540,53 +540,74 @@ namespace Aleph
     using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
                                         long long, F>;
 
+    /// a + b in `r`, if an integer sum fits in its type, by comparing with
+    /// the bounds, as add_fits() does with a compiler without the builtin
+    /// of GCC and Clang; a floating one always does. If not, `r` stays. It
+    /// is apart so that a test runs it with any compiler.
+    template <typename T>
+    [[nodiscard]] bool portable_add_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+          return false;
+      r = a + b;
+      return true;
+    }
+
+    /// a - b in `r`, if an integer difference fits in its type, by
+    /// comparing with the bounds, as portable_add_fits(); a floating one
+    /// always does. If not, `r` stays.
+    template <typename T>
+    [[nodiscard]] bool portable_sub_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+          return false;
+      r = a - b;
+      return true;
+    }
+
     /// a + b in `r`, if an integer sum fits in its type; a floating one
     /// always does. If not, `r` stays. GCC and Clang check with their
     /// builtin, which the hot loops of the paths of least cost need; other
-    /// compilers compare with the bounds.
+    /// compilers compare with the bounds (portable_add_fits()).
     template <typename T>
     [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
     {
+#if defined(__GNUC__)
       if constexpr (std::is_integral_v<T>)
         {
-#if defined(__GNUC__)
           T s;
           if (__builtin_add_overflow(a, b, &s))
             return false;
           r = s;
           return true;
-#else
-          if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
-              or (b < T{0} and a < std::numeric_limits<T>::min() - b))
-            return false;
-#endif
         }
-      r = a + b;
-      return true;
+      else
+#endif
+        return portable_add_fits(a, b, r);
     }
 
     /// a - b in `r`, if an integer difference fits in its type; a
     /// floating one always does. If not, `r` stays; as add_fits(), with
-    /// the builtin of GCC and Clang.
+    /// the builtin of GCC and Clang, or portable_sub_fits().
     template <typename T>
     [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
     {
+#if defined(__GNUC__)
       if constexpr (std::is_integral_v<T>)
         {
-#if defined(__GNUC__)
           T s;
           if (__builtin_sub_overflow(a, b, &s))
             return false;
           r = s;
           return true;
-#else
-          if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
-              or (b > T{0} and a < std::numeric_limits<T>::min() + b))
-            return false;
-#endif
         }
-      r = a - b;
-      return true;
+      else
+#endif
+        return portable_sub_fits(a, b, r);
     }
 
     /// a * b in `r`, if an integer product fits in its type; a floating

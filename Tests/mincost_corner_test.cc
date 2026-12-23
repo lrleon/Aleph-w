@@ -1234,3 +1234,64 @@ TEST(MinCostCornersRounding, TheNetworkForgivesAThousandthOfAnArcAtMost)
       EXPECT_EQ(r.feasible, need == 3.0) << need;
     }
 }
+
+namespace
+{
+  // How many of add_fits(), portable_add_fits(), sub_fits(),
+  // portable_sub_fits() and mul_fits() of a and b, numbers of T, disagree
+  // with the exact result, in E: whether it fits in T, and then the
+  // number, or else `r` as it was
+  template <class T, class E>
+  size_t wrong_checks_on(const E a, const E b)
+  {
+    const E lo = E(std::numeric_limits<T>::min()), hi = E(std::numeric_limits<T>::max());
+    size_t wrong = 0;
+    auto check = [&] (bool (*fits)(const T &, const T &, T &), const E exact)
+      {
+        const T before = T(77);
+        T r = before;
+        const bool expected = exact >= lo and exact <= hi;
+        const bool got = fits(T(a), T(b), r);
+        if (got != expected or (got ? r != T(exact) : r != before))
+          ++wrong;
+      };
+    check(netcost_detail::add_fits<T>, a + b);
+    check(netcost_detail::portable_add_fits<T>, a + b);
+    check(netcost_detail::sub_fits<T>, a - b);
+    check(netcost_detail::portable_sub_fits<T>, a - b);
+    check(netcost_detail::mul_fits<T>, a * b);
+    return wrong;
+  }
+
+  // For every pair of numbers of T, a type of 8 bits
+  template <class T>
+  size_t wrong_checks_of_all()
+  {
+    size_t wrong = 0;
+    for (int a = std::numeric_limits<T>::min(); a <= std::numeric_limits<T>::max(); ++a)
+      for (int b = std::numeric_limits<T>::min(); b <= std::numeric_limits<T>::max(); ++b)
+        wrong += wrong_checks_on<T, int>(a, b);
+    return wrong;
+  }
+}
+
+// The checks of a sum and of a difference, as GCC and Clang do them with
+// their builtin and as other compilers do with the bounds, and that of a
+// product, give what the exact result says for every pair of numbers of a
+// type of 8 bits, signed or not; and, where the compiler has integers of
+// 128 bits, for the corners of a long long. The comparisons with the
+// bounds run with GCC and Clang only here
+TEST(MinCostCornersWide, TheChecksOfASumAreExact)
+{
+  EXPECT_EQ(wrong_checks_of_all<signed char>(), 0u);
+  EXPECT_EQ(wrong_checks_of_all<unsigned char>(), 0u);
+#if ALEPH_MINCOST_INT128
+  __extension__ typedef __int128 Exact;
+  constexpr long long lo = std::numeric_limits<long long>::min(), hi = std::numeric_limits<long long>::max();
+  size_t wrong = 0;
+  for (const long long a : {lo, lo + 1, lo / 2, -3LL, -2LL, -1LL, 0LL, 1LL, 2LL, 3LL, hi / 2, hi - 1, hi})
+    for (const long long b : {lo, lo + 1, lo / 2, -3LL, -2LL, -1LL, 0LL, 1LL, 2LL, 3LL, hi / 2, hi - 1, hi})
+      wrong += wrong_checks_on<long long, Exact>(a, b);
+  EXPECT_EQ(wrong, 0u);
+#endif
+}
