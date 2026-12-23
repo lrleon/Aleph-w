@@ -810,9 +810,11 @@ struct TransshipmentResult
  *  @param get_demand Function returning demand for each node.
  *  @return TransshipmentResult with feasibility and cost.
  *
- *  @throws std::bad_alloc if there is not enough memory, or
- *  std::domain_error if the network has a cycle of negative cost, as
- *  successive_shortest_paths(). Then the arcs have the flows that they had
+ *  @throws std::bad_alloc if there is not enough memory,
+ *  std::domain_error if the network has a cycle of negative cost, or
+ *  std::overflow_error if the cost of the flow, or a sum of costs within,
+ *  does not fit, as successive_shortest_paths(). Then the arcs have the
+ *  flows that they had
  *  on entry, and the super nodes are removed, unless their removal, which
  *  allocates, fails too.
  *
@@ -1017,6 +1019,10 @@ struct AssignmentResult
  *
  *  @throws std::invalid_argument if @p costs is not a square matrix
  *          (any row has a different size than costs.size()).
+ *  @throws std::overflow_error if the cost of the assignment, or a sum
+ *          of costs within, does not fit, as successive_shortest_paths():
+ *          with an int cost, two of INT_MAX. One of INT_MAX is a cost,
+ *          and not a forbidden assignment.
  *
  *  @warning With floating costs, a cost of a far larger magnitude than
  *  the others, as a large penalty that forbids an assignment, can hide
@@ -1147,6 +1153,9 @@ struct TransportationResult
  *
  *  @throws std::invalid_argument if costs.size() != supplies.size(), any
  *          costs[i].size() != demands.size(), or any supply/demand is negative.
+ *  @throws std::overflow_error if the cost of the shipments, or a sum of
+ *          costs within, does not fit, as successive_shortest_paths(). A
+ *          cost of the largest number is a cost, and not a forbidden route.
  *
  *  @warning With floating costs, a cost of a far larger magnitude than
  *  the others, as a large penalty that forbids a route, can hide cheaper
@@ -1161,7 +1170,7 @@ struct TransportationResult
  *    {10, 8, 5},   // Factory 0 to warehouses
  *    {6, 4, 3},    // Factory 1 to warehouses
  *    {9, 7, 8}     // Factory 2 to warehouses
- *  };1
+ *  };
  *
  *  auto result = solve_transportation(supplies, demands, costs);
  *  ```

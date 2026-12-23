@@ -874,3 +874,40 @@ TEST(MinCostCornersWide, TwoPathsOfTheLeastIntCost)
   EXPECT_EQ(cost_in_long_long(net), least);
   EXPECT_LE(cycles, 1u);
 }
+
+// A cost of INT_MAX is a cost, and not the distance of a node not
+// reached: the flow through such an arc is 1, and an assignment or a
+// transportation of that cost is feasible. One whose total does not fit
+// in an int throws overflow_error
+TEST(MinCostCornersWide, TheLargestIntIsACost)
+{
+  constexpr int most = std::numeric_limits<int>::max();
+  {
+    Cost_Net<int> net;
+    net.insert_arc(net.insert_node(), net.insert_node(), 1, most);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, most);
+  }
+  for (const int c : {most, most - 1})
+    {
+      const auto a = solve_assignment<int>({{c}});
+      EXPECT_TRUE(a.feasible) << c;
+      EXPECT_EQ(a.total_cost, c);
+      ASSERT_EQ(a.assignments.size(), 1u);
+      EXPECT_EQ(a.assignments.get_first(), std::make_pair(size_t{0}, size_t{0}));
+
+      const auto t = solve_transportation<int>({1}, {1}, {{c}});
+      EXPECT_TRUE(t.feasible) << c;
+      EXPECT_EQ(t.total_cost, c);
+    }
+
+  // two assignments of INT_MAX, or of 2^30 each, add up beyond an int;
+  // one of 2^30 and one of 2^30 - 1 add up to INT_MAX
+  EXPECT_THROW((void) solve_assignment<int>({{most, most}, {most, most}}), std::overflow_error);
+  EXPECT_THROW((void) solve_assignment<int>({{1 << 30, most}, {most, 1 << 30}}), std::overflow_error);
+  const auto fits = solve_assignment<int>({{1 << 30, most}, {most, (1 << 30) - 1}});
+  EXPECT_TRUE(fits.feasible);
+  EXPECT_EQ(fits.total_cost, most);
+  EXPECT_THROW((void) solve_transportation<int>({2}, {2}, {{most}}), std::overflow_error);
+}
