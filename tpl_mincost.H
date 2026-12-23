@@ -120,6 +120,26 @@ inline SSP_Node_Info<typename Net::Flow_Type> &ssp_info(typename Net::Node *p) n
   return *static_cast<SSP_Node_Info<typename Net::Flow_Type> *>(NODE_COOKIE(p));
 }
 
+namespace mincost_detail
+{
+  /// What ssp_info() gives, with the sums of costs in Sum.
+  template <typename Sum, class Node>
+  SSP_Node_Info<Sum> & info(Node *p) noexcept
+  {
+    return *static_cast<SSP_Node_Info<Sum> *>(NODE_COOKIE(p));
+  }
+
+  /// reduced_cost(), computed in Sum.
+  template <typename Sum, class Net>
+  Sum reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
+  {
+    const Sum cost = arc->cost;
+    const Sum pi_src = info<Sum>(net.get_src_node(arc)).potential;
+    const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
+    return forward ? cost + pi_src - pi_tgt : -cost + pi_tgt - pi_src;
+  }
+} // namespace mincost_detail
+
 /** @brief Compute reduced cost of an arc.
  *
  *  The reduced cost is: c(u,v) + π(u) - π(v)
@@ -128,36 +148,19 @@ inline SSP_Node_Info<typename Net::Flow_Type> &ssp_info(typename Net::Node *p) n
  *  For SSP algorithm, potentials are shortest path distances from source.
  *  This formula guarantees non-negative reduced costs when potentials are optimal.
  *
+ *  @note It adds up in Flow_Type: with an integer flow, a cost and
+ *  potentials whose sum does not fit in it overflow, as within
+ *  successive_shortest_paths() they do not, which adds them up in long
+ *  long for an integer flow of fewer bits.
+ *
  *  @ingroup Networks
  */
 template <class Net>
 typename Net::Flow_Type reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
 {
-  using Flow_Type = typename Net::Flow_Type;
-
-  auto src = net.get_src_node(arc);
-  auto tgt = net.get_tgt_node(arc);
-
-  Flow_Type pi_src = ssp_info<Net>(src).potential;
-  Flow_Type pi_tgt = ssp_info<Net>(tgt).potential;
-
-  // Forward arc: src -> tgt with cost arc->cost
-  // Reduced cost = cost + π(src) - π(tgt)
-  if (forward)
-    return arc->cost + pi_src - pi_tgt;
-
-  // Backward arc: tgt -> src with cost -arc->cost
-  // Reduced cost = -cost + π(tgt) - π(src)
-  return -arc->cost + pi_tgt - pi_src;
+  return mincost_detail::reduced_cost<typename Net::Flow_Type>(net, arc, forward);
 }
 
-/** @brief Find shortest path using Dijkstra with potentials.
- *
- *  Uses reduced costs to ensure non-negative edge weights.
- *
- *  @return true if sink is reachable, false otherwise.
- *  @ingroup Networks
- */
 namespace mincost_detail
 {
   // Whether two totals of flow are the same: exactly, or, for a floating
@@ -172,23 +175,26 @@ namespace mincost_detail
   }
 } // namespace mincost_detail
 
-template <class Net>
-bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
+namespace mincost_detail
+{
+/// ssp_shortest_path(), with the distances in Sum.
+template <typename Sum, class Net>
+bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
 {
   using Node = typename Net::Node;
   using Arc = typename Net::Arc;
   using Flow_Type = typename Net::Flow_Type;
 
-  const Flow_Type INF = std::numeric_limits<Flow_Type>::max();
+  const Sum INF = std::numeric_limits<Sum>::max();
 
   // Reset distances
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    ssp_info<Net>(it.get_curr_ne()).reset();
+    info<Sum>(it.get_curr_ne()).reset();
 
-  ssp_info<Net>(source).distance = 0;
+  info<Sum>(source).distance = 0;
 
   // Priority queue: (distance, node)
-  using PQ_Entry = std::pair<Flow_Type, Node *>;
+  using PQ_Entry = std::pair<Sum, Node *>;
   DynBinHeap<PQ_Entry> pq;
 
   pq.insert({0, source});
@@ -197,7 +203,7 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
     {
       auto [dist, u] = pq.getMin();
 
-      if (dist > ssp_info<Net>(u).distance)
+      if (dist > info<Sum>(u).distance)
         continue;  // Outdated entry
 
       // Explore all adjacent arcs
@@ -217,31 +223,49 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
           // negative but for rounding, which, with costs that are not
           // exact in binary, as tenths, could take a distance down by an
           // ulp around a cycle forever
-          Flow_Type rc = reduced_cost<Net>(net, arc, forward);
+          Sum rc = mincost_detail::reduced_cost<Sum>(net, arc, forward);
           if constexpr (std::is_floating_point_v<Flow_Type>)
             if (rc < Flow_Type{0})
               rc = Flow_Type{0};
 
           // Relaxation (saturate to avoid integer overflow)
-          const Flow_Type INF_D = std::numeric_limits<Flow_Type>::max();
-          const Flow_Type ud = ssp_info<Net>(u).distance;
-          Flow_Type new_dist;
+          const Sum INF_D = std::numeric_limits<Sum>::max();
+          const Sum ud = info<Sum>(u).distance;
+          Sum new_dist;
           if constexpr (std::is_integral_v<Flow_Type>)
             new_dist = (rc > 0 and ud > INF_D - rc) ? INF_D : ud + rc;
           else
             new_dist = ud + rc;
-          if (new_dist < ssp_info<Net>(v).distance)
+          if (new_dist < info<Sum>(v).distance)
             {
-              ssp_info<Net>(v).distance = new_dist;
-              ssp_info<Net>(v).parent_arc = arc;
-              ssp_info<Net>(v).parent_node = u;
-              ssp_info<Net>(v).forward = forward;
+              info<Sum>(v).distance = new_dist;
+              info<Sum>(v).parent_arc = arc;
+              info<Sum>(v).parent_node = u;
+              info<Sum>(v).forward = forward;
               pq.insert({new_dist, v});
             }
         }
     }
 
-  return ssp_info<Net>(sink).distance < INF;
+  return info<Sum>(sink).distance < INF;
+}
+} // namespace mincost_detail
+
+/** @brief Find shortest path using Dijkstra with potentials.
+ *
+ *  Uses reduced costs to ensure non-negative edge weights.
+ *
+ *  @return true if sink is reachable, false otherwise.
+ *  @note It adds up the distances in Flow_Type: with an integer flow,
+ *  a sum of reduced costs beyond it overflows.
+ *  successive_shortest_paths() adds them up in long long within, for an
+ *  integer flow of fewer bits.
+ *  @ingroup Networks
+ */
+template <class Net>
+bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
+{
+  return mincost_detail::shortest_path<typename Net::Flow_Type>(net, source, sink);
 }
 
 /** @brief Compute minimum cost maximum flow using Successive Shortest Paths.
@@ -286,6 +310,12 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *          cost to minimize: the paths of less cost may have been taken
  *          before it, and their flows go back.
  *
+ *  @throws std::overflow_error If the cost of the flow does not fit in
+ *          Flow_Type, as that of a flow of 3 through an arc of cost 1e9
+ *          in an int. The sums of costs within, of the potentials and
+ *          the distances, are in long long for an integer flow of fewer
+ *          bits, so that they do not overflow with costs that fit.
+ *
  *  @note **Exception safety:** strong guarantee — if the function throws,
  *        the network's flow values are not modified.
  *
@@ -323,42 +353,27 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
 template <class Net>
 std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_paths(Net &net);
 
-/** @brief Initialize potentials using Bellman-Ford.
- *
- *  Computes the shortest path distances in the residual graph of the flow
- *  of the network from a virtual node joined to every node by an arc of
- *  cost 0, which serve as initial potentials to ensure reduced costs are
- *  non-negative. From the source, it did not see the negative cycles that
- *  the source does not reach. With floating costs, a relaxation must
- *  improve a distance by more than 4 n^2 epsilons of the largest cost, so
- *  that the rounding of the sums does not make a cycle of cost zero, as
- *  an arc with a partial flow and its residual, negative.
- *
- *  @tparam Net Network type (must be Net_Cost_Graph or compatible).
- *  @param[in,out] net Flow network with costs.
- *  @param[in] source Kept for compatibility: the distances are not from it.
- *  @return true if no negative cycle detected, false otherwise.
- *  @ingroup Networks
- */
-template <class Net>
-bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
+namespace mincost_detail
 {
-  using Flow_Type = typename Net::Flow_Type;
+/// ssp_init_potentials(), with the potentials in Sum.
+template <typename Sum, class Net>
+bool init_potentials(Net &net)
+{
 
-  const Flow_Type INF    = std::numeric_limits<Flow_Type>::max();
-  const Flow_Type LOWEST = std::numeric_limits<Flow_Type>::lowest();
+  const Sum INF    = std::numeric_limits<Sum>::max();
+  const Sum LOWEST = std::numeric_limits<Sum>::lowest();
   const size_t n = net.vsize();
 
   // Overflow-safe addition/subtraction clamped to [LOWEST, INF].
-  auto sat_add = [INF, LOWEST](Flow_Type a, Flow_Type b) noexcept -> Flow_Type {
-    if constexpr (std::is_integral_v<Flow_Type>) {
+  auto sat_add = [INF, LOWEST](Sum a, Sum b) noexcept -> Sum {
+    if constexpr (std::is_integral_v<Sum>) {
       if (b > 0 and a > INF - b)    return INF;
       if (b < 0 and a < LOWEST - b) return LOWEST;
     }
     return a + b;
   };
-  auto sat_sub = [INF, LOWEST](Flow_Type a, Flow_Type b) noexcept -> Flow_Type {
-    if constexpr (std::is_integral_v<Flow_Type>) {
+  auto sat_sub = [INF, LOWEST](Sum a, Sum b) noexcept -> Sum {
+    if constexpr (std::is_integral_v<Sum>) {
       if (b < 0 and a > INF + b)    return INF;
       if (b > 0 and a < LOWEST + b) return LOWEST;
     }
@@ -369,18 +384,18 @@ bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
   // the sums: a cycle of cost zero, as an arc with a partial flow and its
   // residual, at c and -c, came out negative, d + c - c < d, and the
   // check threw for it. A potential is a sum of up to n - 1 costs
-  Flow_Type tol{0};
-  if constexpr (std::is_floating_point_v<Flow_Type>)
+  Sum tol{0};
+  if constexpr (std::is_floating_point_v<Sum>)
     {
-      Flow_Type largest{0};
+      Sum largest{0};
       for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        if (const Flow_Type c = std::abs(it.get_curr_ne()->cost); c < INF)
+        if (const Sum c = std::abs(it.get_curr_ne()->cost); c < INF)
           largest = std::max(largest, c);
-      tol = 4 * Flow_Type(n) * Flow_Type(n) * std::numeric_limits<Flow_Type>::epsilon() * largest;
+      tol = 4 * Sum(n) * Sum(n) * std::numeric_limits<Sum>::epsilon() * largest;
     }
-  auto improves = [tol](const Flow_Type & d, const Flow_Type & potential) noexcept
+  auto improves = [tol](const Sum & d, const Sum & potential) noexcept
     {
-      if constexpr (std::is_floating_point_v<Flow_Type>)
+      if constexpr (std::is_floating_point_v<Sum>)
         return d < potential - tol;
       else
         {
@@ -391,7 +406,7 @@ bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
 
   // Initialize distances: 0, through the arc from the virtual node
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    ssp_info<Net>(it.get_curr_ne()).potential = 0;
+    info<Sum>(it.get_curr_ne()).potential = 0;
 
   // Bellman-Ford: relax all edges n-1 times
   for (size_t i = 0; i < n - 1; ++i)
@@ -406,13 +421,13 @@ bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
           // Forward arc (if has residual capacity)
           if (arc->cap > arc->flow)
             {
-              Flow_Type d = ssp_info<Net>(src).potential;
+              Sum d = info<Sum>(src).potential;
               if (d < INF)
                 {
-                  Flow_Type new_d = sat_add(d, arc->cost);
-                  if (improves(new_d, ssp_info<Net>(tgt).potential))
+                  Sum new_d = sat_add(d, Sum(arc->cost));
+                  if (improves(new_d, info<Sum>(tgt).potential))
                     {
-                      ssp_info<Net>(tgt).potential = new_d;
+                      info<Sum>(tgt).potential = new_d;
                       changed = true;
                     }
                 }
@@ -421,13 +436,13 @@ bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
           // Backward arc (if has flow to cancel)
           if (arc->flow > 0)
             {
-              Flow_Type d = ssp_info<Net>(tgt).potential;
+              Sum d = info<Sum>(tgt).potential;
               if (d < INF)
                 {
-                  Flow_Type new_d = sat_sub(d, arc->cost);  // backward: cost is negated
-                  if (improves(new_d, ssp_info<Net>(src).potential))
+                  Sum new_d = sat_sub(d, Sum(arc->cost));  // backward: cost is negated
+                  if (improves(new_d, info<Sum>(src).potential))
                     {
-                      ssp_info<Net>(src).potential = new_d;
+                      info<Sum>(src).potential = new_d;
                       changed = true;
                     }
                 }
@@ -447,20 +462,47 @@ bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
 
       if (arc->cap > arc->flow)
         {
-          Flow_Type d = ssp_info<Net>(src).potential;
-          if (d < INF and improves(sat_add(d, arc->cost), ssp_info<Net>(tgt).potential))
+          Sum d = info<Sum>(src).potential;
+          if (d < INF and improves(sat_add(d, Sum(arc->cost)), info<Sum>(tgt).potential))
             return false;
         }
 
       if (arc->flow > 0)
         {
-          Flow_Type d = ssp_info<Net>(tgt).potential;
-          if (d < INF and improves(sat_sub(d, arc->cost), ssp_info<Net>(src).potential))
+          Sum d = info<Sum>(tgt).potential;
+          if (d < INF and improves(sat_sub(d, Sum(arc->cost)), info<Sum>(src).potential))
             return false;
         }
     }
 
   return true;
+}
+} // namespace mincost_detail
+
+/** @brief Initialize potentials using Bellman-Ford.
+ *
+ *  Computes the shortest path distances in the residual graph of the flow
+ *  of the network from a virtual node joined to every node by an arc of
+ *  cost 0, which serve as initial potentials to ensure reduced costs are
+ *  non-negative. From the source, it did not see the negative cycles that
+ *  the source does not reach. With floating costs, a relaxation must
+ *  improve a distance by more than 4 n^2 epsilons of the largest cost, so
+ *  that the rounding of the sums does not make a cycle of cost zero, as
+ *  an arc with a partial flow and its residual, negative.
+ *
+ *  @tparam Net Network type (must be Net_Cost_Graph or compatible).
+ *  @param[in,out] net Flow network with costs.
+ *  @param[in] source Kept for compatibility: the distances are not from it.
+ *  @return true if no negative cycle detected, false otherwise.
+ *  @note It adds up the potentials in Flow_Type, as
+ *  successive_shortest_paths() does in long long, for an integer flow
+ *  of fewer bits.
+ *  @ingroup Networks
+ */
+template <class Net>
+bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
+{
+  return mincost_detail::init_potentials<typename Net::Flow_Type>(net);
 }
 
 template <FlowNetwork Net>
@@ -469,6 +511,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   using Node = typename Net::Node;
   using Arc = typename Net::Arc;
   using Flow_Type = typename Net::Flow_Type;
+  using Sum = netcost_detail::Cost_Sum<Flow_Type>;
 
   ah_domain_error_if(not(net.is_single_source() and net.is_single_sink()))
     << "Network must have single source and single sink";
@@ -477,7 +520,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   Node *sink = net.get_sink();
 
   // Allocate node info; fixed size, no reallocation, so element addresses are stable
-  Array<SSP_Node_Info<Flow_Type>> node_info(net.vsize(), SSP_Node_Info<Flow_Type>{});
+  Array<SSP_Node_Info<Sum>> node_info(net.vsize(), SSP_Node_Info<Sum>{});
   size_t idx = 0;
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne(), ++idx)
     NODE_COOKIE(it.get_curr_ne()) = &node_info(idx);
@@ -495,7 +538,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   } cookie_clearer{net};
 
   // Initialize potentials using Bellman-Ford to handle possible negative costs
-  ah_domain_error_if(not ssp_init_potentials(net, source))
+  ah_domain_error_if(not mincost_detail::init_potentials<Sum>(net))
     << "successive_shortest_paths: negative-cost cycle detected in residual graph";
 
   // The flows, which go back if something throws, for the strong
@@ -523,7 +566,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   // Main loop: find shortest augmenting paths. A source that is the sink
   // has none: the empty path from it to itself, which it took, augmented
   // nothing, and the loop did not end
-  while (source != sink and ssp_shortest_path(net, source, sink))
+  while (source != sink and mincost_detail::shortest_path<Sum>(net, source, sink))
     {
       // Find minimum residual capacity on path. One of arcs of infinite
       // capacity has none: the maximum flow is infinite, and the flows go
@@ -533,13 +576,13 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
       Flow_Type path_flow = Limits::has_infinity ? Limits::infinity() : Limits::max();
       for (Node *v = sink; v != source;)
         {
-          Arc *arc = static_cast<Arc *>(ssp_info<Net>(v).parent_arc);
-          bool forward = ssp_info<Net>(v).forward;
+          Arc *arc = static_cast<Arc *>(mincost_detail::info<Sum>(v).parent_arc);
+          bool forward = mincost_detail::info<Sum>(v).forward;
 
           Flow_Type residual = forward ? (arc->cap - arc->flow) : arc->flow;
           path_flow = std::min(path_flow, residual);
 
-          v = static_cast<Node *>(ssp_info<Net>(v).parent_node);
+          v = static_cast<Node *>(mincost_detail::info<Sum>(v).parent_node);
         }
       if constexpr (Limits::has_infinity)
         ah_domain_error_if(path_flow == Limits::infinity())
@@ -552,27 +595,27 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
       // zero, as along the augmenting paths of the maximum flows
       for (Node *v = sink; v != source;)
         {
-          Arc *arc = static_cast<Arc *>(ssp_info<Net>(v).parent_arc);
+          Arc *arc = static_cast<Arc *>(mincost_detail::info<Sum>(v).parent_arc);
 
-          if (ssp_info<Net>(v).forward)
+          if (mincost_detail::info<Sum>(v).forward)
             net_detail::add_flow(arc, path_flow);
           else
             net_detail::subtract_flow(arc, path_flow);
 
-          v = static_cast<Node *>(ssp_info<Net>(v).parent_node);
+          v = static_cast<Node *>(mincost_detail::info<Sum>(v).parent_node);
         }
 
       // Update potentials for reachable nodes; track max updated potential
       // and max finite distance for the unreachable-node shift below.
-      Flow_Type max_potential = std::numeric_limits<Flow_Type>::lowest();
-      Flow_Type max_distance  = Flow_Type{0};
+      Sum max_potential = std::numeric_limits<Sum>::lowest();
+      Sum max_distance  = Sum{0};
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
         if (auto p = it.get_curr_ne();
-            ssp_info<Net>(p).distance < std::numeric_limits<Flow_Type>::max())
+            mincost_detail::info<Sum>(p).distance < std::numeric_limits<Sum>::max())
           {
-            max_distance  = std::max(max_distance, ssp_info<Net>(p).distance);
-            ssp_info<Net>(p).potential += ssp_info<Net>(p).distance;
-            max_potential = std::max(max_potential, ssp_info<Net>(p).potential);
+            max_distance  = std::max(max_distance, mincost_detail::info<Sum>(p).distance);
+            mincost_detail::info<Sum>(p).potential += mincost_detail::info<Sum>(p).distance;
+            max_potential = std::max(max_potential, mincost_detail::info<Sum>(p).potential);
           }
 
       // Unreachable nodes are assigned potential = max_potential + max_distance.
@@ -580,10 +623,10 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
       // reachable, the reduced cost remains non-negative: the shift by
       // max_distance dominates the largest finite d(v) seen in Dijkstra.
       // Saturate to avoid integer overflow when both terms are large.
-      Flow_Type unreachable_potential;
-      if constexpr (std::is_integral_v<Flow_Type>)
+      Sum unreachable_potential;
+      if constexpr (std::is_integral_v<Sum>)
         {
-          const Flow_Type INF_P = std::numeric_limits<Flow_Type>::max();
+          const Sum INF_P = std::numeric_limits<Sum>::max();
           unreachable_potential =
             (max_distance > 0 and max_potential > INF_P - max_distance)
             ? INF_P
@@ -594,22 +637,36 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
 
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
         if (auto p = it.get_curr_ne();
-            ssp_info<Net>(p).distance >= std::numeric_limits<Flow_Type>::max())
-          ssp_info<Net>(p).potential = unreachable_potential;
+            mincost_detail::info<Sum>(p).distance >= std::numeric_limits<Sum>::max())
+          mincost_detail::info<Sum>(p).potential = unreachable_potential;
     }
 
   // The residues of rounding that the paths leave go back, as those of
   // the maximum flows; before the flows are done, so that an allocation
   // that throws in it takes them back to those of the entry
   net_detail::return_dust(net, source, sink);
+
+  // The cost of the whole flow, with what the network had, in Sum, and
+  // then in the type of the flow, if it fits there; else the flows go
+  // back to those of the entry. In an int, a flow of 3 through an arc of
+  // cost 1e9 overflowed it
+  Sum total{0};
+  bool fits = true;
+  for (Arc_Iterator<Net> it(net); fits and it.has_curr(); it.next_ne())
+    {
+      Sum product;
+      fits = netcost_detail::mul_fits(Sum(it.get_curr_ne()->flow), Sum(it.get_curr_ne()->cost), product)
+             and netcost_detail::add_fits(total, product, total);
+    }
+  if constexpr (std::is_integral_v<Flow_Type>)
+    fits = fits and total >= Sum(std::numeric_limits<Flow_Type>::min())
+           and total <= Sum(std::numeric_limits<Flow_Type>::max());
+  ah_overflow_error_if(not fits)
+    << "successive_shortest_paths: the cost of the flow does not fit in its type";
   flows_back.done = true;
 
   // The value and the cost of the whole flow, with what the network had
-  Flow_Type total_cost{0};
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    total_cost += it.get_curr_ne()->flow * it.get_curr_ne()->cost;
-
-  return {net.flow_value(), total_cost};
+  return {net.flow_value(), Flow_Type(total)};
 }
 
 /** @brief Functor wrapper for SSP algorithm.

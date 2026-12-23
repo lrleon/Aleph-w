@@ -394,3 +394,144 @@ TEST(MinCostCornersTenths, TheVerdictIsThatOfTheExactNetwork)
   EXPECT_GT(feasible, 300u);
   EXPECT_GT(infeasible, 300u);
 }
+
+namespace
+{
+  // A network at random, the same with an int flow and with a long long
+  // one, of a source, the first node, and a sink, the last one: costs from
+  // 0 to 5, and some arcs of a cost of 1e9, which stand for forbidden ones,
+  // that a flow of least cost takes only if it must
+  struct Forbidden_Arcs
+  {
+    Cost_Net<int> narrow;
+    Cost_Net<long long> wide;
+
+    explicit Forbidden_Arcs(std::mt19937 & rng)
+    {
+      const int n = std::uniform_int_distribution<int>(2, 7)(rng);
+      std::uniform_int_distribution<int> node(0, n - 1), cap(1, 4), cost(0, 5), coin(0, 3);
+      Array<Cost_Net<int>::Node *> np;
+      Array<Cost_Net<long long>::Node *> wp;
+      for (int i = 0; i < n; ++i)
+        {
+          np.append(narrow.insert_node());
+          wp.append(wide.insert_node());
+        }
+      auto arc = [&] (int u, int v)
+        {
+          const int k = cap(rng), c = coin(rng) == 0 ? 1'000'000'000 : cost(rng);
+          narrow.insert_arc(np(u), np(v), k, c);
+          wide.insert_arc(wp(u), wp(v), k, c);
+        };
+
+      // nothing into the source nor out of the sink; every other node with
+      // arcs in and out, so that the source and the sink are the only ones
+      for (int i = 0, m = std::uniform_int_distribution<int>(1, 3*n)(rng); i < m; ++i)
+        if (const int u = node(rng), v = node(rng); u != v and u != n - 1 and v != 0)
+          arc(u, v);
+      for (int v = 1; v < n - 1; ++v)
+        {
+          if (narrow.get_in_degree(np(v)) == 0)
+            arc(0, v);
+          if (narrow.get_out_degree(np(v)) == 0)
+            arc(v, n - 1);
+        }
+      if (narrow.get_out_degree(np(0)) == 0 or narrow.get_in_degree(np(n - 1)) == 0)
+        arc(0, n - 1);
+    }
+  };
+
+  // The cost of the flow of a network, in long long, where it fits
+  template <class Net>
+  long long cost_in_long_long(const Net & net)
+  {
+    long long cost = 0;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      cost += static_cast<long long>(it.get_curr_ne()->flow) * it.get_curr_ne()->cost;
+    return cost;
+  }
+
+  template <class Net>
+  bool without_flow(const Net & net)
+  {
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      if (it.get_curr_ne()->flow != 0)
+        return false;
+    return true;
+  }
+}
+
+// With an int flow, the potentials and the distances of a path of arcs of
+// cost 1e9 overflowed: the paths of least cost did not end, and the
+// network simplex took the expensive arcs, or threw. Both give the flow
+// of least cost of the same network in long long; the paths, which give
+// its cost in the type of the flow, overflow_error if it does not fit in
+// an int, with the flows of the entry
+TEST(MinCostCornersWide, ForbiddenArcsCostWhatTheyCostInLongLong)
+{
+  size_t fits = 0, overflows = 0;
+  for (unsigned seed = 0; seed < 1000; ++seed)
+    {
+      std::mt19937 rng(seed);
+      Forbidden_Arcs ssp(rng);
+      const auto [flow, cost] = successive_shortest_paths(ssp.wide);
+      if (cost <= std::numeric_limits<int>::max())
+        {
+          const auto [nflow, ncost] = successive_shortest_paths(ssp.narrow);
+          ASSERT_EQ(nflow, flow) << "seed " << seed;
+          ASSERT_EQ(ncost, cost) << "seed " << seed;
+          ASSERT_EQ(cost_in_long_long(ssp.narrow), cost) << "seed " << seed;
+          ++fits;
+        }
+      else
+        {
+          ASSERT_THROW(successive_shortest_paths(ssp.narrow), std::overflow_error) << "seed " << seed;
+          ASSERT_TRUE(without_flow(ssp.narrow)) << "seed " << seed;
+          ++overflows;
+        }
+
+      std::mt19937 twin(seed);
+      Forbidden_Arcs simplex(twin);
+      max_flow_min_cost_by_network_simplex(simplex.narrow);
+      ASSERT_EQ(simplex.narrow.flow_value(), flow) << "seed " << seed;
+      ASSERT_EQ(cost_in_long_long(simplex.narrow), cost) << "seed " << seed;
+    }
+  EXPECT_GT(fits, 200u);
+  EXPECT_GT(overflows, 20u);
+}
+
+// A long long flow sums its costs in its own type: a product or a sum
+// beyond it throws overflow_error, with the flows of the entry; one at
+// its bounds does not
+TEST(MinCostCornersWide, TheCostOfALongLongFlowIsChecked)
+{
+  constexpr long long half = std::numeric_limits<long long>::max() / 2;  // 2^62 - 1
+  struct Case
+  {
+    long long cap1, cost1, cap2, cost2;
+    bool fits;
+  };
+  for (const auto & [k1, c1, k2, c2, fits] : {Case{2, half, 0, 0, true}, Case{3, half, 0, 0, false},
+                                              Case{2, -half, 0, 0, true}, Case{3, -half, 0, 0, false},
+                                              Case{1, half, 1, half, true}, Case{1, half, 1, half + 2, false},
+                                              Case{1, -half, 1, -half - 2, true},
+                                              Case{1, -half, 1, -half - 3, false}})
+    {
+      Cost_Net<long long> net;
+      auto s = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, t, k1, c1);
+      if (k2 > 0)
+        net.insert_arc(s, t, k2, c2);
+      if (fits)
+        {
+          const auto [flow, cost] = successive_shortest_paths(net);
+          EXPECT_EQ(flow, k1 + k2) << c1 << ' ' << c2;
+          EXPECT_EQ(cost, k1 * c1 + k2 * c2) << c1 << ' ' << c2;
+        }
+      else
+        {
+          EXPECT_THROW(successive_shortest_paths(net), std::overflow_error) << c1 << ' ' << c2;
+          EXPECT_TRUE(without_flow(net)) << c1 << ' ' << c2;
+        }
+    }
+}

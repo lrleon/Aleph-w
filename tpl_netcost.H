@@ -1142,6 +1142,48 @@ namespace Aleph
   }
 
 
+  namespace netcost_detail
+  {
+    /// The type in which the algorithms add up costs, potentials and
+    /// distances: long long for an integer flow of fewer bits, whose sums
+    /// overflowed with costs that fit, as a path of arcs of cost 1e9 in an
+    /// int; the type of the flow else.
+    template <typename F>
+    using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
+                                        long long, F>;
+
+    /// a + b in `r`, if an integer sum fits in its type; a floating one
+    /// always does.
+    template <typename T>
+    [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+          return false;
+      r = a + b;
+      return true;
+    }
+
+    /// a * b in `r`, if an integer product fits in its type; a floating
+    /// one always does.
+    template <typename T>
+    [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if (a != T{0} and b != T{0})
+          {
+            constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
+            const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
+                                       : (b > T{0} ? a >= lo / b : a >= hi / b);
+            if (not fits)
+              return false;
+          }
+      r = a * b;
+      return true;
+    }
+  } // namespace netcost_detail
+
   /** Node information for Network Simplex algorithm.
 
       Stores tree structure and dual variables (potentials) for each node.
@@ -1274,6 +1316,13 @@ namespace Aleph
       cost while maintaining the same flow value. The lower bound of every
       arc is 0: it supports no other.
 
+      The potentials of the nodes, sums of costs along the tree, and the
+      reduced costs are in long long for an integer flow of fewer bits:
+      in an int they overflowed along a tree of arcs of cost 1e9, and the
+      simplex took the expensive arcs, or threw.
+      With a long long flow they are long long, and the costs along a path
+      of the tree must add up within it.
+
       @warning With a floating flow, the comparisons are within tolerances
       relative to the whole network (see run()): 1000 epsilons, some
       2.2e-13, of the largest finite capacity or flow, and of the largest
@@ -1309,7 +1358,12 @@ namespace Aleph
 
   private:
     Net &net;
-    DynArray<Node_Info> node_info;
+    // The potentials, in the type of the sums of costs: in an int they
+    // overflowed along a tree of arcs of cost 1e9, and an arc of cost
+    // INT_MIN overflowed the first one
+    using Sum = netcost_detail::Cost_Sum<Flow_Type>;
+    using Sum_Info = Simplex_Node_Info<Sum>;
+    DynArray<Sum_Info> node_info;
     DynArray<Arc_Info> arc_info;
     DynMapTree<Node *, size_t> node_to_idx;
     DynMapTree<Arc *, size_t> arc_to_idx;
@@ -1434,10 +1488,10 @@ namespace Aleph
     }
 
     /// Get node info reference.
-    Node_Info &ninfo(Node *p) { return node_info(node_to_idx.find(p)); }
+    Sum_Info &ninfo(Node *p) { return node_info(node_to_idx.find(p)); }
 
     /// Get node info const reference.
-    const Node_Info &ninfo(Node *p) const { return node_info(node_to_idx.find(p)); }
+    const Sum_Info &ninfo(Node *p) const { return node_info(node_to_idx.find(p)); }
 
     /// Get arc info reference.
     Arc_Info &ainfo(Arc *a) { return arc_info(arc_to_idx.find(a)); }
@@ -1455,17 +1509,17 @@ namespace Aleph
     long depth(Node *p) const { return ninfo(p).depth; }
 
     /// Get potential.
-    Flow_Type potential(Node *p) const { return ninfo(p).potential; }
+    Sum potential(Node *p) const { return ninfo(p).potential; }
 
     /// Compute reduced cost of an arc.
     /// Reduced cost = c_ij - pi_i + pi_j
     /// For optimality: reduced cost >= 0 for arcs at lower bound (flow = 0)
     ///                 reduced cost <= 0 for arcs at upper bound (flow = cap)
-    Flow_Type reduced_cost(Arc *a) const
+    Sum reduced_cost(Arc *a) const
     {
       auto src = static_cast<Node *>(a->src_node);
       auto tgt = static_cast<Node *>(a->tgt_node);
-      return a->cost - ninfo(src).potential + ninfo(tgt).potential;
+      return Sum(a->cost) - ninfo(src).potential + ninfo(tgt).potential;
     }
 
     /// Initialize data structures.
@@ -1482,7 +1536,7 @@ namespace Aleph
         {
           auto p = it.get_curr();
           node_to_idx.insert(p, idx);
-          node_info.touch(idx) = Node_Info{};
+          node_info.touch(idx) = Sum_Info{};
           ++idx;
         }
 
@@ -1674,7 +1728,7 @@ namespace Aleph
     Arc *find_entering_arc()
     {
       Arc *best = nullptr;
-      Flow_Type best_violation = cost_tol;  // Threshold to avoid tiny violations
+      Sum best_violation = cost_tol;  // Threshold to avoid tiny violations
       bool best_is_increase = true;
 
       for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
