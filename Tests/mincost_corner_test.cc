@@ -1006,3 +1006,69 @@ TEST(MinCostCornersWide, TheHelpersRefuseANodeWithoutItsInfo)
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     NODE_COOKIE(it.get_curr_ne()) = nullptr;
 }
+
+// The cost of the flow does not hang on the order of the arcs: costs of
+// 3e18, 3e18, -3e18 and -3e18 along a path of flow 2, in that order and
+// interleaved, and 10 times 1e18 beside 10 times -1e18, cost 0 in 128
+// bits; in long long, where the compiler has no integers of 128 bits,
+// those whose product or sum on the way does not fit throw, and the
+// interleaved ones, whose sums fit, do not. A cost that
+// does not fit throws everywhere. A floating one beyond the type is
+// infinity
+TEST(MinCostCornersWide, TheCostOfTheFlowDoesNotHangOnTheOrder)
+{
+  constexpr long long e18 = 1'000'000'000'000'000'000LL;
+  auto solve = [] (Cost_Net<long long> & net, long long want_flow, bool fits_in_order)
+    {
+      if (ALEPH_MINCOST_INT128 or fits_in_order)
+        {
+          const auto [flow, cost] = successive_shortest_paths(net);
+          EXPECT_EQ(flow, want_flow);
+          EXPECT_EQ(cost, 0);
+          return;
+        }
+      EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+      EXPECT_TRUE(without_flow(net));
+    };
+  for (const bool interleaved : {false, true})
+    {
+      Cost_Net<long long> net;
+      auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(),
+        c = net.insert_node(), t = net.insert_node();
+      if (interleaved)
+        {
+          net.insert_arc(s, a, 2, 3 * e18);
+          net.insert_arc(b, c, 2, -3 * e18);
+          net.insert_arc(a, b, 2, 3 * e18);
+          net.insert_arc(c, t, 2, -3 * e18);
+        }
+      else
+        {
+          net.insert_arc(s, a, 2, 3 * e18);
+          net.insert_arc(a, b, 2, 3 * e18);
+          net.insert_arc(b, c, 2, -3 * e18);
+          net.insert_arc(c, t, 2, -3 * e18);
+        }
+      solve(net, 2, interleaved);
+    }
+  {
+    Cost_Net<long long> net;
+    auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, a, 10, e18);
+    net.insert_arc(a, t, 10, -e18);
+    solve(net, 10, false);
+  }
+  {
+    Cost_Net<long long> net;
+    net.insert_arc(net.insert_node(), net.insert_node(), 10, e18);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+  {
+    Cost_Net<double> net;
+    net.insert_arc(net.insert_node(), net.insert_node(), 10, 1e308);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 10);
+    EXPECT_EQ(cost, std::numeric_limits<double>::infinity());
+  }
+}

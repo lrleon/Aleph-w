@@ -120,6 +120,17 @@ inline SSP_Node_Info<typename Net::Flow_Type> &ssp_info(typename Net::Node *p) n
   return *static_cast<SSP_Node_Info<typename Net::Flow_Type> *>(NODE_COOKIE(p));
 }
 
+/** Whether successive_shortest_paths() adds up the cost of an integer
+    flow in 128 bits, exactly, as Howard_Min_Mean_Cycle.H does: GCC and
+    Clang have them (`__SIZEOF_INT128__`); clang-cl, which defines that
+    macro too, is left out with MSVC. Else it adds up in long long, and a
+    product or a sum on the way that does not fit throws. */
+#if defined(__SIZEOF_INT128__) and not defined(_MSC_VER)
+#define ALEPH_MINCOST_INT128 1
+#else
+#define ALEPH_MINCOST_INT128 0
+#endif
+
 namespace mincost_detail
 {
   /// Throws domain_error, as `who`, if `p` has no cookie: the public
@@ -442,7 +453,8 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  @tparam Net Network type (must be Net_Cost_Graph or compatible).
  *  @param[in,out] net Flow network with costs (flow values are modified in place).
  *  @return Pair of (max_flow, min_cost), of the whole flow, with what the
- *          network had: on a second run, the same.
+ *          network had: on a second run, the same. With a floating flow,
+ *          a cost beyond the type is infinity.
  *
  *  @throws std::domain_error If the network does not have a single source and
  *          single sink, if the initial residual graph has a negative-cost
@@ -455,7 +467,12 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *
  *  @throws std::overflow_error If the cost of the flow does not fit in
  *          Flow_Type, as that of a flow of 3 through an arc of cost 1e9
- *          in an int, or if a sum of costs within, a potential below
+ *          in an int; with a compiler without integers of 128 bits
+ *          (ALEPH_MINCOST_INT128), as MSVC, also if the product of the
+ *          flow and the cost of an arc, or a sum of those in the order
+ *          of the arcs, does not fit in long long, as 10 times 1e18
+ *          beside 10 times -1e18; or if a sum of costs within, a
+ *          potential below
  *          the least number, a reduced cost, or the distance of a node
  *          that only paths beyond the type reach, does not fit in long
  *          long, or in Flow_Type if it is not an integer of fewer bits;
@@ -796,9 +813,28 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
   // The cost of the whole flow, with what the network had, in Sum, and
   // then in the type of the flow, if it fits there; else the flows go
   // back to those of the entry. In an int, a flow of 3 through an arc of
-  // cost 1e9 overflowed it
+  // cost 1e9 overflowed it. An integer cost adds up in 128 bits, where
+  // the compiler has them: a product of two numbers of 64 bits fits
+  // there, and so the sum, as with 2^62 arcs of the largest product it
+  // would not; so it throws only if the cost does not fit, whatever the
+  // order of the arcs. In long long, costs of 3e18, 3e18, -3e18 and -3e18
+  // along a path of flow 2 overflowed in that order, and not in another
   Sum total{0};
   bool fits = true;
+#if ALEPH_MINCOST_INT128
+  if constexpr (std::is_integral_v<Sum>)
+    {
+      __extension__ typedef __int128 Exact;
+      Exact exact = 0;
+      for (Arc_Iterator<Net> it(net); fits and it.has_curr(); it.next_ne())
+        fits = not __builtin_add_overflow(exact, Exact(it.get_curr_ne()->flow) * Exact(it.get_curr_ne()->cost), &exact);
+      fits = fits and exact >= Exact(std::numeric_limits<Flow_Type>::min())
+             and exact <= Exact(std::numeric_limits<Flow_Type>::max());
+      if (fits)
+        total = Sum(exact);
+    }
+  else
+#endif
   for (Arc_Iterator<Net> it(net); fits and it.has_curr(); it.next_ne())
     {
       Sum product;
