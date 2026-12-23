@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 #include "allocation_failure.H"
 
+#include <cmath>
 #include <limits>
 #include <random>
 #include <utility>
@@ -744,6 +745,44 @@ TEST(MinCostCornersWide, ADistanceAtTheLargestNumberIsOne)
   const auto b = solve_assignment<long long>({{most}});
   EXPECT_TRUE(b.feasible);
   EXPECT_EQ(b.total_cost, most);
+}
+
+// A potential beyond the type throws, as that of a node that only paths
+// beyond it reach, though its reduced distance fits: p, which the second
+// path reaches only through q, or back through t and x, at 2^63, in a long
+// long; and in a double, at 1.25 DBL_MAX, back through t and x, which was
+// infinity: its reduced costs, inf - inf, were NaN
+TEST(MinCostCornersWide, APotentialBeyondTheTypeThrows)
+{
+  constexpr long long e62 = 1LL << 62;
+  {
+    Cost_Net<long long> net;
+    auto s = net.insert_node(), p = net.insert_node(), x = net.insert_node(), t = net.insert_node();
+    auto q = net.insert_node(), r = net.insert_node();
+    net.insert_arc(s, t, 1, 5);
+    net.insert_arc(s, p, 1, e62 + 10);
+    net.insert_arc(p, x, 1, -e62);
+    net.insert_arc(x, t, 1, 0);
+    net.insert_arc(s, q, 1, e62);
+    net.insert_arc(q, p, 1, e62);
+    net.insert_arc(s, r, 1, e62);
+    net.insert_arc(r, t, 1, 0);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+  {
+    constexpr double most = std::numeric_limits<double>::max();
+    Cost_Net<double> net;
+    auto s = net.insert_node(), p = net.insert_node(), x = net.insert_node();
+    auto t = net.insert_node(), r = net.insert_node();
+    net.insert_arc(s, p, 1.0, most / 2);
+    net.insert_arc(p, x, 1.0, -most / 2);
+    net.insert_arc(x, t, 1.0, 0.0);
+    net.insert_arc(s, r, 1.0, 0.75 * most);
+    net.insert_arc(r, t, 1.0, 0.0);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
 }
 
 // An arc of cost LLONG_MIN: alone, its flow costs that, and its reduced

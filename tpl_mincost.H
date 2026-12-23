@@ -167,15 +167,20 @@ namespace mincost_detail
     return forward ? cost + pi_src - pi_tgt : -cost + pi_tgt - pi_src;
   }
 
-  /// a + b in Sum. For an integer Sum, a sum beyond it throws
-  /// overflow_error if Checked, as within successive_shortest_paths(),
-  /// and else goes to the bound that it passes, as the public helpers
-  /// did.
+  /// a + b in Sum. A sum beyond Sum throws overflow_error if Checked,
+  /// as within successive_shortest_paths(), and else, for an integer Sum,
+  /// goes to the bound that it passes, as the public helpers did. For a
+  /// floating Sum, one beyond it is not finite: Checked, a potential of
+  /// 1.25 DBL_MAX was infinity, and a reduced cost of it, inf - inf, NaN,
+  /// as that of a node that only paths beyond the type reach, which
+  /// throws as an integer one does.
   template <bool Checked, typename Sum>
   Sum add_costs(const Sum & a, const Sum & b)
   {
     Sum r = Sum{0};
-    const bool fits = netcost_detail::add_fits(a, b, r);
+    bool fits = netcost_detail::add_fits(a, b, r);
+    if constexpr (Checked and std::is_floating_point_v<Sum>)
+      fits = std::isfinite(r);
     ah_overflow_error_if(Checked and not fits)
       << "successive_shortest_paths: a sum of costs does not fit in its type";
     if (fits)
