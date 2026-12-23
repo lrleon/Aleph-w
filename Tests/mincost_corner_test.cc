@@ -799,43 +799,93 @@ TEST(MinCostCornersWide, ADistanceAtTheLargestDoubleIsOne)
   }
 }
 
+namespace
+{
+  /// The networks of AReducedCostTakesTheOrderOfItsSumsThatFits in T,
+  /// where `half` is half the range of T and `unit` its least step
+  /// there: 2^62 and 1 in a long long, and 2^1023 and 2^971 in a double,
+  /// whose sums of multiples of 2^971 are exact up to DBL_MAX, and go
+  /// beyond it, to infinity, where those of a long long overflow.
+  template <typename T>
+  void expect_the_order_of_the_sums_that_fits(const T half, const T unit)
+  {
+    {
+      Cost_Net<T> net;
+      auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, u, 1, -(half + 5 * unit));
+      net.insert_arc(s, v, 1, -half);
+      net.insert_arc(u, v, 1, half + unit);
+      net.insert_arc(v, t, 1, 0);
+      const auto [flow, cost] = successive_shortest_paths(net);
+      EXPECT_EQ(flow, 1);
+      EXPECT_EQ(cost, -half);
+    }
+    struct Backward { T to_u, u_to_v, to_w, cost; };
+    for (const auto & [to_u, u_to_v, to_w, want] : {Backward{-half, unit, half, unit},
+                                                    Backward{2 * unit, -(half + 2 * unit), half - unit, -unit}})
+      {
+        Cost_Net<T> net;
+        auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+        auto w = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, u, 2, to_u);
+        net.insert_arc(u, v, 1, u_to_v);
+        net.insert_arc(v, t, 2, 0);
+        net.insert_arc(s, w, 2, to_w);
+        net.insert_arc(w, v, 2, 0);
+        const auto [flow, cost] = successive_shortest_paths(net);
+        EXPECT_EQ(flow, 2) << to_u;
+        EXPECT_EQ(cost, want) << to_u;
+      }
+  }
+}
+
 // A reduced cost is computed in the order of its sums that fits, when
 // the other does not: forward, cost + pi_u - pi_v, beside cost - pi_v,
 // which does not fit; and backward, through the residual of an arc u -> v
 // with flow when v has got the potential of a second path, through w,
 // pi_v - cost - pi_u beside pi_v - pi_u, and pi_v - pi_u - cost beside
 // pi_v - cost, which do not fit. The potentials of Bellman-Ford are at
-// most 0
+// most 0. In a double, the same networks, where a sum beyond the type is
+// infinity, and one of costs of 0.75 DBL_MAX, where the reduced cost of
+// u -> v, after the first path, was infinity in its first order, and the
+// node v, which only it reached, threw
 TEST(MinCostCornersWide, AReducedCostTakesTheOrderOfItsSumsThatFits)
 {
-  constexpr long long e62 = 1LL << 62;
+  expect_the_order_of_the_sums_that_fits<long long>(1LL << 62, 1);
+  expect_the_order_of_the_sums_that_fits<double>(0x1p1023, 0x1p971);
   {
-    Cost_Net<long long> net;
+    const double big = std::numeric_limits<double>::max() * 0.75;
+    Cost_Net<double> net;
     auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
-    net.insert_arc(s, u, 1, -(e62 + 5));
-    net.insert_arc(s, v, 1, -e62);
-    net.insert_arc(u, v, 1, e62 + 1);
-    net.insert_arc(v, t, 1, 0);
+    net.insert_arc(s, v, 1, big);
+    net.insert_arc(s, u, 1, big);
+    net.insert_arc(u, v, 1, big);
+    net.insert_arc(v, t, 1, -big);
     const auto [flow, cost] = successive_shortest_paths(net);
     EXPECT_EQ(flow, 1);
-    EXPECT_EQ(cost, -e62);
+    EXPECT_EQ(cost, 0);
   }
-  struct Backward { long long to_u, u_to_v, to_w, cost; };
-  for (const auto & [to_u, u_to_v, to_w, want] : {Backward{-e62, 1, e62, 1},
-                                                  Backward{2, -(e62 + 2), e62 - 1, -1}})
-    {
-      Cost_Net<long long> net;
-      auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node();
-      auto w = net.insert_node(), t = net.insert_node();
-      net.insert_arc(s, u, 2, to_u);
-      net.insert_arc(u, v, 1, u_to_v);
-      net.insert_arc(v, t, 2, 0);
-      net.insert_arc(s, w, 2, to_w);
-      net.insert_arc(w, v, 2, 0);
-      const auto [flow, cost] = successive_shortest_paths(net);
-      EXPECT_EQ(flow, 2) << to_u;
-      EXPECT_EQ(cost, want) << to_u;
-    }
+
+  // Backward in a double, where a reduced cost beyond the type, as that
+  // of 0 -> 1 here, is that of a path beyond it, and does not throw at
+  // once, as in a long long: in the last search, the residual of 2 -> 1,
+  // whose reduced cost fits only in its second order, reaches 2, which
+  // threw as a node that only paths beyond the type reach. The flow is of
+  // least cost: with 1 through 2 -> 1, and not 0, whose cost, 4 quarters
+  // and 12 units, is beyond the type
+  {
+    const double quarter = 0x1p1022, unit = 0x1p971;
+    Cost_Net<double> net;
+    auto n0 = net.insert_node(), n1 = net.insert_node(), n2 = net.insert_node(), n3 = net.insert_node();
+    net.insert_arc(n1, n3, 2, 3 * unit);
+    net.insert_arc(n2, n1, 1, -(2 * quarter + unit));
+    net.insert_arc(n0, n1, 2, 2 * quarter + 2 * unit);
+    net.insert_arc(n0, n2, 2, -quarter + unit);
+    net.insert_arc(n2, n3, 1, quarter + unit);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 3);
+    EXPECT_EQ(cost, -quarter + 10 * unit);
+  }
 }
 
 // A potential beyond the type throws, as that of a node that only paths

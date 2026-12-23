@@ -196,12 +196,24 @@ namespace mincost_detail
   /// cost, whose opposite does not fit for LLONG_MIN: in the residual of
   /// such an arc it overflowed. The sums are checked at once, with one
   /// exception, as Dijkstra computes one for each arc that it looks at. A
-  /// floating one is as reduced_cost() gives it, with its rounding.
+  /// floating one is as reduced_cost() gives it, with its rounding, unless
+  /// it is not finite: then it adds the other pair first, as for an
+  /// integer. Costs of 0.75 DBL_MAX beside potentials as large gave a
+  /// reduced cost that fits as infinity, and its node, which no other path
+  /// reached, threw as one that only paths beyond the type reach.
   template <typename Sum, class Net>
   Sum checked_reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
   {
     if constexpr (not std::is_integral_v<Sum>)
-      return reduced_cost<Sum>(net, arc, forward);
+      {
+        const Sum r = reduced_cost<Sum>(net, arc, forward);
+        if (std::isfinite(r))
+          return r;
+        const Sum cost = arc->cost;
+        const Sum pi_src = info<Sum>(net.get_src_node(arc)).potential;
+        const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
+        return forward ? cost - pi_tgt + pi_src : pi_tgt - pi_src - cost;
+      }
     else
       {
         const Sum cost = arc->cost;
@@ -480,7 +492,9 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *          potential below
  *          the least number, a reduced cost, or the distance of a node
  *          that only paths beyond the type reach, does not fit in long
- *          long, or in Flow_Type if it is not an integer of fewer bits;
+ *          long, or in Flow_Type if it is not an integer of fewer bits
+ *          (with a floating flow, a reduced cost beyond the type is that
+ *          of a path beyond it, and throws only so);
  *          so it may throw though the cost of the flow fits, as with an
  *          arc of cost LLONG_MIN beside one of cost 0. A distance at the
  *          largest number is one: an arc of cost LLONG_MAX takes its
