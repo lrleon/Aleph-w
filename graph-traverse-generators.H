@@ -31,7 +31,7 @@
  *  @brief Lazy (coroutine-based) graph traversal (DFS, BFS).
  *
  *  Lazy counterpart of `graph-traverse.H`'s `Graph_Traverse`: the exact
- *  same queue-driven algorithm (a `DynListStack` gives DFS order, a
+ *  same queue-driven algorithm (an `ArrayStack` gives DFS order, a
  *  `DynListQueue` gives BFS order — the graph's own arcs decide which
  *  nodes are reachable next), but exposed as an `Aleph::Generator<Node *>`
  *  instead of a visitor callback. The eager `Graph_Traverse`/
@@ -101,13 +101,13 @@ enum class Traverse_State : unsigned char
 /** @brief Lazily traverse a graph depth-first or breadth-first.
  *
  *  Mirrors `Graph_Traverse` (see `graph-traverse.H`): the queue type `Q`
- *  selects the traversal order (`DynListStack` for DFS, `DynListQueue` for
+ *  selects the traversal order (`ArrayStack` for DFS, `DynListQueue` for
  *  BFS — see the `Graph_Traverse_DFS_Generator`/`Graph_Traverse_BFS_Generator`
  *  aliases below), and `Itor` iterates the arcs incident to a node.
  *
  *  @tparam GT Graph type (e.g. `List_Graph<...>`, `List_Digraph<...>`).
  *  @tparam Itor Arc iterator type for a node (e.g. `Node_Arc_Iterator<GT>`).
- *  @tparam Q Queue template: `DynListStack` for DFS, `DynListQueue` for BFS.
+ *  @tparam Q Queue template: `ArrayStack` for DFS, `DynListQueue` for BFS.
  *  @tparam Show_Arc Arc filter functor; arcs for which it returns `false`
  *          are skipped, exactly as in `Graph_Traverse`.
  *
@@ -128,7 +128,7 @@ enum class Traverse_State : unsigned char
  *  @ingroup Graphs
  */
 template <AlephGraph GT, class Itor,
-          template <typename T> class Q = DynListStack,
+          template <typename T> class Q = ArrayStack,
           ArcFilter<GT> Show_Arc = Dft_Show_Arc<GT>>
 class Graph_Traverse_Generator
 {
@@ -252,11 +252,11 @@ public:
   }
 };
 
-/// Lazy depth-first traversal: `Graph_Traverse_Generator` with a
-/// `DynListStack` frontier. Mirrors `Graph_Traverse_DFS`.
+/// Lazy depth-first traversal: `Graph_Traverse_Generator` with
+/// an `ArrayStack` frontier. Mirrors `Graph_Traverse_DFS`.
 template <class GT, class Itor, class Show_Arc = Dft_Show_Arc<GT>>
 using Graph_Traverse_DFS_Generator =
-  Graph_Traverse_Generator<GT, Itor, DynListStack, Show_Arc>;
+  Graph_Traverse_Generator<GT, Itor, ArrayStack, Show_Arc>;
 
 /// Lazy breadth-first traversal: `Graph_Traverse_Generator` with a
 /// `DynListQueue` frontier. Mirrors `Graph_Traverse_BFS`.

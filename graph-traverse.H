@@ -47,6 +47,7 @@
 #include <tuple>
 #include <cassert>
 #include <tpl_agraph.H>
+#include <tpl_arrayStack.H>
 #include <tpl_dynListStack.H>
 #include <tpl_dynListQueue.H>
 
@@ -93,7 +94,7 @@ inline constexpr bool marks_when_found<DynListQueue> = true;
 
     @tparam GT Graph type
     @tparam Itor Iterator type for traversing node arcs
-    @tparam Q Queue type: DynListStack for DFS, DynListQueue for BFS
+    @tparam Q Queue type: ArrayStack for DFS, DynListQueue for BFS
     @tparam Show_Arc Arc filter functor
 
     @note A queue (`DynListQueue`) marks a node `GT_Processing` when an
@@ -112,6 +113,12 @@ inline constexpr bool marks_when_found<DynListQueue> = true;
           with the arcs 0→1, 0→2, 0→3 and 3→1, they visited 0, 3, 2 and 1,
           where 1 comes before 2 because 3 finds it.
 
+    @note The stack of `Graph_Traverse_DFS`, and the frontier when `Q`
+          is not given, is an `ArrayStack`, which takes memory only when
+          it grows; before 7.11.2 it was a `DynListStack`, which takes it
+          for each arc that it holds, and which a traversal still takes
+          if `Q` names it.
+
     @warning `graph-traverse-generators.H`'s `Graph_Traverse_Generator`
              re-implements `operator()(start, op)`'s algorithm as a
              coroutine (a plain callback can't `co_yield`, so it can't just
@@ -122,7 +129,7 @@ inline constexpr bool marks_when_found<DynListQueue> = true;
 
     @ingroup Graphs
  */
-template <AlephGraph GT, class Itor, template <typename T> class Q = DynListStack,
+template <AlephGraph GT, class Itor, template <typename T> class Q = ArrayStack,
           ArcFilter<GT> Show_Arc = Dft_Show_Arc<GT>>
 class Graph_Traverse
 {
@@ -411,7 +418,7 @@ public:
 };
 
 template <class GT, class Itor, class Show_Arc = Dft_Show_Arc<GT>>
-using Graph_Traverse_DFS = Graph_Traverse<GT, Itor, DynListStack, Show_Arc>;
+using Graph_Traverse_DFS = Graph_Traverse<GT, Itor, ArrayStack, Show_Arc>;
 
 template <class GT, class Itor, class Show_Arc = Dft_Show_Arc<GT>>
 using Graph_Traverse_BFS = Graph_Traverse<GT, Itor, DynListQueue, Show_Arc>;

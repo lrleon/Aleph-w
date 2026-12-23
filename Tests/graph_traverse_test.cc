@@ -40,6 +40,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <graph-traverse.H>
 #include <graph-traverse-generators.H>
 #include <tpl_array.H>
@@ -1254,6 +1255,7 @@ namespace
     graph_harness::Check check("the order of the visits");
     auto each = [&] (const Spec & s, unsigned long hidden)
       {
+        check_orders<GT, ArrayStack>(check, s, hidden, true, false);
         check_orders<GT, DynListStack>(check, s, hidden, true, false);
         check_orders<GT, Unlisted_Stack>(check, s, hidden, true, false);
         check_orders<GT, DynListQueue>(check, s, hidden, false, true);
@@ -1271,6 +1273,24 @@ namespace
     check.expect();
   }
 } // namespace
+
+// A depth-first traversal, and one whose frontier is not given, keep their
+// arcs in an ArrayStack, which takes memory only when it grows: with a
+// DynListStack, which takes it for each arc, as the stack holds an arc for
+// each arc to a node not yet visited, a traversal of 2000 nodes and 8000
+// arcs took three times the instructions
+TEST(GraphTraverseOrders, TheDepthFirstTraversalsKeepTheirArcsInAnArray)
+{
+  using GT = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  using Itor = Node_Arc_Iterator<GT>;
+  static_assert(std::is_same_v<Graph_Traverse_DFS<GT, Itor>, Graph_Traverse<GT, Itor, ArrayStack>>);
+  static_assert(std::is_same_v<Graph_Traverse<GT, Itor>, Graph_Traverse_DFS<GT, Itor>>);
+  static_assert(std::is_same_v<Graph_Traverse_DFS_Generator<GT, Itor>,
+                               Graph_Traverse_Generator<GT, Itor, ArrayStack>>);
+  static_assert(std::is_same_v<Graph_Traverse_Generator<GT, Itor>,
+                               Graph_Traverse_DFS_Generator<GT, Itor>>);
+  static_assert(not graph_traverse_detail::marks_when_found<ArrayStack>);
+}
 
 template <class GT>
 class GraphTraverseOrders : public ::testing::Test {};
@@ -1292,6 +1312,7 @@ TEST(GraphTraverseOrders, ADepthFirstTraversalGoesOnFromTheDeepestNode)
   s.n = 4;
   s.arcs = {{0, 1}, {0, 2}, {0, 3}, {3, 1}};
   graph_harness::Check check("the arcs 0→1, 0→2, 0→3 and 3→1");
+  check_orders<GT, ArrayStack>(check, s, 0, true, false);
   check_orders<GT, DynListStack>(check, s, 0, true, false);
   check.expect();
 
