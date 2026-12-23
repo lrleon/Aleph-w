@@ -618,7 +618,8 @@ TEST(MinCostCornersWide, TheDistancesOfThePathsAreChecked)
 
 // ssp_init_potentials() and ssp_shortest_path(), public, add up in the
 // type of the flow as before: a sum beyond it stops at the bound that it
-// passes, and they do not throw
+// passes, and they do not throw. The field in_tree marks the nodes that
+// the paths reach, as its documentation says; it was always false
 TEST(MinCostCornersWide, ThePublicHelpersSaturateAsBefore)
 {
   using Net = Cost_Net<long long>;
@@ -659,6 +660,9 @@ TEST(MinCostCornersWide, ThePublicHelpersSaturateAsBefore)
   EXPECT_NO_THROW(reached = ssp_shortest_path(net, s, p));
   EXPECT_FALSE(reached);
   EXPECT_EQ(ssp_info<Net>(p).distance, std::numeric_limits<long long>::max());
+  EXPECT_TRUE(ssp_info<Net>(s).in_tree);
+  EXPECT_TRUE(ssp_info<Net>(t).in_tree);
+  EXPECT_FALSE(ssp_info<Net>(p).in_tree);
 
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     NODE_COOKIE(it.get_curr_ne()) = nullptr;
