@@ -920,10 +920,10 @@ TEST(TransportationValidationTest, EachSupplyAndDemandIsJudged)
   EXPECT_EQ(reached.shipments[0][1], 1.0);
 
   EXPECT_FALSE(solve_transportation<double>({inf}, {5}, {{1}}).feasible);
-  EXPECT_FALSE(solve_transportation<double>({inf}, {}, std::vector<std::vector<double>>(1)).feasible);
+  EXPECT_FALSE(solve_transportation<double>({inf}, {}, std::vector<std::vector<double>>(1)).feasible);  // std-interop: its interface takes std::vector
   EXPECT_FALSE(solve_transportation<double>({}, {inf}, {}).feasible);
-  EXPECT_TRUE(solve_transportation<double>({0, 0}, {}, std::vector<std::vector<double>>(2)).feasible);
-  EXPECT_FALSE(solve_transportation<double>({1e-300}, {}, std::vector<std::vector<double>>(1)).feasible);
+  EXPECT_TRUE(solve_transportation<double>({0, 0}, {}, std::vector<std::vector<double>>(2)).feasible);  // std-interop: its interface takes std::vector
+  EXPECT_FALSE(solve_transportation<double>({1e-300}, {}, std::vector<std::vector<double>>(1)).feasible);  // std-interop: its interface takes std::vector
 }
 
 int main(int argc, char** argv)
