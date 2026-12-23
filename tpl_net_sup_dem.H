@@ -506,70 +506,95 @@ public:
    * for a maximum flow. The auxiliary network is built in-place on this
    * graph.
    *
+   * The flows of the arcs start at 0: a flow that they had, as that of a
+   * maximum flow over an auxiliary network that was freed, is not one of
+   * the new super nodes, and a maximum flow takes the flow of the
+   * network as its start. A domain_error or a range_error is thrown
+   * before anything changes.
+   *
    * @return Pointer to this network (with auxiliary structures added)
    * @throw std::domain_error if auxiliary network already exists
    * @throw std::range_error if any supply exceeds the out capacity of its
    *        node, or any demand its in capacity, as the minimum of an
    *        integer type does any.
-   * @throw std::bad_alloc if memory allocation fails
+   * @throw std::bad_alloc if memory allocation fails. Then the network is
+   *        as it was, but for its flows, which are 0, unless the removal
+   *        of the super nodes, which allocates, fails too.
    */
   Net_Sup_Dem_Graph* compute_aux_net()
   {
     ah_domain_error_if(exist_aux_net())
       << "Auxiliary net is already computed";
 
-    super_source = Net_Class::insert_node();  // auxiliary source
-    super_sink = Net_Class::insert_node();    // auxiliary sink
-
-    // Connect super-source/sink based on supply/demand values
+    // Each supply and each demand is looked at before anything changes
     for (Node_Iterator<Net_Sup_Dem_Graph> it(*this); it.has_curr(); it.next_ne())
       {
-        Node* p = it.get_curr();
-        if (p->supply_flow > 0)  // supply node?
-          {
-            ah_range_error_if(p->out_cap < p->supply_flow)
-              << "Supply flow in node at " << static_cast<void*>(p)
-              << " is greater than out capacity";
+        const Node* p = it.get_curr();
+        ah_range_error_if(p->supply_flow > 0 and p->out_cap < p->supply_flow)
+          << "Supply flow in node at " << static_cast<const void*>(p)
+          << " is greater than out capacity";
+        ah_range_error_if(demand_exceeds(p, p->supply_flow))
+          << "Supply flow in node at " << static_cast<const void*>(p)
+          << " is smaller than in capacity";
+      }
+
+    for (Arc_Iterator<Net_Sup_Dem_Graph> it(*this); it.has_curr(); it.next_ne())
+      it.get_curr_ne()->flow = Flow_Type{0};
+
+    try
+      {
+        super_source = Net_Class::insert_node();  // auxiliary source
+        super_sink = Net_Class::insert_node();    // auxiliary sink
+
+        // Connect super-source/sink based on supply/demand values
+        for (Node_Iterator<Net_Sup_Dem_Graph> it(*this); it.has_curr(); it.next_ne())
+          if (Node* p = it.get_curr(); p->supply_flow > 0)
             this->insert_arc(super_source, p, p->supply_flow);
-          }
-        else if (p->supply_flow < 0)  // demand node?
-          {
-            ah_range_error_if(demand_exceeds(p, p->supply_flow))
-              << "Supply flow in node at " << static_cast<void*>(p)
-              << " is smaller than in capacity";
+          else if (p->supply_flow < 0)
             this->insert_arc(p, super_sink, -p->supply_flow);
+
+        // Remove super-source if no supply nodes
+        if (this->get_out_degree(super_source) == 0)
+          remove_node(super_source);
+
+        // Remove super-sink if no demand nodes
+        if (this->get_in_degree(super_sink) == 0)
+          remove_node(super_sink);
+
+        if (super_source == nullptr or super_sink == nullptr)
+          return this;
+
+        // The other sources and sinks, through arcs of capacity 0
+        DynList<Node*> sources, sinks;
+        for (auto it = this->get_src_nodes().get_it(); it.has_curr(); it.next_ne())
+          if (it.get_curr() != super_source)
+            sources.append(it.get_curr());
+        for (auto it = this->get_sink_nodes().get_it(); it.has_curr(); it.next_ne())
+          if (it.get_curr() != super_sink)
+            sinks.append(it.get_curr());
+        for (auto it = sources.get_it(); it.has_curr(); it.next_ne())
+          this->insert_arc(super_source, it.get_curr(), Flow_Type{0});
+        for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
+          this->insert_arc(it.get_curr(), super_sink, Flow_Type{0});
+      }
+    catch (...)
+      {
+        // The super nodes go, with their arcs; if a removal fails too, the
+        // network remembers the one that it still has, and the first
+        // exception goes on
+        try
+          {
+            if (super_source != nullptr)
+              remove_node(super_source);
+            if (super_sink != nullptr)
+              remove_node(super_sink);
           }
+        catch (...)
+          {
+            // empty
+          }
+        throw;
       }
-
-    // Remove super-source if no supply nodes
-    if (this->get_out_degree(super_source) == 0)
-      {
-        this->remove_node(super_source);
-        super_source = nullptr;
-      }
-
-    // Remove super-sink if no demand nodes
-    if (this->get_in_degree(super_sink) == 0)
-      {
-        this->remove_node(super_sink);
-        super_sink = nullptr;
-      }
-
-    if (super_source == nullptr or super_sink == nullptr)
-      return this;
-
-    // The other sources and sinks, through arcs of capacity 0
-    DynList<Node*> sources, sinks;
-    for (auto it = this->get_src_nodes().get_it(); it.has_curr(); it.next_ne())
-      if (it.get_curr() != super_source)
-        sources.append(it.get_curr());
-    for (auto it = this->get_sink_nodes().get_it(); it.has_curr(); it.next_ne())
-      if (it.get_curr() != super_sink)
-        sinks.append(it.get_curr());
-    for (auto it = sources.get_it(); it.has_curr(); it.next_ne())
-      this->insert_arc(super_source, it.get_curr(), Flow_Type{0});
-    for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
-      this->insert_arc(it.get_curr(), super_sink, Flow_Type{0});
 
     return this;
   }
@@ -723,18 +748,37 @@ public:
   /**
    * @brief Set the supply/demand value for a node.
    *
-   * Changes the supply_flow attribute of the given node. Note that
-   * after modifying supply values, you must recompute the max-flow
-   * to check feasibility.
+   * Changes the supply_flow attribute of the given node. If the auxiliary
+   * network was made, it is made again for the new supply, as
+   * free_aux_net() and compute_aux_net() do, with the flows at 0: its arcs
+   * from the super-source and to the super-sink had the old supply. The
+   * super-source and the super-sink are then new nodes, and a pointer to
+   * the old ones is no longer valid. After modifying supply values, you
+   * must run a max-flow again to check feasibility. A domain_error, or a
+   * range_error for the supply of `p`, is thrown before anything changes.
    *
    * @param p Pointer to the node
    * @param supply New supply value (positive = supply, negative = demand)
+   * @throw std::domain_error if `p` is the super-source or the super-sink,
+   *        which have no supply.
    * @throw std::range_error if supply exceeds node's out capacity
    * @throw std::range_error if demand exceeds node's in capacity, as the
    *        minimum of an integer type does any.
+   * @throw std::range_error as compute_aux_net(), when the auxiliary
+   *        network is made again, if the capacity of another node changed
+   *        and its supply no longer fits it. Then `p` has the new supply,
+   *        and the network no auxiliary network.
+   * @throw std::bad_alloc if memory fails while the auxiliary network is
+   *        made again. If it fails in the removal of the old super nodes,
+   *        `p` keeps its supply, and the network remembers those that it
+   *        still has, as free_aux_net() says; else `p` has the new supply,
+   *        and the network no auxiliary network, unless the removal of the
+   *        new super nodes, which allocates, fails too.
    */
   void set_supply_flow(Node* p, const Flow_Type& supply)
   {
+    ah_domain_error_if(p != nullptr and (p == super_source or p == super_sink))
+      << "A super node has no supply";
     ah_range_error_if(supply > 0 and p->out_cap < supply)
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is greater than out capacity";
@@ -742,7 +786,15 @@ public:
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is smaller than in capacity";
 
+    if (not exist_aux_net())
+      {
+        p->supply_flow = supply;
+        return;
+      }
+
+    free_aux_net();
     p->supply_flow = supply;
+    compute_aux_net();
   }
 
   /**

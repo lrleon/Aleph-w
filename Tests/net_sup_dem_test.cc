@@ -36,6 +36,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "allocation_failure.H"
 #include <tpl_net_sup_dem.H>
 #include <tpl_maxflow.H>
 #include <tpl_dynDlist.H>
@@ -1422,6 +1423,185 @@ TEST(NetSupDemSupplyChange, TheMinimumOfTheTypeIsAboveAnyCapacity)
   a->out_cap = 10;
   other.insert_arc(a, b, 3);
   EXPECT_THROW(other.compute_aux_net(), std::range_error);
+}
+
+// A supply or a demand that does not fit is refused before anything
+// changes: the network has no auxiliary network, nor other nodes or arcs,
+// and its arcs keep their flows
+TEST(NetSupDemSupplyChange, AnAuxiliaryNetworkThatDoesNotFitChangesNothing)
+{
+  constexpr int least = std::numeric_limits<int>::min();
+  for (int c = 0; c < 4; ++c)
+    {
+      SimpleNet net;
+      auto a = net.insert_node(4), b = net.insert_node(-4), x = net.insert_node(c < 2 ? 2 : -2);
+      auto arc = net.insert_arc(a, b, 3);
+      arc->flow = 2;
+      // the last one, or the first, does not fit
+      if (c == 0)
+        x->out_cap = 1;
+      else if (c == 1)
+        a->out_cap = 3;
+      else if (c == 2)
+        x->supply_flow = least;
+      else
+        b->in_cap = 3;
+      const size_t nodes = net.vsize(), arcs = net.esize();
+      EXPECT_THROW(net.compute_aux_net(), std::range_error) << c;
+      EXPECT_FALSE(net.exist_aux_net()) << c;
+      EXPECT_EQ(net.get_super_source(), nullptr) << c;
+      EXPECT_EQ(net.get_super_sink(), nullptr) << c;
+      EXPECT_EQ(net.vsize(), nodes) << c;
+      EXPECT_EQ(net.esize(), arcs) << c;
+      EXPECT_EQ(arc->flow, 2) << c;
+    }
+}
+
+// A supply that changes once the auxiliary network is made makes it
+// again, without flow: its arcs had the old supply, and the flow that
+// filled them told that the new one was shipped
+TEST(NetSupDemSupplyChange, ANewSupplyRemakesTheAuxiliaryNetwork)
+{
+  SimpleNet net;
+  auto s = net.insert_node(1), t = net.insert_node(-1);
+  net.insert_arc(s, t, 5);
+  net.compute_aux_net();
+  (void) edmonds_karp_maximum_flow(net);
+  ASSERT_TRUE(net.is_feasible());
+
+  // 2 goes through the arc of 5, once a flow is run again
+  net.set_supply_flow(s, 2);
+  net.set_supply_flow(t, -2);
+  ASSERT_TRUE(net.exist_aux_net());
+  ASSERT_NE(net.get_super_source(), nullptr);
+  ASSERT_NE(net.get_super_sink(), nullptr);
+  EXPECT_FALSE(net.is_feasible());
+  for (Arc_Iterator<SimpleNet> it(net); it.has_curr(); it.next_ne())
+    EXPECT_EQ(it.get_curr_ne()->flow, 0);
+  (void) edmonds_karp_maximum_flow(net);
+  EXPECT_TRUE(net.is_feasible());
+  EXPECT_EQ(net.get_out_flow(s), 2);
+
+  // 6 does not
+  net.set_supply_flow(s, 6);
+  net.set_supply_flow(t, -6);
+  (void) edmonds_karp_maximum_flow(net);
+  EXPECT_FALSE(net.is_feasible());
+  DynDlist<SimpleNode *> supplies, demands;
+  net.non_feasible_nodes(supplies, demands);
+  EXPECT_EQ(supplies.size(), 1u);
+  EXPECT_EQ(demands.size(), 1u);
+
+  // and a supply of 0 takes its node out of it: without a supply, no
+  // super-source, and nothing is shipped
+  net.set_supply_flow(s, 0);
+  EXPECT_TRUE(net.exist_aux_net());
+  EXPECT_EQ(net.get_super_source(), nullptr);
+  EXPECT_NE(net.get_super_sink(), nullptr);
+  EXPECT_FALSE(net.is_feasible());
+  EXPECT_EQ(net.vsize(), 3u);
+}
+
+// Freed, changed and made again, the auxiliary network starts without the
+// flow of the one before, that a maximum flow took as its start
+TEST(NetSupDemSupplyChange, AFreedAuxiliaryNetworkIsMadeAgainWithoutFlow)
+{
+  SimpleNet net;
+  auto s = net.insert_node(3), t = net.insert_node(-3);
+  auto arc = net.insert_arc(s, t, 5);
+  net.compute_aux_net();
+  (void) edmonds_karp_maximum_flow(net);
+  ASSERT_TRUE(net.is_feasible());
+  net.free_aux_net();
+  ASSERT_EQ(arc->flow, 3);
+
+  net.set_supply_flow(s, 4);
+  net.set_supply_flow(t, -4);
+  net.compute_aux_net();
+  for (Arc_Iterator<SimpleNet> it(net); it.has_curr(); it.next_ne())
+    EXPECT_EQ(it.get_curr_ne()->flow, 0);
+  (void) edmonds_karp_maximum_flow(net);
+  EXPECT_TRUE(net.is_feasible());
+  EXPECT_EQ(arc->flow, 4);
+}
+
+// The super nodes have no supply: setting one would free the node that it
+// is set on. Nothing changes
+TEST(NetSupDemSupplyChange, ASuperNodeHasNoSupply)
+{
+  SimpleNet net;
+  auto s = net.insert_node(1), t = net.insert_node(-1);
+  net.insert_arc(s, t, 5);
+  net.compute_aux_net();
+  auto source = net.get_super_source(), sink = net.get_super_sink();
+  const size_t nodes = net.vsize(), arcs = net.esize();
+  EXPECT_THROW(net.set_supply_flow(source, 1), std::domain_error);
+  EXPECT_THROW(net.set_supply_flow(sink, -1), std::domain_error);
+  EXPECT_EQ(net.get_super_source(), source);
+  EXPECT_EQ(net.get_super_sink(), sink);
+  EXPECT_EQ(source->supply_flow, 0);
+  EXPECT_EQ(sink->supply_flow, 0);
+  EXPECT_EQ(net.vsize(), nodes);
+  EXPECT_EQ(net.esize(), arcs);
+}
+
+// Each allocation that fails while the auxiliary network is made, or made
+// again for a new supply, leaves it as its documentation says
+TEST(NetSupDemSupplyChange, AnAuxiliaryNetworkThatFailsIsRemoved)
+{
+#if ALEPH_ALLOCATION_FAILURE_UNDER_TSAN
+  GTEST_SKIP() << "ThreadSanitizer replaces operator new";
+#else
+  size_t throws = 0;
+  for (size_t k = 1; k < 400; ++k)
+    {
+      SimpleNet net;
+      auto s = net.insert_node(2), t = net.insert_node(-2), u = net.insert_node();
+      auto st = net.insert_arc(s, u, 5), ut = net.insert_arc(u, t, 5);
+      st->flow = ut->flow = 1;
+      bool thrown = false;
+      try
+        {
+          Fail_At fail(k);
+          net.compute_aux_net();
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++throws;
+        }
+      if (thrown)
+        {
+          // as it was, but for the flows
+          EXPECT_FALSE(net.exist_aux_net()) << k;
+          EXPECT_EQ(net.vsize(), 3u) << k;
+          EXPECT_EQ(net.esize(), 2u) << k;
+          EXPECT_EQ(st->flow, 0) << k;
+          EXPECT_EQ(ut->flow, 0) << k;
+          continue;
+        }
+
+      (void) edmonds_karp_maximum_flow(net);
+      ASSERT_TRUE(net.is_feasible()) << k;
+      try
+        {
+          Fail_At fail(k);
+          net.set_supply_flow(s, 3);
+        }
+      catch (const std::bad_alloc &)
+        {
+          ++throws;
+          // the old super nodes are gone, or the new ones too
+          EXPECT_TRUE(net.exist_aux_net() ? s->supply_flow == 2 : s->supply_flow == 3) << k;
+          continue;
+        }
+      // nothing failed: k is beyond the allocations of both
+      EXPECT_EQ(s->supply_flow, 3);
+      EXPECT_TRUE(net.exist_aux_net());
+      break;
+    }
+  EXPECT_GT(throws, 5u);
+#endif
 }
 
 int main(int argc, char** argv)
