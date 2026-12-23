@@ -419,9 +419,15 @@ def cplusplus_comparisons(content)
   tokens.each_index.filter_map do |i|
     next unless tokens[i] == '__cplusplus'
 
-    after = %w[< >].include?(tokens[i + 1]) || (%w[= !].include?(tokens[i + 1]) && tokens[i + 2] == '=')
-    before = i >= 1 && (%w[< >].include?(tokens[i - 1]) ||
-                        (i >= 2 && tokens[i - 1] == '=' && %w[= ! < >].include?(tokens[i - 2])))
+    # The parentheses around it do not hide a comparison, as in
+    # (__cplusplus) >= 202002L: a and b are the tokens past them
+    a = i + 1
+    a += 1 while tokens[a] == ')'
+    b = i - 1
+    b -= 1 while b >= 0 && tokens[b] == '('
+    after = %w[< >].include?(tokens[a]) || (%w[= !].include?(tokens[a]) && tokens[a + 1] == '=')
+    before = b >= 0 && (%w[< >].include?(tokens[b]) ||
+                        (b >= 1 && tokens[b] == '=' && %w[= ! < >].include?(tokens[b - 1])))
     lines[i] + 1 if after || before
   end
 end

@@ -722,6 +722,12 @@ class TestCiPolicyChecks < Minitest::Test
       'static_assert(__cplusplus>=202002L);' => [1],
       "#if X && \\\n    __cplusplus >= 202002L && \\\n    Y" => [2],
       "#if __cplusplus >= 202302L\n#elif __cplusplus > 201703L\n#endif" => [1, 2],
+      '#if (__cplusplus) >= 202002L' => [1],
+      '#if 202002L <= (__cplusplus)' => [1],
+      '#if ((__cplusplus)) != 199711L' => [1],
+      '#if 201703L < ( ( __cplusplus ) )' => [1],
+      '#if (__cplusplus >= 202002L)' => [1],
+      '#if 202002L == (__cplusplus' => [1],
       '__cplusplus' => [],
       '#if __cplusplus' => []
     }
@@ -734,6 +740,8 @@ class TestCiPolicyChecks < Minitest::Test
       '#ifndef __cplusplus',
       '#if defined(__cplusplus) && X',
       '#if defined __cplusplus',
+      '#if defined ( __cplusplus ) || X',
+      'f((__cplusplus));',
       'constexpr long standard = __cplusplus;',
       '#if defined(_MSVC_LANG) && _MSVC_LANG >= 202002L',
       '#if __cpp_lib_ranges >= 202106L && __cpp_impl_coroutine >= 201902L',
@@ -741,7 +749,9 @@ class TestCiPolicyChecks < Minitest::Test
       '/* #if __cplusplus >= 202002L */',
       'const char * s = "__cplusplus >= 202002L";',
       "__cplusplus\n#include <vector>",       # no token before the first
-      "= __cplusplus;\n#include <vector>"  # nor two before the second
+      "= __cplusplus;\n#include <vector>",  # nor two before the second
+      "((__cplusplus\n#include <vector>",   # nor any before the parentheses
+      "= (__cplusplus);\n#include <vector>" # nor two before them
     ].each { |code| assert_empty cplusplus_comparisons(code), code }
   end
 
