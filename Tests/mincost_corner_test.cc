@@ -662,29 +662,82 @@ TEST(MinCostCornersWide, ThePublicHelpersSaturateAsBefore)
     NODE_COOKIE(it.get_curr_ne()) = nullptr;
 }
 
-// A distance at the largest number is that of a node not reached: one
-// that adds up to it exactly throws, and one below it is taken
-TEST(MinCostCornersWide, ADistanceAtTheLargestNumberThrows)
+// A distance at the largest number is one, as a node is reached when it
+// is in the tree: a path whose costs add up to it exactly takes its flow,
+// as an arc of cost LLONG_MAX alone, or of DBL_MAX with a double flow,
+// which had none; one beyond it, which alone reaches the sink, throws;
+// and beside a cheaper path to the same node it is not taken, and does
+// not throw, as two parallel arcs of costs 0 and LLONG_MAX did
+TEST(MinCostCornersWide, ADistanceAtTheLargestNumberIsOne)
 {
-  constexpr long long half = std::numeric_limits<long long>::max() / 2;  // 2^62 - 1
-  for (const long long last : {half, half + 1})
+  constexpr long long most = std::numeric_limits<long long>::max();
+  constexpr long long half = most / 2;  // 2^62 - 1
+  for (const long long last : {half, half + 1, half + 2})
     {
       Cost_Net<long long> net;
       auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
       net.insert_arc(s, m, 1, half);
       net.insert_arc(m, t, 1, last);
-      if (last == half)
-        {
-          const auto [flow, cost] = successive_shortest_paths(net);
-          EXPECT_EQ(flow, 1);
-          EXPECT_EQ(cost, std::numeric_limits<long long>::max() - 1);
-        }
-      else
+      if (last == half + 2)
         {
           EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
           EXPECT_TRUE(without_flow(net));
+          continue;
         }
+      const auto [flow, cost] = successive_shortest_paths(net);
+      EXPECT_EQ(flow, 1) << last;
+      EXPECT_EQ(cost, half + last) << last;
     }
+
+  {
+    Cost_Net<long long> net;
+    net.insert_arc(net.insert_node(), net.insert_node(), 1, most);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, most);
+  }
+
+  // the arc of LLONG_MAX first, and second
+  for (const bool expensive_first : {true, false})
+    {
+      Cost_Net<long long> net;
+      auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+      if (expensive_first)
+        net.insert_arc(s, m, 1, most);
+      net.insert_arc(s, m, 1, 0);
+      if (not expensive_first)
+        net.insert_arc(s, m, 1, most);
+      net.insert_arc(m, t, 1, 0);
+      const auto [flow, cost] = successive_shortest_paths(net);
+      EXPECT_EQ(flow, 1) << expensive_first;
+      EXPECT_EQ(cost, 0) << expensive_first;
+    }
+
+  // a path beyond the type to a node that a cheaper one reaches, before
+  // and after the flow
+  {
+    Cost_Net<long long> net;
+    auto s = net.insert_node(), a = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, a, 1, half + 1);
+    net.insert_arc(a, m, 1, half + 1);
+    net.insert_arc(s, m, 1, 3);
+    net.insert_arc(s, m, 1, 4);
+    net.insert_arc(m, t, 1, 0);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, 3);
+  }
+
+  constexpr double dbl_most = std::numeric_limits<double>::max();
+  const auto a = solve_assignment<double>({{dbl_most}});
+  EXPECT_TRUE(a.feasible);
+  EXPECT_EQ(a.total_cost, dbl_most);
+  const auto t = solve_transportation<double>({1}, {1}, {{dbl_most}});
+  EXPECT_TRUE(t.feasible);
+  EXPECT_EQ(t.total_cost, dbl_most);
+  const auto b = solve_assignment<long long>({{most}});
+  EXPECT_TRUE(b.feasible);
+  EXPECT_EQ(b.total_cost, most);
 }
 
 // An arc of cost LLONG_MIN: alone, its flow costs that, and its reduced

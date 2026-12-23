@@ -172,13 +172,15 @@ namespace mincost_detail
     return b > Sum{0} ? std::numeric_limits<Sum>::max() : std::numeric_limits<Sum>::lowest();
   }
 
-  /// reduced_cost(), computed in Sum. For an integer Sum, each sum is
-  /// checked, from the left, and one beyond Sum throws overflow_error: in
-  /// the residual of an arc of cost LLONG_MIN, its opposite overflowed,
-  /// and so the cost is subtracted last. The two sums are checked at once,
-  /// with one exception, as Dijkstra computes one for each arc that it
-  /// looks at. A floating one is as reduced_cost() gives it, with its
-  /// rounding.
+  /// reduced_cost(), computed in Sum. For an integer Sum, it throws
+  /// overflow_error only if the reduced cost does not fit in Sum, and not
+  /// for a sum on the way: if the first sum of its three terms does not
+  /// fit, it adds two others first, as one of two pairs of them fits when
+  /// the whole does (two of opposite signs do). It does not negate the
+  /// cost, whose opposite does not fit for LLONG_MIN: in the residual of
+  /// such an arc it overflowed. The sums are checked at once, with one
+  /// exception, as Dijkstra computes one for each arc that it looks at. A
+  /// floating one is as reduced_cost() gives it, with its rounding.
   template <typename Sum, class Net>
   Sum checked_reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
   {
@@ -189,10 +191,14 @@ namespace mincost_detail
         const Sum cost = arc->cost;
         const Sum pi_src = info<Sum>(net.get_src_node(arc)).potential;
         const Sum pi_tgt = info<Sum>(net.get_tgt_node(arc)).potential;
+        using netcost_detail::add_fits;
+        using netcost_detail::sub_fits;
         Sum partial = Sum{0}, r = Sum{0};
-        const bool fits = forward
-          ? netcost_detail::add_fits(cost, pi_src, partial) and netcost_detail::sub_fits(partial, pi_tgt, r)
-          : netcost_detail::sub_fits(pi_tgt, pi_src, partial) and netcost_detail::sub_fits(partial, cost, r);
+        const bool fits = forward  // cost + pi_src - pi_tgt, or pi_tgt - pi_src - cost
+          ? (add_fits(cost, pi_src, partial) and sub_fits(partial, pi_tgt, r))
+            or (sub_fits(cost, pi_tgt, partial) and add_fits(partial, pi_src, r))
+          : (sub_fits(pi_tgt, pi_src, partial) and sub_fits(partial, cost, r))
+            or (sub_fits(pi_tgt, cost, partial) and sub_fits(partial, pi_src, r));
         ah_overflow_error_if(not fits)
           << "successive_shortest_paths: a reduced cost does not fit in its type";
         return r;
@@ -262,9 +268,12 @@ namespace mincost_detail
 
 namespace mincost_detail
 {
-/// ssp_shortest_path(), with the distances in Sum. If Checked, a sum
-/// beyond Sum throws overflow_error, and if not, it saturates, as the
-/// public helper did.
+/// ssp_shortest_path(), with the distances in Sum. If Checked, a node
+/// is reached when it is in the tree, and a distance at the largest
+/// number is one; a node that only paths beyond Sum reach throws
+/// overflow_error once Dijkstra ends, as its potential would not fit. If
+/// not, a distance saturates, and one at the largest number is that of
+/// a node not reached, as the public helper did.
 template <typename Sum, bool Checked, class Net>
 bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
 {
@@ -279,6 +288,12 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
     info<Sum>(it.get_curr_ne()).reset();
 
   info<Sum>(source).distance = 0;
+  info<Sum>(source).in_tree = true;
+
+  // Checked, the nodes that a path beyond Sum reached: one that no other
+  // path reaches throws at the end, and not at once, as a path within Sum
+  // may reach it later
+  DynList<Node *> beyond;
 
   // Priority queue: (distance, node)
   using PQ_Entry = std::pair<Sum, Node *>;
@@ -319,25 +334,41 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
             if (rc < Flow_Type{0})
               rc = Flow_Type{0};
 
-          // Relaxation. A distance that reaches the largest number is that
-          // of a node not reached: if Checked, it throws, and it does not
-          // saturate, as a path of arcs of cost 2^61 in a long long that
-          // ended at 2^63 was not taken
+          // Relaxation. Checked, a path beyond Sum improves no node
+          // reached, and one at the largest number is a distance: two
+          // parallel arcs of costs 0 and LLONG_MAX threw, and one of
+          // LLONG_MAX had no flow. Not checked, a distance saturates, and
+          // one at the largest number is that of a node not reached
           const Sum INF_D = std::numeric_limits<Sum>::max();
           const Sum ud = info<Sum>(u).distance;
           Sum new_dist;
-          if constexpr (std::is_integral_v<Flow_Type>)
+          bool improves;
+          if constexpr (Checked)
             {
-              const bool beyond = rc > 0 and ud >= INF_D - rc;
-              ah_overflow_error_if(Checked and beyond)
-                << "successive_shortest_paths: a distance does not fit in its type";
-              new_dist = beyond ? INF_D : ud + rc;
+              bool fits;
+              if constexpr (std::is_integral_v<Sum>)
+                fits = netcost_detail::add_fits(ud, rc, new_dist);
+              else
+                {
+                  new_dist = ud + rc;
+                  fits = new_dist <= INF_D;  // infinity, or a NaN, is beyond
+                }
+              if (not fits and not info<Sum>(v).in_tree)
+                beyond.append(v);
+              improves = fits and (not info<Sum>(v).in_tree or new_dist < info<Sum>(v).distance);
             }
           else
-            new_dist = ud + rc;
-          if (new_dist < info<Sum>(v).distance)
+            {
+              if constexpr (std::is_integral_v<Flow_Type>)
+                new_dist = rc > 0 and ud >= INF_D - rc ? INF_D : ud + rc;
+              else
+                new_dist = ud + rc;
+              improves = new_dist < info<Sum>(v).distance;
+            }
+          if (improves)
             {
               info<Sum>(v).distance = new_dist;
+              info<Sum>(v).in_tree = true;
               info<Sum>(v).parent_arc = arc;
               info<Sum>(v).parent_node = u;
               info<Sum>(v).forward = forward;
@@ -346,6 +377,13 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
         }
     }
 
+  if constexpr (Checked)
+    {
+      for (auto it = beyond.get_it(); it.has_curr(); it.next_ne())
+        ah_overflow_error_if(not info<Sum>(it.get_curr()).in_tree)
+          << "successive_shortest_paths: a distance does not fit in its type";
+      return info<Sum>(sink).in_tree;
+    }
   return info<Sum>(sink).distance < INF;
 }
 } // namespace mincost_detail
@@ -418,10 +456,13 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  @throws std::overflow_error If the cost of the flow does not fit in
  *          Flow_Type, as that of a flow of 3 through an arc of cost 1e9
  *          in an int, or if a sum of costs within, a potential below
- *          the least number, a reduced cost or a distance, does not fit
- *          in long long, or in Flow_Type if it is not an integer of
- *          fewer bits; so it may throw though the cost of the flow fits,
- *          as with an arc of cost LLONG_MIN beside one of cost 0. They
+ *          the least number, a reduced cost, or the distance of a node
+ *          that only paths beyond the type reach, does not fit in long
+ *          long, or in Flow_Type if it is not an integer of fewer bits;
+ *          so it may throw though the cost of the flow fits, as with an
+ *          arc of cost LLONG_MIN beside one of cost 0. A distance at the
+ *          largest number is one: an arc of cost LLONG_MAX takes its
+ *          flow, as one of cost DBL_MAX with a double flow. They
  *          saturated: a path of arcs of cost 2^61 in a long long was not
  *          taken, and a negative cycle whose sums passed the least
  *          number was not seen; such a cycle throws overflow_error, and
@@ -714,13 +755,13 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
           v = static_cast<Node *>(mincost_detail::info<Sum>(v).parent_node);
         }
 
-      // Update potentials for reachable nodes; track max updated potential
-      // and max finite distance for the unreachable-node shift below.
+      // Update potentials for reachable nodes, those in the tree; track max
+      // updated potential and max distance for the unreachable-node shift
+      // below.
       Sum max_potential = std::numeric_limits<Sum>::lowest();
       Sum max_distance  = Sum{0};
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        if (auto p = it.get_curr_ne();
-            mincost_detail::info<Sum>(p).distance < std::numeric_limits<Sum>::max())
+        if (auto p = it.get_curr_ne(); mincost_detail::info<Sum>(p).in_tree)
           {
             max_distance  = std::max(max_distance, mincost_detail::info<Sum>(p).distance);
             mincost_detail::info<Sum>(p).potential =
@@ -743,8 +784,7 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
         mincost_detail::add_costs<false>(max_potential, max_distance);
 
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        if (auto p = it.get_curr_ne();
-            mincost_detail::info<Sum>(p).distance >= std::numeric_limits<Sum>::max())
+        if (auto p = it.get_curr_ne(); not mincost_detail::info<Sum>(p).in_tree)
           mincost_detail::info<Sum>(p).potential = unreachable_potential;
     }
 
