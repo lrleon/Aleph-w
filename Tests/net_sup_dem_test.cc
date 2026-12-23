@@ -1398,6 +1398,32 @@ TEST(NetSupDemChangedNetwork, WithoutASuperNodeNoSupplyNorDemandIsMet)
         }
 }
 
+// The minimum of an integer type is a demand above any in capacity: its
+// negation does not fit in the type. One above it fits a node of the
+// largest in capacity
+TEST(NetSupDemSupplyChange, TheMinimumOfTheTypeIsAboveAnyCapacity)
+{
+  constexpr int least = std::numeric_limits<int>::min();
+  SimpleNet net;
+  auto p = net.insert_node();
+  net.set_supply_flow(p, least + 1);  // a demand of the largest int
+  EXPECT_EQ(p->supply_flow, least + 1);
+  EXPECT_THROW(net.set_supply_flow(p, least), std::range_error);
+  EXPECT_EQ(p->supply_flow, least + 1);
+  p->in_cap = std::numeric_limits<int>::max() - 1;
+  EXPECT_THROW(net.set_supply_flow(p, least + 1), std::range_error);
+  net.set_supply_flow(p, least + 2);
+  EXPECT_EQ(p->supply_flow, least + 2);
+
+  // nor does compute_aux_net() take it, from a node that got it on its
+  // insertion
+  SimpleNet other;
+  auto a = other.insert_node(5), b = other.insert_node(least);
+  a->out_cap = 10;
+  other.insert_arc(a, b, 3);
+  EXPECT_THROW(other.compute_aux_net(), std::range_error);
+}
+
 int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

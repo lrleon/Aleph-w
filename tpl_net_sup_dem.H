@@ -278,6 +278,27 @@ private:
     return net_detail::fills<Net_Class>(a, Flow_Type{0});
   }
 
+  /** @brief Whether a supply below 0, a demand, is above the in capacity
+             of a node.
+
+      The demand is -supply, which does not fit in an integer type for its
+      minimum: that one is above any capacity of the type, and is told
+      apart before the negation, which overflowed.
+
+      @param[in] p The node.
+      @param[in] supply A supply, or a demand if below 0.
+      @return true if `supply` is a demand above the in capacity of `p`.
+  */
+  static bool demand_exceeds(const Node *p, const Flow_Type & supply) noexcept
+  {
+    if (not (supply < Flow_Type{0}))
+      return false;
+    if constexpr (std::is_integral_v<Flow_Type>)
+      if (supply == std::numeric_limits<Flow_Type>::min())
+        return true;
+    return p->in_cap < -supply;
+  }
+
 protected:
   /** @brief Forgets the super nodes: Net_Graph calls it once the nodes
    *  and the arcs of the network were exchanged through a reference to
@@ -487,7 +508,9 @@ public:
    *
    * @return Pointer to this network (with auxiliary structures added)
    * @throw std::domain_error if auxiliary network already exists
-   * @throw std::range_error if any supply exceeds node capacity
+   * @throw std::range_error if any supply exceeds the out capacity of its
+   *        node, or any demand its in capacity, as the minimum of an
+   *        integer type does any.
    * @throw std::bad_alloc if memory allocation fails
    */
   Net_Sup_Dem_Graph* compute_aux_net()
@@ -511,7 +534,7 @@ public:
           }
         else if (p->supply_flow < 0)  // demand node?
           {
-            ah_range_error_if(p->in_cap < -p->supply_flow)
+            ah_range_error_if(demand_exceeds(p, p->supply_flow))
               << "Supply flow in node at " << static_cast<void*>(p)
               << " is smaller than in capacity";
             this->insert_arc(p, super_sink, -p->supply_flow);
@@ -707,14 +730,15 @@ public:
    * @param p Pointer to the node
    * @param supply New supply value (positive = supply, negative = demand)
    * @throw std::range_error if supply exceeds node's out capacity
-   * @throw std::range_error if demand exceeds node's in capacity
+   * @throw std::range_error if demand exceeds node's in capacity, as the
+   *        minimum of an integer type does any.
    */
   void set_supply_flow(Node* p, const Flow_Type& supply)
   {
     ah_range_error_if(supply > 0 and p->out_cap < supply)
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is greater than out capacity";
-    ah_range_error_if(supply < 0 and p->in_cap < -supply)
+    ah_range_error_if(demand_exceeds(p, supply))
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is smaller than in capacity";
 
