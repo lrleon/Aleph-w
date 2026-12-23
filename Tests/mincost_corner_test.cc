@@ -1286,6 +1286,35 @@ TEST(MinCostCornersWide, TheCostOfTheFlowDoesNotHangOnTheOrder)
   }
 }
 
+// A cost that wraps around 128 bits once, and comes back within the type,
+// does not fit: a cycle of the entry flow, saturated and of a negative cost,
+// which leaves no cycle of negative cost in the residual network, of 16 arcs
+// of cost -2^62 and one of 1, all with a flow of 2^62, costs -2^128 + 2^62,
+// which is 2^62 modulo 2^128, and was taken for it
+TEST(MinCostCornersWide, ACostThatWrapsAroundOnceDoesNotFit)
+{
+  using Net = Cost_Net<long long>;
+  constexpr long long q = 1LL << 62;
+  constexpr int length = 17;
+  Net net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto st = net.insert_arc(s, t, 1, 0);
+  Array<Net::Node *> cycle;
+  for (int i = 0; i < length; ++i)
+    cycle.append(net.insert_node());
+  Array<Net::Arc *> arcs;
+  for (int i = 0; i < length; ++i)
+    {
+      auto a = net.insert_arc(cycle(i), cycle((i + 1) % length), q, i + 1 < length ? -q : 1);
+      a->flow = q;
+      arcs.append(a);
+    }
+  EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+  EXPECT_EQ(st->flow, 0);
+  for (int i = 0; i < length; ++i)
+    EXPECT_EQ(arcs(i)->flow, q) << i;
+}
+
 // An unsigned cost of 64 bits that does not fit throws overflow_error, and
 // one that fits is exact: with a sign, the product of a flow and a cost of
 // 2^64 - 1 overflowed 128 bits, and in the type it wrapped around to 1
