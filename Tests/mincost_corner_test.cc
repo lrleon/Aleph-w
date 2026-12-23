@@ -744,3 +744,133 @@ TEST(MinCostCornersWide, AnArcOfTheLeastCost)
     EXPECT_TRUE(without_flow(net));
   }
 }
+
+namespace
+{
+  // An acyclic network of int, and the same of long long: no cycle of
+  // negative cost is there before a flow, so that the successive shortest
+  // paths take it. Costs of 0 to 5, of 1e9 with probability 1/4 and of
+  // INT_MIN with probability 1/8, whose opposite overflowed an int
+  struct Least_Costs
+  {
+    Cost_Net<int> narrow;
+    Cost_Net<long long> wide;
+
+    explicit Least_Costs(std::mt19937 & rng)
+    {
+      const int n = std::uniform_int_distribution<int>(2, 7)(rng);
+      std::uniform_int_distribution<int> cap(1, 4), cost(0, 5), coin(0, 7);
+      Array<Cost_Net<int>::Node *> np;
+      Array<Cost_Net<long long>::Node *> wp;
+      for (int i = 0; i < n; ++i)
+        {
+          np.append(narrow.insert_node());
+          wp.append(wide.insert_node());
+        }
+      auto arc = [&] (int u, int v)
+        {
+          const int k = cap(rng), toss = coin(rng);
+          const int c = toss == 0 ? std::numeric_limits<int>::min()
+                                  : toss <= 2 ? 1'000'000'000 : cost(rng);
+          narrow.insert_arc(np(u), np(v), k, c);
+          wide.insert_arc(wp(u), wp(v), k, c);
+        };
+
+      // from a node to a later one; every node between with arcs in and
+      // out, so that the first and the last are the source and the sink
+      for (int i = 0, m = std::uniform_int_distribution<int>(1, 3*n)(rng); i < m; ++i)
+        {
+          const int u = std::uniform_int_distribution<int>(0, n - 2)(rng);
+          arc(u, std::uniform_int_distribution<int>(u + 1, n - 1)(rng));
+        }
+      for (int v = 1; v < n - 1; ++v)
+        {
+          if (narrow.get_in_degree(np(v)) == 0)
+            arc(0, v);
+          if (narrow.get_out_degree(np(v)) == 0)
+            arc(v, n - 1);
+        }
+      if (narrow.get_out_degree(np(0)) == 0 or narrow.get_in_degree(np(n - 1)) == 0)
+        arc(0, n - 1);
+    }
+  };
+}
+
+// With an int flow, an arc of cost INT_MIN: its opposite, the cost of its
+// residual, overflowed the residual network of the cycle canceling, and
+// the sums of its Bellman-Ford overflowed with arcs of 1e9. The three
+// algorithms give the value and the cost, in long long, of the
+// successive shortest paths over the same network of long long
+TEST(MinCostCornersWide, TheLeastCostAndItsOpposite)
+{
+  int least_used = 0;
+  for (unsigned seed = 0; seed < 1000; ++seed)
+    {
+      std::mt19937 rng(seed);
+      Least_Costs nets(rng);
+      Least_Costs again(rng = std::mt19937(seed));
+      Least_Costs third(rng = std::mt19937(seed));
+
+      const auto [value, cost] = successive_shortest_paths(nets.wide);
+      for (Arc_Iterator<Cost_Net<long long>> it(nets.wide); it.has_curr(); it.next_ne())
+        if (it.get_curr_ne()->flow > 0 and it.get_curr_ne()->cost == std::numeric_limits<int>::min())
+          {
+            ++least_used;
+            break;
+          }
+
+      (void) max_flow_min_cost_by_cycle_canceling(nets.narrow);
+      EXPECT_EQ(nets.narrow.flow_value(), value) << seed;
+      EXPECT_EQ(cost_in_long_long(nets.narrow), cost) << seed;
+
+      (void) max_flow_min_cost_by_network_simplex(again.narrow);
+      EXPECT_EQ(again.narrow.flow_value(), value) << seed;
+      EXPECT_EQ(cost_in_long_long(again.narrow), cost) << seed;
+
+      // the cost may not fit in an int: then it throws, with no flow
+      try
+        {
+          const auto [v, c] = successive_shortest_paths(third.narrow);
+          EXPECT_EQ(v, value) << seed;
+          EXPECT_EQ(c, cost) << seed;
+        }
+      catch (const std::overflow_error &)
+        {
+          EXPECT_TRUE(cost < std::numeric_limits<int>::min() or cost > std::numeric_limits<int>::max()) << seed;
+          EXPECT_TRUE(without_flow(third.narrow)) << seed;
+        }
+    }
+  EXPECT_GT(least_used, 100);
+}
+
+// With a long long flow, the opposite of LLONG_MIN does not fit in any
+// type: the cycle canceling refuses such a cost before it changes
+// anything
+TEST(MinCostCornersWide, TheCycleCancelingRefusesTheLeastLongLong)
+{
+  Cost_Net<long long> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 1, std::numeric_limits<long long>::min());
+  EXPECT_THROW(max_flow_min_cost_by_cycle_canceling(net), std::overflow_error);
+  EXPECT_TRUE(without_flow(net));
+}
+
+// Two paths of cost INT_MIN: the cycle through them, with the residual
+// of one, costs 0, and the cycle canceling leaves it. Read as the
+// largest int, the cost of each residual made both ways of the cycle
+// cost -1, and the canceling did not end
+TEST(MinCostCornersWide, TwoPathsOfTheLeastIntCost)
+{
+  constexpr int least = std::numeric_limits<int>::min();
+  Cost_Net<int> net;
+  auto s = net.insert_node(), x = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, x, 1, 0);
+  net.insert_arc(x, t, 1, least);
+  net.insert_arc(x, a, 1, least);
+  net.insert_arc(a, t, 1, 0);
+  const auto [cycles, factor] = max_flow_min_cost_by_cycle_canceling(net);
+  (void) factor;
+  EXPECT_EQ(net.flow_value(), 1);
+  EXPECT_EQ(cost_in_long_long(net), least);
+  EXPECT_LE(cycles, 1u);
+}

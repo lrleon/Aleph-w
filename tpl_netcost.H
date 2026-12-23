@@ -530,6 +530,61 @@ namespace Aleph
   } // namespace net_detail
 
 
+  namespace netcost_detail
+  {
+    /// The type in which the algorithms add up costs, potentials and
+    /// distances: long long for an integer flow of fewer bits, whose sums
+    /// overflowed with costs that fit, as a path of arcs of cost 1e9 in an
+    /// int; the type of the flow else.
+    template <typename F>
+    using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
+                                        long long, F>;
+
+    /// a + b in `r`, if an integer sum fits in its type; a floating one
+    /// always does.
+    template <typename T>
+    [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+          return false;
+      r = a + b;
+      return true;
+    }
+
+    /// a - b in `r`, if an integer difference fits in its type; a
+    /// floating one always does.
+    template <typename T>
+    [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+          return false;
+      r = a - b;
+      return true;
+    }
+
+    /// a * b in `r`, if an integer product fits in its type; a floating
+    /// one always does.
+    template <typename T>
+    [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if (a != T{0} and b != T{0})
+          {
+            constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
+            const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
+                                       : (b > T{0} ? a >= lo / b : a >= hi / b);
+            if (not fits)
+              return false;
+          }
+      r = a * b;
+      return true;
+    }
+  } // namespace netcost_detail
+
   /** Residual arc type with mirror pointer.
 
       Extends Net_Cost_Arc with a flag indicating if this is a residual
@@ -560,6 +615,27 @@ namespace Aleph
   template <typename Ftype>
   using Residual_Net = Net_Cost_Graph<Net_Node<Empty_Class>, Res_Arc<Ftype>>;
 
+  namespace netcost_detail
+  {
+    /// The cost of an arc of a residual network for Bellman_Ford, added up
+    /// in Cost_Sum: that of a residual arc is the opposite of the cost of
+    /// its image, which create_residual_arc() cannot give it for the least
+    /// integer. With an int flow, the opposite of INT_MIN overflowed the
+    /// arc, and arcs of cost 1e9 the sums.
+    template <class Rnet>
+    struct Residual_Cost
+    {
+      /// The type of the sums of Bellman_Ford.
+      using Distance_Type = Cost_Sum<typename Rnet::Flow_Type>;
+
+      /// The cost of `a`, in Distance_Type.
+      Distance_Type operator ()(typename Rnet::Arc *a) const noexcept
+      {
+        return a->is_residual ? -Distance_Type(a->img->cost) : Distance_Type(a->cost);
+      }
+    };
+  } // namespace netcost_detail
+
 
   /** Create a pair of residual arcs in the residual network.
 
@@ -577,6 +653,10 @@ namespace Aleph
       @return Pointer to the forward arc.
 
       @pre flow <= cap; the cost may be negative
+      @note The opposite of the least integer has no value in its type:
+      for a signed integer cost that is the least, the backward arc has
+      the largest, and max_flow_min_cost_by_cycle_canceling() reads the
+      cost of its image.
       @ingroup Networks
   */
   template <class Res_Net>
@@ -590,8 +670,15 @@ namespace Aleph
   {
     assert(flow <= cap);
 
+    using F = typename Res_Net::Flow_Type;
+    F rcost;
+    if constexpr (std::is_integral_v<F> and std::is_signed_v<F>)
+      rcost = cost == std::numeric_limits<F>::lowest() ? std::numeric_limits<F>::max() : F(-cost);
+    else
+      rcost = -cost;
+
     auto arc = residual_net.insert_arc(src, tgt, cap, cost);
-    auto rarc = residual_net.insert_arc(tgt, src, cap, -cost);
+    auto rarc = residual_net.insert_arc(tgt, src, cap, rcost);
 
     arc->is_residual = false;
     arc->flow = flow;
@@ -602,7 +689,7 @@ namespace Aleph
     rarc->flow = arc->cap - arc->flow;
 
     assert(arc->cap == cap and arc->flow == flow and arc->cost == cost);
-    assert(rarc->cap == cap and rarc->flow == cap - flow and rarc->cost == -cost);
+    assert(rarc->cap == cap and rarc->flow == cap - flow and rarc->cost == rcost);
 
     return arc;
   }
@@ -842,6 +929,13 @@ namespace Aleph
               - Final iteration factor used
 
       @throw bad_alloc If there is not enough memory.
+      @throw overflow_error With a long long flow, if the cost of an arc is
+             LLONG_MIN, whose opposite, the cost of its residual arc, does
+             not fit: before anything changes. With an integer flow of
+             fewer bits, the sums of costs are in long long, and a cost of
+             INT_MIN does not overflow them; with a long long flow, they
+             are long long, and the costs along a path must add up within
+             it, or Bellman_Ford throws overflow_error.
       @throw domain_error If network is not single source and single sink,
              if the maximum flow is infinite, as through a path from the
              source to the sink of arcs of infinite capacity, which has no
@@ -877,13 +971,22 @@ namespace Aleph
     // map each one to its image in the residual network
     Cookie_Saver<Net> saved_cookies(net);
 
+    // The sums of costs are in Cost_Sum, long long for an integer flow of
+    // fewer bits; in a long long, the opposite of the least cost, that of
+    // its residual arc, has no value: refused before anything changes
+    using Ftype = typename Net::Flow_Type;
+    if constexpr (std::is_integral_v<Ftype> and std::is_signed_v<Ftype>
+                  and std::is_same_v<netcost_detail::Cost_Sum<Ftype>, Ftype>)
+      ah_overflow_error_if(not net.all_arcs([](typename Net::Arc *a)
+                                              { return a->cost != std::numeric_limits<Ftype>::lowest(); }))
+        << "max_flow_min_cost_by_cycle_canceling(): the opposite of the least cost does not fit in its type";
+
     Max_Flow_Algo<Net>()(net); // First compute maximum flow
     net_detail::refuse_infinite_maximum_flow(net, "max_flow_min_cost_by_cycle_canceling()");
 
-    using Ftype = typename Net::Flow_Type;
     using Rnet = Residual_Net<Ftype>;
     constexpr bool floating = std::is_floating_point_v<Ftype>;
-    using Cost = std::conditional_t<floating, Rcost_With_Tolerance<Rnet>, Rcost<Rnet>>;
+    using Cost = std::conditional_t<floating, Rcost_With_Tolerance<Rnet>, netcost_detail::Residual_Cost<Rnet>>;
     using Filt = std::conditional_t<floating, Res_Filt_With_Tolerance<Rnet>, Res_Filt<Rnet>>;
     using BF = Bellman_Ford<Rnet, Cost, Arc_Iterator, Out_Iterator, Filt>;
 
@@ -1141,61 +1244,6 @@ namespace Aleph
     return ret;
   }
 
-
-  namespace netcost_detail
-  {
-    /// The type in which the algorithms add up costs, potentials and
-    /// distances: long long for an integer flow of fewer bits, whose sums
-    /// overflowed with costs that fit, as a path of arcs of cost 1e9 in an
-    /// int; the type of the flow else.
-    template <typename F>
-    using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
-                                        long long, F>;
-
-    /// a + b in `r`, if an integer sum fits in its type; a floating one
-    /// always does.
-    template <typename T>
-    [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
-            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
-          return false;
-      r = a + b;
-      return true;
-    }
-
-    /// a - b in `r`, if an integer difference fits in its type; a
-    /// floating one always does.
-    template <typename T>
-    [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
-            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
-          return false;
-      r = a - b;
-      return true;
-    }
-
-    /// a * b in `r`, if an integer product fits in its type; a floating
-    /// one always does.
-    template <typename T>
-    [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if (a != T{0} and b != T{0})
-          {
-            constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
-            const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
-                                       : (b > T{0} ? a >= lo / b : a >= hi / b);
-            if (not fits)
-              return false;
-          }
-      r = a * b;
-      return true;
-    }
-  } // namespace netcost_detail
 
   /** Node information for Network Simplex algorithm.
 
