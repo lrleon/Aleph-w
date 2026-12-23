@@ -505,8 +505,12 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  100 nodes, a cost of 5e11 can hide the differences of cost 1; with 7
  *  nodes, a cost of 1e13 makes it take an arc of cost -0.6 instead of a
  *  path of 5 arcs of -0.4, of cost -2. Keep the largest cost below the
- *  smallest difference of cost that matters over 4 n^3 epsilons, as by
- *  scaling the costs, or take an integer flow, which compares exactly.
+ *  smallest difference of cost that matters over 4 n^3 epsilons. Scaling
+ *  all the costs does not help, as the tolerance scales with them: lower
+ *  the large cost instead, as a penalty to a little above the sum of the
+ *  magnitudes of the other costs, which still keeps its arc for when no
+ *  other way is left, or leave its arc out, or take an integer flow,
+ *  which compares exactly.
  *  solve_transshipment(), solve_assignment() and solve_transportation()
  *  run it.
  *
