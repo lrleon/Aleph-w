@@ -57,6 +57,9 @@
 #include <tpl_dynArray.H>
 #include <tpl_graph.H>
 #include <tpl_graph_utils.H>
+#include <tpl_array.H>
+
+#include "graph_harness.H"
 
 using namespace Aleph;
 
@@ -262,6 +265,136 @@ TEST(GraphUtilsTraversal, BreadthFirstTraversalStopsImmediately)
 
   const size_t visited = breadth_first_traversal(g, nodes[0], &stop_immediately);
   EXPECT_EQ(visited, 1U);
+}
+
+// =============================================================================
+// The visit that stops a traversal
+// =============================================================================
+
+namespace
+{
+  size_t g_visits = 0;  // the visits of the traversal under way
+  size_t g_stop_at = 0; // the visit that stops it, or 0 for none
+
+  // A visit for the traversals that take a function: it stops at visit g_stop_at
+  template <class GT>
+  bool stop_at_visit(const GT &, typename GT::Node *, typename GT::Arc *)
+  {
+    return ++g_visits == g_stop_at;
+  }
+
+  // A visit for the traversals that take a functor: it stops at visit stop_at
+  template <class GT>
+  struct Stop_At_Visit
+  {
+    size_t * visits;
+    size_t stop_at;
+
+    bool operator()(const GT &, typename GT::Node *, typename GT::Arc *) const
+    {
+      return ++*visits == stop_at;
+    }
+  };
+
+  // How many nodes of s the node 0 reaches
+  size_t reached_from_0(const graph_harness::Spec & s, bool directed)
+  {
+    Array<bool> reached(size_t(s.n), false);
+    reached(0) = true;
+    size_t count = 1;
+    for (bool more = true; more; )
+      {
+        more = false;
+        for (const auto & a : s.arcs)
+          for (int side = 0; side < (directed ? 1 : 2); ++side)
+            {
+              const int u = a[size_t(side)], v = a[size_t(1 - side)];
+              if (reached(size_t(u)) and not reached(size_t(v)))
+                {
+                  reached(size_t(v)) = true;
+                  ++count;
+                  more = true;
+                }
+            }
+      }
+    return count;
+  }
+
+  // Checks on every simple graph of up to 4 nodes that the four
+  // traversals, stopped at each visit k, count k, the node of the visit
+  // that stops them included, and that unstopped they count what they reach
+  template <class GT>
+  void check_the_visit_that_stops(bool directed)
+  {
+    graph_harness::Check check("the count of a stopped traversal");
+    graph_harness::for_each_simple_graph(1, 4, directed, [&] (const graph_harness::Spec & s)
+      {
+        graph_harness::Built<GT> b(s);
+        const size_t reached = reached_from_0(s, directed);
+        typename GT::Node * start = b.nodes[0];
+        for (size_t k = 1; k <= reached + 1; ++k)
+          {
+            check.run();
+            const size_t want = k <= reached ? k : reached;
+            const std::string at = "stopping at visit " + std::to_string(k) + ": ";
+
+            // the nodes marked with bit, which are those visited, that whose
+            // visit stops the traversal included
+            auto marked = [&] (int bit)
+              {
+                size_t count = 0;
+                for (auto it = b.g.get_node_it(); it.has_curr(); it.next_ne())
+                  count += IS_NODE_VISITED(it.get_curr(), bit) ? 1 : 0;
+                return count;
+              };
+            auto expect_marked = [&] (const char * who, int bit)
+              {
+                if (const size_t m = marked(bit); m != want)
+                  check.fail(s, at + who + " marks " + std::to_string(m) + " nodes");
+              };
+
+            g_visits = 0;
+            g_stop_at = k;
+            const size_t bfs = breadth_first_traversal<GT>(b.g, start, &stop_at_visit<GT>);
+            expect_marked("breadth_first_traversal()", Breadth_First);
+            g_visits = 0;
+            const size_t dfs = depth_first_traversal<GT>(b.g, start, &stop_at_visit<GT>);
+            expect_marked("depth_first_traversal()", Depth_First);
+
+            size_t visits = 0;
+            Breadth_First_Traversal<GT, Stop_At_Visit<GT>> bft;
+            const size_t bft_count = bft(b.g, start, Stop_At_Visit<GT>{&visits, k});
+            expect_marked("Breadth_First_Traversal", Breadth_First);
+            visits = 0;
+            Depth_First_Traversal<GT, Stop_At_Visit<GT>> dft;
+            const size_t dft_count = dft(b.g, start, Stop_At_Visit<GT>{&visits, k});
+            expect_marked("Depth_First_Traversal", Depth_First);
+
+            if (bfs != want)
+              check.fail(s, at + "breadth_first_traversal() counts " + std::to_string(bfs));
+            if (dfs != want)
+              check.fail(s, at + "depth_first_traversal() counts " + std::to_string(dfs));
+            if (bft_count != want)
+              check.fail(s, at + "Breadth_First_Traversal counts " + std::to_string(bft_count));
+            if (dft_count != want)
+              check.fail(s, at + "Depth_First_Traversal counts " + std::to_string(dft_count));
+          }
+      });
+    check.expect();
+  }
+} // namespace
+
+// The breadth-first traversals counted and marked a node after its
+// visit, so that the visit that stopped them did not count: stopping at
+// the second visit of 0–1, they gave 1, and the depth-first ones 2
+TEST(GraphUtilsTraversal, TheVisitThatStopsATraversalCountsInAGraph)
+{
+  check_the_visit_that_stops<Graph>(false);
+}
+
+TEST(GraphUtilsTraversal, TheVisitThatStopsATraversalCountsInADigraph)
+{
+  check_the_visit_that_stops<TestDigraph>(true);
 }
 
 // =============================================================================
