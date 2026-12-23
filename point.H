@@ -3787,7 +3787,7 @@ struct hash<Aleph::Point>
 // std::format support (C++20)
 // ============================================================================
 
-#if __cplusplus >= 202002L && __has_include(<format>)
+#if __has_include(<format>)
 #include <format>
 
 // The formatters need std::format: libstdc++ has it since GCC 13, and
@@ -3939,6 +3939,6 @@ struct std::formatter<Aleph::Tetrahedron> : std::formatter<std::string>
 };
 
 #endif  // __cpp_lib_format
-#endif  // C++20 format
+#endif  // __has_include(<format>)
 
 #endif  // POINT_H

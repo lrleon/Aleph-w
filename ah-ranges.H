@@ -141,8 +141,10 @@
 #endif
 
 #ifndef ALEPH_HAS_RANGES
-#if __cplusplus >= 202002L && __has_include(<ranges>) &&                     \
-      defined(__cpp_lib_ranges) && __cpp_lib_ranges >= 202106L
+// __cpp_lib_ranges, and not __cplusplus, which MSVC keeps at 199711L unless
+// it is given /Zc:__cplusplus
+#if __has_include(<ranges>) && defined(__cpp_lib_ranges) &&                  \
+      __cpp_lib_ranges >= 202106L
 // Exclude Clang with libc++ < 16 (incomplete std::views implementation)
 #if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION < 160000
 #define ALEPH_HAS_RANGES 0
