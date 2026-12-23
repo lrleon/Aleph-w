@@ -10,6 +10,7 @@
 
 
 #include <array>
+#include <cmath>
 
 #include <gtest/gtest.h>
 #include <limits>
@@ -781,6 +782,16 @@ namespace
         auto lower_up = [&] (typename Net::Arc *) { return lb; };
         EXPECT_THROW((void) solve_circulation(up, demand_up, lower_up), std::range_error) << +lb;
       }
+    // the least itself is no demand, also when an arc out of its node,
+    // of a lower bound of 1, adjusts it to one above the least
+    {
+      Net net;
+      auto p = net.insert_node(), c = net.insert_node();
+      net.insert_arc(p, c, most);
+      auto demand = [&] (typename Net::Node *n) { return n == p ? least : most; };
+      auto lower = [] (typename Net::Arc *) { return F(1); };
+      EXPECT_THROW((void) solve_circulation(net, demand, lower), std::range_error);
+    }
   }
 }
 
@@ -795,6 +806,22 @@ TEST_F(CirculationTest, TheLeastIntegerIsNoDemand)
   the_least_circulation_demand_of<int>();
   the_least_circulation_demand_of<short>();
   the_least_circulation_demand_of<long long>();
+}
+
+// Without bounds in order there is no circulation, and the demands are
+// not read: a lower bound of 6 on an arc of capacity 5 reads none, and
+// one that is the least number of the type does not throw
+TEST_F(CirculationTest, BoundsOutOfOrderReadNoDemand)
+{
+  Plain_Net<int> net;
+  auto u = net.insert_node(), v = net.insert_node();
+  net.insert_arc(u, v, 5);
+  size_t reads = 0;
+  const auto r = solve_circulation(net,
+    [&] (Plain_Net<int>::Node *) { ++reads; return std::numeric_limits<int>::min(); },
+    [] (Plain_Net<int>::Arc *) { return 6; });
+  EXPECT_FALSE(r.feasible);
+  EXPECT_EQ(reads, 0u);
 }
 
 // An infinite demand is no residue of rounding: within an epsilon of its
@@ -851,4 +878,30 @@ TEST_F(CirculationTest, TheNetworkForgivesAThousandthOfAnArcAtMost)
     const auto r = solve_circulation(net, [&] (Plain_Net<double>::Node *p) { return demand.find(p); }, zero);
     EXPECT_FALSE(r.feasible);
   }
+}
+
+// The tolerance of a node, 1e-9 of its flows, forgives the rounding of
+// many paths, beyond that of the network: a node that gives 1024 to b,
+// in the first phase of Dinic, and then, two arcs farther, to t through
+// 3000 arcs of 1.49 ulps of 1024, each of which comes out an ulp in the
+// flow of its arc from the super-source, which ends 1470 ulps short,
+// beyond the 1000 of the network
+TEST_F(CirculationTest, TheToleranceOfANodeForgivesTheRoundingOfManyPaths)
+{
+  constexpr int paths = 3000;
+  const double d = 1.49 * std::ldexp(1.0, -42);  // an ulp of 1024 is 2^-42
+  double small = 0;
+  for (int i = 0; i < paths; ++i)
+    small += d;
+  Plain_Net<double> net;
+  auto s = net.insert_node(), b = net.insert_node(), w = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, b, 2048.0);
+  net.insert_arc(s, w, 1.0);
+  for (int i = 0; i < paths; ++i)
+    net.insert_arc(w, t, d);
+  const auto r = solve_circulation(net, [&] (Plain_Net<double>::Node *p)
+    {
+      return p == s ? -(1024.0 + small) : p == b ? 1024.0 : p == t ? small : 0.0;
+    }, [] (auto *) { return 0.0; });
+  EXPECT_TRUE(r.feasible);
 }

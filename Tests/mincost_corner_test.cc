@@ -747,6 +747,97 @@ TEST(MinCostCornersWide, ADistanceAtTheLargestNumberIsOne)
   EXPECT_EQ(b.total_cost, most);
 }
 
+// A path beyond the type that reaches a node first, before the cheaper
+// path that reaches it later, does not take it: m, beyond the type
+// through a, and at half + 2 through b, which Dijkstra takes after a
+TEST(MinCostCornersWide, APathBeyondTheTypeThatComesFirstTakesNoNode)
+{
+  constexpr long long half = std::numeric_limits<long long>::max() / 2;
+  Cost_Net<long long> net;
+  auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node();
+  auto m = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, a, 1, half + 1);
+  net.insert_arc(s, b, 1, half + 2);
+  net.insert_arc(a, m, 1, half + 1);
+  net.insert_arc(b, m, 1, 0);
+  net.insert_arc(m, t, 1, 0);
+  const auto [flow, cost] = successive_shortest_paths(net);
+  EXPECT_EQ(flow, 1);
+  EXPECT_EQ(cost, half + 2);
+}
+
+// With a double flow, a distance at DBL_MAX is one, and one beyond it is
+// infinity: a path of two arcs of cost DBL_MAX, which alone reaches the
+// sink, throws; and a node at a distance of DBL_MAX exactly, v, is
+// reached, and its potential goes up by it: in the second path, the arc
+// from v to t has a reduced cost of 0.5 DBL_MAX, and the path through w,
+// of 0.75 DBL_MAX, is not taken
+TEST(MinCostCornersWide, ADistanceAtTheLargestDoubleIsOne)
+{
+  constexpr double most = std::numeric_limits<double>::max();
+  {
+    Cost_Net<double> net;
+    auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, m, 1.0, most);
+    net.insert_arc(m, t, 1.0, most);
+    EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+  {
+    Cost_Net<double> net;
+    auto s = net.insert_node(), v = net.insert_node(), w = net.insert_node();
+    auto t = net.insert_node(), z = net.insert_node();
+    net.insert_arc(s, t, 1.0, 0.0);
+    net.insert_arc(s, v, 1.0, most);
+    net.insert_arc(v, t, 1.0, -most / 2);
+    net.insert_arc(s, w, 1.0, 0.75 * most);
+    net.insert_arc(w, t, 1.0, 0.0);
+    net.insert_arc(t, z, 2.0, 0.0);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 2.0);
+    EXPECT_EQ(cost, most / 2);
+  }
+}
+
+// A reduced cost is computed in the order of its sums that fits, when
+// the other does not: forward, cost + pi_u - pi_v, beside cost - pi_v,
+// which does not fit; and backward, through the residual of an arc u -> v
+// with flow when v has got the potential of a second path, through w,
+// pi_v - cost - pi_u beside pi_v - pi_u, and pi_v - pi_u - cost beside
+// pi_v - cost, which do not fit. The potentials of Bellman-Ford are at
+// most 0
+TEST(MinCostCornersWide, AReducedCostTakesTheOrderOfItsSumsThatFits)
+{
+  constexpr long long e62 = 1LL << 62;
+  {
+    Cost_Net<long long> net;
+    auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, u, 1, -(e62 + 5));
+    net.insert_arc(s, v, 1, -e62);
+    net.insert_arc(u, v, 1, e62 + 1);
+    net.insert_arc(v, t, 1, 0);
+    const auto [flow, cost] = successive_shortest_paths(net);
+    EXPECT_EQ(flow, 1);
+    EXPECT_EQ(cost, -e62);
+  }
+  struct Backward { long long to_u, u_to_v, to_w, cost; };
+  for (const auto & [to_u, u_to_v, to_w, want] : {Backward{-e62, 1, e62, 1},
+                                                  Backward{2, -(e62 + 2), e62 - 1, -1}})
+    {
+      Cost_Net<long long> net;
+      auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+      auto w = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, u, 2, to_u);
+      net.insert_arc(u, v, 1, u_to_v);
+      net.insert_arc(v, t, 2, 0);
+      net.insert_arc(s, w, 2, to_w);
+      net.insert_arc(w, v, 2, 0);
+      const auto [flow, cost] = successive_shortest_paths(net);
+      EXPECT_EQ(flow, 2) << to_u;
+      EXPECT_EQ(cost, want) << to_u;
+    }
+}
+
 // A potential beyond the type throws, as that of a node that only paths
 // beyond it reach, though its reduced distance fits: p, which the second
 // path reaches only through q, or back through t and x, at 2^63, in a long
@@ -1276,6 +1367,32 @@ TEST(MinCostCornersRounding, TheNetworkForgivesAThousandthOfAnArcAtMost)
       const auto r = solve_transshipment(net, [&] (auto p) { return demand.find(p); });
       EXPECT_EQ(r.feasible, need == 3.0) << need;
     }
+}
+
+// The tolerance of a node, 1e-9 of its flows, forgives the rounding of
+// many paths, beyond that of the network: a supply of 1024 that ships
+// 1024 through b, and then 3000 paths of 1.49 ulps of 1024 through w,
+// each of which comes out an ulp in the flow of its arc from the
+// super-source, which ends 1470 ulps short, beyond the 1000 of the
+// network
+TEST(MinCostCornersRounding, TheToleranceOfANodeForgivesTheRoundingOfManyPaths)
+{
+  constexpr int paths = 3000;
+  const double d = 1.49 * std::ldexp(1.0, -42);  // an ulp of 1024 is 2^-42
+  double small = 0;
+  for (int i = 0; i < paths; ++i)
+    small += d;
+  Cost_Net<double> net;
+  auto s = net.insert_node(), b = net.insert_node(), w = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, b, 2048.0, 0.0);
+  net.insert_arc(s, w, 1.0, 0.0);
+  for (int i = 0; i < paths; ++i)
+    net.insert_arc(w, t, d, 1.0);
+  const auto r = solve_transshipment(net, [&] (auto p)
+    {
+      return p == s ? 1024.0 + small : p == b ? -1024.0 : p == t ? -small : 0.0;
+    });
+  EXPECT_TRUE(r.feasible);
 }
 
 namespace
