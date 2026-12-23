@@ -915,6 +915,9 @@ struct TransshipmentResult
  *  @param get_demand Function returning demand for each node.
  *  @return TransshipmentResult with feasibility and cost.
  *
+ *  @throws std::range_error if the demand of a node is the least number
+ *  of a signed integer type, as INT_MIN, whose negation does not fit;
+ *  before anything changes. One above it, as INT_MIN + 1, is a demand.
  *  @throws std::bad_alloc if there is not enough memory,
  *  std::domain_error if the network has a cycle of negative cost, or
  *  std::overflow_error if the cost of the flow, or a sum of costs within,
@@ -931,6 +934,10 @@ struct TransshipmentResult
  *  return leaves that of these demands, zero if nothing is shipped.
  *  `NODE_COOKIE` on all nodes is overwritten during computation and should
  *  not be relied upon after the call.
+ *
+ *  @note `get_demand` is called once for each node, before any flow
+ *  changes: one that reads the flows of the network reads those of the
+ *  entry.
  *
  *  @warning With floating costs, a cost of a far larger magnitude than
  *  the others, as a large penalty, can hide cheaper flows: see the
@@ -962,13 +969,22 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
 
   TransshipmentResult<Flow_Type> result;
 
-  // Calculate total supply and demand
+  // Each demand is read once, before the flows change: a second reading,
+  // after the flows went to zero, took another demand from a function
+  // that reads them, and the super nodes did not have those of the
+  // balance. The least number of a signed integer type is refused before
+  // anything changes, as its negation, the capacity of its arc to the
+  // super sink, overflowed
   Flow_Type total_supply{0};
   Flow_Type total_demand{0};
-
+  auto demands = Array<std::pair<Node *, Flow_Type>>::create_reserved(net.get_num_nodes());
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     {
-      Flow_Type d = get_demand(it.get_curr());
+      const Flow_Type d = get_demand(it.get_curr_ne());
+      if constexpr (std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>)
+        ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
+          << "solve_transshipment: the demand of a node is the least number of its type";
+      demands.append(std::make_pair(it.get_curr_ne(), d));
       if (d > 0)
         total_supply += d;
       else
@@ -1021,14 +1037,10 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       super_source = net.insert_node();
       super_sink = net.insert_node();
 
-      // Connect super-source to supply nodes
-      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      // Connect super-source to supply nodes, with the demands read
+      for (size_t i = 0; i < demands.size(); ++i)
         {
-          Node *p = it.get_curr();
-          if (p == super_source or p == super_sink)
-            continue;
-
-          Flow_Type d = get_demand(p);
+          const auto & [p, d] = demands(i);
           if (d > 0)
             net.insert_arc(super_source, p, d, Flow_Type{0});  // zero cost
           else if (d < 0)

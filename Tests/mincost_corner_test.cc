@@ -350,7 +350,8 @@ TYPED_TEST(MinCostCorners, ADemandFarSmallerThanTheOthersCounts)
   {
     // the same as a supply: one of 1 that nothing ships
     Cost_Net<F> net;
-    auto s = net.insert_node(), t = net.insert_node(), z = net.insert_node();
+    auto s = net.insert_node(), t = net.insert_node();
+    net.insert_node();  // it supplies 1
     net.insert_arc(s, t, big, F(1));
     const auto r = solve_transshipment(net, [&] (auto p) { return p == s ? big : p == t ? -(big + 1) : F(1); });
     EXPECT_FALSE(r.feasible);
@@ -1108,4 +1109,73 @@ TEST(MinCostCornersWide, TheCycleCancelingTakesANetWithItsOwnAllArcs)
     EXPECT_THROW(max_flow_min_cost_by_cycle_canceling(net), std::overflow_error);
     EXPECT_TRUE(without_flow(net));
   }
+}
+
+// The transshipment reads the demand of each node once, before the flows
+// go to zero: a function that takes them from the flow of an arc of the
+// entry, 2, ships 2 from zero. It read them again once the flows were
+// zero, as 0: the super nodes had arcs of capacity 0, and nothing was
+// shipped, though the balance had been taken with 2
+TYPED_TEST(MinCostCorners, TheTransshipmentReadsEachDemandOnce)
+{
+  using F = TypeParam;
+  Cost_Net<F> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  net.insert_node();  // without a demand
+  auto a = net.insert_arc(s, t, F(5), F(1));
+  a->flow = F(2);
+  size_t reads = 0;
+  const auto r = solve_transshipment(net, [&] (auto p)
+    {
+      ++reads;
+      return p == s ? a->flow : p == t ? -a->flow : F(0);
+    });
+  EXPECT_EQ(reads, 3u);
+  EXPECT_TRUE(r.feasible);
+  EXPECT_EQ(r.total_flow, F(2));
+  EXPECT_EQ(r.total_cost, F(2));
+  EXPECT_EQ(a->flow, F(2));
+}
+
+namespace
+{
+  // The least number of F is no demand of the transshipment, before
+  // anything changes; one above it is, against a supply of the largest
+  template <class F>
+  void the_least_demand_of()
+  {
+    constexpr F least = std::numeric_limits<F>::min(), most = std::numeric_limits<F>::max();
+    for (const F d : {least, F(least + 1)})
+      {
+        Cost_Net<F> net;
+        auto s = net.insert_node(), t = net.insert_node();
+        auto a = net.insert_arc(s, t, most, F(1));
+        a->flow = F(3);
+        auto demand = [&] (auto p) { return p == s ? most : p == t ? d : F(0); };
+        if (d == least)
+          {
+            EXPECT_THROW((void) solve_transshipment(net, demand), std::range_error);
+            EXPECT_EQ(a->flow, F(3));
+            EXPECT_EQ(net.get_num_nodes(), 2u);
+            EXPECT_EQ(net.get_num_arcs(), 1u);
+            continue;
+          }
+        const auto r = solve_transshipment(net, demand);
+        EXPECT_TRUE(r.feasible);
+        EXPECT_EQ(r.total_flow, most);
+        EXPECT_EQ(r.total_cost, most);
+      }
+  }
+}
+
+// The least number of a signed integer type, as INT_MIN, is no demand:
+// its negation, the capacity of its arc to the super sink, does not fit.
+// The transshipment refuses it with range_error before anything changes;
+// one above it, as INT_MIN + 1, ships against a supply of INT_MAX. In a
+// short, the negation went through an int, and came back as SHRT_MIN
+TEST(MinCostCornersWide, TheTransshipmentRefusesTheLeastDemand)
+{
+  the_least_demand_of<int>();
+  the_least_demand_of<short>();
+  the_least_demand_of<long long>();
 }

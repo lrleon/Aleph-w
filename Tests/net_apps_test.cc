@@ -726,3 +726,92 @@ int main(int argc, char** argv)
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace
+{
+  // The least number of F is no demand of a circulation, nor an adjusted
+  // one, and an adjusted one beyond F does not fit: range_error, before
+  // anything changes. One above the least is a demand
+  template <class F>
+  void the_least_circulation_demand_of()
+  {
+    constexpr F least = std::numeric_limits<F>::min(), most = std::numeric_limits<F>::max();
+    using Net = Plain_Net<F>;
+    auto zero = [] (auto *) { return F(0); };
+    {
+      // p gives the least, or one more, and c needs the largest
+      for (const F d : {least, F(least + 1)})
+        {
+          Net net;
+          auto p = net.insert_node(), c = net.insert_node();
+          auto a = net.insert_arc(p, c, most);
+          a->flow = F(3);
+          auto demand = [&] (typename Net::Node *n) { return n == p ? d : most; };
+          if (d == least)
+            {
+              EXPECT_THROW((void) solve_circulation(net, demand, zero), std::range_error);
+              EXPECT_EQ(a->flow, F(3));
+              EXPECT_EQ(a->cap, most);
+              EXPECT_EQ(net.get_num_nodes(), 2u);
+              continue;
+            }
+          const auto r = solve_circulation(net, demand, zero);
+          EXPECT_TRUE(r.feasible);
+          EXPECT_EQ(r.flow.find(a), most);
+        }
+    }
+    // an arc into p of a lower bound of 1 makes its adjusted demand the
+    // least, of 2, one beyond F; an arc out of c of a lower bound of 1
+    // makes its adjusted demand one beyond the largest
+    for (const F lb : {F(1), F(2)})
+      {
+        Net net;
+        auto p = net.insert_node(), c = net.insert_node();
+        net.insert_arc(p, c, most);
+        net.insert_arc(c, p, F(5));
+        auto demand = [&] (typename Net::Node *n) { return n == p ? F(least + 1) : n == c ? most : F(0); };
+        auto lower = [&] (typename Net::Arc *e) { return net.get_src_node(e) == c ? lb : F(0); };
+        EXPECT_THROW((void) solve_circulation(net, demand, lower), std::range_error) << +lb;
+
+        Net up;
+        auto u = up.insert_node(), v = up.insert_node();
+        up.insert_arc(u, v, F(5));
+        auto demand_up = [&] (typename Net::Node *n) { return n == u ? most : n == v ? F(-most) : F(0); };
+        auto lower_up = [&] (typename Net::Arc *) { return lb; };
+        EXPECT_THROW((void) solve_circulation(up, demand_up, lower_up), std::range_error) << +lb;
+      }
+  }
+}
+
+// The least number of a signed integer type is no demand of a
+// circulation, nor one adjusted by the lower bounds: their negations do
+// not fit. An adjusted one beyond the type does not fit either.
+// solve_circulation() refuses them with range_error before anything
+// changes; one above the least is a demand. In a short, the negation went
+// through an int, and came back as SHRT_MIN
+TEST_F(CirculationTest, TheLeastIntegerIsNoDemand)
+{
+  the_least_circulation_demand_of<int>();
+  the_least_circulation_demand_of<short>();
+  the_least_circulation_demand_of<long long>();
+}
+
+// An infinite demand is no residue of rounding: within an epsilon of its
+// own infinite scale, it went to 0, and an infinite supply and demand
+// over an arc of capacity 5 were a circulation. There is none, nor
+// through an arc of an infinite capacity, nor against a finite supply
+TEST_F(CirculationTest, AnInfiniteDemandIsNoResidue)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const double cap : {5.0, inf})
+    for (const double give : {inf, 5.0})
+      {
+        Plain_Net<double> net;
+        auto p = net.insert_node(), c = net.insert_node();
+        net.insert_arc(p, c, cap);
+        const auto r = solve_circulation(net,
+          [&] (Plain_Net<double>::Node *n) { return n == p ? -give : inf; },
+          [] (auto *) { return 0.0; });
+        EXPECT_FALSE(r.feasible) << cap << ' ' << give;
+      }
+}

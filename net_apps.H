@@ -121,7 +121,8 @@ struct CirculationResult
  *  floating flow, an adjusted demand within the rounding of its sum of
  *  the demand and the lower bounds of its node, an epsilon of the sum of
  *  their magnitudes by each of them and two more, is 0, so that bounds
- *  that balance but for rounding are a circulation.
+ *  that balance but for rounding are a circulation; an infinite demand
+ *  is not.
  *
  *  @tparam Net Network type.
  *  @tparam GetDemand Functor returning node demand.
@@ -132,6 +133,12 @@ struct CirculationResult
  *  @param get_lower Returns the lower bound for each arc.
  *  @return CirculationResult with feasibility and flow values: the flow of
  *          the circulation, if there is one, else the lower bounds.
+ *  @throw std::range_error if the network has a signed integer flow and
+ *         a demand, or a demand adjusted by the lower bounds of the arcs
+ *         of its node, is the least number of the type, as INT_MIN, whose
+ *         negation does not fit, or the adjusted one does not fit in the
+ *         type; before anything changes. With a lower bound out of order
+ *         there is no circulation, and the demands are not read.
  *  @throw std::bad_alloc if there is not enough memory. Then the network is
  *         as it was, but for its flows, which are 0, unless the removal of
  *         the super nodes, which allocates, fails too.
@@ -206,21 +213,39 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // lower bounds that balance but for rounding are a circulation. The
   // capacities do not make d'(v), and a large one beside small bounds
   // would take a real demand for a residue.
+  //
+  // Without bounds in order there is no circulation, and the demands are
+  // not read. In a signed integer type, a demand, or an adjusted one,
+  // that is its least number, whose negation does not fit, or an adjusted
+  // one that does not fit throws range_error, before anything changes.
+  // An infinite demand is no residue: within an epsilon of an infinite
+  // scale, it went to 0, and a circulation took it
+  if (not bounded)
+    return result;
+  constexpr bool signed_integer = std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>;
   DynMapTree<Node *, Flow_Type> adjusted;
   Flow_Type need{0}, give{0};  // what the nodes need, and what they give
   for (Node *v : original_nodes)
     {
       Flow_Type d = get_demand(v);
-      [[maybe_unused]] Flow_Type scale = d < Flow_Type{0} ? -d : d;
+      if constexpr (signed_integer)
+        ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
+          << "solve_circulation: the demand of a node is the least number of its type";
+      [[maybe_unused]] Flow_Type scale{0};
+      if constexpr (std::is_floating_point_v<Flow_Type>)
+        scale = std::abs(d);
       [[maybe_unused]] size_t terms = 1;
       for (typename Net::Node_Arc_Iterator ait(v); ait.has_curr(); ait.next_ne())
         {
           Arc *arc = ait.get_curr();
           const Flow_Type lb = get_lower(arc);
+          bool fits = true;
           if (net.get_tgt_node(arc) == v)
-            d -= lb;
+            fits = netcost_detail::sub_fits(d, lb, d);
           if (net.get_src_node(arc) == v)
-            d += lb;
+            fits = fits and netcost_detail::add_fits(d, lb, d);
+          ah_range_error_if(not fits)
+            << "solve_circulation: a demand adjusted by the lower bounds does not fit in its type";
           if constexpr (std::is_floating_point_v<Flow_Type>)
             {
               scale += lb < Flow_Type{0} ? -lb : lb;
@@ -228,8 +253,12 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
             }
         }
       if constexpr (std::is_floating_point_v<Flow_Type>)
-        if (std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(terms + 2) * scale)
+        if (std::isfinite(scale)
+            and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(terms + 2) * scale)
           d = Flow_Type{0};
+      if constexpr (signed_integer)
+        ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
+          << "solve_circulation: a demand adjusted by the lower bounds is the least number of its type";
       adjusted[v] = d;
       if (d > Flow_Type{0})
         need += d;
@@ -237,9 +266,9 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
         give -= d;
     }
 
-  // No flow fits bounds out of order, nor demands whose total is not 0;
-  // without demands left, the lower bounds are the circulation
-  if (not bounded or not same(need, give))
+  // No flow fits demands whose total is not 0; without demands left,
+  // the lower bounds are the circulation
+  if (not same(need, give))
     return result;
   if (need == Flow_Type{0})
     {
