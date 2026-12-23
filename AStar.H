@@ -54,6 +54,8 @@
 
 # include <cmath>
 # include <iostream>
+# include <limits>
+# include <type_traits>
 # include <ahFunction.H>
 # include <ah-errors.H>
 # include <archeap.H>
@@ -977,10 +979,230 @@ public:
 #undef APOT
 };
 
+/// @cond INTERNAL
+namespace astar_detail
+{
+  /// Whether the heuristics take the difference of two coordinates of
+  /// type `C` as integers, exactly: those of an integer type but `bool`.
+  /// The others are subtracted as they were, in their type
+  template <class C>
+  inline constexpr bool Integer_Coordinate = std::is_integral_v<C> and not std::is_same_v<C, bool>;
+
+  /** |a - b|, exact, for two integer coordinates of type `C`.
+
+      In `C`, the difference of two coordinates of `long long` near its
+      bounds does not fit, and that of two of an unsigned type wraps
+      around; in `double`, two near 2^60, where one double is 256 from
+      the next, lost a difference of 1. They come by value, so that a
+      `volatile` one can be read.
+
+      @param[in] a a coordinate
+      @param[in] b another one
+      @return the distance between them, which fits in an unsigned type
+              of the width of `C`
+  */
+  template <class C>
+  constexpr unsigned long long coordinate_gap(const C a, const C b) noexcept
+  {
+    using U = std::make_unsigned_t<C>;
+    return a >= b ? static_cast<U>(static_cast<U>(a) - static_cast<U>(b))
+                  : static_cast<U>(static_cast<U>(b) - static_cast<U>(a));
+  }
+
+  /// The largest number whose square fits in `unsigned long long`
+  inline constexpr unsigned long long Largest_Root = 0xFFFFFFFFULL;
+
+  /** dx^2 + dy^2 in `n`, if it fits in `unsigned long long`.
+
+      @param[in] dx a difference of two coordinates
+      @param[in] dy the other one
+      @param[out] n the sum of their squares, if it fits
+      @return whether it fits
+  */
+  inline bool squares_fit(const unsigned long long dx, const unsigned long long dy,
+                          unsigned long long & n) noexcept
+  {
+    if (dx > Largest_Root or dy > Largest_Root or dx * dx > ~0ULL - dy * dy)
+      return false;
+    n = dx * dx + dy * dy;
+    return true;
+  }
+
+  /** The distance of two differences of coordinates, as a `double`.
+
+      From the exact sum of their squares, if it fits in `unsigned long
+      long`, as the heuristic gave it from the sum in the type of the
+      coordinates, and else from their squares in `double`.
+
+      @param[in] dx a difference of two coordinates
+      @param[in] dy the other one
+      @return the square root of dx^2 + dy^2
+  */
+  inline double floating_distance(const unsigned long long dx, const unsigned long long dy) noexcept
+  {
+    unsigned long long n = 0;
+    if (squares_fit(dx, dy, n))
+      return std::sqrt(static_cast<double>(n));
+    const double x = static_cast<double>(dx), y = static_cast<double>(dy);
+    return std::sqrt(x * x + y * y);
+  }
+
+  /// A number of 128 bits, as two halves of 64, for the squares of two
+  /// differences of coordinates, which do not fit in `unsigned long long`
+  struct Wide
+  {
+    unsigned long long high = 0; ///< The 64 bits of more weight
+    unsigned long long low = 0;  ///< The 64 bits of less weight
+  };
+
+  /** x + y, if it fits in 128 bits.
+
+      @param[in] x a number
+      @param[in] y another one
+      @return their sum
+  */
+  constexpr Wide wide_sum(const Wide x, const Wide y) noexcept
+  {
+    const unsigned long long low = x.low + y.low;
+    return Wide{x.high + y.high + (low < x.low ? 1 : 0), low};
+  }
+
+  /** x - y, if y is not above x.
+
+      @param[in] x a number
+      @param[in] y another one, not above x
+      @return their difference
+  */
+  constexpr Wide wide_difference(const Wide x, const Wide y) noexcept
+  {
+    return Wide{x.high - y.high - (x.low < y.low ? 1 : 0), x.low - y.low};
+  }
+
+  /** Whether x is not above y.
+
+      @param[in] x a number
+      @param[in] y another one
+      @return x <= y
+  */
+  constexpr bool wide_not_above(const Wide x, const Wide y) noexcept
+  {
+    return x.high < y.high or (x.high == y.high and x.low <= y.low);
+  }
+
+  /** a^2, exact: from the halves of 32 bits of a, a^2 is
+      a1^2 2^64 + 2 a1 a0 2^32 + a0^2, and a1 a0 fits in 64 bits.
+
+      @param[in] a a number
+      @return its square
+  */
+  constexpr Wide wide_square(const unsigned long long a) noexcept
+  {
+    const unsigned long long a1 = a >> 32, a0 = a & 0xFFFFFFFFULL;
+    const unsigned long long cross = a1 * a0;
+    return wide_sum(Wide{a1 * a1, a0 * a0}, Wide{cross >> 31, cross << 33});
+  }
+
+  /** The floor of the distance of two differences of coordinates, exact.
+
+      With weights of the arcs in integers, each at least the distance in
+      a straight line between its ends, the floor is consistent, as A*
+      needs, for it does not take a node twice: floor(d(u, t)) is not
+      above floor(w(u, v) + d(v, t)), which is w(u, v) + floor(d(v, t)).
+      A number below the floor by a part of the distance is not: along
+      an axis, where it would be exact, a node 2^60 away is above another
+      one, a step aside, by far more than the step.
+
+      If the sum of the squares fits in `unsigned long long`, it is the
+      square root of a `double` of it, brought to the largest number whose
+      square is not above it; else a search between two numbers whose
+      squares, in 128 bits, are on either side of the sum, from a guess
+      of `double` whose bounds it checks, which saves steps.
+
+      @param[in] dx a difference of two coordinates
+      @param[in] dy the other one
+      @return the floor of the square root of dx^2 + dy^2, or the largest
+              `unsigned long long` if the floor is beyond it
+  */
+  inline unsigned long long integer_distance(const unsigned long long dx,
+                                             const unsigned long long dy) noexcept
+  {
+    if (dx == 0 or dy == 0)
+      return dx + dy;
+    unsigned long long n = 0;
+    if (squares_fit(dx, dy, n))
+      {
+        unsigned long long r = static_cast<unsigned long long>(std::sqrt(static_cast<double>(n)));
+        if (r > Largest_Root)
+          r = Largest_Root;
+        while (r * r > n)
+          --r;
+        while (r < Largest_Root and (r + 1) * (r + 1) <= n)
+          ++r;
+        return r;
+      }
+
+    constexpr unsigned long long top = ~0ULL;
+    const Wide dx2 = wide_square(dx), dy2 = wide_square(dy);
+    if (wide_not_above(wide_difference(wide_square(top), dy2), dx2))
+      return top; // the floor is top or beyond it
+    const Wide sum = wide_sum(dx2, dy2); // below top^2
+
+    // lo^2 <= sum < hi^2
+    unsigned long long lo = dx > dy ? dx : dy, hi = top;
+    const double d = floating_distance(dx, dy);
+    const unsigned long long guess = d >= 0x1p64 ? top : static_cast<unsigned long long>(d);
+    const unsigned long long margin = (guess >> 48) + 2;
+    if (guess >= margin and guess - margin > lo
+        and wide_not_above(wide_square(guess - margin), sum))
+      lo = guess - margin;
+    if (guess < top - margin and not wide_not_above(wide_square(guess + margin), sum))
+      hi = guess + margin;
+    while (hi - lo > 1)
+      {
+        const unsigned long long mid = lo + (hi - lo) / 2;
+        if (wide_not_above(wide_square(mid), sum))
+          lo = mid;
+        else
+          hi = mid;
+      }
+    return lo;
+  }
+
+  /** r in the integer type `D`, or its largest number if r is beyond it.
+
+      @param[in] r a distance
+      @return r as a `D`, if it fits
+  */
+  template <class D>
+  constexpr D clamped(const unsigned long long r) noexcept
+  {
+    if (r > static_cast<unsigned long long>(std::numeric_limits<D>::max()))
+      return std::numeric_limits<D>::max();
+    return static_cast<D>(r);
+  }
+} // namespace astar_detail
+/// @endcond
+
 /** @brief Euclidean distance heuristic for A* in 2D grids.
  *
  *  Example heuristic for graphs where nodes have (x, y) coordinates.
  *  Assumes `node->get_info()` returns a struct with `x` and `y` fields.
+ *
+ *  @note If both coordinates are of integer types, but `bool`, the
+ *        difference of two of them is taken exactly. Then, with an
+ *        integer `Distance_Type`, the heuristic is the floor of the
+ *        distance, exact, or the largest number of the type if the
+ *        distance is beyond it: with weights of the arcs at least the
+ *        distance in a straight line between their ends, it is
+ *        consistent, as A* needs to find the shortest path. With any
+ *        other `Distance_Type`, it is the distance in `double`. Before
+ *        7.11.2 the differences were squared in the type of the
+ *        coordinates: with `int` coordinates in metres 47 km apart, the
+ *        square overflowed, and A* gave a longer path than Dijkstra; and
+ *        the square root, in `double`, was one above the floor for some
+ *        distances, as that of (200000000, 20000), which gave 200000001. Coordinates of other types are subtracted and squared
+ *        as before; then, with an integer `Distance_Type`, the distance
+ *        between two nodes has to fit in it.
  *
  *  @tparam GT Graph type.
  *  @tparam Distance Distance accessor functor.
@@ -990,15 +1212,37 @@ public:
 template <AlephGraph GT, ArcDistance<GT> Distance = Dft_Dist<GT>>
 struct Euclidean_Heuristic
 {
+  /// The type of the distances
   using Distance_Type = typename Distance::Distance_Type;
 
+  /** The distance in a straight line between two nodes.
+
+      @param[in] from a node, whose information has the coordinates `x` and `y`
+      @param[in] to the other node
+      @return the distance from `from` to `to` in the plane, as the
+              class note says, converted to `Distance_Type`
+  */
   Distance_Type operator()(typename GT::Node* from, typename GT::Node* to) const
   {
     auto& f = from->get_info();
     auto& t = to->get_info();
-    auto dx = f.x - t.x;
-    auto dy = f.y - t.y;
-    return static_cast<Distance_Type>(std::sqrt(dx * dx + dy * dy));
+    using X = std::remove_cvref_t<decltype(f.x)>;
+    using Y = std::remove_cvref_t<decltype(f.y)>;
+    if constexpr (astar_detail::Integer_Coordinate<X> and astar_detail::Integer_Coordinate<Y>)
+      {
+        const unsigned long long dx = astar_detail::coordinate_gap<X>(f.x, t.x);
+        const unsigned long long dy = astar_detail::coordinate_gap<Y>(f.y, t.y);
+        if constexpr (std::is_integral_v<Distance_Type>)
+          return astar_detail::clamped<Distance_Type>(astar_detail::integer_distance(dx, dy));
+        else
+          return static_cast<Distance_Type>(astar_detail::floating_distance(dx, dy));
+      }
+    else
+      {
+        auto dx = f.x - t.x;
+        auto dy = f.y - t.y;
+        return static_cast<Distance_Type>(std::sqrt(dx * dx + dy * dy));
+      }
   }
 };
 
@@ -1006,6 +1250,22 @@ struct Euclidean_Heuristic
  *
  *  Example heuristic for graphs where nodes have (x, y) coordinates
  *  and movement is restricted to horizontal/vertical directions.
+ *
+ *  @note If both coordinates are of integer types, but `bool`, the
+ *        difference of two of them is taken exactly, and the two add up
+ *        exactly in `unsigned long long`. An integer `Distance_Type`
+ *        takes the sum, or its largest number for a distance beyond it;
+ *        a floating one takes the sum with one rounding, or, for a sum
+ *        beyond `unsigned long long`, the sum of the two differences
+ *        rounded apart.
+ *        Any other `Distance_Type` takes the sum as the type in which the
+ *        differences of the coordinates add up. Before 7.11.2 they were
+ *        subtracted and added up in their type: those of `int`
+ *        coordinates 2^31 apart overflowed, and those of an unsigned type
+ *        of the width of `int` or more did not compile, as `std::abs()`
+ *        of their difference is ambiguous. Coordinates of other types are
+ *        subtracted as before; then, with an integer `Distance_Type`, the
+ *        distance between two nodes has to fit in it.
  *
  *  @tparam GT Graph type.
  *  @tparam Distance Distance accessor functor.
@@ -1015,13 +1275,41 @@ struct Euclidean_Heuristic
 template <AlephGraph GT, ArcDistance<GT> Distance = Dft_Dist<GT>>
 struct Manhattan_Heuristic
 {
+  /// The type of the distances
   using Distance_Type = typename Distance::Distance_Type;
 
+  /** The distance between two nodes along the axes.
+
+      @param[in] from a node, whose information has the coordinates `x` and `y`
+      @param[in] to the other node
+      @return the sum of the differences of the coordinates of `from` and
+              `to`, in absolute value, as the class note says
+  */
   Distance_Type operator()(typename GT::Node* from, typename GT::Node* to) const
   {
     auto& f = from->get_info();
     auto& t = to->get_info();
-    return static_cast<Distance_Type>(std::abs(f.x - t.x) + std::abs(f.y - t.y));
+    using X = std::remove_cvref_t<decltype(f.x)>;
+    using Y = std::remove_cvref_t<decltype(f.y)>;
+    if constexpr (astar_detail::Integer_Coordinate<X> and astar_detail::Integer_Coordinate<Y>)
+      {
+        const unsigned long long dx = astar_detail::coordinate_gap<X>(f.x, t.x);
+        const unsigned long long dy = astar_detail::coordinate_gap<Y>(f.y, t.y);
+        [[maybe_unused]] const bool fits = dy <= ~0ULL - dx;  // the sum, in unsigned long long
+        if constexpr (std::is_integral_v<Distance_Type>)
+          return fits ? astar_detail::clamped<Distance_Type>(dx + dy)
+                      : std::numeric_limits<Distance_Type>::max();
+        else if constexpr (std::is_floating_point_v<Distance_Type>)
+          return fits ? static_cast<Distance_Type>(dx + dy)
+                      : static_cast<Distance_Type>(dx) + static_cast<Distance_Type>(dy);
+        else
+          {
+            using Sum = decltype((f.x - t.x) + (f.y - t.y));
+            return static_cast<Distance_Type>(static_cast<Sum>(dx + dy));
+          }
+      }
+    else
+      return static_cast<Distance_Type>(std::abs(f.x - t.x) + std::abs(f.y - t.y));
   }
 };
 
