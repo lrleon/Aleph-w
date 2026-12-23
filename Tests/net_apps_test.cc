@@ -8,7 +8,6 @@
  * - Survey design
  */
 
-
 #include <array>
 #include <cmath>
 
@@ -823,6 +822,77 @@ TEST_F(CirculationTest, BoundsOutOfOrderReadNoDemand)
   EXPECT_FALSE(r.feasible);
   EXPECT_EQ(reads, 0u);
 }
+
+// The demand adjusted by the lower bounds does not hang on the order of
+// the arcs: a demand of SHRT_MAX - 50 beside an arc of bound 100 that
+// leaves its node and one that enters it threw if the one that leaves
+// came first; in both orders there is no circulation. Bounds that leave a
+// node and add up beyond the type throw
+TEST_F(CirculationTest, TheAdjustedDemandDoesNotHangOnTheOrderOfTheArcs)
+{
+  using Net = Plain_Net<short>;
+  const short most = std::numeric_limits<short>::max();
+  for (const bool leaving_first : {false, true})
+    {
+      Net net;
+      auto v = net.insert_node(), w = net.insert_node(), x = net.insert_node();
+      if (leaving_first)
+        {
+          net.insert_arc(v, w, 100);
+          net.insert_arc(w, v, 100);
+        }
+      else
+        {
+          net.insert_arc(w, v, 100);
+          net.insert_arc(v, w, 100);
+        }
+      const auto r = solve_circulation(net,
+        [&] (Net::Node * p) -> short { return p == v ? most - 50 : p == x ? -(most - 50) : 0; },
+        [] (Net::Arc *) -> short { return 100; });
+      EXPECT_FALSE(r.feasible) << leaving_first;
+    }
+  Net net;
+  auto v = net.insert_node(), w = net.insert_node(), x = net.insert_node();
+  net.insert_arc(v, w, 20000);
+  net.insert_arc(v, x, 20000);
+  EXPECT_THROW(solve_circulation(net, [] (Net::Node *) -> short { return 0; },
+                                 [] (Net::Arc *) -> short { return 20000; }),
+               std::range_error);
+}
+
+// Lower bounds that balance but for rounding are a circulation: through
+// two arcs u -> v of bounds 0.1 and 0.2, and one v -> u of 0.3, each of
+// them full, the adjusted demands, about 5.6e-17, are within the rounding
+// of the bounds of their nodes, and go to 0; within that of the demands
+// alone, of 0, they stayed, and nothing could carry them
+TEST_F(CirculationTest, LowerBoundsThatBalanceButForRoundingAreACirculation)
+{
+  Plain_Net<double> net;
+  auto u = net.insert_node(), v = net.insert_node();
+  net.insert_arc(u, v, 0.1);
+  net.insert_arc(u, v, 0.2);
+  net.insert_arc(v, u, 0.3);
+  const auto r = solve_circulation(net, [] (Plain_Net<double>::Node *) { return 0.0; },
+                                   [] (Plain_Net<double>::Arc * a) { return a->cap; });
+  EXPECT_TRUE(r.feasible);
+}
+
+// Each lower bound is read once, with the arcs: a functor that gives 1
+// the first time and 0 after was read three times for one arc, and the
+// flow of 1 that it got, which the demands of 0 of its nodes do not
+// balance, was taken for a circulation
+TEST_F(CirculationTest, EachLowerBoundIsReadOnce)
+{
+  Plain_Net<int> net;
+  auto u = net.insert_node(), v = net.insert_node();
+  net.insert_arc(u, v, 1);
+  size_t reads = 0;
+  const auto r = solve_circulation(net, [] (Plain_Net<int>::Node *) { return 0; },
+                                   [&] (Plain_Net<int>::Arc *) { return ++reads == 1 ? 1 : 0; });
+  EXPECT_EQ(reads, 1u);
+  EXPECT_FALSE(r.feasible);
+}
+
 
 // An infinite demand is no residue of rounding: within an epsilon of its
 // own infinite scale, it went to 0, and an infinite supply and demand

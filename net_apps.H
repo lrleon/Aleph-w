@@ -137,8 +137,11 @@ struct CirculationResult
  *         a demand, or a demand adjusted by the lower bounds of the arcs
  *         of its node, is the least number of the type, as INT_MIN, whose
  *         negation does not fit, or the adjusted one does not fit in the
- *         type; before anything changes. With a lower bound out of order
- *         there is no circulation, and the demands are not read.
+ *         type; or if the lower bounds of the arcs that leave a node, or
+ *         of those that enter it, add up beyond the type; before anything
+ *         changes, and whatever the order of the arcs. With a lower bound
+ *         out of order there is no circulation, and the demands are not
+ *         read. Each lower bound is read once.
  *  @throw std::bad_alloc if there is not enough memory. Then the network is
  *         as it was, but for its flows, which are 0, unless the removal of
  *         the super nodes, which allocates, fails too.
@@ -220,8 +223,37 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // one that does not fit throws range_error, before anything changes.
   // An infinite demand is no residue: within an epsilon of an infinite
   // scale, it went to 0, and a circulation took it
+  //
+  // The bounds that leave a node, and those that enter it, add up apart,
+  // from those read with the arcs, once each: as they are not negative,
+  // a sum that does not fit in the type, which throws range_error too,
+  // does not hang on the order of the arcs, and the difference of the two
+  // fits. Taken arc by arc, a demand of SHRT_MAX - 50 beside an arc of
+  // bound 100 that leaves its node and one that enters it threw if the
+  // one that leaves came first, and a functor of the bounds was read
+  // three times for each arc
   if (not bounded)
     return result;
+  struct Lower_Sums
+  {
+    Flow_Type out{0};  // the bounds of the arcs that leave the node
+    Flow_Type in{0};   // those of the arcs that enter it
+    size_t arcs = 0;   // how many arcs it has, twice a loop
+  };
+  DynMapTree<Node *, Lower_Sums> lower_sums;
+  for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
+    {
+      const Arc_Bounds &b = it.get_curr();
+      Lower_Sums &from = lower_sums[net.get_src_node(b.arc)];
+      Lower_Sums &to = lower_sums[net.get_tgt_node(b.arc)];
+      const bool fits = netcost_detail::add_fits(from.out, b.lower, from.out)
+                        and netcost_detail::add_fits(to.in, b.lower, to.in);
+      ah_range_error_if(not fits)
+        << "solve_circulation: the lower bounds of the arcs that leave a node, or of those that "
+        << "enter it, add up beyond its type";
+      ++from.arcs;
+      ++to.arcs;
+    }
   constexpr bool signed_integer = std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>;
   DynMapTree<Node *, Flow_Type> adjusted;
   Flow_Type need{0}, give{0};  // what the nodes need, and what they give
@@ -231,30 +263,18 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       if constexpr (signed_integer)
         ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
           << "solve_circulation: the demand of a node is the least number of its type";
+      const Lower_Sums &sums = lower_sums[v];
       [[maybe_unused]] Flow_Type scale{0};
       if constexpr (std::is_floating_point_v<Flow_Type>)
-        scale = std::abs(d);
-      [[maybe_unused]] size_t terms = 1;
-      for (typename Net::Node_Arc_Iterator ait(v); ait.has_curr(); ait.next_ne())
-        {
-          Arc *arc = ait.get_curr();
-          const Flow_Type lb = get_lower(arc);
-          bool fits = true;
-          if (net.get_tgt_node(arc) == v)
-            fits = netcost_detail::sub_fits(d, lb, d);
-          if (net.get_src_node(arc) == v)
-            fits = fits and netcost_detail::add_fits(d, lb, d);
-          ah_range_error_if(not fits)
-            << "solve_circulation: a demand adjusted by the lower bounds does not fit in its type";
-          if constexpr (std::is_floating_point_v<Flow_Type>)
-            {
-              scale += lb < Flow_Type{0} ? -lb : lb;
-              ++terms;
-            }
-        }
+        scale = std::abs(d) + sums.out + sums.in;
+      const bool fits = sums.out >= sums.in
+        ? netcost_detail::add_fits(d, Flow_Type(sums.out - sums.in), d)
+        : netcost_detail::sub_fits(d, Flow_Type(sums.in - sums.out), d);
+      ah_range_error_if(not fits)
+        << "solve_circulation: a demand adjusted by the lower bounds does not fit in its type";
       if constexpr (std::is_floating_point_v<Flow_Type>)
         if (std::isfinite(scale)
-            and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(terms + 2) * scale)
+            and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(sums.arcs + 3) * scale)
           d = Flow_Type{0};
       if constexpr (signed_integer)
         ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
