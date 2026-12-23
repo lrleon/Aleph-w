@@ -1030,6 +1030,49 @@ TEST_F(CirculationTest, BoundsOfFarApartSizesSubtractAsTheyAre)
   EXPECT_EQ(orders, 24u);
 }
 
+// A demand that cancels the large part of the bounds of its node keeps
+// the small part, in whatever order the arcs are: a bound of 1e9 between
+// u and v, which leaves u or enters it, with the demands of u and v that
+// it meets, beside one of 1e-5 between u and w, either way, and an arc
+// back of capacity 1e-5. The demand of u went in after what the roundings
+// of its bounds took, and lost it: u needed 1.0013580322265625e-05, which
+// the 1e-5 of w did not balance, and that circulation was lost
+TEST_F(CirculationTest, ADemandThatCancelsTheBoundsKeepsTheirSmallPart)
+{
+  using Net = Plain_Net<double>;
+  constexpr double big = 1e9, small = 1e-5;
+  for (const bool big_leaves_u : {true, false})
+    for (const bool small_leaves_u : {true, false})
+      {
+        Array<size_t> order = {0, 1, 2};
+        size_t orders = 0;
+        do
+          {
+            Net net;
+            auto u = net.insert_node(), v = net.insert_node(), w = net.insert_node();
+            DynMapTree<Net::Arc *, double> lower;
+            Net::Arc * arcs[3];
+            for (size_t i : order)
+              if (i == 0)
+                lower[arcs[0] = big_leaves_u ? net.insert_arc(u, v, big) : net.insert_arc(v, u, big)] = big;
+              else if (i == 1)
+                lower[arcs[1] = small_leaves_u ? net.insert_arc(u, w, small) : net.insert_arc(w, u, small)] = small;
+              else
+                lower[arcs[2] = small_leaves_u ? net.insert_arc(w, u, small) : net.insert_arc(u, w, small)] = 0.0;
+            const double d = big_leaves_u ? big : -big;  // what v receives
+            const auto r = solve_circulation(net, [&] (Net::Node * n) { return n == u ? -d : n == v ? d : 0.0; },
+                                             [&] (Net::Arc * a) { return lower[a]; });
+            ASSERT_TRUE(r.feasible) << big_leaves_u << small_leaves_u << ", order " << orders;
+            EXPECT_EQ(r.flow.find(arcs[0]), big) << big_leaves_u << small_leaves_u << ", order " << orders;
+            EXPECT_EQ(r.flow.find(arcs[1]), small) << big_leaves_u << small_leaves_u << ", order " << orders;
+            EXPECT_EQ(r.flow.find(arcs[2]), small) << big_leaves_u << small_leaves_u << ", order " << orders;
+            ++orders;
+          }
+        while (next_permutation(order, Aleph::less<size_t>(), false));
+        EXPECT_EQ(orders, 6u);
+      }
+}
+
 // A floating sum of lower bounds beyond the type, as of two of 0.75
 // DBL_MAX that leave a node, or a demand that the bounds adjust beyond it,
 // throws range_error, as an integer one does, before anything changes;

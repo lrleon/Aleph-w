@@ -124,7 +124,9 @@ struct CirculationResult
  *  that balance but for rounding are a circulation; an infinite demand
  *  is not. The bounds that leave a node, and those that enter it, add
  *  up apart, each sum with what its rounding takes, so that bounds of
- *  1e9 and 1e-5 subtract as the numbers they are.
+ *  1e9 and 1e-5 subtract as the numbers they are; the demand goes in
+ *  before what the roundings took, so that one of -1e9 beside those
+ *  bounds keeps the 1e-5 too.
  *
  *  @tparam Net Network type.
  *  @tparam GetDemand Functor returning node demand.
@@ -240,7 +242,10 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // Neumann), so that the two sides of a node subtract as the numbers
   // they add up: bounds of 1e9 in and out of a node beside one of 1e-5
   // that leaves it gave 1.0013580322265625e-05 as its adjusted demand,
-  // and the 1e-5 that another node took did not balance it. The sums of
+  // and the 1e-5 that another node took did not balance it. The demand
+  // of the node goes in before what the roundings took: a demand of -1e9
+  // beside bounds of 1e9 and 1e-5 that leave its node, and 1e-5 back,
+  // lost the 1e-5 when it came after them. The sums of
   // each node are in an array, whose items the cookies of the nodes point
   // to while the arcs add up, without code of the user between: then the
   // cookies get back what they had, which the sums keep. In a map of the
@@ -256,9 +261,15 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     Flow_Type in_lost{0};   // and from in
     void *cookie = nullptr;  // what the cookie of the node had
   };
+  // What the rounding of a + b, finite, which is s, takes from it; a
+  // template, as std::abs() of an unsigned flow does not compile
+  [[maybe_unused]] auto rounding = [](const auto & a, const auto & b, const auto & s)
+    {
+      return std::abs(a) >= std::abs(b) ? (a - s) + b : (b - s) + a;
+    };
   // sum += x, if it fits; with a floating flow, what the rounding of a
   // finite sum takes goes to lost
-  auto add_bound = [](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x)
+  auto add_bound = [&rounding](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x)
     {
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
@@ -266,7 +277,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
           if (std::isfinite(sum) and std::isfinite(x) and not std::isfinite(t))
             return false;
           if (std::isfinite(t))
-            lost += sum >= x ? (sum - t) + x : (x - t) + sum;
+            lost += rounding(sum, x, t);
           sum = t;
           return true;
         }
@@ -316,10 +327,16 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       bool fits;
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
-          const Flow_Type lower = (sums.out - sums.in) + (sums.out_lost - sums.in_lost);
+          // d + (out - in), and then what the roundings of the bounds
+          // took: that of the sum with d, exact if they cancel, is else
+          // below half an ulp of it
+          const Flow_Type lower = sums.out - sums.in;
           const Flow_Type t = d + lower;
           fits = not (std::isfinite(d) and std::isfinite(lower) and not std::isfinite(t));
-          d = t;
+          if (std::isfinite(t))
+            d = t + (rounding(sums.out, -sums.in, lower) + (sums.out_lost - sums.in_lost));
+          else
+            d = t;
         }
       else
         fits = sums.out >= sums.in
