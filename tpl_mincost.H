@@ -238,7 +238,9 @@ namespace mincost_detail
   /// not improve it: it saturates, as the potential of a node whose arc of
   /// cost LLONG_MIN has a flow. One below the least number throws
   /// overflow_error if Checked, as within successive_shortest_paths(),
-  /// and saturates else, as ssp_init_potentials() did.
+  /// and saturates else, as ssp_init_potentials() did. A floating one is
+  /// -infinity, which throws, if Checked, only as the distance of a node
+  /// that only paths beyond the type reach (see shortest_path()).
   template <bool Checked, typename Sum>
   Sum relax_sum(const Sum & a, const Sum & b, bool minus)
   {
@@ -497,8 +499,10 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *          the least number, a reduced cost, or the distance of a node
  *          that only paths beyond the type reach, does not fit in long
  *          long, or in Flow_Type if it is not an integer of fewer bits
- *          (with a floating flow, a reduced cost beyond the type is that
- *          of a path beyond it, and throws only so);
+ *          (with a floating flow, a potential below the least number is
+ *          infinite, and a reduced cost beyond the type is that of a
+ *          path beyond it: they throw only as the distance of a node
+ *          that only such paths reach);
  *          so it may throw though the cost of the flow fits, as with an
  *          arc of cost LLONG_MIN beside one of cost 0. A distance at the
  *          largest number is one: an arc of cost LLONG_MAX takes its
@@ -553,9 +557,9 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
 
 namespace mincost_detail
 {
-/// ssp_init_potentials(), with the potentials in Sum. If Checked, a sum
-/// beyond Sum throws overflow_error: it saturated, and a negative cycle
-/// whose sums passed the least number was not seen.
+/// ssp_init_potentials(), with the potentials in Sum. If Checked, an
+/// integer sum below Sum throws overflow_error: it saturated, and a
+/// negative cycle whose sums passed the least number was not seen.
 template <typename Sum, bool Checked, class Net>
 bool init_potentials(Net &net)
 {
