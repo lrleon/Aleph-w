@@ -941,6 +941,45 @@ TEST_F(CirculationTest, ANetWithAnArcIteratorOfItsOwnCirculates)
   EXPECT_TRUE(r.feasible);
 }
 
+namespace
+{
+  /// A floating network of the user that hides the tolerance of its nodes,
+  /// which FlowNetwork does not ask for.
+  class Net_Without_A_Public_Tolerance : public Plain_Net<double>
+  {
+    using Plain_Net<double>::node_tolerance;
+  };
+
+  /// The maximum flow of Net_Without_A_Public_Tolerance, as that of the
+  /// network that it hides its tolerance from.
+  template <class N>
+  struct Flow_Of_The_Base
+  {
+    /// The value of a maximum flow of `net`
+    double operator()(N & net) const
+    {
+      return Dinic_Maximum_Flow<Plain_Net<double>>{}(net);
+    }
+  };
+}
+
+// A circulation asks of the network no more than FlowNetwork, with a
+// maximum flow of the user: through Net::node_tolerance(), one that hid it
+// did not compile
+TEST_F(CirculationTest, ANetWithoutAPublicToleranceCirculates)
+{
+  using Net = Net_Without_A_Public_Tolerance;
+  static_assert(FlowNetwork<Net>);
+  Net net;
+  auto p = net.insert_node(), c = net.insert_node();
+  auto a = net.insert_arc(p, c, 2.0);
+  auto demand = [&] (Net::Node * n) { return n == p ? -2.0 : 2.0; };
+  auto lower = [] (Net::Arc *) { return 0.0; };
+  const auto r = solve_circulation<Net, decltype(demand), decltype(lower), Flow_Of_The_Base>(net, demand, lower);
+  EXPECT_TRUE(r.feasible);
+  EXPECT_EQ(r.flow.find(a), 2.0);
+}
+
 // A flow of bool circulates: GCC does not let the builtins that check a
 // sum take a bool, and a circulation of one did not compile
 TEST_F(CirculationTest, ABoolFlowCirculates)
