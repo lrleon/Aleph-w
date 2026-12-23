@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <net_apps.H>
 #include <tpl_array.H>
+#include <tpl_dynMapTree.H>
 
 using namespace Aleph;
 
@@ -814,4 +815,40 @@ TEST_F(CirculationTest, AnInfiniteDemandIsNoResidue)
           [] (auto *) { return 0.0; });
         EXPECT_FALSE(r.feasible) << cap << ' ' << give;
       }
+}
+
+// The tolerance of the network, of its largest flow, about 22 with one of
+// 1e14, forgives at most a thousandth of the capacity of an arc: a node
+// that needs 1, which nothing reaches, beside a flow of 1e14, does not get
+// it, nor do 5000 that need 21 beside 5000 that give it, without arcs,
+// which it took as met
+TEST_F(CirculationTest, TheNetworkForgivesAThousandthOfAnArcAtMost)
+{
+  constexpr double large = 1e14;
+  auto zero = [] (auto *) { return 0.0; };
+  {
+    Plain_Net<double> net;
+    auto u = net.insert_node(), v = net.insert_node(), alone = net.insert_node();
+    net.insert_arc(u, v, large);
+    const auto r = solve_circulation(net, [&] (Plain_Net<double>::Node *p)
+      {
+        return p == u ? -large - 1 : p == alone ? 1.0 : large;
+      }, zero);
+    EXPECT_FALSE(r.feasible);
+  }
+  {
+    Plain_Net<double> net;
+    DynMapTree<Plain_Net<double>::Node *, double> demand;
+    auto u = net.insert_node(), v = net.insert_node();
+    net.insert_arc(u, v, large);
+    demand[u] = -large;
+    demand[v] = large;
+    for (int i = 0; i < 5000; ++i)
+      {
+        demand[net.insert_node()] = 21.0;
+        demand[net.insert_node()] = -21.0;
+      }
+    const auto r = solve_circulation(net, [&] (Plain_Net<double>::Node *p) { return demand.find(p); }, zero);
+    EXPECT_FALSE(r.feasible);
+  }
 }

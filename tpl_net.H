@@ -184,11 +184,14 @@ typename Net::Flow_Type rounding_tolerance(const Net & net) noexcept
     within `tol`, that of the whole network (see rounding_tolerance()), as
     a path through an arc of a far larger flow carries what its rounding
     leaves: one of 500000001.9, which is 500000001.89999998 in
-    binary, takes 1.89999998 past 5e8 to a demand of 1.9. A real deficit
-    stays beyond both, also that of a supply or a demand far smaller than
-    the others, as one of 1 beside one of 1e10. Only an infinite flow
-    fills an infinite capacity: its tolerance would take any flow, and
-    inf - inf is NaN.
+    binary, takes 1.89999998 past 5e8 to a demand of 1.9. That of the
+    network forgives at most a thousandth of the capacity: it is of the
+    largest flow, and with one of 1e14, about 22, it took a demand of 1,
+    or of 21, that nothing reached, as met. A real deficit stays beyond
+    both, also that of a supply or a demand far smaller than the others,
+    as one of 1 beside one of 1e10, and an arc without flow never fills a
+    capacity above 0. Only an infinite flow fills an infinite capacity:
+    its tolerance would take any flow, and inf - inf is NaN.
 
     @tparam Net Network type, which gives node_tolerance().
     @param[in] a Arc of `Net`.
@@ -205,7 +208,8 @@ bool fills(const typename Net::Arc * a, const typename Net::Flow_Type & tol) noe
       if (not std::isfinite(a->cap))
         return false;
       const auto gap = std::abs(a->cap - a->flow);
-      return gap <= Net::node_tolerance(a->cap, a->flow) or gap <= tol;
+      return gap <= Net::node_tolerance(a->cap, a->flow)
+             or (gap <= tol and gap <= std::abs(a->cap) / 1000);
     }
   else
     {

@@ -42,6 +42,7 @@
 #include <utility>
 
 #include <tpl_array.H>
+#include <tpl_dynMapTree.H>
 #include <tpl_mincost.H>
 #include <tpl_netcost.H>
 
@@ -1178,4 +1179,58 @@ TEST(MinCostCornersWide, TheTransshipmentRefusesTheLeastDemand)
   the_least_demand_of<int>();
   the_least_demand_of<short>();
   the_least_demand_of<long long>();
+}
+
+// The tolerance of the network, of its largest flow, about 22 with one of
+// 1e14, forgives at most a thousandth of the capacity of an arc: a demand
+// of 1 that nothing reaches, beside a flow of 1e14, is not met, nor are
+// 5000 supplies and 5000 demands of 21 without arcs, which it took as met.
+// Ten sources of 1e10 + 0.3, 1e10 + 0.29999924 in binary, that send 1e10
+// each to a sink of its own and what is left to one sink, meet a demand
+// of 3 there, short of 7.6e-6; one of 3.01, they do not
+TEST(MinCostCornersRounding, TheNetworkForgivesAThousandthOfAnArcAtMost)
+{
+  constexpr double large = 1e14;
+  {
+    Cost_Net<double> net;
+    auto s = net.insert_node(), t = net.insert_node(), alone = net.insert_node();
+    net.insert_arc(s, t, large, 0.0);
+    const auto r = solve_transshipment(net, [&] (auto p)
+      {
+        return p == s ? large + 1 : p == alone ? -1.0 : -large;
+      });
+    EXPECT_FALSE(r.feasible);
+  }
+  {
+    Cost_Net<double> net;
+    DynMapTree<Cost_Net<double>::Node *, double> demand;
+    auto s = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, t, large, 0.0);
+    demand[s] = large;
+    demand[t] = -large;
+    for (int i = 0; i < 5000; ++i)
+      {
+        demand[net.insert_node()] = 21.0;
+        demand[net.insert_node()] = -21.0;
+      }
+    const auto r = solve_transshipment(net, [&] (auto p) { return demand.find(p); });
+    EXPECT_FALSE(r.feasible);
+  }
+  for (const double need : {3.0, 3.01})
+    {
+      Cost_Net<double> net;
+      auto t = net.insert_node();
+      DynMapTree<Cost_Net<double>::Node *, double> demand;
+      demand[t] = -need;
+      for (int i = 0; i < 10; ++i)
+        {
+          auto s = net.insert_node(), x = net.insert_node();
+          net.insert_arc(s, x, 1e10, 0.0);
+          net.insert_arc(s, t, 1.0, 1.0);
+          demand[s] = 1e10 + 0.3;
+          demand[x] = -1e10;
+        }
+      const auto r = solve_transshipment(net, [&] (auto p) { return demand.find(p); });
+      EXPECT_EQ(r.feasible, need == 3.0) << need;
+    }
 }
