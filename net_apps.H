@@ -122,7 +122,9 @@ struct CirculationResult
  *  the demand and the lower bounds of its node, an epsilon of the sum of
  *  their magnitudes by each of them and two more, is 0, so that bounds
  *  that balance but for rounding are a circulation; an infinite demand
- *  is not.
+ *  is not. The bounds that leave a node, and those that enter it, add
+ *  up apart, each sum with what its rounding takes, so that bounds of
+ *  1e9 and 1e-5 subtract as the numbers they are.
  *
  *  @tparam Net Network type.
  *  @tparam GetDemand Functor returning node demand.
@@ -133,12 +135,13 @@ struct CirculationResult
  *  @param get_lower Returns the lower bound for each arc.
  *  @return CirculationResult with feasibility and flow values: the flow of
  *          the circulation, if there is one, else the lower bounds.
- *  @throw std::range_error if the network has a signed integer flow and
- *         a demand, or a demand adjusted by the lower bounds of the arcs
- *         of its node, is the least number of the type, as INT_MIN, whose
- *         negation does not fit, or the adjusted one does not fit in the
- *         type; or if the lower bounds of the arcs that leave a node, or
- *         of those that enter it, add up beyond the type; before anything
+ *  @throw std::range_error if the lower bounds of the arcs that leave a
+ *         node, or of those that enter it, add up beyond the type, or a
+ *         demand adjusted by them does not fit in it (with a floating
+ *         flow, finite numbers whose sum is not finite, as two bounds of
+ *         0.75 DBL_MAX); or if the network has a signed integer flow and
+ *         a demand, or an adjusted one, is the least number of the type,
+ *         as INT_MIN, whose negation does not fit; before anything
  *         changes, and whatever the order of the arcs. With a lower bound
  *         out of order there is no circulation, and the demands are not
  *         read. Each lower bound is read once.
@@ -231,7 +234,13 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // fits. Taken arc by arc, a demand of SHRT_MAX - 50 beside an arc of
   // bound 100 that leaves its node and one that enters it threw if the
   // one that leaves came first, and a functor of the bounds was read
-  // three times for each arc
+  // three times for each arc. A floating sum beyond the type is one of
+  // finite numbers that is not finite, as of two bounds of 0.75 DBL_MAX;
+  // and each one keeps what its rounding takes (the summation of
+  // Neumann), so that the two sides of a node subtract as the numbers
+  // they add up: bounds of 1e9 in and out of a node beside one of 1e-5
+  // that leaves it gave 1.0013580322265625e-05 as its adjusted demand,
+  // and the 1e-5 that another node took did not balance it
   if (not bounded)
     return result;
   struct Lower_Sums
@@ -239,15 +248,34 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     Flow_Type out{0};  // the bounds of the arcs that leave the node
     Flow_Type in{0};   // those of the arcs that enter it
     size_t arcs = 0;   // how many arcs it has, twice a loop
+    Flow_Type out_lost{0};  // for a floating flow, what rounding took from out
+    Flow_Type in_lost{0};   // and from in
   };
+  // sum += x, if it fits; with a floating flow, what the rounding of a
+  // finite sum takes goes to lost
+  auto add_bound = [](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x)
+    {
+      if constexpr (std::is_floating_point_v<Flow_Type>)
+        {
+          const Flow_Type t = sum + x;
+          if (std::isfinite(sum) and std::isfinite(x) and not std::isfinite(t))
+            return false;
+          if (std::isfinite(t))
+            lost += sum >= x ? (sum - t) + x : (x - t) + sum;
+          sum = t;
+          return true;
+        }
+      else
+        return netcost_detail::add_fits(sum, x, sum);
+    };
   DynMapTree<Node *, Lower_Sums> lower_sums;
   for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
     {
       const Arc_Bounds &b = it.get_curr();
       Lower_Sums &from = lower_sums[net.get_src_node(b.arc)];
       Lower_Sums &to = lower_sums[net.get_tgt_node(b.arc)];
-      const bool fits = netcost_detail::add_fits(from.out, b.lower, from.out)
-                        and netcost_detail::add_fits(to.in, b.lower, to.in);
+      const bool fits = add_bound(from.out, from.out_lost, b.lower)
+                        and add_bound(to.in, to.in_lost, b.lower);
       ah_range_error_if(not fits)
         << "solve_circulation: the lower bounds of the arcs that leave a node, or of those that "
         << "enter it, add up beyond its type";
@@ -267,9 +295,18 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       [[maybe_unused]] Flow_Type scale{0};
       if constexpr (std::is_floating_point_v<Flow_Type>)
         scale = std::abs(d) + sums.out + sums.in;
-      const bool fits = sums.out >= sums.in
-        ? netcost_detail::add_fits(d, Flow_Type(sums.out - sums.in), d)
-        : netcost_detail::sub_fits(d, Flow_Type(sums.in - sums.out), d);
+      bool fits;
+      if constexpr (std::is_floating_point_v<Flow_Type>)
+        {
+          const Flow_Type lower = (sums.out - sums.in) + (sums.out_lost - sums.in_lost);
+          const Flow_Type t = d + lower;
+          fits = not (std::isfinite(d) and std::isfinite(lower) and not std::isfinite(t));
+          d = t;
+        }
+      else
+        fits = sums.out >= sums.in
+          ? netcost_detail::add_fits(d, Flow_Type(sums.out - sums.in), d)
+          : netcost_detail::sub_fits(d, Flow_Type(sums.in - sums.out), d);
       ah_range_error_if(not fits)
         << "solve_circulation: a demand adjusted by the lower bounds does not fit in its type";
       if constexpr (std::is_floating_point_v<Flow_Type>)

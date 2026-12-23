@@ -17,6 +17,7 @@
 #include <map>
 #include <random>
 #include <type_traits>
+#include <ah-comb.H>
 #include <net_apps.H>
 #include <tpl_array.H>
 #include <tpl_dynMapTree.H>
@@ -993,6 +994,73 @@ TEST_F(CirculationTest, ABoolFlowCirculates)
   EXPECT_TRUE(r.feasible);
   EXPECT_FALSE(r.flow.find(uv));
   EXPECT_FALSE(r.flow.find(vu));
+}
+
+// The bounds that leave a node, and those that enter it, subtract as the
+// numbers they add up, in whatever order the arcs are: bounds of 1e9 into
+// a and out of it, beside one of 1e-5 from a to c, left a with a demand of
+// 1.0013580322265625e-05, which the 1e-5 that c gives back did not
+// balance, and that circulation was lost
+TEST_F(CirculationTest, BoundsOfFarApartSizesSubtractAsTheyAre)
+{
+  using Net = Plain_Net<double>;
+  struct Bounded { size_t src, tgt; double cap, lower; };
+  const Array<Bounded> arcs = {{0, 1, 1e9, 1e9}, {1, 0, 1e9, 1e9}, {0, 2, 1e-5, 1e-5}, {2, 0, 1e-5, 0}};
+  Array<size_t> order = {0, 1, 2, 3};
+  size_t orders = 0;
+  do
+    {
+      Net net;
+      Net::Node * nodes[3] = {net.insert_node(), net.insert_node(), net.insert_node()};
+      DynMapTree<Net::Arc *, double> lower;
+      Net::Arc * inserted[4];
+      for (size_t i : order)
+        {
+          inserted[i] = net.insert_arc(nodes[arcs(i).src], nodes[arcs(i).tgt], arcs(i).cap);
+          lower[inserted[i]] = arcs(i).lower;
+        }
+      const auto r = solve_circulation(net, [] (Net::Node *) { return 0.0; },
+                                       [&] (Net::Arc * a) { return lower[a]; });
+      ASSERT_TRUE(r.feasible) << "order " << orders;
+      for (size_t i = 0; i < 4; ++i)
+        EXPECT_EQ(r.flow.find(inserted[i]), arcs(i).cap) << "order " << orders << ", arc " << i;
+      ++orders;
+    }
+  while (next_permutation(order, Aleph::less<size_t>(), false));
+  EXPECT_EQ(orders, 24u);
+}
+
+// A floating sum of lower bounds beyond the type, as of two of 0.75
+// DBL_MAX that leave a node, or a demand that the bounds adjust beyond it,
+// throws range_error, as an integer one does, before anything changes;
+// they were no circulation. An infinite bound is not a sum beyond the type
+TEST_F(CirculationTest, FloatingSumsBeyondTheTypeThrow)
+{
+  using Net = Plain_Net<double>;
+  const double large = 0.75 * std::numeric_limits<double>::max();
+  for (const bool two_bounds : {true, false})
+    {
+      Net net;
+      auto u = net.insert_node(), v = net.insert_node();
+      net.insert_arc(u, v, large);
+      if (two_bounds)
+        net.insert_arc(u, v, large);
+      const double d = two_bounds ? 0.0 : large;
+      EXPECT_THROW(solve_circulation(net, [&] (Net::Node * n) { return n == u ? d : -d; },
+                                     [] (Net::Arc * a) { return a->cap; }),
+                   std::range_error) << two_bounds;
+      EXPECT_EQ(net.get_num_nodes(), 2u);
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        EXPECT_EQ(it.get_curr_ne()->flow, 0.0);
+    }
+
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  Net net;
+  auto u = net.insert_node(), v = net.insert_node();
+  net.insert_arc(u, v, inf);
+  net.insert_arc(u, v, 1.0);
+  EXPECT_NO_THROW(solve_circulation(net, [] (Net::Node *) { return 0.0; },
+                                    [] (Net::Arc * a) { return a->cap; }));
 }
 
 // An infinite demand is no residue of rounding: within an epsilon of its
