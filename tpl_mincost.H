@@ -1248,8 +1248,8 @@ AssignmentResult<Cost_Type> solve_assignment(const std::vector<std::vector<Cost_
 template <typename Cost_Type>
 struct TransportationResult
 {
-  bool feasible{false};
-  Cost_Type total_cost{0};
+  bool feasible{false};     ///< Is every supply shipped and every demand received?
+  Cost_Type total_cost{0};  ///< Total cost of the shipments
   std::vector<std::vector<Cost_Type>> shipments;  ///< shipments[i][j] from i to j
 };
 
@@ -1266,7 +1266,11 @@ struct TransportationResult
  *  @param supplies Supply at each source.
  *  @param demands Demand at each destination.
  *  @param costs Cost matrix (costs[i][j] = unit cost from i to j).
- *  @return TransportationResult with optimal shipments.
+ *  @return TransportationResult with optimal shipments. It is feasible if
+ *          the supplies and the demands add up to the same, and the
+ *          shipments ship each supply and fill each demand, but for
+ *          rounding (see net_detail::fills()); without sources or
+ *          without destinations, if every supply and demand is 0.
  *
  *  @throws std::invalid_argument if costs.size() != supplies.size(), any
  *          costs[i].size() != demands.size(), or any supply/demand is negative.
@@ -1333,11 +1337,12 @@ TransportationResult<Cost_Type> solve_transportation(const std::vector<Cost_Type
   for (auto d : demands)
     total_demand += d;
 
-  // If either side is empty no graph can be built.  Return immediately based
-  // on whether the totals are balanced (feasible iff both are zero).
+  // If either side is empty no graph can be built: it is feasible if both
+  // totals are zero, exactly. Within the rounding of each other, an
+  // infinite supply without destinations was feasible
   if (m == 0 or n == 0)
     {
-      result.feasible = mincost_detail::same_total(total_supply, total_demand);
+      result.feasible = total_supply == Cost_Type{0} and total_demand == Cost_Type{0};
       return result;
     }
 
@@ -1354,20 +1359,21 @@ TransportationResult<Cost_Type> solve_transportation(const std::vector<Cost_Type
   Node *source = net.insert_node();
   Node *sink = net.insert_node();
 
-  // Create supply nodes
+  // Create supply nodes, and demand nodes, with the arcs from the source
+  // and to the sink that each must fill
   auto supply_nodes = Array<Node *>::create(m);
+  auto ends = Array<Arc *>::create_reserved(m + n);
   for (size_t i = 0; i < m; ++i)
     {
       supply_nodes(i) = net.insert_node();
-      net.insert_arc(source, supply_nodes(i), supplies[i], Cost_Type{0});
+      ends.append(net.insert_arc(source, supply_nodes(i), supplies[i], Cost_Type{0}));
     }
 
-  // Create demand nodes
   auto demand_nodes = Array<Node *>::create(n);
   for (size_t j = 0; j < n; ++j)
     {
       demand_nodes(j) = net.insert_node();
-      net.insert_arc(demand_nodes(j), sink, demands[j], Cost_Type{0});
+      ends.append(net.insert_arc(demand_nodes(j), sink, demands[j], Cost_Type{0}));
     }
 
   // Create arcs between supplies and demands, kept by rows for extracting
@@ -1383,9 +1389,16 @@ TransportationResult<Cost_Type> solve_transportation(const std::vector<Cost_Type
   // Source and sink are detected automatically by network topology
 
   // Solve
-  auto [flow, cost] = successive_shortest_paths(net);
+  const Cost_Type cost = successive_shortest_paths(net).second;
 
-  result.feasible = mincost_detail::same_total(flow, total_supply);
+  // Each supply is shipped and each demand received, but for rounding
+  // (see net_detail::fills()): the totals alone took a destination of 1
+  // that nothing reached beside one of 1e14, and an infinite supply
+  // beside finite demands
+  const Cost_Type tol = net_detail::rounding_tolerance(net);
+  result.feasible = true;
+  for (size_t k = 0; result.feasible and k < ends.size(); ++k)
+    result.feasible = net_detail::fills<Net>(ends(k), tol);
   result.total_cost = cost;
 
   // Extract shipments
