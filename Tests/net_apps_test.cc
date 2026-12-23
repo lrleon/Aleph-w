@@ -8,6 +8,7 @@
  * - Survey design
  */
 
+
 #include <array>
 #include <cmath>
 
@@ -893,6 +894,52 @@ TEST_F(CirculationTest, EachLowerBoundIsReadOnce)
   EXPECT_FALSE(r.feasible);
 }
 
+namespace
+{
+  /// A network of the user whose Node_Arc_Iterator is its own: a facade
+  /// of that of the network, with what the library reads of it, but
+  /// without an Item_Type.
+  class Net_With_Its_Own_Arc_Iterator : public Plain_Net<int>
+  {
+  public:
+    /// The arcs of a node, through the iterator of the network
+    class Node_Arc_Iterator
+    {
+      Plain_Net<int>::Node_Arc_Iterator it;  ///< The iterator of the network
+
+    public:
+      /// An iterator over the arcs of `p`
+      explicit Node_Arc_Iterator(Node * p) : it(p) {}
+
+      /// Whether there is a current arc
+      bool has_curr() const { return it.has_curr(); }
+
+      /// The current arc
+      Arc * get_curr() const { return it.get_curr(); }
+
+      /// The current arc, which there is
+      Arc * get_curr_ne() const noexcept { return it.get_curr_ne(); }
+
+      /// Moves to the next arc
+      void next_ne() noexcept { it.next_ne(); }
+    };
+  };
+}
+
+// solve_circulation() reads the arcs of the super nodes with the
+// Node_Arc_Iterator of the network: through Out_Iterator and In_Iterator,
+// which need its Item_Type, a network of the user with an iterator of its
+// own did not compile
+TEST_F(CirculationTest, ANetWithAnArcIteratorOfItsOwnCirculates)
+{
+  using Net = Net_With_Its_Own_Arc_Iterator;
+  Net net;
+  auto p = net.insert_node(), c = net.insert_node();
+  net.insert_arc(p, c, 1);
+  const auto r = solve_circulation(net, [&] (Net::Node * n) { return n == p ? -1 : 1; },
+                                   [] (Net::Arc *) { return 0; });
+  EXPECT_TRUE(r.feasible);
+}
 
 // An infinite demand is no residue of rounding: within an epsilon of its
 // own infinite scale, it went to 0, and an infinite supply and demand

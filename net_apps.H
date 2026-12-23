@@ -360,11 +360,8 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       // that nothing reached beside one of 1e12
       result.excess_flow = Maxflow<Net>()(net);
       const Flow_Type tol = net_detail::rounding_tolerance(net);
-      result.feasible = true;
-      for (Out_Iterator<Net> it(super_source); result.feasible and it.has_curr(); it.next_ne())
-        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
-      for (In_Iterator<Net> it(super_sink); result.feasible and it.has_curr(); it.next_ne())
-        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
+      result.feasible = net_detail::fills_each_arc<Net>(super_source, tol)
+                        and net_detail::fills_each_arc<Net>(super_sink, tol);
       if (result.feasible)
         for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
           {

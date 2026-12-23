@@ -1106,11 +1106,8 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       // for rounding: the total, within 1e-9 of it, took a demand of 1
       // that nothing reached beside one of 1e10
       const Flow_Type tol = net_detail::rounding_tolerance(net);
-      result.feasible = true;
-      for (Out_Iterator<Net> it(super_source); result.feasible and it.has_curr(); it.next_ne())
-        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
-      for (In_Iterator<Net> it(super_sink); result.feasible and it.has_curr(); it.next_ne())
-        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
+      result.feasible = net_detail::fills_each_arc<Net>(super_source, tol)
+                        and net_detail::fills_each_arc<Net>(super_sink, tol);
 
       // A removal that fails leaves the network with the flows of the
       // entry, as any other failure

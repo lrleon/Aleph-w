@@ -1299,6 +1299,58 @@ namespace
   };
 }
 
+namespace
+{
+  /// A network of the user whose Node_Arc_Iterator is its own: a facade
+  /// of that of the network, with what the library reads of it, but
+  /// without an Item_Type.
+  class Net_With_Its_Own_Arc_Iterator
+    : public Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<int, int>>
+  {
+    /// The network that it wraps
+    using Base = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<int, int>>;
+
+  public:
+    /// The arcs of a node, through the iterator of the network
+    class Node_Arc_Iterator
+    {
+      Base::Node_Arc_Iterator it;  ///< The iterator of the network
+
+    public:
+      /// An iterator over the arcs of `p`
+      explicit Node_Arc_Iterator(Node * p) : it(p) {}
+
+      /// Whether there is a current arc
+      bool has_curr() const { return it.has_curr(); }
+
+      /// The current arc
+      Arc * get_curr() const { return it.get_curr(); }
+
+      /// The current arc, which there is
+      Arc * get_curr_ne() const noexcept { return it.get_curr_ne(); }
+
+      /// Moves to the next arc
+      void next_ne() noexcept { it.next_ne(); }
+    };
+  };
+}
+
+// solve_transshipment() reads the arcs of the super nodes with the
+// Node_Arc_Iterator of the network: through Out_Iterator and In_Iterator,
+// which need its Item_Type, a network of the user with an iterator of its
+// own did not compile
+TEST(MinCostCornersWide, ANetWithAnArcIteratorOfItsOwnShips)
+{
+  using Net = Net_With_Its_Own_Arc_Iterator;
+  Net net;
+  auto s = net.insert_node(1), t = net.insert_node(-1);
+  net.insert_arc(s, t, 1, 3);
+  const auto r = solve_transshipment(net, [] (Net::Node * p) { return p->get_info(); });
+  EXPECT_TRUE(r.feasible);
+  EXPECT_EQ(r.total_flow, 1);
+  EXPECT_EQ(r.total_cost, 3);
+}
+
 // The cycle canceling reads the costs with Arc_Iterator: a network of the
 // user whose all_arcs() takes no predicate, which FlowNetwork lets it
 // have, still compiles, refuses a cost of LLONG_MIN and ships its flow

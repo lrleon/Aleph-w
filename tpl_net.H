@@ -217,6 +217,28 @@ bool fills(const typename Net::Arc * a, const typename Net::Flow_Type & tol) noe
       return a->flow == a->cap;
     }
 }
+
+/** Whether the flow fills each arc of `p`, a super-source or a
+    super-sink, but for rounding (see fills()). It reads the arcs with
+    the Node_Arc_Iterator of the network: those of a super-source leave
+    it and those of a super-sink enter it. Out_Iterator and In_Iterator
+    need of that iterator what a network of the user may not have, as
+    an Item_Type: one with a Node_Arc_Iterator of its own without it did
+    not compile.
+
+    @tparam Net Network type.
+    @param[in] p A super-source or a super-sink of a network of type `Net`.
+    @param[in] tol Tolerance of the network, as rounding_tolerance() gives.
+    @return true if the flow of each arc of `p` fills its capacity.
+*/
+template <class Net>
+bool fills_each_arc(typename Net::Node * p, const typename Net::Flow_Type & tol)
+{
+  for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+    if (not fills<Net>(it.get_curr_ne(), tol))
+      return false;
+  return true;
+}
 }  // namespace net_detail
 
 /** @brief Arc of a flow network implemented with adjacency lists.
