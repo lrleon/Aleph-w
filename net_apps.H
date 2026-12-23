@@ -110,7 +110,11 @@ struct CirculationResult
  *     - Create super-sink connected from nodes with positive demand
  *     - Adjust capacities for lower bounds
  *  2. Solve max-flow
- *  3. Check if flow saturates all super-source/sink edges
+ *  3. Check that the flow fills each arc of the super nodes, but for
+ *     rounding (see net_detail::fills()): that each node gets all that
+ *     it needs and gives all that it has. The total alone took, with a
+ *     floating flow, a demand far smaller than the others that nothing
+ *     reached
  *
  *  There is no circulation if a lower bound is negative or above the
  *  capacity of its arc, or if the demands do not add up to 0. With a
@@ -302,9 +306,16 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
           b.arc->flow = Flow_Type{0};
         }
 
-      const Flow_Type got = Maxflow<Net>()(net);
-      result.excess_flow = got;
-      result.feasible = same(got, need);
+      // Each node gets all that it needs and gives all that it has, but
+      // for rounding: the total, within 1e-9 of it, took a demand of 1
+      // that nothing reached beside one of 1e12
+      result.excess_flow = Maxflow<Net>()(net);
+      const Flow_Type tol = net_detail::rounding_tolerance(net);
+      result.feasible = true;
+      for (Out_Iterator<Net> it(super_source); result.feasible and it.has_curr(); it.next_ne())
+        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
+      for (In_Iterator<Net> it(super_sink); result.feasible and it.has_curr(); it.next_ne())
+        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
       if (result.feasible)
         for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
           {

@@ -12,8 +12,12 @@
 #include <array>
 
 #include <gtest/gtest.h>
+#include <limits>
 #include <map>
+#include <random>
+#include <type_traits>
 #include <net_apps.H>
+#include <tpl_array.H>
 
 using namespace Aleph;
 
@@ -593,6 +597,129 @@ TEST_F(CirculationTest, EmptyNetwork)
   EXPECT_TRUE(result.feasible);
 }
 
+namespace
+{
+  template <class F>
+  using Plain_Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+
+  // Two pairs that do not touch, each one a node that gives an amount and
+  // one that needs it: big through an arc, and 1 through an arc of
+  // capacity link. Beside them, if idle, an arc of a capacity that stands
+  // for one without a bound, that carries nothing
+  template <class F>
+  bool small_pair_circulates(F big, F link, bool idle)
+  {
+    Plain_Net<F> net;
+    auto p = net.insert_node(), c = net.insert_node(), q = net.insert_node(), d = net.insert_node();
+    net.insert_arc(p, c, big);
+    net.insert_arc(q, d, link);
+    if (idle)
+      net.insert_arc(net.insert_node(), net.insert_node(),
+                     std::is_floating_point_v<F> ? F(1e18) : std::numeric_limits<F>::max() / 2);
+    auto demand = [&] (typename Plain_Net<F>::Node * n)
+      {
+        return n == p ? -big : n == c ? big : n == q ? F(-1) : n == d ? F(1) : F(0);
+      };
+    return solve_circulation(net, demand, [] (auto *) { return F(0); }).feasible;
+  }
+
+  // A circulation at random, in tenths for a double flow and in units of a
+  // tenth for a long long one, the same: some capacities, lower bounds and
+  // demands are 1e9 times the others
+  struct Tenths_Circulation
+  {
+    Plain_Net<double> real;
+    Plain_Net<long long> exact;
+    Array<Plain_Net<double>::Node *> rnodes;
+    Array<Plain_Net<long long>::Node *> enodes;
+    Array<Plain_Net<double>::Arc *> rarcs;
+    Array<Plain_Net<long long>::Arc *> earcs;
+    Array<long long> demand, lower;  // in tenths
+
+    explicit Tenths_Circulation(std::mt19937 & rng)
+    {
+      const int n = std::uniform_int_distribution<int>(2, 7)(rng);
+      std::uniform_int_distribution<int> node(0, n - 1), coin(0, 2);
+      std::uniform_int_distribution<long long> tenths(1, 40);
+      auto amount = [&] { return tenths(rng) * (coin(rng) == 0 ? 1'000'000'000LL : 1LL); };
+      for (int i = 0; i < n; ++i)
+        {
+          rnodes.append(real.insert_node());
+          enodes.append(exact.insert_node());
+          demand.append(0);
+        }
+      for (int i = 0, m = std::uniform_int_distribution<int>(0, 2*n)(rng); i < m; ++i)
+        if (const int u = node(rng), v = node(rng); u != v)
+          {
+            const long long cap = amount();
+            const long long low = coin(rng) == 0 ? std::uniform_int_distribution<long long>(0, cap)(rng) : 0;
+            rarcs.append(real.insert_arc(rnodes(u), rnodes(v), double(cap) / 10));
+            earcs.append(exact.insert_arc(enodes(u), enodes(v), cap));
+            lower.append(low);
+          }
+      for (int i = 0, k = std::uniform_int_distribution<int>(1, n)(rng); i < k; ++i)
+        {
+          const long long d = amount();
+          demand(node(rng)) -= d;  // gives it
+          demand(node(rng)) += d;  // needs it
+        }
+    }
+
+    template <class Net, class Nodes, class Arcs>
+    bool circulates(Net & net, const Nodes & nodes, const Arcs & arcs, double scale) const
+    {
+      using F = typename Net::Flow_Type;
+      return solve_circulation(net,
+        [&] (typename Net::Node * p)
+          {
+            for (size_t i = 0; i < nodes.size(); ++i)
+              if (nodes(i) == p)
+                return F(double(demand(i)) / scale);
+            return F(0);
+          },
+        [&] (typename Net::Arc * a)
+          {
+            for (size_t i = 0; i < arcs.size(); ++i)
+              if (arcs(i) == a)
+                return F(double(lower(i)) / scale);
+            return F(0);
+          }).feasible;
+    }
+  };
+}
+
+// A demand of 1 that nothing reaches, beside one of 1e12 that is met: the
+// total that flows is within 1e-9 of what the nodes need, and still there
+// is no circulation, nor beside an arc of a capacity of 1e18 that carries
+// nothing; with an arc to it, there is
+TEST_F(CirculationTest, ADemandFarSmallerThanTheOthersCounts)
+{
+  for (const bool idle : {false, true})
+    {
+      EXPECT_FALSE(small_pair_circulates(1e12, 0.0, idle)) << "idle " << idle;
+      EXPECT_TRUE(small_pair_circulates(1e12, 1.0, idle)) << "idle " << idle;
+      EXPECT_FALSE(small_pair_circulates(1'000'000'000'000LL, 0LL, idle)) << "idle " << idle;
+      EXPECT_TRUE(small_pair_circulates(1'000'000'000'000LL, 1LL, idle)) << "idle " << idle;
+    }
+}
+
+// Networks in tenths, with amounts of two scales 1e9 apart and lower
+// bounds: a double flow circulates exactly when the same network in units
+// of a tenth does
+TEST_F(CirculationTest, TheVerdictIsThatOfTheExactNetwork)
+{
+  size_t feasible = 0, infeasible = 0;
+  for (unsigned seed = 0; seed < 3000; ++seed)
+    {
+      std::mt19937 rng(seed);
+      Tenths_Circulation t(rng);
+      const bool want = t.circulates(t.exact, t.enodes, t.earcs, 1);
+      ASSERT_EQ(t.circulates(t.real, t.rnodes, t.rarcs, 10), want) << "seed " << seed;
+      ++(want ? feasible : infeasible);
+    }
+  EXPECT_GT(feasible, 300u);
+  EXPECT_GT(infeasible, 300u);
+}
 
 int main(int argc, char** argv)
 {
