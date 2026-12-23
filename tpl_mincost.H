@@ -672,14 +672,20 @@ struct TransshipmentResult
  *  @param get_demand Function returning demand for each node.
  *  @return TransshipmentResult with feasibility and cost.
  *
- *  @throws std::bad_alloc if there is not enough memory. Then the super
- *  nodes are removed, unless their removal, which allocates, fails too.
+ *  @throws std::bad_alloc if there is not enough memory, or
+ *  std::domain_error if the network has a cycle of negative cost, as
+ *  successive_shortest_paths(). Then the arcs have the flows that they had
+ *  on entry, and the super nodes are removed, unless their removal, which
+ *  allocates, fails too.
  *
  *  @note The network topology (nodes and arcs) is preserved: temporary
  *  super-source/super-sink nodes are removed before returning. However,
  *  `arc->flow` fields on **original** arcs are modified to reflect the
- *  optimal transshipment flow. `NODE_COOKIE` on all nodes is overwritten
- *  during computation and should not be relied upon after the call.
+ *  optimal transshipment flow. The flow starts at zero: a flow that the
+ *  arcs had on entry, as that of a call before, does not count, and every
+ *  return leaves that of these demands, zero if nothing is shipped.
+ *  `NODE_COOKIE` on all nodes is overwritten during computation and should
+ *  not be relied upon after the call.
  *
  *  @warning With floating costs, a cost of a far larger magnitude than
  *  the others, as a large penalty, can hide cheaper flows: see the
@@ -706,6 +712,7 @@ template <class Net, class GetDemand>
 TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDemand get_demand)
 {
   using Node = typename Net::Node;
+  using Arc = typename Net::Arc;
   using Flow_Type = typename Net::Flow_Type;
 
   TransshipmentResult<Flow_Type> result;
@@ -722,6 +729,15 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       else
         total_demand -= d;
     }
+
+  // The flow starts at zero: the paths of least cost took the flow of the
+  // arcs as their start, and a second call shipped the demands again over
+  // that of the first. The flows of the entry go back if something throws
+  auto entry = Array<std::pair<Arc *, Flow_Type>>::create_reserved(net.get_num_arcs());
+  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    entry.append(std::make_pair(it.get_curr_ne(), it.get_curr_ne()->flow));
+  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    it.get_curr_ne()->flow = Flow_Type{0};
 
   // Check balance
   if (not mincost_detail::same_total(total_supply, total_demand))
@@ -794,11 +810,18 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       result.total_flow = flow;
       result.total_cost = cost;
       result.feasible = mincost_detail::same_total(flow, total_supply);
+
+      // A removal that fails leaves the network with the flows of the
+      // entry, as any other failure
+      remove_super_nodes();
     }
   catch (...)
     {
-      // If the removal fails too, the super nodes stay, and the first
-      // exception goes on
+      // The arcs of the entry get back their flows, those of the super
+      // nodes go with them; if the removal fails again, the super nodes
+      // that are left stay, and the first exception goes on
+      for (const auto & [arc, flow] : entry)
+        arc->flow = flow;
       try
         {
           remove_super_nodes();
@@ -810,7 +833,6 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       throw;
     }
 
-  remove_super_nodes();
   return result;
 }
 
