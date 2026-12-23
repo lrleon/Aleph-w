@@ -911,3 +911,45 @@ TEST(MinCostCornersWide, TheLargestIntIsACost)
   EXPECT_EQ(fits.total_cost, most);
   EXPECT_THROW((void) solve_transportation<int>({2}, {2}, {{most}}), std::overflow_error);
 }
+
+// The public helpers of the successive shortest paths read an
+// SSP_Node_Info in the cookie of each node: one without it, as in a new
+// network, or after successive_shortest_paths(), which clears them, is a
+// domain_error, where it read a null pointer
+TEST(MinCostCornersWide, TheHelpersRefuseANodeWithoutItsInfo)
+{
+  using Net = Cost_Net<int>;
+  Net net;
+  auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+  auto a = net.insert_arc(s, m, 1, 2);
+  auto b = net.insert_arc(m, t, 1, 3);
+  for (const bool after : {false, true})
+    {
+      if (after)
+        (void) successive_shortest_paths(net);
+      EXPECT_THROW((void) ssp_init_potentials(net, s), std::domain_error) << after;
+      EXPECT_THROW((void) ssp_shortest_path(net, s, t), std::domain_error) << after;
+      EXPECT_THROW((void) reduced_cost(net, a, true), std::domain_error) << after;
+    }
+
+  // with one node without it, the others with theirs; the flows of the
+  // successive shortest paths taken back
+  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    it.get_curr_ne()->flow = 0;
+  Array<SSP_Node_Info<int>> info(net.vsize(), SSP_Node_Info<int>{});
+  size_t i = 0;
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    NODE_COOKIE(it.get_curr_ne()) = &info(i++);
+  EXPECT_TRUE(ssp_init_potentials(net, s));
+  EXPECT_TRUE(ssp_shortest_path(net, s, t));
+  EXPECT_EQ(reduced_cost(net, a, true), 2 + ssp_info<Net>(s).potential - ssp_info<Net>(m).potential);
+  NODE_COOKIE(m) = nullptr;
+  EXPECT_THROW((void) ssp_init_potentials(net, s), std::domain_error);
+  EXPECT_THROW((void) ssp_shortest_path(net, s, t), std::domain_error);
+  EXPECT_THROW((void) reduced_cost(net, a, true), std::domain_error);
+  EXPECT_THROW((void) reduced_cost(net, a, false), std::domain_error);
+  EXPECT_THROW((void) reduced_cost(net, b, true), std::domain_error);
+  EXPECT_THROW((void) reduced_cost(net, b, false), std::domain_error);
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    NODE_COOKIE(it.get_curr_ne()) = nullptr;
+}

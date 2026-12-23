@@ -122,6 +122,23 @@ inline SSP_Node_Info<typename Net::Flow_Type> &ssp_info(typename Net::Node *p) n
 
 namespace mincost_detail
 {
+  /// Throws domain_error, as `who`, if `p` has no cookie: the public
+  /// helpers read an SSP_Node_Info there, and read a null pointer.
+  template <class Node>
+  void require_info(Node *p, const char *who)
+  {
+    ah_domain_error_if(NODE_COOKIE(p) == nullptr)
+      << who << ": a node has no SSP_Node_Info in its cookie";
+  }
+
+  /// require_info() of each node of `net`.
+  template <class Net>
+  void require_infos(Net &net, const char *who)
+  {
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      require_info(it.get_curr_ne(), who);
+  }
+
   /// What ssp_info() gives, with the sums of costs in Sum.
   template <typename Sum, class Node>
   SSP_Node_Info<Sum> & info(Node *p) noexcept
@@ -214,6 +231,11 @@ namespace mincost_detail
  *  For SSP algorithm, potentials are shortest path distances from source.
  *  This formula guarantees non-negative reduced costs when potentials are optimal.
  *
+ *  @pre The cookie of each end of `arc` points to an
+ *  SSP_Node_Info<Flow_Type>, which the caller sets:
+ *  successive_shortest_paths() sets its own while it runs, and leaves
+ *  the cookies null.
+ *  @throws std::domain_error If an end of `arc` has no cookie.
  *  @note It adds up in Flow_Type: with an integer flow, a cost and
  *  potentials whose sum does not fit in it overflow, as within
  *  successive_shortest_paths() they do not, which adds them up in long
@@ -224,6 +246,8 @@ namespace mincost_detail
 template <class Net>
 typename Net::Flow_Type reduced_cost(const Net &net, typename Net::Arc *arc, bool forward)
 {
+  mincost_detail::require_info(net.get_src_node(arc), "reduced_cost");
+  mincost_detail::require_info(net.get_tgt_node(arc), "reduced_cost");
   return mincost_detail::reduced_cost<typename Net::Flow_Type>(net, arc, forward);
 }
 
@@ -336,6 +360,10 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
  *  Uses reduced costs to ensure non-negative edge weights.
  *
  *  @return true if sink is reachable, false otherwise.
+ *  @pre The cookie of each node points to an SSP_Node_Info<Flow_Type>,
+ *  which the caller sets: successive_shortest_paths() sets its own
+ *  while it runs, and leaves the cookies null.
+ *  @throws std::domain_error If a node has no cookie.
  *  @note It adds up the distances in Flow_Type: with an integer flow,
  *  a distance beyond it is the largest number, as that of a node that it
  *  does not reach, and a reduced cost beyond it overflows.
@@ -346,6 +374,7 @@ bool shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sin
 template <class Net>
 bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node *sink)
 {
+  mincost_detail::require_infos(net, "ssp_shortest_path");
   return mincost_detail::shortest_path<typename Net::Flow_Type, false>(net, source, sink);
 }
 
@@ -571,6 +600,10 @@ bool init_potentials(Net &net)
  *  @param[in,out] net Flow network with costs.
  *  @param[in] source Kept for compatibility: the distances are not from it.
  *  @return true if no negative cycle detected, false otherwise.
+ *  @pre The cookie of each node points to an SSP_Node_Info<Flow_Type>,
+ *  which the caller sets: successive_shortest_paths() sets its own
+ *  while it runs, and leaves the cookies null.
+ *  @throws std::domain_error If a node has no cookie.
  *  @note It adds up the potentials in Flow_Type, as
  *  successive_shortest_paths() does in long long, for an integer flow
  *  of fewer bits. With an integer flow, a potential beyond it is the
@@ -582,6 +615,7 @@ bool init_potentials(Net &net)
 template <class Net>
 bool ssp_init_potentials(Net &net, [[maybe_unused]] typename Net::Node *source)
 {
+  mincost_detail::require_infos(net, "ssp_init_potentials");
   return mincost_detail::init_potentials<typename Net::Flow_Type, false>(net);
 }
 
