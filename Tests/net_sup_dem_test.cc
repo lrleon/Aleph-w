@@ -1609,3 +1609,30 @@ int main(int argc, char** argv)
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// The new supply is read before the auxiliary network is made again: it
+// may name a field of that network, as the capacity of the arc from the
+// super-source to a node, or the supply of the super-source, which the
+// remaking frees. It was read after
+TEST(NetSupDemSupplyChange, ANewSupplyFromTheAuxiliaryNetworkIsReadFirst)
+{
+  SimpleNet net;
+  auto s = net.insert_node(1), q = net.insert_node(3), t = net.insert_node(-4);
+  net.insert_arc(s, t, 5);
+  net.insert_arc(q, t, 5);
+  net.compute_aux_net();
+  SimpleNet::Arc *from_super = nullptr;
+  for (In_Iterator<SimpleNet> it(q); it.has_curr(); it.next_ne())
+    if (net.get_src_node(it.get_curr_ne()) == net.get_super_source())
+      from_super = it.get_curr_ne();
+  ASSERT_NE(from_super, nullptr);
+  ASSERT_EQ(from_super->cap, 3);
+
+  net.set_supply_flow(s, from_super->cap);
+  EXPECT_EQ(s->supply_flow, 3);
+  net.set_supply_flow(q, net.get_super_source()->supply_flow);
+  EXPECT_EQ(q->supply_flow, 0);
+  net.set_supply_flow(t, -3);
+  (void) edmonds_karp_maximum_flow(net);
+  EXPECT_TRUE(net.is_feasible());
+}

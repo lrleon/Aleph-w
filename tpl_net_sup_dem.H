@@ -758,7 +758,10 @@ public:
    * range_error for the supply of `p`, is thrown before anything changes.
    *
    * @param p Pointer to the node
-   * @param supply New supply value (positive = supply, negative = demand)
+   * @param supply New supply value (positive = supply, negative = demand).
+   *        It is read before anything changes: it may be a field of the
+   *        auxiliary network, as the capacity of an arc from the
+   *        super-source, which is freed when the network is made again.
    * @throw std::domain_error if `p` is the super-source or the super-sink,
    *        which have no supply.
    * @throw std::range_error if supply exceeds node's out capacity
@@ -777,23 +780,26 @@ public:
    */
   void set_supply_flow(Node* p, const Flow_Type& supply)
   {
+    // A copy: free_aux_net() frees the super nodes and their arcs, whose
+    // fields `supply` may name
+    const Flow_Type value = supply;
     ah_domain_error_if(p != nullptr and (p == super_source or p == super_sink))
       << "A super node has no supply";
-    ah_range_error_if(supply > 0 and p->out_cap < supply)
+    ah_range_error_if(value > 0 and p->out_cap < value)
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is greater than out capacity";
-    ah_range_error_if(demand_exceeds(p, supply))
+    ah_range_error_if(demand_exceeds(p, value))
       << "Supply flow in node at " << static_cast<void*>(p)
       << " is smaller than in capacity";
 
     if (not exist_aux_net())
       {
-        p->supply_flow = supply;
+        p->supply_flow = value;
         return;
       }
 
     free_aux_net();
-    p->supply_flow = supply;
+    p->supply_flow = value;
     compute_aux_net();
   }
 
