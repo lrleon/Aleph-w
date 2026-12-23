@@ -139,13 +139,24 @@ class Graph_Traverse_Generator
 
   static unsigned char raw(State s) noexcept { return static_cast<unsigned char>(s); }
 
+  /// Whether a node is marked when an arc finds it (a queue), or when it
+  /// is visited (a stack), as in `Graph_Traverse`
+  static constexpr bool Marks_When_Found =
+    Aleph::graph_traverse_detail::marks_when_found<Q>;
+
+  /// The state of a node that an arc in the frontier leads to, before
+  /// its visit
+  static constexpr State Found = Marks_When_Found ? State::Processing : State::Unprocessed;
+
   /** Prepare arc `a` (leading to `tgt`) for frontier expansion, and report
       whether the caller should enqueue it. Same semantics as
       `Graph_Traverse::seed_arc` (graph-traverse.H) — kept as a separate
       copy rather than shared because the two classes use different
       state representations (`Traverse_State` enum here vs. the
       `GT_Unprocessed`/`GT_Processing`/`GT_Processed` constants there; see
-      the file-level note on why this header defines its own enum). */
+      the file-level note on why this header defines its own enum). With
+      a stack, `tgt` is not marked: every arc to a node not yet visited
+      goes in, and the node is marked when it is visited. */
   static bool seed_arc(typename GT::Arc *a, typename GT::Node *tgt) noexcept
   {
     if (tgt->state() != raw(State::Unprocessed))
@@ -154,7 +165,8 @@ class Graph_Traverse_Generator
         return false;
       }
     a->set_state(raw(State::Processing));
-    tgt->set_state(raw(State::Processing));
+    if constexpr (Marks_When_Found)
+      tgt->set_state(raw(State::Processing));
     return true;
   }
 
@@ -222,7 +234,7 @@ public:
           continue;
 
         typename GT::Node *curr = s->state() == raw(State::Processed) ? t : s;
-        assert(curr->state() == raw(State::Processing));
+        assert(curr->state() == raw(Found));
         ++count;
         curr->set_state(raw(State::Processed));
         co_yield curr;
