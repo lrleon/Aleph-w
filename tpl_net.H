@@ -139,6 +139,80 @@ constexpr bool flow_type_ok(const void *) noexcept
 {
   return true;
 }
+
+/** @brief The rounding that the flows of a network may carry: 1000
+    epsilons of its largest finite flow, as the tolerance of the flows of
+    Network_Simplex; 0 for an integer flow.
+
+    The flows are what the algorithms add up and take away: cap - flow
+    of an arc that is almost filled rounds at the scale of its flow, and
+    that error passes to every arc of the path. A capacity does not
+    count: an arc of a capacity of 1e18, which stands for one without a
+    bound and carries little, would take as rounding a deficit of 1e5.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @return The tolerance.
+*/
+template <class Net>
+typename Net::Flow_Type rounding_tolerance(const Net & net) noexcept
+{
+  using Flow_Type = typename Net::Flow_Type;
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    {
+      Flow_Type largest{0};
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        if (const Flow_Type flow = std::abs(it.get_curr_ne()->flow); std::isfinite(flow))
+          largest = std::max(largest, flow);
+      return 1000 * std::numeric_limits<Flow_Type>::epsilon() * largest;
+    }
+  else
+    {
+      (void) net;
+      return Flow_Type{0};
+    }
+}
+
+/** @brief Whether the flow of an arc fills its capacity, as that of an
+    arc from a super-source, or to a super-sink, must to ship all of a
+    supply or to receive all of a demand.
+
+    Exactly for an integer flow. For a floating flow, but for rounding:
+    within the tolerance that check_node() gives the flows of the arc,
+    `Net::node_tolerance()`, 1e-9 of its capacity, as the sums that bring
+    the flow to the arc round, 2.4 - 1.1 an ulp below 1.3 in binary; or
+    within `tol`, that of the whole network (see rounding_tolerance()), as
+    a path through an arc of a far larger flow carries what its rounding
+    leaves: one of 500000001.9, which is 500000001.89999998 in
+    binary, takes 1.89999998 past 5e8 to a demand of 1.9. A real deficit
+    stays beyond both, also that of a supply or a demand far smaller than
+    the others, as one of 1 beside one of 1e10. Only an infinite flow
+    fills an infinite capacity: its tolerance would take any flow, and
+    inf - inf is NaN.
+
+    @tparam Net Network type, which gives node_tolerance().
+    @param[in] a Arc of `Net`.
+    @param[in] tol Tolerance of the network, as rounding_tolerance() gives.
+    @return true if the flow of `a` fills its capacity.
+*/
+template <class Net>
+bool fills(const typename Net::Arc * a, const typename Net::Flow_Type & tol) noexcept
+{
+  if constexpr (std::is_floating_point_v<typename Net::Flow_Type>)
+    {
+      if (a->flow == a->cap)
+        return true;
+      if (not std::isfinite(a->cap))
+        return false;
+      const auto gap = std::abs(a->cap - a->flow);
+      return gap <= Net::node_tolerance(a->cap, a->flow) or gap <= tol;
+    }
+  else
+    {
+      (void) tol;
+      return a->flow == a->cap;
+    }
+}
 }  // namespace net_detail
 
 /** @brief Arc of a flow network implemented with adjacency lists.

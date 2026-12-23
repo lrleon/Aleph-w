@@ -262,28 +262,20 @@ private:
              super-sink: whether its node ships all its supply, or
              receives all its demand.
 
-      Exactly for an integer flow. For a floating flow, within the
-      tolerance that check_node() gives the flows of the arc, 1e-9 of
-      its capacity: the sums that bring the flow to the arc round, as
-      2.4 - 1.1, an ulp below 1.3 in binary, so that a demand of 1.3 that
-      a supply of 2.4 meets after one of 1.1 comes out an ulp short. The
-      scale is the arc's own, so that a real deficit stays beyond it, also
-      that of a supply or a demand far smaller than the others. Only an
-      infinite flow fills an infinite capacity, that of an infinite supply
-      or demand of a node of infinite capacities: its tolerance, infinite
-      too, would take any flow, and inf - inf is NaN.
+      As net_detail::fills(), which solve_transshipment() and
+      solve_circulation() take too: exactly for an integer flow, and for a
+      floating one within 1e-9 of the capacity of the arc, its own scale,
+      so that a real deficit stays beyond it, also that of a supply or a
+      demand far smaller than the others. Only an infinite flow fills an
+      infinite capacity, that of an infinite supply or demand of a node of
+      infinite capacities.
 
       @param[in] a Arc from the super-source or to the super-sink.
       @return true if the flow of `a` fills its capacity.
   */
   static bool filled(const Arc *a) noexcept
   {
-    if constexpr (std::is_floating_point_v<Flow_Type>)
-      return a->flow == a->cap
-        or (std::isfinite(a->cap)
-            and std::abs(a->cap - a->flow) <= Net_Class::node_tolerance(a->cap, a->flow));
-    else
-      return a->flow == a->cap;
+    return net_detail::fills<Net_Class>(a, Flow_Type{0});
   }
 
 protected:

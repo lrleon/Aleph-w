@@ -275,3 +275,122 @@ TYPED_TEST(MinCostCorners, ATransshipmentThatThrowsKeepsTheFlows)
   EXPECT_GT(throws, 100u);
 #endif
 }
+
+namespace
+{
+  // A network at random, in tenths for a double flow and in units of a
+  // tenth for a long long one, the same: some capacities and amounts are
+  // 1e9 times the others. The verdict of the double one, whose tenths
+  // round, must be that of the exact one
+  struct Tenths_Transshipment
+  {
+    Cost_Net<double> real;
+    Cost_Net<long long> exact;
+    Array<Cost_Net<double>::Node *> rnodes;
+    Array<Cost_Net<long long>::Node *> enodes;
+    Array<long long> demand;  // in tenths
+
+    explicit Tenths_Transshipment(std::mt19937 & rng)
+    {
+      const int n = std::uniform_int_distribution<int>(2, 7)(rng);
+      std::uniform_int_distribution<int> node(0, n - 1), cost(0, 5), coin(0, 2);
+      std::uniform_int_distribution<long long> tenths(1, 40);
+      auto amount = [&] { return tenths(rng) * (coin(rng) == 0 ? 1'000'000'000LL : 1LL); };
+      for (int i = 0; i < n; ++i)
+        {
+          rnodes.append(real.insert_node());
+          enodes.append(exact.insert_node());
+          demand.append(0);
+        }
+      for (int i = 0, m = std::uniform_int_distribution<int>(0, 2*n)(rng); i < m; ++i)
+        if (const int u = node(rng), v = node(rng); u != v)
+          {
+            const long long cap = amount();
+            const int c = cost(rng);
+            real.insert_arc(rnodes(u), rnodes(v), double(cap) / 10, double(c));
+            exact.insert_arc(enodes(u), enodes(v), cap, c);
+          }
+      for (int i = 0, k = std::uniform_int_distribution<int>(1, n)(rng); i < k; ++i)
+        {
+          const long long d = amount();
+          demand(node(rng)) += d;
+          demand(node(rng)) -= d;
+        }
+    }
+
+    template <class Net, class Nodes>
+    static auto solve(Net & net, const Nodes & nodes, const Array<long long> & demand, double scale)
+    {
+      return solve_transshipment(net, [&] (auto p)
+        {
+          for (size_t i = 0; i < nodes.size(); ++i)
+            if (nodes(i) == p)
+              return typename Net::Flow_Type(double(demand(i)) / scale);
+          return typename Net::Flow_Type(0);
+        });
+    }
+  };
+}
+
+// A demand of 1 that nothing reaches, beside one of 1e10 that is met: the
+// total that is shipped is within 1e-9 of that of the supplies, and still
+// it is not feasible
+TYPED_TEST(MinCostCorners, ADemandFarSmallerThanTheOthersCounts)
+{
+  using F = TypeParam;
+  const F big = std::is_floating_point_v<F> ? F(1e10) : F(1'000'000);
+  {
+    Cost_Net<F> net;
+    auto s = net.insert_node(), t = net.insert_node(), z = net.insert_node();
+    net.insert_arc(s, t, big, F(1));
+    const auto r = solve_transshipment(net, [&] (auto p) { return p == s ? big + 1 : p == t ? -big : F(-1); });
+    EXPECT_FALSE(r.feasible);
+    EXPECT_EQ(net.get_in_flow(z), F(0));
+  }
+  {
+    // the same as a supply: one of 1 that nothing ships
+    Cost_Net<F> net;
+    auto s = net.insert_node(), t = net.insert_node(), z = net.insert_node();
+    net.insert_arc(s, t, big, F(1));
+    const auto r = solve_transshipment(net, [&] (auto p) { return p == s ? big : p == t ? -(big + 1) : F(1); });
+    EXPECT_FALSE(r.feasible);
+  }
+  {
+    // nor beside an arc that carries nothing, of a capacity that stands
+    // for one without a bound: it is no scale of rounding
+    Cost_Net<F> net;
+    auto s = net.insert_node(), t = net.insert_node(), z = net.insert_node(), w = net.insert_node();
+    net.insert_arc(s, t, big, F(1));
+    net.insert_arc(w, s, std::is_floating_point_v<F> ? F(1e18) : std::numeric_limits<F>::max() / 2, F(1));
+    const auto r = solve_transshipment(net, [&] (auto p) { return p == s ? big + 1 : p == t ? -big : p == z ? F(-1) : F(0); });
+    EXPECT_FALSE(r.feasible);
+  }
+  {
+    // and one that is reached counts as met
+    Cost_Net<F> net;
+    auto s = net.insert_node(), t = net.insert_node(), z = net.insert_node();
+    net.insert_arc(s, t, big, F(1));
+    net.insert_arc(s, z, F(1), F(1));
+    const auto r = solve_transshipment(net, [&] (auto p) { return p == s ? big + 1 : p == t ? -big : F(-1); });
+    EXPECT_TRUE(r.feasible);
+    EXPECT_EQ(net.get_in_flow(z), F(1));
+  }
+}
+
+// Networks in tenths, with amounts of two scales 1e9 apart: a double flow
+// says feasible exactly when the same network in units of a tenth does
+TEST(MinCostCornersTenths, TheVerdictIsThatOfTheExactNetwork)
+{
+  size_t feasible = 0, infeasible = 0;
+  for (unsigned seed = 0; seed < 3000; ++seed)
+    {
+      std::mt19937 rng(seed);
+      Tenths_Transshipment t(rng);
+      const auto want = Tenths_Transshipment::solve(t.exact, t.enodes, t.demand, 1);
+      const auto got = Tenths_Transshipment::solve(t.real, t.rnodes, t.demand, 10);
+      ASSERT_EQ(got.feasible, want.feasible) << "seed " << seed << ": exact " << want.total_flow << " at " << want.total_cost << ", double " << got.total_flow << " at " << got.total_cost;
+      ++(want.feasible ? feasible : infeasible);
+    }
+  EXPECT_GT(feasible, 300u);
+  EXPECT_GT(infeasible, 300u);
+}

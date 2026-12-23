@@ -648,7 +648,7 @@ struct Transshipment_Node_Info
 template <typename Flow_Type>
 struct TransshipmentResult
 {
-  bool feasible{false};     ///< Is there a feasible solution?
+  bool feasible{false};     ///< Is every supply shipped and every demand received?
   Flow_Type total_cost{0};  ///< Total transportation cost
   Flow_Type total_flow{0};  ///< Total flow shipped
 };
@@ -664,7 +664,10 @@ struct TransshipmentResult
  *     to them, with arcs of capacity 0, the other sources and sinks, as a
  *     node without arcs in that supplies nothing
  *  3. Solving min-cost max-flow
- *  4. Checking if all demands are satisfied
+ *  4. Checking that each supply is shipped and each demand received:
+ *     that the flow fills each arc of the super nodes, but for rounding
+ *     (see net_detail::fills()). The total alone took, with a floating
+ *     flow, a demand far smaller than the others that nothing reached
  *
  *  @tparam Net Network type with cost.
  *  @tparam GetDemand Functor to get node demand.
@@ -809,7 +812,16 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
 
       result.total_flow = flow;
       result.total_cost = cost;
-      result.feasible = mincost_detail::same_total(flow, total_supply);
+
+      // Each node ships all its supply and receives all its demand, but
+      // for rounding: the total, within 1e-9 of it, took a demand of 1
+      // that nothing reached beside one of 1e10
+      const Flow_Type tol = net_detail::rounding_tolerance(net);
+      result.feasible = true;
+      for (Out_Iterator<Net> it(super_source); result.feasible and it.has_curr(); it.next_ne())
+        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
+      for (In_Iterator<Net> it(super_sink); result.feasible and it.has_curr(); it.next_ne())
+        result.feasible = net_detail::fills<Net>(it.get_curr_ne(), tol);
 
       // A removal that fails leaves the network with the flows of the
       // entry, as any other failure
