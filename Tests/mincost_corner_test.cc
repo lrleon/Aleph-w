@@ -1072,3 +1072,40 @@ TEST(MinCostCornersWide, TheCostOfTheFlowDoesNotHangOnTheOrder)
     EXPECT_EQ(cost, std::numeric_limits<double>::infinity());
   }
 }
+
+namespace
+{
+  /// A network of the user with a member all_arcs() of its own, without
+  /// arguments, as FlowNetwork lets it have.
+  class Net_With_Its_Own_All_Arcs
+    : public Net_Cost_Graph<Net_Cost_Node<Empty_Class>, Net_Cost_Arc<Empty_Class, long long>>
+  {
+  public:
+    /// The number of arcs, under a name that the library also takes.
+    size_t all_arcs() const noexcept { return get_num_arcs(); }
+  };
+}
+
+// The cycle canceling reads the costs with Arc_Iterator: a network of the
+// user whose all_arcs() takes no predicate, which FlowNetwork lets it
+// have, still compiles, refuses a cost of LLONG_MIN and ships its flow
+TEST(MinCostCornersWide, TheCycleCancelingTakesANetWithItsOwnAllArcs)
+{
+  static_assert(FlowNetwork<Net_With_Its_Own_All_Arcs>);
+  {
+    Net_With_Its_Own_All_Arcs net;
+    auto s = net.insert_node(), t = net.insert_node();
+    auto a = net.insert_arc(s, t, 2, 3);
+    (void) max_flow_min_cost_by_cycle_canceling(net);
+    EXPECT_EQ(a->flow, 2);
+    EXPECT_EQ(net.all_arcs(), 1u);
+  }
+  {
+    Net_With_Its_Own_All_Arcs net;
+    auto s = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, t, 1, 0);
+    net.insert_arc(s, t, 1, std::numeric_limits<long long>::min());
+    EXPECT_THROW(max_flow_min_cost_by_cycle_canceling(net), std::overflow_error);
+    EXPECT_TRUE(without_flow(net));
+  }
+}

@@ -996,13 +996,15 @@ namespace Aleph
 
     // The sums of costs are in Cost_Sum, long long for an integer flow of
     // fewer bits; in a long long, the opposite of the least cost, that of
-    // its residual arc, has no value: refused before anything changes
+    // its residual arc, has no value: refused before anything changes.
+    // The arcs are read with Arc_Iterator, as FlowNetwork asks, and not
+    // with all_arcs(), which a network of the user may define otherwise
     using Ftype = typename Net::Flow_Type;
     if constexpr (std::is_integral_v<Ftype> and std::is_signed_v<Ftype>
                   and std::is_same_v<netcost_detail::Cost_Sum<Ftype>, Ftype>)
-      ah_overflow_error_if(not net.all_arcs([](typename Net::Arc *a)
-                                              { return a->cost != std::numeric_limits<Ftype>::lowest(); }))
-        << "max_flow_min_cost_by_cycle_canceling(): the opposite of the least cost does not fit in its type";
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        ah_overflow_error_if(it.get_curr_ne()->cost == std::numeric_limits<Ftype>::lowest())
+          << "max_flow_min_cost_by_cycle_canceling(): the opposite of the least cost does not fit in its type";
 
     Max_Flow_Algo<Net>()(net); // First compute maximum flow
     net_detail::refuse_infinite_maximum_flow(net, "max_flow_min_cost_by_cycle_canceling()");
