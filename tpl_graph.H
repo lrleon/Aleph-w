@@ -4025,7 +4025,8 @@ namespace Aleph
 
           Sometimes, by example, if you manage a path attribute inside a
           class, you do not use the graph, but you need to declare the
-          path. This method is intended to set the graph of a path.
+          path. This method is intended to set the graph of a path, also
+          of one built without a graph.
 
           Eventually, if a path is already built, then this one is erased
           before to set the graph.
@@ -4036,7 +4037,7 @@ namespace Aleph
       */
     void set_graph(const GT & __g, Node *start_node = nullptr)
     {
-      empty();
+      list.empty(); // as empty() does, which refuses a path without a graph
       g = &__g;
       if (start_node == nullptr)
         return;
@@ -4055,7 +4056,10 @@ namespace Aleph
       return list.is_empty();
     }
 
-    /// Clean the path: all the nodes and arc are removed
+    /** Clean the path: all the nodes and arc are removed
+
+          @throw domain_error if the graph has not been specified
+      */
     void empty()
     {
       check_graph();
@@ -4063,9 +4067,9 @@ namespace Aleph
         list.remove_first();
     }
 
-    /** @brief Empties the container. 
-        
-        @throws none
+    /** @brief Empties the container.
+
+        @throws domain_error if the graph has not been specified
         @see empty()
     */
     void clear() { empty(); }

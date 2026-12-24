@@ -2206,3 +2206,25 @@ TEST(TarjanUserIterators, AnIteratorOfOneFilterGivesTheCycle)
 {
   EXPECT_EQ(why_not_the_cycle_of_two_nodes<Out_Arcs_Of_Labels>(), "");
 }
+
+// Both overloads of compute_cycle() fill a path built without a graph:
+// set_graph() threw that the graph had not been specified
+TEST(TarjanDefaultPath, ComputeCycleFillsAPathBuiltWithoutAGraph)
+{
+  TestDigraph g;
+  auto a = g.insert_node(0), b = g.insert_node(1);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, a, 1);
+
+  Path<TestDigraph> path;
+  EXPECT_TRUE(Tarjan_Connected_Components<TestDigraph>().compute_cycle(g, path));
+  EXPECT_TRUE(path.inside_graph(g));
+  EXPECT_EQ(path.size(), 3u);
+  EXPECT_TRUE(path.is_cycle());
+
+  Path<TestDigraph> from_b;
+  EXPECT_TRUE(Tarjan_Connected_Components<TestDigraph>().compute_cycle(g, b, from_b));
+  EXPECT_TRUE(from_b.inside_graph(g));
+  EXPECT_EQ(from_b.size(), 3u);
+  EXPECT_TRUE(from_b.is_cycle());
+}
