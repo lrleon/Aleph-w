@@ -438,6 +438,93 @@ TEST_F(NetUtilsTest, DimacsImportRejectsMalformedFiles)
 }
 
 
+// A capacity that does not fit in the type of the flow was cut down to its
+// bits: 2^32 + 1 was 1 in an int
+TEST_F(NetUtilsTest, DimacsImportRejectsACapacityThatDoesNotFit)
+{
+  using IntNet = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, int>>;
+  auto load = [this] (const std::string & cap)
+    {
+      std::ofstream(dimacs_file) << "p max 2 1\na 1 2 " << cap << "\n";
+      return import_network_from_dimacs<IntNet>(dimacs_file.string());
+    };
+
+  for (const char * cap : {"0", "7", "2147483647"})
+    EXPECT_EQ(std::to_string(load(cap).get_first_arc()->cap), cap);
+  EXPECT_EQ(load("+7\r").get_first_arc()->cap, 7);
+  for (const char * cap : {"2147483648", "4294967295", "4294967296", "4294967297", "9223372036854775807",
+                           "-2147483649", "9223372036854775808", "2.5", "5x", "x", "+", "-", "+-0", ""})
+    EXPECT_THROW((void) load(cap), std::runtime_error) << cap;
+
+  // In a double, as in the other tests, any capacity of the format fits
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 4294967297\n";
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 4294967297.0);
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 x\n";
+  EXPECT_THROW((void) import_network_from_dimacs<TestNet>(dimacs_file.string()), std::runtime_error);
+}
+
+namespace
+{
+  /// Saves in DIMACS an arc of each capacity, with a flow of type F, and
+  /// loads it: those of an unsigned flow from 2^63 on were written as
+  /// negative numbers
+  template <typename F>
+  void dimacs_keeps(const std::filesystem::path & file, std::initializer_list<F> caps)
+  {
+    using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+    for (const F cap : caps)
+      {
+        Net net;
+        auto a = net.insert_node(), b = net.insert_node();
+        net.insert_arc(a, b, cap);
+        export_network_to_dimacs(net, file.string());
+        EXPECT_EQ(import_network_from_dimacs<Net>(file.string()).get_first_arc()->cap, cap);
+      }
+
+    // A negative number is no capacity of an unsigned flow, nor one more
+    // than the largest
+    std::ostringstream most;
+    most << +std::numeric_limits<F>::max();
+    for (const std::string & cap : {std::string("-1"), most.str() + "0"})
+      {
+        std::ofstream(file) << "p max 2 1\na 1 2 " << cap << "\n";
+        EXPECT_THROW((void) import_network_from_dimacs<Net>(file.string()), std::runtime_error) << cap;
+      }
+  }
+}
+
+TEST_F(NetUtilsTest, DimacsKeepsEveryCapacityOfAnUnsignedFlow)
+{
+  constexpr unsigned long long most = std::numeric_limits<unsigned long long>::max();
+  dimacs_keeps<unsigned long long>(dimacs_file, {0, 7, most / 2, most / 2 + 1, most - 1, most});
+  dimacs_keeps<unsigned int>(dimacs_file, {0, 65, 2147483648U, 4294967295U});
+  dimacs_keeps<unsigned char>(dimacs_file, {0, 10, 65, 255});
+  dimacs_keeps<bool>(dimacs_file, {false, true});
+}
+
+// The format has only integers: an infinite capacity was written as another
+// number, which no network took back
+TEST_F(NetUtilsTest, DimacsHasNoInfiniteCapacity)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const double cap : {inf, std::numeric_limits<double>::quiet_NaN(), 0x1p63, 1e300})
+    {
+      std::filesystem::remove(dimacs_file);
+      TestNet net;
+      auto a = net.insert_node(), b = net.insert_node();
+      net.insert_arc(a, b, 1.0)->cap = cap;
+      EXPECT_THROW(export_network_to_dimacs(net, dimacs_file.string()), std::runtime_error) << cap;
+      EXPECT_FALSE(std::filesystem::exists(dimacs_file)) << cap;
+    }
+  const double most = 0x1.fffffffffffffp62; // the largest that fits
+  TestNet net;
+  auto a = net.insert_node(), b = net.insert_node();
+  net.insert_arc(a, b, most);
+  export_network_to_dimacs(net, dimacs_file.string());
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, most);
+}
+
+
 //==============================================================================
 // Benchmark Utilities Tests
 //==============================================================================

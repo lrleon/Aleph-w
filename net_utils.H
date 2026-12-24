@@ -78,6 +78,7 @@
 #ifndef NET_UTILS_H
 #define NET_UTILS_H
 
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -845,12 +846,26 @@ std::string network_to_json_string(const Net& net)
  *  ...
  *  ```
  *
+ *  The capacities are integers: a floating one goes without its fraction.
+ *
+ *  @throw std::runtime_error if a floating capacity is infinite, NaN or
+ *         does not fit in a long long; then no file is written. Before
+ *         7.11.2 another number was.
+ *  @note Before 7.11.2 a capacity from 2^63 on of an unsigned flow was
+ *        written as a negative number.
+ *
  *  @ingroup Networks
  */
 template <class Net>
 void export_network_to_dimacs(const Net& net, const std::string& filename)
 {
   using Node = typename Net::Node;
+  using Flow_Type = typename Net::Flow_Type;
+
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      ah_runtime_error_if(not (std::abs(it.get_curr_ne()->cap) < 0x1p63))
+        << filename << ": DIMACS has no number for a capacity of " << it.get_curr_ne()->cap;
 
   std::ofstream out(filename);
   if (not out)
@@ -877,8 +892,12 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
     {
       auto arc = it.get_curr();
       out << "a " << node_ids[net.get_src_node(arc)] << " "
-          << node_ids[net.get_tgt_node(arc)] << " "
-          << static_cast<long long>(arc->cap) << "\n";
+          << node_ids[net.get_tgt_node(arc)] << " ";
+      // one of an unsigned type may be above those of long long
+      if constexpr (std::is_integral_v<Flow_Type> and sizeof(Flow_Type) <= sizeof(long long))
+        out << +arc->cap << "\n";
+      else
+        out << static_cast<long long>(arc->cap) << "\n";
     }
 }
 
@@ -890,8 +909,10 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
  *
  *  @throw std::runtime_error If file cannot be opened or parsed: a line
  *         whose fields cannot be read, a second problem line, a node or
- *         arc line before the problem line, or a node number outside
- *         [1, n].
+ *         arc line before the problem line, a node number outside
+ *         [1, n], or a capacity that does not fit in the type of the
+ *         flow, which before 7.11.2 was cut down to its bits, or, with a
+ *         fraction in an integer flow, to its integer part.
  *
  *  @ingroup Networks
  */
@@ -958,9 +979,20 @@ Net import_network_from_dimacs(const std::string& filename)
           else
             {
               size_t src = 0, tgt = 0;
-              long long cap = 0;
-              ah_runtime_error_if(not (iss >> src >> tgt >> cap))
+              // An unsigned flow of 64 bits has more than long long, and it
+              // would read a negative number as a large one
+              using Read = std::conditional_t<std::is_unsigned_v<Flow_Type>, unsigned long long, long long>;
+              Read cap = 0;
+              iss >> src >> tgt >> std::ws;
+              const bool negative = iss.peek() == '-';
+              ah_runtime_error_if(not (iss >> cap))
                 << filename << ":" << line_number << ": malformed arc line";
+              if constexpr (std::is_integral_v<Flow_Type>)
+                ah_runtime_error_if((std::is_unsigned_v<Flow_Type> and negative)
+                                    or not (iss.eof() or std::isspace(iss.peek()))
+                                    or static_cast<Read>(static_cast<Flow_Type>(cap)) != cap)
+                  << filename << ":" << line_number
+                  << ": the capacity does not fit in the type of the flow: " << line;
               net.insert_arc(node_of(src), node_of(tgt), static_cast<Flow_Type>(cap));
             }
         }
