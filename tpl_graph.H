@@ -4688,7 +4688,11 @@ namespace Aleph
         @param[in] start_node pointer to the starting node of search
         @param[in] end_node pointer to ending node of search
         \return a `Path` object containing the path if this was found;
-        an empty path otherwise
+        an empty path otherwise. From a node to itself the path is that
+        node, without arcs, as in find_path_breadth_first() and in
+        Find_Path_Depth_First; before 7.11.2 it was a path around a
+        cycle of two arcs or more through the node, if there was one,
+        and else empty, also with a loop.
         @throw bad_alloc if there is no enough memory
         @see find_path_breadth_first()
         @ingroup Graphs
@@ -4699,10 +4703,11 @@ namespace Aleph
                                  typename GT::Node *end_node)
   {
     Path<GT> path(g, start_node);
-
     g.reset_bit_nodes(Find_Path);
     g.reset_bit_arcs(Find_Path);
     NODE_BITS(start_node).set_bit(Find_Path, true);
+    if (start_node == end_node) // the path of no arc
+      return path;
 
     for (auto it = g.get_arc_it(start_node); it.has_curr(); it.next_ne())
       {

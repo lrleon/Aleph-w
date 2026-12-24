@@ -175,6 +175,23 @@ public:
     return push(std::forward<T>(data));
   }
 
+  /** @brief See `push(const T & data)`: the name of a queue, as a frontier
+      of a traversal (`Graph_Traverse`) takes it.
+      @param[in] data the item to put
+      @return a modifiable reference to the item put
+      @throw bad_alloc if there is no enough memory
+  */
+  T &put(const T &data)
+  {
+    return push(data);
+  }
+
+  /// @brief See `put(const T & data)`.
+  T &put(T &&data)
+  {
+    return push(std::forward<T>(data));
+  }
+
   /** Push `n` cells into the stack.
 
       `pushn(n)` is functionally equivalent to perform `n` pushes of
@@ -205,6 +222,16 @@ public:
   T pop_ne() noexcept
   {
     return array.get_ne(1);
+  }
+
+  /** @brief See `pop()`: the name of a queue, as a frontier of a
+      traversal (`Graph_Traverse`) takes it.
+      @return a copy of the item taken out
+      @throw underflow_error if the stack is empty
+  */
+  [[nodiscard]] T get()
+  {
+    return pop();
   }
 
   /** Extract in constant time the `n` more recently inserted

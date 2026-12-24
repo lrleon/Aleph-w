@@ -47,6 +47,8 @@
 #include <tuple>
 #include <cassert>
 #include <tpl_agraph.H>
+#include <tpl_arrayStack.H>
+#include <tpl_arrayQueue.H>
 #include <tpl_dynListStack.H>
 #include <tpl_dynListQueue.H>
 
@@ -57,6 +59,45 @@ constexpr unsigned char GT_Processing = 1;
 constexpr unsigned char GT_Processed = 2;
 }  // namespace
 
+namespace Aleph
+{
+/// @cond INTERNAL
+namespace graph_traverse_detail
+{
+/** Whether a traversal whose frontier is `Q` marks a node when it finds it.
+
+    A queue gives the arcs back in the order in which they went in, so
+    that the first arc that finds a node is the one that visits it: the
+    node is marked when it is found, and no other arc to it goes in. Any
+    other frontier, as a stack, can give back first a later arc to the
+    node, which in a depth-first search is the one that visits it: the
+    node is marked only when it is visited, and every arc to a node not
+    yet visited goes in. A frontier that is not listed here takes this
+    second way, which is right for any order.
+
+    @tparam Q the template of the frontier
+*/
+template <template <typename> class Q>
+inline constexpr bool marks_when_found = false;
+
+/// A queue of lists gives the arcs back in the order in which they went in.
+template <>
+inline constexpr bool marks_when_found<DynListQueue> = true;
+
+/// And so does a queue in an array.
+template <>
+inline constexpr bool marks_when_found<ArrayQueue> = true;
+
+/// And one of fixed capacity, which then needs room for an arc for each
+/// node, and not for each arc: those to the nodes not yet visited of a
+/// complete digraph of 60 nodes do not fit in the 1024 items that it has
+/// if it is not given a capacity.
+template <>
+inline constexpr bool marks_when_found<FixedQueue> = true;
+} // namespace graph_traverse_detail
+/// @endcond
+} // namespace Aleph
+
 /** Traverse a graph depth-first or breadth-first and execute a visit function.
 
     This class template provides generic graph traversal capabilities using
@@ -65,8 +106,31 @@ constexpr unsigned char GT_Processed = 2;
 
     @tparam GT Graph type
     @tparam Itor Iterator type for traversing node arcs
-    @tparam Q Queue type: DynListStack for DFS, DynListQueue for BFS
+    @tparam Q Queue type: ArrayStack for DFS, DynListQueue for BFS
     @tparam Show_Arc Arc filter functor
+
+    @note A queue of the library (`DynListQueue`, `ArrayQueue` or
+          `FixedQueue`) marks a node `GT_Processing` when an arc finds
+          it; any other frontier, as a stack, leaves it unmarked until it
+          visits it. Then `operator()(start, op)` and `exec()` put in a
+          queue only the arc that finds a node, and in a stack every arc
+          to a node not yet visited, so that the stack can hold an arc
+          for each arc of the graph: the node that a later arc finds is
+          visited from there, as in a depth-first search. The overload
+          with an operation for the arcs puts in, with any frontier,
+          every arc to a node not yet visited, and calls `arc_op` for
+          each one. Before 7.11.2 a stack marked a node when an arc found
+          it too, so that a filter or an operation that reads the marks
+          saw it marked, and `operator()(start, op)` and `exec()` visited
+          in an order that no depth-first search gives: with the arcs
+          0→1, 0→2, 0→3 and 3→1, they visited 0, 3, 2 and 1, where 1
+          comes before 2 because 3 finds it.
+
+    @note The stack of `Graph_Traverse_DFS`, and the frontier when `Q`
+          is not given, is an `ArrayStack`, which takes memory only when
+          it grows; before 7.11.2 it was a `DynListStack`, which takes it
+          for each arc that it holds, and which a traversal still takes
+          if `Q` names it.
 
     @warning `graph-traverse-generators.H`'s `Graph_Traverse_Generator`
              re-implements `operator()(start, op)`'s algorithm as a
@@ -78,24 +142,34 @@ constexpr unsigned char GT_Processed = 2;
 
     @ingroup Graphs
  */
-template <AlephGraph GT, class Itor, template <typename T> class Q = DynListStack,
+template <AlephGraph GT, class Itor, template <typename T> class Q = ArrayStack,
           ArcFilter<GT> Show_Arc = Dft_Show_Arc<GT>>
 class Graph_Traverse
 {
   GT &g;
   Show_Arc sa;
 
+  /// Whether a node is marked when an arc finds it, or when it is visited
+  static constexpr bool Marks_When_Found =
+    Aleph::graph_traverse_detail::marks_when_found<Q>;
+
+  /// The state of a node that an arc in the frontier leads to, before
+  /// its visit
+  static constexpr unsigned char Found = Marks_When_Found ? GT_Processing : GT_Unprocessed;
+
   /** Prepare arc `a` (leading to `tgt`) for frontier expansion out of
       `start`/`curr`, and report whether the caller should enqueue it.
 
-      If `tgt` is a genuine new discovery (`Unprocessed`), both `a` and
-      `tgt` are marked `Processing` and this returns `true` — the caller
-      should enqueue `a`. Otherwise (`tgt` already `Processing` or
-      `Processed`, which includes the `tgt == start`/`tgt == curr`
-      self-loop case: `start`/`curr` is already `Processed` by the time
-      this runs) `a` is marked `Processed` and this returns `false` — the
-      caller must not enqueue it. Shared by every seeding loop below so the
-      self-loop guard exists in exactly one place.
+      If `tgt` is a genuine new discovery (`Unprocessed`), `a` is marked
+      `Processing`, and `tgt` too if the frontier marks a node when it
+      finds it (a queue), and this returns `true` — the caller should
+      enqueue `a`. Otherwise (`tgt` already `Processing` or `Processed`,
+      which includes the `tgt == start`/`tgt == curr` self-loop case:
+      `start`/`curr` is already `Processed` by the time this runs) `a` is
+      marked `Processed` and this returns `false` — the caller must not
+      enqueue it. With a stack no node is `Processing`, so that every arc
+      to a node not yet visited goes in. Shared by every seeding loop
+      below so the self-loop guard exists in exactly one place.
 
       @param a arc under consideration
       @param tgt the node `a` leads to
@@ -109,7 +183,8 @@ class Graph_Traverse
         return false;
       }
     a->set_state(GT_Processing);
-    tgt->set_state(GT_Processing);
+    if constexpr (Marks_When_Found)
+      tgt->set_state(GT_Processing);
     return true;
   }
 
@@ -158,7 +233,7 @@ public:
           continue;
 
         typename GT::Node *curr = s->state() == GT_Processed ? t : s;
-        assert(curr->state() == GT_Processing);
+        assert(curr->state() == Found);
         ++count;
         curr->set_state(GT_Processed);
         if (not op(curr))
@@ -226,7 +301,9 @@ public:
         arc->set_state(GT_Processed);
 
         typename GT::Node *curr = g.get_connected_node(arc, get<0>(p));
-        assert(curr->state() == GT_Processing);
+        if (curr->state() == GT_Processed) // a later arc of a stack visited it
+          continue;
+        assert(curr->state() == Found);
         ++count;
         curr->set_state(GT_Processed);
         if (not op(curr, arc))
@@ -279,18 +356,20 @@ public:
       {
         typename GT::Arc *a = it.get_curr();
         typename GT::Node *tgt = g.get_connected_node(a, start);
-        // Deliberately NOT the shared seed_arc() helper: this overload
-        // reports "back edges" too (arcs into an already-Processing node
-        // discovered via another arc), which is why it tests
-        // `!= GT_Processed` instead of `== GT_Unprocessed` — a `Processing`
-        // tgt still enqueues `a` and calls arc_op(a) here, unlike the
-        // Unprocessed-only seed_arc() used by the other two overloads. See
-        // DualOpVisitsNodesAndArcs. This still guards the self-loop case
-        // (tgt == start is already Processed by this point).
+        // Deliberately NOT the shared seed_arc() helper: with a queue, this
+        // overload reports too the arcs into a node that another arc found
+        // and that waits for its visit (Processing), which is why it tests
+        // `!= GT_Processed` instead of `== GT_Unprocessed`: such a tgt still
+        // enqueues `a` and calls arc_op(a) here, unlike seed_arc(), which the
+        // other two overloads use; with a stack, which marks no node when it
+        // finds it, both put those arcs in. See DualOpVisitsNodesAndArcs. This
+        // still guards the self-loop case (tgt == start is already Processed
+        // by this point).
         if (tgt->state() != GT_Processed)
           {
             a->set_state(GT_Processing);
-            tgt->set_state(GT_Processing);
+            if constexpr (Marks_When_Found)
+              tgt->set_state(GT_Processing);
             q.put(a);
             ++arc_count;
             if (not arc_op(a))
@@ -312,7 +391,7 @@ public:
           continue;
 
         typename GT::Node *curr = s->state() == GT_Processed ? t : s;
-        assert(curr->state() == GT_Processing);
+        assert(curr->state() == Found);
         ++node_count;
         curr->set_state(GT_Processed);
         if (not node_op(curr))
@@ -327,7 +406,8 @@ public:
             if (tgt->state() != GT_Processed)
               {
                 q.put(a);
-                tgt->set_state(GT_Processing);
+                if constexpr (Marks_When_Found)
+                  tgt->set_state(GT_Processing);
                 a->set_state(GT_Processing);
                 ++arc_count;
                 if (not arc_op(a))
@@ -351,7 +431,7 @@ public:
 };
 
 template <class GT, class Itor, class Show_Arc = Dft_Show_Arc<GT>>
-using Graph_Traverse_DFS = Graph_Traverse<GT, Itor, DynListStack, Show_Arc>;
+using Graph_Traverse_DFS = Graph_Traverse<GT, Itor, ArrayStack, Show_Arc>;
 
 template <class GT, class Itor, class Show_Arc = Dft_Show_Arc<GT>>
 using Graph_Traverse_BFS = Graph_Traverse<GT, Itor, DynListQueue, Show_Arc>;
