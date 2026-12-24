@@ -318,6 +318,38 @@ TYPED_TEST(ExhaustiveIndex, AnArcTakesOnlyNodesOfTheIndex)
   EXPECT_EQ(idx.search_arc(p, q), a);
 }
 
+// A null node is not in the index. The search of one in an empty index gives
+// null too, which was taken for a node that the index had
+TYPED_TEST(ExhaustiveIndex, ANullNodeIsNotInTheIndex)
+{
+  using GT = TypeParam;
+  typename GT::Node * const null = nullptr;
+  for (int n : {0, 1, 2})
+    {
+      GT g;
+      Index_Graph<GT> idx(g);
+      Aleph::Array<typename GT::Node *> p;
+      for (int i = 0; i < n; ++i)
+        p.append(idx.insert_node(i));
+      EXPECT_THROW(idx.insert_arc(null, null, 1), std::domain_error) << n;
+      for (size_t i = 0; i < p.size(); ++i)
+        {
+          EXPECT_THROW(idx.insert_arc(p(i), null, 1), std::domain_error) << n << ' ' << i;
+          EXPECT_THROW(idx.insert_arc(null, p(i), 1), std::domain_error) << n << ' ' << i;
+        }
+      EXPECT_THROW(idx.remove_node(null), std::domain_error) << n;
+      EXPECT_EQ(idx.get_num_nodes(), size_t(n));
+      EXPECT_EQ(idx.get_num_arcs(), 0u) << n;
+
+      IndexNode<GT> nodes(g);
+      EXPECT_THROW(nodes.remove_from_graph(null), std::domain_error) << n;
+      nodes.remove(null);
+      EXPECT_EQ(nodes.size(), size_t(n));
+      EXPECT_EQ(g.get_num_nodes(), size_t(n));
+      EXPECT_EQ(g.get_num_arcs(), 0u) << n;
+    }
+}
+
 namespace
 {
   /// An arc of a graph with infos: the numbers of its ends, and its info

@@ -189,11 +189,18 @@ namespace Aleph
     // Its remove_node() says whether the node was in the index
     template <class, class, template <class, class> class> friend class Index_Graph;
 
+    // Whether the index has p itself: a null pointer is not in it, nor is
+    // p if the index has another node with its key
+    bool has(GT_Node * p)
+    {
+      return p != nullptr and search(p) == p;
+    }
+
     // Removes p from the index, if it is there, and says whether it was;
     // another node with its key stays
     bool take_out(GT_Node * p)
     {
-      if (search(p) != p)
+      if (not has(p))
         return false;
 
       index.remove(p);
@@ -322,7 +329,8 @@ namespace Aleph
      *
      * Another node with the key of `p` stays in the index.
      *
-     * @param p Pointer to the node to be removed.
+     * @param p Pointer to the node to be removed; nothing changes if it is
+     *        null.
      */
     void remove(GT_Node * p)
     {
@@ -332,8 +340,9 @@ namespace Aleph
     /**
      * @brief Removes the node p from the graph and the index.
      * @param p Pointer to the node to be removed.
-     * @throw std::domain_error if the node is not in the index, also if
-     *        this one has another node with its key; then nothing changes.
+     * @throw std::domain_error if the node is null or is not in the index,
+     *        also if this one has another node with its key; then nothing
+     *        changes.
      */
     void remove_from_graph(GT_Node * p)
     {
@@ -358,7 +367,7 @@ namespace Aleph
       for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
         {
           GT_Node * p = it.get_curr_ne();
-          if (search(p) != p)
+          if (not has(p))
             insert(p);
         }
     }

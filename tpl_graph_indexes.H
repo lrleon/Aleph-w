@@ -275,12 +275,13 @@ public:
    * @brief Removes a node from the graph and index.
    *
    * @param p Node to remove
-   * @throw domain_error if the node is not found in the index, also if this
-   *        one has another node with its key; then nothing changes
+   * @throw domain_error if the node is null or is not found in the index,
+   *        also if this one has another node with its key; then nothing
+   *        changes
    */
   void remove_from_graph(GT_Node * p)
   {
-    ah_domain_error_if(search(p) != p)
+    ah_domain_error_if(p == nullptr or search(p) != p)
       << "Nodes_Index::remove_from_graph: the node is not in the index";
 
     // Without its arcs, its removal asks for no memory

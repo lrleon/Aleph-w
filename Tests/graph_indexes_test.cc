@@ -155,6 +155,20 @@ TEST(NodesIndex, ARepeatedInfoInsertsNoNode)
   EXPECT_EQ(index.search(1), p);
 }
 
+// A null node is not in the index, neither if it is empty, where its search
+// gives null too
+TEST(NodesIndex, ANullNodeIsNotRemoved)
+{
+  DGraph g;
+  Nodes_Index<DGraph> nodes(g);
+  DGraph::Node * const null = nullptr;
+  EXPECT_THROW(nodes.remove_from_graph(null), std::domain_error);
+  auto * p = nodes.insert_in_graph(1);
+  EXPECT_THROW(nodes.remove_from_graph(null), std::domain_error);
+  EXPECT_EQ(nodes.search(1), p);
+  EXPECT_EQ(g.get_num_nodes(), 1u);
+}
+
 // The index has another node, or another arc, with the key of the one that
 // is to go: it took that one out of the index
 TEST(NodesIndex, WhatTheIndexDoesNotHaveIsNotRemoved)

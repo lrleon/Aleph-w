@@ -164,8 +164,8 @@ public:
       @param[in] info information to be copied into the arc. By default
       it is whatever the GT_Arc_Type() constructor gives.
       @return pointer to the new arc.
-      @throw domain_error if a node is not in the index, also if this one
-      has another node with its key; then nothing changes.
+      @throw domain_error if a node is null or is not in the index, also if
+      this one has another node with its key; then nothing changes.
       @throw bad_alloc if there is not enough memory.
       @note Before 7.11.2 a node of another graph went in as an end if the
       index had one with its key.
@@ -173,10 +173,10 @@ public:
   GT_Arc * insert_arc(GT_Node * src, GT_Node * tgt,
                       const GT_Arc_Type & info = GT_Arc_Type())
   {
-    ah_domain_error_if(idx_node.search(src) != src)
+    ah_domain_error_if(not idx_node.has(src))
         << "src node not in index";
 
-    ah_domain_error_if(idx_node.search(tgt) != tgt)
+    ah_domain_error_if(not idx_node.has(tgt))
         << "tgt node not in index";
 
     return idx_arc.insert_in_graph(src, tgt, info);
@@ -222,8 +222,8 @@ public:
   /** Removes node p and its arcs from the graph and from the index.
 
       @param[in] p pointer to the node to remove
-      @throw domain_error if the node is not in the index, also if this
-      one has another node with its key; then nothing changes.
+      @throw domain_error if the node is null or is not in the index, also
+      if this one has another node with its key; then nothing changes.
   */
   void remove_node(GT_Node * p)
   {
