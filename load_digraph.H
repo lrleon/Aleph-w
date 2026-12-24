@@ -82,6 +82,7 @@
 
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <tpl_graph.H>
 #include <topological_sort.H>
 #include <Tarjan.H>
@@ -259,6 +260,75 @@ inline bool vertical = true;
 
 /// @}
 
+/** @brief A field of a node, or an empty text if the node has not so many.
+
+    A node that only an arc names has no fields.
+
+    @param[in] info The info of the node.
+    @param[in] i The number of the field, from 0.
+    @return The field.
+
+    @ingroup Graphs
+*/
+inline const std::string & node_field(const Info_Nodo & info, const size_t i)
+{
+  static const std::string none;
+  return i < info.second.size() ? info.second[i] : none;
+}
+
+/** @brief Write the id of a node in DOT.
+
+    It goes as it is if it has only letters, digits and `_`, is a number or
+    has no digit first, and is no keyword of DOT; else, between quotes,
+    where a quote goes after a backslash. Without the quotes, `part-2` was
+    two nodes, `part` and `-2`, and `Node` gave attributes to every node.
+
+    DOT keeps every other backslash of an id between quotes. One before a
+    quote or at the end, which would take it, goes twice, and so it is in
+    the file.
+
+    @param[in] output The stream.
+    @param[in] id The id.
+    @return The stream.
+
+    @ingroup Graphs
+*/
+inline std::ostream & write_dot_id(std::ostream & output, const std::string_view id)
+{
+  size_t digits = 0, others = 0; // the letters and _, and what needs the quotes
+  for (const char c : id)
+    if (c >= '0' and c <= '9')
+      ++digits;
+    else if (not (c == '_' or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')))
+      ++others;
+
+  bool bare = others == 0 and not id.empty()
+              and (digits == id.size() or not (id[0] >= '0' and id[0] <= '9'));
+  for (const std::string_view keyword : {"node", "edge", "graph", "digraph", "subgraph", "strict"})
+    if (id.size() == keyword.size())
+      {
+        size_t i = 0;
+        while (i < id.size() and (id[i] | 0x20) == keyword[i]) // in any case
+          ++i;
+        bare = bare and i < id.size();
+      }
+  if (bare)
+    return output << id;
+
+  bool escapes = false; // whether the last backslash takes the next character
+  output << '"';
+  for (const char c : id)
+    {
+      if (c == '"')
+        output << (escapes ? "\\\\" : "\\");
+      output << c;
+      escapes = c == '\\' and not escapes;
+    }
+  if (escapes)
+    output << '\\';
+  return output << '"';
+}
+
 /** @brief Generate a DOT representation of the digraph.
 
     Creates a DOT file suitable for rendering with Graphviz. The output
@@ -271,6 +341,10 @@ inline bool vertical = true;
 
     The appearance is controlled by the global configuration variables:
     with_power, with_nes, only_num, with_class, font_size.
+
+    A node without fields, as load_digraph() creates those that only the
+    arcs name, has its id in its label, and nothing else. Before 7.11.2 it
+    threw with one.
 
     @param g The digraph to export.
     @param output Output stream for the DOT data.
@@ -286,32 +360,32 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
     {
       Digrafo::Node *p = it.get_curr();
       Info_Nodo & info = p->get_info();
-      output << info.first << " [color=";
-      DynDlist<std::string> & fields = info.second;
-      const std::string & plazo = fields[1];
+      write_dot_id(output, info.first) << " [";
+      const std::string & plazo = node_field(info, 1);
       if (plazo == "cp")
-        output << "Green";
+        output << "color=Green";
       else if (plazo == "mp")
-        output << "Yellow";
+        output << "color=Yellow";
       else if (plazo == "lp")
-        output << "Red";
+        output << "color=Red";
 
       output << " label=\"" << info.first;
 
-      if (not only_num)
-        output << "\\n" << fields[6];
+      const bool has_fields = not info.second.is_empty();
+      if (not only_num and has_fields)
+        output << "\\n" << node_field(info, 6);
 
-      if (with_power)
-        output << "\\nP=" << fields[5];
+      if (with_power and has_fields)
+        output << "\\nP=" << node_field(info, 5);
 
-      if (with_nes)
-        output << "\\n" << fields[4] << "%";
+      if (with_nes and has_fields)
+        output << "\\n" << node_field(info, 4) << "%";
 
       output << "\" ";
 
       if (with_class)
         {
-          const std::string & clase = fields[2];
+          const std::string & clase = node_field(info, 2);
           if (clase == "it")
             output << " shape = box ";
           else if (clase == "ef")
@@ -331,7 +405,7 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
       for (Path<Digrafo>::Iterator it(p); it.has_curr(); it.next_ne())
         {
           Info_Nodo & info = it.get_current_node_ne()->get_info();
-          output << "(" << info.first << ")" << info.second[6];
+          output << "(" << info.first << ")" << node_field(info, 6);
           if (not it.is_in_last())
             output << "->";
         }
@@ -348,7 +422,7 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
           DynList<Digrafo::Node *> & level = it.get_curr();
           output << "{ rank = same; \n";
           for (auto ni = level.get_it(); ni.has_curr(); ni.next_ne())
-            output << ni.get_curr()->get_info().first << " ";
+            write_dot_id(output, ni.get_curr()->get_info().first) << " ";
           output << "}\n";
         }
     }
@@ -356,8 +430,8 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
   for (Arc_Iterator<Digrafo> it(g); it.has_curr(); it.next_ne())
     {
       Digrafo::Arc *a = it.get_curr();
-      output << g.get_src_node(a)->get_info().first << " -> "
-             << g.get_tgt_node(a)->get_info().first << "\n";
+      write_dot_id(output, g.get_src_node(a)->get_info().first) << " -> ";
+      write_dot_id(output, g.get_tgt_node(a)->get_info().first) << "\n";
     }
 
   output << "}\n";

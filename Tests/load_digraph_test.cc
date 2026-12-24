@@ -38,6 +38,7 @@
 #include <gtest/gtest.h>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "load_digraph.H"
 
@@ -243,6 +244,61 @@ TEST(GenerateDotFile, RespectsOnlyNumFlagWhenTrue)
   EXPECT_EQ(dot.find("P="), std::string::npos);
   EXPECT_EQ(dot.find("%"), std::string::npos);
   EXPECT_NE(dot.find("fontsize = 10"), std::string::npos);
+}
+
+// An id that DOT does not take as it is goes between quotes: without them,
+// part-2 was two nodes, and Node gave attributes to every one
+TEST(GenerateDotFile, QuotesAnIdOnlyIfDotNeedsIt)
+{
+  const std::pair<const char *, const char *> ids[] =
+    {{"A", "A"}, {"part_2", "part_2"}, {"_", "_"}, {"12", "12"}, {"nodes", "nodes"}, {"Z9", "Z9"},
+     {"part-2", "\"part-2\""}, {"-2", "\"-2\""}, {"12a", "\"12a\""}, {"a b", "\"a b\""}, {"", "\"\""},
+     {"node", "\"node\""}, {"Node", "\"Node\""}, {"SUBGRAPH", "\"SUBGRAPH\""}, {"strict", "\"strict\""},
+     {"The \"Start\"", "\"The \\\"Start\\\"\""}, {"a\\b", "\"a\\b\""}, {"a\\", "\"a\\\\\""},
+     {"a\\\\", "\"a\\\\\""}, {"a\\\"", "\"a\\\\\\\"\""}, {"\xc3\xb1", "\"\xc3\xb1\""}};
+  for (const auto & [id, written] : ids)
+    {
+      std::ostringstream out;
+      write_dot_id(out, id);
+      EXPECT_EQ(out.str(), written);
+    }
+
+  FlagReset _;
+  std::stringstream nodes(make_nodes_csv()), arcs("A part-2\npart-2 B\n");
+  Digrafo g;
+  load_digraph(g, nodes, arcs);
+  std::stringstream out;
+  generate_dot_file(g, out);
+  const auto dot = out.str();
+  for (const char * line : {"\"part-2\" [ label=\"part-2\" ]\n", "A -> \"part-2\"\n", "\"part-2\" -> B\n",
+                            "{ rank = same; \n\"part-2\" }\n"})
+    EXPECT_NE(dot.find(line), std::string::npos) << line << dot;
+}
+
+// A node that only an arc names has no fields, and reading them threw: a
+// digraph loaded from its arcs alone could not be written
+TEST(GenerateDotFile, WritesTheNodesThatOnlyTheArcsName)
+{
+  FlagReset _;
+  for (const char * text : {"1 2\n2 3\n1 3\n", "1 2\n2 1\n", "A 2\n2 A\n"})
+    for (int flags = 0; flags < 16; ++flags)
+      {
+        SCOPED_TRACE(testing::Message() << text << "flags " << flags);
+        std::stringstream nodes(make_nodes_csv()), arcs(text);
+        Digrafo g;
+        load_digraph(g, nodes, arcs);
+        only_num = (flags & 1) != 0;
+        with_power = (flags & 2) != 0;
+        with_nes = (flags & 4) != 0;
+        with_class = (flags & 8) != 0;
+
+        std::stringstream out;
+        ASSERT_NO_THROW(generate_dot_file(g, out));
+        const auto dot = out.str();
+        EXPECT_NE(dot.find("2 [ label=\"2\" ]\n"), std::string::npos) << dot;
+        EXPECT_NE(dot.find("A [color=Green label=\"A"), std::string::npos) << dot;
+        EXPECT_EQ(dot.find("color= "), std::string::npos) << dot; // no color is no attribute
+      }
 }
 
 // ==================== Additional Tests ====================
