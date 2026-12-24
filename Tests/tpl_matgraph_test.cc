@@ -37,9 +37,12 @@
 
 #include <gtest/gtest.h>
 #include <tpl_matgraph.H>
+#include <tpl_array.H>
 #include <tpl_graph.H>
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -972,4 +975,166 @@ int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// =============================================================================
+// A matrix that is assigned another graph
+// =============================================================================
+
+namespace
+{
+  // A digraph of n nodes, with an arc from the node i to the node j if every
+  // divides i + j, of attribute 10 i + j; without arcs if every is 0
+  struct Digraph_Of
+  {
+    IntDigraph g;
+
+    Digraph_Of(int n, int every)
+    {
+      Array<IntDigraph::Node *> p;
+      for (int i = 0; i < n; ++i)
+        p.append(g.insert_node(100 * every + i));
+      for (int i = 0; every > 0 and i < n; ++i)
+        for (int j = 0; j < n; ++j)
+          if ((i + j) % every == 0)
+            g.insert_arc(p(size_t(i)), p(size_t(j)), 10 * i + j);
+    }
+  };
+}
+
+// The entries are those of the arcs of the new graph alone, and so are the
+// nodes: Matrix_Graph kept the entries of the former one where the new one
+// has no arc
+TEST(AssignedMatrices, EachOneIsThatOfTheNewGraph)
+{
+  constexpr int sizes[] = {0, 1, 2, 4, 5};
+  constexpr int steps[] = {0, 1, 2, 3};
+  for (const int n1 : sizes)
+    for (const int every1 : steps)
+      for (const int n2 : sizes)
+        for (const int every2 : steps)
+          {
+            SCOPED_TRACE(testing::Message() << "of " << n1 << " nodes and step " << every1 << ", assigned that of "
+                         << n2 << " nodes and step " << every2);
+            Digraph_Of one(n1, every1), other(n2, every2);
+
+            Matrix_Graph<IntDigraph> copied(one.g, -1), copied2(one.g, -1), want(other.g, -1);
+            copied = other.g;
+            copied2 = want;
+            Map_Matrix_Graph<IntDigraph> mapped(one.g), want_mapped(other.g);
+            mapped = other.g;
+            Bit_Mat_Graph<IntDigraph> bits(one.g), want_bits(other.g);
+            bits = other.g;
+            ASSERT_EQ(copied.get_num_nodes(), size_t(n2));
+            ASSERT_EQ(copied2.get_num_nodes(), size_t(n2));
+            ASSERT_EQ(mapped.get_num_nodes(), size_t(n2));
+            ASSERT_EQ(bits.get_num_nodes(), size_t(n2));
+            for (int i = 0; i < n2; ++i)
+              {
+                EXPECT_EQ(copied(i), want(i));
+                EXPECT_EQ(copied2(i), want(i));
+                for (int j = 0; j < n2; ++j)
+                  {
+                    EXPECT_EQ(std::as_const(copied)(i, j), std::as_const(want)(i, j));
+                    EXPECT_EQ(std::as_const(copied2)(i, j), std::as_const(want)(i, j));
+                    EXPECT_EQ(mapped(i, j), want_mapped(i, j));
+                    EXPECT_EQ(int(bits(i, j)), int(want_bits(i, j)));
+                  }
+              }
+          }
+}
+
+// The infos of the nodes of the former graph go too, and what they hold
+TEST(AssignedMatrices, NoInfoOfTheFormerNodesIsKept)
+{
+  using G = List_Digraph<Graph_Node<std::shared_ptr<int>>, Graph_Arc<int>>;
+  const auto held = std::make_shared<int>(7);
+  G none;
+  Matrix_Graph<G> mat(none, -1);
+  {
+    G g;
+    for (int i = 0; i < 9; ++i)
+      g.insert_node(held);
+    mat = g;
+    EXPECT_EQ(held.use_count(), 19); // this one, the nodes and the matrix
+  }
+  EXPECT_EQ(held.use_count(), 10);
+  mat = none;
+  EXPECT_EQ(mat.get_num_nodes(), 0u);
+  EXPECT_EQ(held.use_count(), 1);
+}
+
+namespace
+{
+  // Hides the arcs of an attribute
+  struct Hide_Info
+  {
+    int hidden = -1;
+
+    bool operator () (IntGraph::Arc * a) const noexcept { return a->get_info() != hidden; }
+  };
+}
+
+// The filter goes with the matrix: Map_Matrix_Graph looked at the arcs of the
+// other one through its own filter, and Matrix_Graph left the filter behind
+TEST_F(MatGraphTestBase, AMatrixIsAssignedAndCopiedWithItsFilter)
+{
+  auto arcs_of = [] (auto & m)
+    {
+      int count = 0;
+      for (long i = 0; i < 4; ++i)
+        for (long j = 0; j < 4; ++j)
+          {
+            const auto entry = std::as_const(m)(i, j);
+            if constexpr (std::is_pointer_v<decltype(m(i, j))>)
+              count += entry != nullptr;
+            else
+              count += entry != -1;
+          }
+      return count;
+    };
+
+  Map_Matrix_Graph<IntGraph, Hide_Info> hides(g, Hide_Info{20}), shows(g);
+  ASSERT_EQ(arcs_of(hides), 4); // two arcs, from both ends
+  ASSERT_EQ(arcs_of(shows), 6);
+  shows = hides;
+  EXPECT_EQ(arcs_of(shows), 4);
+  shows = g;
+  EXPECT_EQ(arcs_of(shows), 4);
+  auto & same = hides;
+  hides = same;
+  EXPECT_EQ(arcs_of(hides), 4);
+
+  Matrix_Graph<IntGraph, Hide_Info> hidden(g, -1, Hide_Info{20}), shown(g, -1);
+  ASSERT_EQ(arcs_of(hidden), 4);
+  shown = hidden;
+  EXPECT_EQ(arcs_of(shown), 4);
+  shown = g; // through the filter that came with the other one
+  EXPECT_EQ(arcs_of(shown), 4);
+  Matrix_Graph<IntGraph, Hide_Info> copy(hidden);
+  copy = g;
+  EXPECT_EQ(arcs_of(copy), 4);
+}
+
+// A filter that cannot be assigned: the matrix says that it cannot either,
+// and it can still be copied, and assigned a graph
+TEST_F(MatGraphTestBase, AMatrixIsAssignedOnlyIfItsFilterIs)
+{
+  const int hidden = 20;
+  auto filter = [hidden] (IntGraph::Arc * a) noexcept { return a->get_info() != hidden; };
+  using SA = decltype(filter);
+  using Map = Map_Matrix_Graph<IntGraph, SA>;
+  using Mat = Matrix_Graph<IntGraph, SA>;
+  static_assert(not std::is_assignable_v<Map &, Map &> and not std::is_assignable_v<Mat &, Mat &>);
+  using Shown = Map_Matrix_Graph<IntGraph>;
+  static_assert(std::is_assignable_v<Shown &, Shown &>);
+
+  Mat mat(g, -1, filter);
+  Mat copy(mat);
+  copy = g;
+  int arcs = 0;
+  for (long i = 0; i < 4; ++i)
+    for (long j = 0; j < 4; ++j)
+      arcs += std::as_const(copy)(i, j) != -1;
+  EXPECT_EQ(arcs, 4); // two arcs, from both ends
 }
