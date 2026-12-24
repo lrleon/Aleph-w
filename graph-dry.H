@@ -916,8 +916,9 @@ protected:
 
   // Each graph links its arcs as its flag says, so the flags go with the
   // arcs: a graph of an undirected type can say that it is directed (see
-  // set_digraph()). Digraph deletes the swap with its base, which would
-  // leave a digraph with the arcs and the flag of an undirected graph.
+  // set_digraph()). Neither a digraph swaps with its base nor its base with
+  // it, which would leave a digraph with the arcs and the flag of an
+  // undirected graph.
   void common_swap(GT & g) noexcept
   {
     std::swap(num_nodes, g.num_nodes);
@@ -4315,10 +4316,12 @@ public:
     copy_graph(*this, g);                                                    \
   }                                                                          \
                                                                              \
-  /** Move constructor. Transfers ownership from g. */                       \
+  /** Move constructor. Transfers ownership from g, which is left empty,     \
+      and as directed as it was: it may be the base of a digraph. */         \
   GraphClass(GraphClass && g) noexcept                                       \
   {                                                                          \
     swap(g);                                                                 \
+    g.digraph = this->digraph;                                               \
   }                                                                          \
                                                                              \
   /** Copy assignment. Replaces contents with a deep copy of g, made         \
@@ -4340,6 +4343,18 @@ public:
   GraphClass & operator=(GraphClass && g) noexcept                           \
   {                                                                          \
     swap(g);                                                                 \
+    return *this;                                                            \
+  }                                                                          \
+                                                                             \
+  /** Move assignment from a digraph, which is left empty, and directed,     \
+      and not with what this graph had, which is freed: it takes O(V + E)    \
+      of this graph. */                                                      \
+  template <class D>                                                         \
+    requires std::is_convertible_v<D *, Digraph<GraphClass> *>               \
+  GraphClass & operator=(D && g) noexcept                                    \
+  {                                                                          \
+    GraphClass moved(std::move(g));                                          \
+    swap(moved);                                                             \
     return *this;                                                            \
   }
 
@@ -4423,7 +4438,7 @@ public:
   */
   void swap(Digraph & g) noexcept
   {
-    BaseGraph::swap(g);
+    BaseGraph::swap(static_cast<BaseGraph &>(g)); // its swap with a digraph does not compile
   }
 
   /** A digraph does not swap with an undirected graph: the swap of the

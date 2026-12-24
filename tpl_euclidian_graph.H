@@ -170,6 +170,9 @@ public:
 };  // End class Euclidian_Arc
 
 template <class __Euclidian_Node, class __Euclidian_Arc>
+class Euclidian_Digraph;
+
+template <class __Euclidian_Node, class __Euclidian_Arc>
 class Euclidian_Graph : public List_Graph<__Euclidian_Node, __Euclidian_Arc>
 {
 public:
@@ -246,6 +249,12 @@ public:
 
   Node *search_node(const Point &);
 
+  using Graph::swap;
+
+  /// A graph does not swap with a digraph, as List_Graph does not: the
+  /// digraph would say that it is not directed
+  void swap(Euclidian_Digraph<Node, Arc> &g) = delete;
+
 protected:
   /** Copies into this graph, which must be empty, the nodes of `src`, with
       their positions, which copy_graph() does not copy, and its arcs. If
@@ -295,6 +304,30 @@ public:
     Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc>::operator = (eg);
     return *this;
   }
+
+  /** Swap in constant time this digraph with `g`.
+
+      @param[in,out] g the digraph to swap with.
+  */
+  void swap(Euclidian_Digraph &g) noexcept
+  {
+    using Base = List_Graph<__Euclidian_Node, __Euclidian_Arc>;
+    Base::swap(static_cast<Base &>(g));
+  }
+
+  /** Swap in constant time this digraph with a List_Digraph of the same
+      nodes and arcs.
+
+      @param[in,out] g the digraph to swap with.
+  */
+  void swap(Digraph<List_Graph<__Euclidian_Node, __Euclidian_Arc>> &g) noexcept
+  {
+    using Base = List_Graph<__Euclidian_Node, __Euclidian_Arc>;
+    Base::swap(static_cast<Base &>(g));
+  }
+
+  /// A digraph does not swap with a graph, as Digraph does not
+  void swap(List_Graph<__Euclidian_Node, __Euclidian_Arc> &g) = delete;
 };  // End class Euclidian_Digraph
 
 template <class Node, class Arc>

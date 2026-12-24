@@ -480,6 +480,38 @@ TEST_F(EuclidianGraphTest, DigraphCopyAndAssignmentWithArcs)
   EXPECT_EQ(positions(dg3), positions(dg1));
 }
 
+template <class A, class B>
+constexpr bool can_swap = requires (A &a, B &b) { a.swap(b); };
+
+// A graph swapped with a digraph, which was left saying that it was not
+// directed
+TEST_F(EuclidianGraphTest, AGraphAndADigraphDoNotSwap)
+{
+  static_assert(can_swap<EGraph, EGraph> and can_swap<EDigraph, EDigraph>);
+  static_assert(not can_swap<EGraph, EDigraph> and not can_swap<EDigraph, EGraph>);
+
+  EDigraph a, b;
+  auto p = a.insert_node(Point(1, 2));
+  auto q = a.insert_node(Point(3, 4));
+  a.insert_arc(p, q);
+  a.swap(b);
+  EXPECT_TRUE(a.is_digraph());
+  EXPECT_TRUE(b.is_digraph());
+  EXPECT_EQ(a.get_num_nodes(), 0u);
+  EXPECT_EQ(b.get_num_arcs(), 1u);
+  EXPECT_EQ(b.get_num_arcs(q), 0u); // a directed arc is only in its source
+
+  // With a digraph that is not Euclidean, of the same nodes and arcs
+  List_Digraph<ENode, EArc> lists;
+  b.swap(lists);
+  EXPECT_TRUE(b.is_digraph() and lists.is_digraph());
+  EXPECT_EQ(b.get_num_nodes(), 0u);
+  EXPECT_EQ(lists.get_num_arcs(p), 1u);
+  EXPECT_EQ(lists.get_num_arcs(q), 0u);
+  EXPECT_TRUE(q->get_position() == Point(3, 4));
+  static_assert(not can_swap<EDigraph, List_Graph<ENode, EArc>>);
+}
+
 // =============================================================================
 // Plane
 // =============================================================================

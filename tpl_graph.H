@@ -1012,6 +1012,12 @@ namespace Aleph
       node_list.swap(&g.node_list);
       arc_list.swap(&g.arc_list);
     }
+
+    /** A graph does not swap with a digraph, as a digraph does not with a
+        graph: the digraph would have the arcs of this graph, and its flag,
+        which says that it is not directed. Until 7.11.2 it compiled.
+    */
+    void swap(Digraph<List_Graph> & g) = delete;
   };
 
   /** Default filter for filtered iterators on arcs.
