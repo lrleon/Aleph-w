@@ -1279,6 +1279,63 @@ namespace Aleph
     operator F & () const noexcept { return *filter; }
   };
 
+  /// What the algorithms that take a filter of the nodes and one of the
+  /// arcs need, and no one else
+  namespace graph_filter_detail
+  {
+    /** The arcs of the subgraph that a filter of the nodes and one of
+        the arcs show together: those that `sa` shows and whose two ends
+        `sn` shows.
+
+        A filter of the nodes hides no arc by itself: the iterators of the
+        arcs of a node, or of a graph, show the arcs that lead to a hidden
+        node. An algorithm that takes both filters iterates its arcs
+        through this one, so that it sees the nodes that `sn` shows and
+        only the arcs between them.
+
+        It keeps the address of the graph, which must outlive it, and a
+        copy of each filter, as an iterator does: an iterator that takes
+        it as its filter calls its own copies. It calls them as
+        `Filter_Iterator` does: as non-`const` lvalues, with a temporary
+        pointer, an `Arc *` or a `Node *` whatever the type of the ends
+        that the graph gives, and it takes their results as conditions.
+
+        @tparam GT Type of the graph.
+        @tparam SN Type of the filter of the nodes.
+        @tparam SA Type of the filter of the arcs.
+        @ingroup Graphs
+    */
+    template <class GT, class SN, class SA>
+    struct Arcs_Of_Shown_Nodes
+    {
+      /// The type of the nodes
+      using Node = typename GT::Node;
+
+      /// The type of the arcs
+      using Arc = typename GT::Arc;
+
+      const GT * g; ///< The graph of the arcs
+      SN sn;        ///< The filter of the nodes
+      SA sa;        ///< The filter of the arcs
+
+      /// Whether `sn` shows `p`
+      bool shows(Node * p) noexcept(NothrowPredicateWith<SN &, Node *>)
+      {
+        return static_cast<bool>(sn(static_cast<Node *>(p))); // a temporary
+      }
+
+      /// Whether `sa` shows `a` and `sn` shows its two ends
+      bool operator () (Arc * a)
+        noexcept(NothrowPredicateWith<SA &, Arc *> and NothrowPredicateWith<SN &, Node *> and
+                 noexcept(static_cast<Node *>(std::declval<const GT &>().get_src_node(a))) and
+                 noexcept(static_cast<Node *>(std::declval<const GT &>().get_tgt_node(a))))
+      {
+        return static_cast<bool>(sa(static_cast<Arc *>(a))) and // a temporary
+               shows(g->get_src_node(a)) and shows(g->get_tgt_node(a));
+      }
+    };
+  } // namespace graph_filter_detail
+
   /** Filtered iterator on the nodes of a graph.
 
         @ingroup Graphs

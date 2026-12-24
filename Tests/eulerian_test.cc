@@ -35,9 +35,16 @@
  * @brief Comprehensive tests for Eulerian graph detection (eulerian.H)
  */
 
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 #include <eulerian.H>
 #include <tpl_graph.H>
+
+#include "graph_filter_catalog.H"
+#include "graph_harness.H"
+#include "graph_oracles.H"
 
 using namespace Aleph;
 
@@ -794,4 +801,434 @@ int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// =============================================================================
+// A filter of the nodes: the classification and the walk are those of the
+// subgraph of the nodes that it shows and of the arcs between them (T08)
+// =============================================================================
+
+namespace
+{
+  /// Shows the nodes of a mask of their numbers
+  template <class GT>
+  struct Node_Mask
+  {
+    unsigned long shown = 0;
+
+    bool operator () (typename GT::Node * p) const noexcept
+    {
+      return ((shown >> p->get_info()) & 1UL) != 0;
+    }
+  };
+} // namespace
+
+// A star of center 0 and leaves 1, 2 and 3, of which only 1 is shown: the
+// walk is the arc from 0 to 1. The degrees left out the hidden leaves, and
+// the walk took their arcs, three in all, which no walk goes along
+TEST_F(EulerianUndirectedTest, AFilterOfTheNodesGivesTheWalkOfTheShownOnes)
+{
+  auto c = add_node(0);
+  Arc * shown = add_edge(c, add_node(1));
+  add_edge(c, add_node(2));
+  add_edge(c, add_node(3));
+
+  using Filter = Node_Mask<Graph>;
+  EXPECT_EQ((Test_Eulerian<Graph, Filter>(Filter{0b11}).compute(g)), Eulerian_Type::Path);
+  EXPECT_TRUE((Test_Eulerian<Graph, Filter>(Filter{0b11}).has_eulerian_path(g)));
+  const auto r = Find_Eulerian_Path<Graph, Filter>(Filter{0b11})(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  ASSERT_EQ(r.path.size(), 1u);
+  EXPECT_EQ(r.path.get_first(), shown);
+  EXPECT_EQ((Find_Eulerian_Path<Graph, Filter>(Filter{0b11}).find_node_sequence(g).size()), 2u);
+
+  // Without the filter, four nodes have an odd degree
+  EXPECT_EQ(Test_Eulerian<Graph>().compute(g), Eulerian_Type::None);
+}
+
+// A triangle whose node 2 is hidden: the walk is the arc between 0 and 1,
+// not the cycle through 2, and its degrees are odd
+TEST_F(EulerianUndirectedTest, AHiddenNodeOfACycleLeavesAnArc)
+{
+  auto a = add_node(0), b = add_node(1), c = add_node(2);
+  Arc * shown = add_edge(a, b);
+  add_edge(b, c);
+  add_edge(c, a);
+
+  using Filter = Node_Mask<Graph>;
+  EXPECT_EQ((Test_Eulerian<Graph, Filter>(Filter{0b011}).compute(g)), Eulerian_Type::Path);
+  EXPECT_FALSE((Test_Eulerian<Graph, Filter>(Filter{0b011}).test_degree_only(g)));
+  const auto r = Find_Eulerian_Path<Graph, Filter>(Filter{0b011})(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  ASSERT_EQ(r.path.size(), 1u);
+  EXPECT_EQ(r.path.get_first(), shown);
+}
+
+// The star of arcs out of 0, with only the leaf 1 shown: the walk is the
+// arc to 1. The degree out of 0 was 3, and the class None
+TEST_F(EulerianDigraphTest, AFilterOfTheNodesGivesTheWalkOfTheShownOnes)
+{
+  auto c = add_node(0);
+  Arc * shown = add_arc(c, add_node(1));
+  add_arc(c, add_node(2));
+  add_arc(c, add_node(3));
+
+  using Filter = Node_Mask<Digraph>;
+  EXPECT_EQ((Test_Eulerian<Digraph, Filter>(Filter{0b11}).compute(g)), Eulerian_Type::Path);
+  const auto r = Find_Eulerian_Path<Digraph, Filter>(Filter{0b11})(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  ASSERT_EQ(r.path.size(), 1u);
+  EXPECT_EQ(r.path.get_first(), shown);
+}
+
+// A directed triangle whose node 2 is hidden: the arc from 0 to 1 is the
+// walk, and the degrees are not balanced
+TEST_F(EulerianDigraphTest, AHiddenNodeOfACycleLeavesAnArc)
+{
+  auto a = add_node(0), b = add_node(1), c = add_node(2);
+  Arc * shown = add_arc(a, b);
+  add_arc(b, c);
+  add_arc(c, a);
+
+  using Filter = Node_Mask<Digraph>;
+  EXPECT_FALSE((Test_Eulerian<Digraph, Filter>(Filter{0b011}).test_degree_only(g)));
+  const auto r = Find_Eulerian_Path<Digraph, Filter>(Filter{0b011})(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  ASSERT_EQ(r.path.size(), 1u);
+  EXPECT_EQ(r.path.get_first(), shown);
+}
+
+// A path from s through t to u, and an arc to s from a hidden node h: the
+// walk starts at s, whose degree in counts only the arcs from shown nodes,
+// whichever of s and t comes first. With the arc from h, s was balanced, and
+// the walk could start at t and leave out the arc from s to t
+TEST_F(EulerianDigraphTest, AnArcFromAHiddenNodeDoesNotMoveTheStart)
+{
+  for (bool t_first : {true, false})
+    {
+      Digraph d;
+      Node * t = t_first ? d.insert_node(1) : nullptr;
+      Node * s = d.insert_node(0);
+      if (not t_first)
+        t = d.insert_node(1);
+      Node * u = d.insert_node(2);
+      Node * h = d.insert_node(3);
+      Arc * st = d.insert_arc(s, t, 1);
+      Arc * tu = d.insert_arc(t, u, 1);
+      d.insert_arc(h, s, 1);
+
+      using Filter = Node_Mask<Digraph>;
+      const auto r = Find_Eulerian_Path<Digraph, Filter>(Filter{0b0111})(d);
+      EXPECT_EQ(r.type, Eulerian_Type::Path) << "t first: " << t_first;
+      ASSERT_EQ(r.path.size(), 2u) << "t first: " << t_first;
+      EXPECT_EQ(r.path.get_first(), st) << "t first: " << t_first;
+      EXPECT_EQ(r.path.get_last(), tu) << "t first: " << t_first;
+    }
+}
+
+// =============================================================================
+// Filters whose results convert to bool only explicitly, as NodeFilter and
+// ArcFilter admit, with an operator && of their own that gives the same type
+// =============================================================================
+
+namespace
+{
+  /// A result of a filter that converts to bool only explicitly
+  struct Verdict
+  {
+    bool value; ///< What it says
+
+    /// What it says
+    explicit operator bool () const noexcept { return value; }
+
+    /// Both verdicts, as a verdict, which does not convert to bool by itself
+    friend Verdict operator && (Verdict a, Verdict b) noexcept { return {a.value and b.value}; }
+  };
+
+  /// Shows the nodes whose label is not negative
+  template <class GT>
+  struct Verdict_On_Nodes
+  {
+    /// Whether p is shown
+    Verdict operator () (typename GT::Node * p) const noexcept { return {p->get_info() >= 0}; }
+  };
+
+  /// Shows the arcs whose label is not zero
+  template <class GT>
+  struct Verdict_On_Arcs
+  {
+    /// Whether a is shown
+    Verdict operator () (typename GT::Arc * a) const noexcept { return {a->get_info() != 0}; }
+  };
+} // namespace
+
+// A triangle with a hidden arc, and a node of a negative label, hidden, with
+// an arc to a: the class, the degrees and the walk of the path that is left
+TEST_F(EulerianUndirectedTest, FiltersOfVerdictsGiveTheWalk)
+{
+  auto a = add_node(0), b = add_node(1), c = add_node(2), h = add_node(-1);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, c, 1);
+  g.insert_arc(c, a, 0);
+  g.insert_arc(h, a, 1);
+
+  using SN = Verdict_On_Nodes<Graph>;
+  using SA = Verdict_On_Arcs<Graph>;
+  static_assert(NodeFilter<SN, Graph> and ArcFilter<SA, Graph>);
+  EXPECT_EQ((Test_Eulerian<Graph, SN, SA>().compute(g)), Eulerian_Type::Path);
+  EXPECT_FALSE((Test_Eulerian<Graph, SN, SA>().test_degree_only(g)));
+  const auto r = Find_Eulerian_Path<Graph, SN, SA>()(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  EXPECT_EQ(r.path.size(), 2u);
+  EXPECT_EQ((Find_Eulerian_Path<Graph, SN, SA>().find_node_sequence(g).size()), 3u);
+}
+
+// The same in a digraph: the path from a through b to c
+TEST_F(EulerianDigraphTest, FiltersOfVerdictsGiveTheWalk)
+{
+  auto a = add_node(0), b = add_node(1), c = add_node(2), h = add_node(-1);
+  Arc * ab = g.insert_arc(a, b, 1);
+  Arc * bc = g.insert_arc(b, c, 1);
+  g.insert_arc(c, a, 0);
+  g.insert_arc(h, a, 1);
+
+  using SN = Verdict_On_Nodes<Digraph>;
+  using SA = Verdict_On_Arcs<Digraph>;
+  static_assert(NodeFilter<SN, Digraph> and ArcFilter<SA, Digraph>);
+  EXPECT_EQ((Test_Eulerian<Digraph, SN, SA>().compute(g)), Eulerian_Type::Path);
+  EXPECT_FALSE((Test_Eulerian<Digraph, SN, SA>().test_degree_only(g)));
+  const auto r = Find_Eulerian_Path<Digraph, SN, SA>()(g);
+  EXPECT_EQ(r.type, Eulerian_Type::Path);
+  ASSERT_EQ(r.path.size(), 2u);
+  EXPECT_EQ(r.path.get_first(), ab);
+  EXPECT_EQ(r.path.get_last(), bc);
+}
+
+// =============================================================================
+// A digraph whose arcs give their ends as a type that converts to the pointer
+// to the node, as AlephGraph admits, with a filter of the nodes that takes any
+// pointer: it takes a Node *, as the iterators give, and not that type
+// =============================================================================
+
+namespace
+{
+  /// The end of an arc, which converts to the pointer to the node
+  template <class Node>
+  struct End_Handle
+  {
+    Node * p; ///< The node
+
+    /// The node
+    operator Node * () const noexcept { return p; }
+  };
+
+  /// A digraph whose arcs give their ends as handles
+  struct Digraph_Of_Handles : public List_Digraph<Graph_Node<int>, Graph_Arc<int>>
+  {
+    using Base = List_Digraph<Graph_Node<int>, Graph_Arc<int>>; ///< The digraph
+
+    /// The source of a
+    End_Handle<Node> get_src_node(Arc * a) const noexcept { return {Base::get_src_node(a)}; }
+
+    /// The target of a
+    End_Handle<Node> get_tgt_node(Arc * a) const noexcept { return {Base::get_tgt_node(a)}; }
+  };
+
+  /// A digraph that may throw when it gives the ends of an arc
+  struct Digraph_Of_Throwing_Ends : public Digraph_Of_Handles
+  {
+    /// The source of a
+    End_Handle<Node> get_src_node(Arc * a) const { return Digraph_Of_Handles::get_src_node(a); }
+
+    /// The target of a
+    End_Handle<Node> get_tgt_node(Arc * a) const { return Digraph_Of_Handles::get_tgt_node(a); }
+  };
+
+  /// Shows what a pointer leads to if its label is not negative
+  struct Label_Not_Negative
+  {
+    /// Whether p is shown
+    template <class Pointer>
+    bool operator () (Pointer p) const noexcept { return p->get_info() >= 0; }
+  };
+
+  /// Whether the filter of the arcs between two nodes that SN shows is
+  /// noexcept
+  template <class GT, class SN>
+  constexpr bool shown_arcs_ne =
+    noexcept(std::declval<graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, Dft_Show_Arc<GT>> &>()
+             (std::declval<typename GT::Arc *>()));
+
+  // The iterators of the arcs that take it as their filter are noexcept as
+  // it is: it is so only if the filter of the nodes and the ends of an arc are
+  static_assert(shown_arcs_ne<Digraph_Of_Handles::Base, Label_Not_Negative>);
+  static_assert(shown_arcs_ne<Digraph_Of_Handles, Label_Not_Negative>);
+  static_assert(not shown_arcs_ne<Digraph_Of_Throwing_Ends, Label_Not_Negative>);
+} // namespace
+
+// The cycle a, b, c and a hidden node with an arc to a, which would leave no
+// walk
+TEST(EulerianUserGraph, AnArcThatGivesItsEndsAsHandlesGivesTheCycle)
+{
+  using GT = Digraph_Of_Handles;
+  using SN = Label_Not_Negative;
+  static_assert(AlephGraph<GT> and NodeFilter<SN, GT>);
+  GT g;
+  auto a = g.insert_node(0), b = g.insert_node(1), c = g.insert_node(2), h = g.insert_node(-1);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, c, 1);
+  g.insert_arc(c, a, 1);
+  g.insert_arc(h, a, 1);
+
+  EXPECT_EQ((Test_Eulerian<GT, SN>().compute(g)), Eulerian_Type::Cycle);
+  EXPECT_TRUE((Test_Eulerian<GT, SN>().test_degree_only(g)));
+}
+
+namespace
+{
+  /// Hides the node 3, and throws at the call that Filter_Throws says
+  struct Throwing_Nodes
+  {
+    /// Whether p is shown
+    template <class Node>
+    bool operator () (Node * p) const { return graph_filters::shown_or_throws(0b1000, p->get_info()); }
+  };
+
+  /// The class and the walk of the cycle 0, 1, 2 beside the node 3, hidden,
+  /// which has an arc to 0
+  template <class GT>
+  void expect_the_cycle_beside_a_hidden_node(const Throwing_Nodes & sn, const char * name)
+  {
+    GT g;
+    typename GT::Node * p[4];
+    for (int i = 0; i < 4; ++i)
+      p[i] = g.insert_node(i);
+    for (int i = 0; i < 3; ++i)
+      g.insert_arc(p[i], p[(i + 1) % 3], 1);
+    g.insert_arc(p[3], p[0], 1);
+
+    EXPECT_EQ((Test_Eulerian<GT, Throwing_Nodes>(Throwing_Nodes(sn)).compute(g)), Eulerian_Type::Cycle) << name;
+    EXPECT_EQ((Find_Eulerian_Path<GT, Throwing_Nodes>(Throwing_Nodes(sn))(g).path.size()), 3u) << name;
+  }
+} // namespace
+
+// The iterators of the arcs call the filter of the nodes: what it throws, at
+// any of its calls, comes out of them
+TEST(EulerianUserFilters, WhatAFilterOfTheNodesThrowsComesOut)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  using Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  auto in_a_graph = expect_the_cycle_beside_a_hidden_node<Graph>;
+  graph_harness::with_each_throw(in_a_graph, Throwing_Nodes(), "graph");
+  auto in_a_digraph = expect_the_cycle_beside_a_hidden_node<Digraph>;
+  graph_harness::with_each_throw(in_a_digraph, Throwing_Nodes(), "digraph");
+}
+
+template <class GT>
+class EulerianShownNodes : public ::testing::Test {};
+
+TYPED_TEST_SUITE(EulerianShownNodes, graph_harness::All_Kinds);
+
+// Every multigraph of the domain with every set of shown nodes, and every
+// set of hidden arcs on those of three nodes or less: the class, the
+// degrees and the walk are those of the subgraph of the shown nodes and of
+// the shown arcs between them, which the oracles take built apart
+TYPED_TEST(EulerianShownNodes, TheWalkIsThatOfTheSubgraph)
+{
+  using GT = TypeParam;
+  using namespace graph_harness;
+  namespace oracle = graph_oracles;
+  using Nodes = Node_Mask<GT>;
+  using Arcs = graph_filters::Hide_Mask<GT>;
+  const bool digraph = GT().is_digraph();
+  Check classes("Test_Eulerian::compute() and the class of Find_Eulerian_Path");
+  Check degrees("Test_Eulerian::test_degree_only()");
+  Check walks("Find_Eulerian_Path, its arcs and its nodes");
+
+  for_each_spec(domain(4, 3), digraph, [&] (const Spec & s)
+    {
+      Built<GT> b(s);
+      for (unsigned long nodes = 0; nodes < (1UL << s.n); ++nodes)
+        for (unsigned long hidden = 0; hidden < (1UL << s.num_arcs()); ++hidden)
+          {
+            if (hidden != 0 and s.n > 3)
+              break;
+            const std::string at = "nodes " + std::to_string(nodes) + ", hidden arcs "
+                                   + std::to_string(hidden) + ": ";
+
+            // The subgraph lacks the hidden arcs and those with a hidden end
+            unsigned long out = hidden;
+            for (size_t i = 0; i < s.arcs.size(); ++i)
+              if (((nodes >> s.arcs[i][0]) & 1UL) == 0 or ((nodes >> s.arcs[i][1]) & 1UL) == 0)
+                out |= 1UL << i;
+            std::vector<int> orig; // std-interop: the oracles of graph_harness take one
+            const Spec sub = oracle::without(s, out, orig);
+            const oracle::Euler want = oracle::euler_class(sub, digraph);
+
+            classes.run();
+            Test_Eulerian<GT, Nodes, Arcs> test(Nodes{nodes}, Arcs{hidden});
+            const Eulerian_Type got = test.compute(b.g);
+            if ((got == Eulerian_Type::Cycle) != (want == oracle::Euler::Cycle)
+                or (got == Eulerian_Type::Path) != (want == oracle::Euler::Path))
+              classes.fail(s, at + "a wrong class");
+
+            degrees.run();
+            bool even = true;
+            for (int x = 0; x < s.n; ++x)
+              {
+                int in = 0, out_degree = 0;
+                for (const auto & a : sub.arcs)
+                  {
+                    in += a[1] == x;
+                    out_degree += a[0] == x;
+                  }
+                even = even and (digraph ? in == out_degree : oracle::degree(sub, x) % 2 == 0);
+              }
+            if (test.test_degree_only(b.g) != even)
+              degrees.fail(s, at + "a wrong answer");
+
+            walks.run();
+            Find_Eulerian_Path<GT, Nodes, Arcs> finder(Nodes{nodes}, Arcs{hidden});
+            const auto r = finder(b.g);
+            if (r.type != got)
+              classes.fail(s, at + "Find_Eulerian_Path gives another class");
+            if (want == oracle::Euler::None)
+              continue;
+            std::vector<int> walk; // std-interop: the oracle takes one
+            for (auto it = r.path.get_it(); it.has_curr(); it.next_ne())
+              {
+                int k = -1; // its number in sub
+                for (size_t j = 0; j < orig.size(); ++j)
+                  if (orig[j] == num(it.get_curr()))
+                    k = int(j);
+                walk.push_back(k);
+              }
+            if (not oracle::is_euler_walk(sub, walk, digraph, want == oracle::Euler::Cycle))
+              walks.fail(s, at + "not a walk of the subgraph");
+
+            // The nodes are the ends of the arcs of the walk, in its order:
+            // in a digraph, from the source of each arc to its target
+            const auto seq = finder.find_node_sequence(b.g);
+            bool along = sub.arcs.empty() ? seq.is_empty() : seq.size() == walk.size() + 1;
+            int last = -1; // the node before the current one
+            size_t i = 0;
+            for (auto it = seq.get_it(); along and it.has_curr(); it.next_ne(), ++i)
+              {
+                const int x = num(it.get_curr());
+                if (i > 0)
+                  {
+                    const int k = walk[i - 1];
+                    along = k >= 0 and ((sub.arcs[k][0] == last and sub.arcs[k][1] == x) or
+                                        (not digraph and sub.arcs[k][0] == x and sub.arcs[k][1] == last));
+                  }
+                last = x;
+              }
+            if (not along)
+              walks.fail(s, at + "the nodes do not go along the walk");
+          }
+    });
+
+  classes.expect();
+  degrees.expect();
+  walks.expect();
 }
