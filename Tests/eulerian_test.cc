@@ -1293,6 +1293,19 @@ class EulerianShownNodes : public ::testing::Test {};
 
 TYPED_TEST_SUITE(EulerianShownNodes, graph_harness::All_Kinds);
 
+namespace
+{
+  /// The arcs of s, as a mask, with an end that is not in the mask `nodes`
+  unsigned long arcs_to_hidden_nodes(const graph_harness::Spec & s, unsigned long nodes)
+  {
+    unsigned long out = 0;
+    for (size_t i = 0; i < s.arcs.size(); ++i)
+      if (((nodes >> s.arcs[i][0]) & 1UL) == 0 or ((nodes >> s.arcs[i][1]) & 1UL) == 0)
+        out |= 1UL << i;
+    return out;
+  }
+} // namespace
+
 // Every multigraph of the domain with every set of shown nodes, and every
 // set of hidden arcs on those of three nodes or less: the class, the
 // degrees and the walk are those of the subgraph of the shown nodes and of
@@ -1321,12 +1334,8 @@ TYPED_TEST(EulerianShownNodes, TheWalkIsThatOfTheSubgraph)
                                    + std::to_string(hidden) + ": ";
 
             // The subgraph lacks the hidden arcs and those with a hidden end
-            unsigned long out = hidden;
-            for (size_t i = 0; i < s.arcs.size(); ++i)
-              if (((nodes >> s.arcs[i][0]) & 1UL) == 0 or ((nodes >> s.arcs[i][1]) & 1UL) == 0)
-                out |= 1UL << i;
             std::vector<int> orig; // std-interop: the oracles of graph_harness take one
-            const Spec sub = oracle::without(s, out, orig);
+            const Spec sub = oracle::without(s, hidden | arcs_to_hidden_nodes(s, nodes), orig);
             const oracle::Euler want = oracle::euler_class(sub, digraph);
 
             classes.run();
@@ -1395,4 +1404,77 @@ TYPED_TEST(EulerianShownNodes, TheWalkIsThatOfTheSubgraph)
   classes.expect();
   degrees.expect();
   walks.expect();
+}
+
+namespace
+{
+  /// Compares the cookie of each node with that of another one: shows those
+  /// that have the same, or those that do not
+  template <class GT>
+  struct Compares_Cookies
+  {
+    typename GT::Node * other = nullptr; ///< The node to compare with
+    bool same = true;                    ///< Whether it shows those with its cookie
+
+    /// Whether p is shown
+    bool operator () (typename GT::Node * p) const noexcept
+    {
+      return (NODE_COOKIE(p) == NODE_COOKIE(other)) == same;
+    }
+  };
+} // namespace
+
+// The filter of the nodes may read the cookie of any of them. The shown ones
+// have one cookie and the hidden ones another, and the filter compares with
+// each node in turn: the class and the walk are those of the subgraph. The
+// test of the connection asked it for each node once those before it had
+// other cookies, and a cycle was none unless the last node was the other one
+TYPED_TEST(EulerianShownNodes, AFilterMayCompareTheCookiesOfTwoNodes)
+{
+  using GT = TypeParam;
+  using namespace graph_harness;
+  namespace oracle = graph_oracles;
+  using Nodes = Compares_Cookies<GT>;
+  const bool digraph = GT().is_digraph();
+  Check classes("Test_Eulerian::compute() and Find_Eulerian_Path");
+  Check cookies("the cookies of the nodes on exit");
+  int a = 0, b = 0;
+  void * const marks[][2] = {{&b, nullptr}, {nullptr, &a}, {&b, &a}}; // of the hidden nodes, and of the shown ones
+
+  for_each_spec(domain(3, 3), digraph, [&] (const Spec & s)
+    {
+      Built<GT> g(s);
+      for (unsigned long nodes = 0; nodes < (1UL << s.n); ++nodes)
+        {
+          std::vector<int> orig; // std-interop: the oracles of graph_harness take one
+          const Spec sub = oracle::without(s, arcs_to_hidden_nodes(s, nodes), orig);
+          const oracle::Euler want = oracle::euler_class(sub, digraph);
+          const Eulerian_Type type = want == oracle::Euler::Cycle ? Eulerian_Type::Cycle
+                                     : want == oracle::Euler::Path ? Eulerian_Type::Path : Eulerian_Type::None;
+          for (const auto & mark : marks)
+            for (int other = 0; other < s.n; ++other)
+              {
+                const std::string at = "nodes " + std::to_string(nodes) + ", compared with " + std::to_string(other)
+                                       + (mark[1] == nullptr ? ", null: " : ": ");
+                for (int x = 0; x < s.n; ++x)
+                  NODE_COOKIE(g.nodes[x]) = mark[(nodes >> x) & 1UL];
+                const Nodes shown{g.nodes[other], ((nodes >> other) & 1UL) != 0};
+
+                classes.run();
+                if (Test_Eulerian<GT, Nodes>(Nodes(shown)).compute(g.g) != type)
+                  classes.fail(s, at + "a wrong class");
+                const auto r = Find_Eulerian_Path<GT, Nodes>(Nodes(shown))(g.g);
+                if (r.type != type or r.path.size() != (type == Eulerian_Type::None ? 0 : sub.arcs.size()))
+                  classes.fail(s, at + "a wrong walk");
+
+                cookies.run();
+                for (int x = 0; x < s.n; ++x)
+                  if (NODE_COOKIE(g.nodes[x]) != mark[(nodes >> x) & 1UL])
+                    cookies.fail(s, at + "another cookie in the node " + std::to_string(x));
+              }
+        }
+    });
+
+  classes.expect();
+  cookies.expect();
 }

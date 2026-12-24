@@ -99,6 +99,7 @@
 # include <ah-graph-concepts.H>
 
 # include <cookie_guard.H>
+# include <tpl_array.H>
 # include <tpl_graph.H>
 # include <tpl_graph_utils.H>
 
@@ -145,19 +146,19 @@ namespace eulerian_detail
       joins two of them leaves one less. A graph without arcs has them
       all together.
 
-      The cookies of the nodes hold a union-find meanwhile, and get back
-      what they had. The filter of the nodes can read them: it is asked
-      once for each node, before its cookie changes, which is null
-      meanwhile if the node is hidden. The filter of the arcs must not
+      The cookies of the nodes hold a union-find meanwhile, null in the
+      hidden ones, and get back what they had. The filter of the nodes can
+      read the cookie of any of them: it is asked once for each node,
+      before the first cookie changes. The filter of the arcs must not
       read the cookies of the nodes.
 
       @param g the graph.
       @param arcs the filter of the arcs: those between two shown nodes.
       @param with_arcs how many shown nodes have some of those arcs.
       @return true if the arcs are all in one component.
-      @throw bad_alloc if some node has a cookie and there is not enough
-             memory to keep them. Then, and if a filter throws, the
-             cookies are as they were.
+      @throw bad_alloc if there is not enough memory for the hidden nodes
+             and for the cookies that the nodes have. Then, and if a
+             filter throws, the cookies are as they were.
    */
   template <class GT, class SN, class SA>
   bool arcs_are_together(const GT & g,
@@ -169,6 +170,11 @@ namespace eulerian_detail
     if (with_arcs < 2)
       return true; // no arcs, or the loops of a node
 
+    Array<Node *> hidden;
+    for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+      if (Node * p = it.get_curr(); not arcs.shows(p))
+        hidden.append(p);
+
     // If no node has a cookie, to clear them gives them back
     const bool any_cookie = has_node_cookie(g);
     const Cookie_Saver<GT> saved_cookies(g, any_cookie, false);
@@ -177,8 +183,10 @@ namespace eulerian_detail
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
       {
         Node * p = it.get_curr();
-        NODE_COOKIE(p) = arcs.shows(p) ? p : nullptr;
+        NODE_COOKIE(p) = p;
       }
+    for (size_t i = 0; i < hidden.size(); ++i)
+      NODE_COOKIE(hidden(i)) = nullptr;
 
     auto root = [] (Node * x) noexcept
       {
@@ -242,11 +250,12 @@ namespace eulerian_detail
  * - Time: O(V + E) including connectivity check
  * - Space: O(V) for connectivity check
  *
- * @note The filter of the nodes finds in the cookie of a node what it has
- *       on entry, and on exit the nodes have it still. The connectivity
- *       check keeps its data in those cookies, so that the filter of the
- *       arcs must not read them; in a digraph, the counters of the nodes
- *       hold the arcs that enter them, and neither filter must read them.
+ * @note The filter of the nodes finds in the cookies of the nodes, that of
+ *       the one it is asked about and those of the others, what they have
+ *       on entry, and on exit they have it still. The connectivity check
+ *       keeps its data in those cookies, so that the filter of the arcs
+ *       must not read them; in a digraph, the counters of the nodes hold
+ *       the arcs that enter them, and neither filter must read them.
  *
  * @par Example
  * @code
@@ -397,6 +406,8 @@ public:
    *
    * @param g The graph to test
    * @return Eulerian_Type classification (Cycle, Path, or None)
+   * @throw bad_alloc if there is not enough memory. Then, and if a filter
+   *        throws, the cookies of the nodes are as they were.
    *
    * @par Example
    * @code
@@ -508,12 +519,12 @@ public:
  * - Time: O(E)
  * - Space: O(E) for storing the path
  *
- * @note The filter of the nodes finds in the cookie of a node what it has
- *       on entry, and on exit the nodes have it still. The filters must
- *       not read what the algorithm uses: the filter of the arcs, the
- *       cookies of the nodes; both, in a digraph, the counters of the
- *       nodes; and both, the arcs' counters and cookies, which the walk
- *       resets.
+ * @note The filter of the nodes finds in the cookies of the nodes, that of
+ *       the one it is asked about and those of the others, what they have
+ *       on entry, and on exit they have it still. The filters must not
+ *       read what the algorithm uses: the filter of the arcs, the cookies
+ *       of the nodes; both, in a digraph, the counters of the nodes; and
+ *       both, the arcs' counters and cookies, which the walk resets.
  *
  * @par Example
  * @code
