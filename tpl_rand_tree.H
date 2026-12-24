@@ -182,7 +182,7 @@ namespace Aleph
         };
     }
 
-    // If a comparison of these throws, the tree is put back as it was
+    // If a comparison of these throws, the tree is left as it was
 
     // Insert p, or give the node that already has its key
     Node * random_search_or_insert(Node *& root, Node *p)
@@ -640,7 +640,7 @@ namespace Aleph
         @return `true` if tree was split; that is if `key` is not in the
         tree. Otherwise, if `key` is in the tree, `false` is returned
         @throws anything that the comparison throws; then the three trees
-        are put back as they were.
+        are left as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
@@ -661,7 +661,7 @@ namespace Aleph
         @param[out] t1 resulting tree with the keys lesser or equal than `key`
         @param[out] t2 resulting tree with the keys greater than `key`
         @throws anything that the comparison throws; then the three trees
-        are put back as they were.
+        are left as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */

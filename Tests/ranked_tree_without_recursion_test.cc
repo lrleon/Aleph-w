@@ -770,11 +770,10 @@ namespace
   }
 } // namespace
 
-// A split by key goes down once while its way fits in a stack of
-// Bin_Tree_Depth_Bound nodes. With one more, it puts the tree back and
-// splits it going down twice. Either way the trees are those of the
-// definition, and a key that is in the tree or a comparison that throws
-// leave it as it was
+// A split by key notes its way down, and splits on the way back up, if the
+// way has at most Bin_Tree_Depth_Bound nodes. With one more, it splits
+// going down twice. Either way the trees are those of the definition, and
+// a key that is in the tree or a comparison that throws leave it as it was
 TEST(RankedTreeWithoutRecursion, WaysDownAroundTheStackOfTheSplit)
 {
   constexpr int bound = int(Bin_Tree_Depth_Bound);
