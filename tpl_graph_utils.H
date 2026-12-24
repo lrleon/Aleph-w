@@ -103,7 +103,8 @@ namespace Aleph {
    * @param[in] g Graph to traverse.
    * @param[in] start_node Starting node (must be non-null and belong to `g`).
    * @param[in] visit Optional visit callback (may be nullptr).
-   * @return Number of discovered nodes.
+   * @return Number of visited nodes, that whose visit stopped the
+   *         traversal included.
    *
    * @note Resets the `Depth_First` control bit on all nodes and arcs.
    * @note Uses the `Depth_First` control bit on both nodes and arcs.
@@ -275,7 +276,8 @@ namespace Aleph {
      *
      * @param[in] g Graph to traverse.
      * @param[in] op Visit operation.
-     * @return Number of discovered nodes.
+     * @return Number of visited nodes, that whose visit stopped the
+     *         traversal included.
      * @throw bad_alloc If there is not enough memory.
      */
     size_t operator () (const GT & g, Operation op = Operation()) 
@@ -295,7 +297,8 @@ namespace Aleph {
      * @param[in] g Graph to traverse.
      * @param[in] sn Starting node (must be non-null and belong to `g`).
      * @param[in] op Visit operation.
-     * @return Number of discovered nodes.
+     * @return Number of visited nodes, that whose visit stopped the
+     *         traversal included.
      * @throw bad_alloc If there is not enough memory.
      */
     size_t operator () (const GT & g, typename GT::Node * sn,
@@ -393,7 +396,8 @@ namespace Aleph {
    * @param[in] g Graph to traverse.
    * @param[in] start Starting node (must be non-null and belong to `g`).
    * @param[in] visit Optional visit callback (may be nullptr).
-   * @return Number of discovered nodes.
+   * @return Number of visited nodes, that whose visit stopped the
+   *         traversal included.
    *
    * @note Resets the `Breadth_First` control bit on all nodes and arcs.
    * @note Uses the `Breadth_First` control bit on both nodes and arcs.
@@ -432,13 +436,15 @@ namespace Aleph {
             IS_NODE_VISITED(tgt, Breadth_First))
           continue;
 
+        // counted before its visit, as the start and as in the depth-first
+        // traversal, so that a visit that stops counts its node
         auto visit_node = IS_NODE_VISITED(src, Breadth_First) ? tgt : src;
+        NODE_BITS(visit_node).set_bit(Breadth_First, true);
+        node_counter++;
+
         if (visit != nullptr)
           if ((*visit)(g, visit_node, arc))
             break;
-
-        NODE_BITS(visit_node).set_bit(Breadth_First, true); 
-        node_counter++;
 
         for (auto it = g.get_arc_it(visit_node); it.has_curr(); it.next_ne())
           {
@@ -523,12 +529,14 @@ namespace Aleph {
               IS_NODE_VISITED(tgt, Breadth_First))
             continue;
 
+          // counted before its visit, as the start and as in the
+          // depth-first traversal, so that a visit that stops counts its node
           auto curr = IS_NODE_VISITED(src, Breadth_First) ? tgt : src;
+          NODE_BITS(curr).set_bit(Breadth_First, true);
+          count++;
+
           if (op (g, curr, arc))
             break;
-
-          NODE_BITS(curr).set_bit(Breadth_First, true); 
-          count++;
 
           for (Node_Arc_Iterator<GT, SA> it(curr, sa); it.has_curr(); it.next_ne())
             {
@@ -563,7 +571,8 @@ namespace Aleph {
      *
      * @param[in] g Graph to traverse.
      * @param[in] op Visit operation.
-     * @return Number of discovered nodes.
+     * @return Number of visited nodes, that whose visit stopped the
+     *         traversal included.
      * @throw bad_alloc If there is not enough memory.
      */
     size_t operator () (const GT & g, Operation op)
@@ -583,7 +592,8 @@ namespace Aleph {
      * @param[in] g Graph to traverse.
      * @param[in] p Starting node (must be non-null and belong to `g`).
      * @param[in] op Visit operation.
-     * @return Number of discovered nodes.
+     * @return Number of visited nodes, that whose visit stopped the
+     *         traversal included.
      * @throw bad_alloc If there is not enough memory.
      */
     size_t operator () (const GT & g, typename GT::Node * p, 
@@ -599,7 +609,8 @@ namespace Aleph {
      * @param[in] g Graph to traverse.
      * @param[in] p Starting node (must be non-null and belong to `g`).
      * @param[in] op Visit operation.
-     * @return Number of discovered nodes.
+     * @return Number of visited nodes, that whose visit stopped the
+     *         traversal included.
      * @throw bad_alloc If there is not enough memory.
      */
     size_t operator () (const GT & g, typename GT::Node * p, Operation & op)

@@ -5,8 +5,13 @@
 
 #include <gtest/gtest.h>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <tpl_find_path.H>
 #include <tpl_graph.H>
+#include <tpl_graph_utils.H>
+
+#include "graph_harness.H"
 
 using namespace Aleph;
 
@@ -15,6 +20,7 @@ using namespace Aleph;
 // =============================================================================
 
 using GT = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+using Directed_GT = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
 using Node = GT::Node;
 using Arc = GT::Arc;
 
@@ -521,4 +527,120 @@ TEST_F(FindPathTest, MultiplePaths_FindsOne)
   
   EXPECT_FALSE(path.is_empty());
   EXPECT_EQ(path.size(), 3u);
+}
+
+// =============================================================================
+// From a node to itself, on every small graph
+// =============================================================================
+
+namespace
+{
+  // Whether path goes from a to b through arcs of g that join its nodes
+  template <class G>
+  bool joins(const G & g, const Path<G> & path, typename G::Node * a, typename G::Node * b)
+  {
+    if (path.is_empty() or path.get_first_node() != a or path.get_last_node() != b)
+      return false;
+    // each node of the path keeps the arc to the next one
+    typename G::Node * prev = nullptr;
+    typename G::Arc * arc = nullptr;
+    for (typename Path<G>::Iterator it(path); it.has_curr(); it.next_ne())
+      {
+        typename G::Node * p = it.get_current_node_ne();
+        if (prev != nullptr)
+          {
+            const bool forward = g.get_src_node(arc) == prev and g.get_tgt_node(arc) == p;
+            const bool back = g.get_src_node(arc) == p and g.get_tgt_node(arc) == prev;
+            if (not forward and not (back and not g.is_digraph()))
+              return false;
+          }
+        prev = p;
+        arc = it.get_current_arc_ne();
+      }
+    return true;
+  }
+
+  /* Checks that every way of finding a path gives, from each node of
+     each graph to itself, the path of that node, without arcs, and that
+     find_path_depth_first() finds a path between two other nodes exactly
+     when find_path_breadth_first() does, from the first to the second */
+  template <class G>
+  void check_paths_to_self(const graph_harness::Spec & s, graph_harness::Check & check)
+  {
+    graph_harness::Built<G> b(s);
+    const G & g = b.g;
+    for (int i = 0; i < s.n; ++i)
+      {
+        check.run();
+        typename G::Node * a = b.nodes[size_t(i)];
+        const std::string at = "from " + std::to_string(i) + " to itself, ";
+        auto expect_node = [&] (const Path<G> & path, const char * who)
+          {
+            if (path.size() != 1 or path.get_first_node() != a)
+              check.fail(s, at + who + " gives a path of " + std::to_string(path.size()) +
+                            " nodes");
+          };
+        expect_node(find_path_depth_first(g, a, a), "find_path_depth_first()");
+        size_t marks = 0; // 1 for a, 2 for any other node or arc
+        for (auto it = g.get_node_it(); it.has_curr(); it.next_ne())
+          if (IS_NODE_VISITED(it.get_curr(), Find_Path))
+            marks += it.get_curr() == a ? 1 : 2;
+        for (auto it = g.get_arc_it(); it.has_curr(); it.next_ne())
+          if (IS_ARC_VISITED(it.get_curr(), Find_Path))
+            marks += 2;
+        if (marks != 1)
+          check.fail(s, at + "find_path_depth_first() leaves marks of another search");
+        expect_node(find_path_breadth_first(g, a, a), "find_path_breadth_first()");
+        expect_node(Find_Path_Depth_First<G>()(g, a, a), "Find_Path_Depth_First");
+        expect_node(Find_Path_Breadth_First<G>()(g, a, a), "Find_Path_Breadth_First");
+        if constexpr (std::is_same_v<G, Directed_GT>)
+          {
+            Directed_Find_Path<G> finder(g);
+            expect_node(finder.dfs(a, a), "Directed_Find_Path::dfs()");
+            expect_node(finder.bfs(a, a), "Directed_Find_Path::bfs()");
+          }
+
+        for (int j = 0; j < s.n; ++j)
+          if (j != i)
+            {
+              typename G::Node * z = b.nodes[size_t(j)];
+              const Path<G> by_depth = find_path_depth_first(g, a, z);
+              const Path<G> by_breadth = find_path_breadth_first(g, a, z);
+              if (by_depth.is_empty() != by_breadth.is_empty())
+                check.fail(s, "from " + std::to_string(i) + " to " + std::to_string(j) +
+                              ", only one search finds a path");
+              else if (not by_depth.is_empty() and not joins(g, by_depth, a, z))
+                check.fail(s, "from " + std::to_string(i) + " to " + std::to_string(j) +
+                              ", find_path_depth_first() gives a path that does not join them");
+            }
+      }
+  }
+
+  template <class G>
+  void check_every_small_graph_to_self()
+  {
+    graph_harness::Check check("the path from a node to itself");
+    const bool directed = G().is_digraph();
+    graph_harness::for_each_spec(graph_harness::domain(3, 3), directed,
+                                 [&] (const graph_harness::Spec & s)
+                                   { check_paths_to_self<G>(s, check); });
+    graph_harness::for_each_simple_graph(4, 4, directed, [&] (const graph_harness::Spec & s)
+                                           { check_paths_to_self<G>(s, check); });
+    check.expect();
+  }
+} // namespace
+
+// find_path_depth_first() gave an empty path from a node to itself, alone
+// or with a loop, and a path around a cycle through the node, where
+// find_path_breadth_first() and the classes give the path of that node.
+// It leaves the marks of a search that ends at once: those of the search
+// before it are gone
+TEST(FindPathToSelf, EveryWayGivesThePathOfTheNodeInAGraph)
+{
+  check_every_small_graph_to_self<GT>();
+}
+
+TEST(FindPathToSelf, EveryWayGivesThePathOfTheNodeInADigraph)
+{
+  check_every_small_graph_to_self<Directed_GT>();
 }

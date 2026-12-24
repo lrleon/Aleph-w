@@ -49,6 +49,9 @@
 #include <tpl_graph_utils.H>
 #include <random>
 #include <cmath>
+#include <limits>
+#include <type_traits>
+#include <tpl_array.H>
 #include <functional>
 #include <stdexcept>
 #include <vector>
@@ -1251,6 +1254,360 @@ TEST(AStarPolicyTest, DistanceOrHeuristicThatThrowsLeavesTheGraphReusable)
             methods[m]();
           }
       }
+}
+
+// ==================== Heuristics of coordinates ====================
+
+namespace
+{
+  // A point of the plane whose coordinates are of type C
+  template <class C>
+  struct Plane_Point
+  {
+    C x;
+    C y;
+  };
+
+  // A graph whose nodes are points of type C and whose arcs have distances of type D
+  template <class C, class D>
+  using Plane_Graph = List_Graph<Graph_Node<Plane_Point<C>>, Graph_Arc<D>>;
+
+  // The heuristic H between (ax, ay) and (bx, by), and between (bx, by)
+  // and (ax, ay), checked to be want
+  template <template <class, class> class H, class C, class D>
+  void expect_heuristic(C ax, C ay, C bx, C by, D want)
+  {
+    using G = Plane_Graph<C, D>;
+    G g;
+    auto a = g.insert_node(Plane_Point<C>{ax, ay});
+    auto b = g.insert_node(Plane_Point<C>{bx, by});
+    H<G, Dft_Dist<G>> h;
+    if constexpr (std::is_floating_point_v<D>)
+      {
+        EXPECT_DOUBLE_EQ(double(h(a, b)), double(want));
+        EXPECT_DOUBLE_EQ(double(h(b, a)), double(want));
+      }
+    else
+      {
+        EXPECT_EQ(h(a, b), want);
+        EXPECT_EQ(h(b, a), want);
+      }
+  }
+}
+
+// The euclidean heuristic squared int coordinates in their type: two
+// points in metres 46.341 km apart overflowed int
+TEST(AStarHeuristicsTest, EuclideanOfCoordinatesThatSquaredLeaveTheirType)
+{
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 3, 4, 5);
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 46340, 0, 46340); // its square fits
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 46341, 0, 46341); // it does not
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 0, 46341, 46341);
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 30000, 40000, 50000); // their sum does not
+  expect_heuristic<Euclidean_Heuristic, int, int>(600000, 1000000, 630000, 1040000, 50000);
+  expect_heuristic<Euclidean_Heuristic, int, int>(-1000000000, 0, 1000000000, 0, 2000000000);
+  // a difference that does not fit in int
+  expect_heuristic<Euclidean_Heuristic, int, double>(std::numeric_limits<int>::min(), 0,
+                                                     std::numeric_limits<int>::max(), 0,
+                                                     4294967295.0);
+  // a difference of short that squared does not fit in int
+  expect_heuristic<Euclidean_Heuristic, short, int>(-30000, 0, 30000, 0, 60000);
+  // an unsigned difference wraps around, and its square too
+  expect_heuristic<Euclidean_Heuristic, unsigned, int>(0, 0, 70000, 0, 70000);
+  expect_heuristic<Euclidean_Heuristic, unsigned, int>(0, 0, 3, 4, 5);
+  // a square that does not fit in long long
+  expect_heuristic<Euclidean_Heuristic, long long, double>(0, 0, 4000000000LL, 0, 4e9);
+  expect_heuristic<Euclidean_Heuristic, double, double>(0, 0, 3, 4, 5);
+  expect_heuristic<Euclidean_Heuristic, float, double>(0, 0, 3, 4, 5);
+  expect_heuristic<Euclidean_Heuristic, double, double>(0.5, 0, 0.5, 1e9, 1e9);
+}
+
+// The Manhattan heuristic added up int differences in int, and did not
+// take unsigned coordinates
+TEST(AStarHeuristicsTest, ManhattanOfCoordinatesWhoseSumLeavesTheirType)
+{
+  expect_heuristic<Manhattan_Heuristic, int, int>(0, 0, 3, 4, 7);
+  expect_heuristic<Manhattan_Heuristic, int, long long>(-1000000000, -1000000000,
+                                                        1000000000, 1000000000, 4000000000LL);
+  expect_heuristic<Manhattan_Heuristic, int, long long>(std::numeric_limits<int>::min(), 0,
+                                                        std::numeric_limits<int>::max(), 0,
+                                                        4294967295LL);
+  expect_heuristic<Manhattan_Heuristic, short, int>(-30000, -30000, 30000, 30000, 120000);
+  expect_heuristic<Manhattan_Heuristic, unsigned, int>(0, 0, 3, 4, 7);
+  expect_heuristic<Manhattan_Heuristic, long long, long long>(0, 0, 3000000000LL, 4000000000LL,
+                                                              7000000000LL);
+  expect_heuristic<Manhattan_Heuristic, double, double>(0, 0, 3, 4, 7);
+  expect_heuristic<Manhattan_Heuristic, float, double>(0, 0, 3, 4, 7);
+}
+
+// Two integer coordinates are subtracted exactly: subtracted in double,
+// two of long long near 2^60, where one double is 256 from the next,
+// were 0 or 256 apart instead of 1 or 2; in their type, those of 64 bits
+// at the bounds did not fit, and Manhattan of unsigned long long did not
+// compile
+TEST(AStarHeuristicsTest, IntegerCoordinatesSubtractExactly)
+{
+  constexpr long long far = 1LL << 60;
+  for (const long long y : {0LL, far, -far})
+    {
+      expect_heuristic<Euclidean_Heuristic, long long, long long>(far + 126, y, far + 127, y, 1);
+      expect_heuristic<Euclidean_Heuristic, long long, long long>(far + 127, y, far + 129, y, 2);
+      expect_heuristic<Euclidean_Heuristic, long long, long long>(y, far + 126, y, far + 129, 3);
+      expect_heuristic<Manhattan_Heuristic, long long, long long>(far + 126, y, far + 127, y, 1);
+      expect_heuristic<Manhattan_Heuristic, long long, long long>(far + 127, y, far + 129, y, 2);
+      expect_heuristic<Manhattan_Heuristic, long long, long long>(far + 126, far + 1, far + 129,
+                                                                  far + 5, 7);
+    }
+  constexpr long long lowest = std::numeric_limits<long long>::min();
+  constexpr long long largest = std::numeric_limits<long long>::max();
+  constexpr unsigned long long ularge = std::numeric_limits<unsigned long long>::max();
+  const double span = static_cast<double>(ularge);
+  expect_heuristic<Euclidean_Heuristic, long long, double>(lowest, 0, largest, 0, span);
+  expect_heuristic<Manhattan_Heuristic, long long, double>(lowest, lowest, largest, largest,
+                                                           2 * span);
+  expect_heuristic<Euclidean_Heuristic, unsigned long long, double>(0, 0, ularge, 0, span);
+  expect_heuristic<Euclidean_Heuristic, unsigned long long, double>(0, 0, 3, 4, 5);
+  expect_heuristic<Manhattan_Heuristic, unsigned long long, double>(0, 0, ularge, ularge, 2 * span);
+  expect_heuristic<Manhattan_Heuristic, unsigned long long, long long>(5, 9, 2, 5, 7);
+  expect_heuristic<Manhattan_Heuristic, unsigned, long long>(0, 0, std::numeric_limits<unsigned>::max(),
+                                                             std::numeric_limits<unsigned>::max(),
+                                                             2 * 4294967295LL);
+  expect_heuristic<Manhattan_Heuristic, signed char, int>(-128, -128, 127, 127, 510);
+  expect_heuristic<Euclidean_Heuristic, unsigned char, int>(255, 0, 0, 0, 255);
+}
+
+// A* with either heuristic, among points of long long near 2^60, takes
+// the path of two arcs of distances 1 and 2, and not the arc of 4, which
+// the heuristics in double, with a bound of 256 from the middle point,
+// took
+TEST(AStarHeuristicsTest, CoordinatesNearTwoToTheSixtyFindWhatDijkstraFinds)
+{
+  using G = Plane_Graph<long long, long long>;
+  constexpr long long far = 1LL << 60;
+  G g;
+  auto s = g.insert_node(Plane_Point<long long>{far + 126, 0});
+  auto m = g.insert_node(Plane_Point<long long>{far + 127, 0});
+  auto t = g.insert_node(Plane_Point<long long>{far + 129, 0});
+  g.insert_arc(s, m, 1);
+  g.insert_arc(m, t, 2);
+  g.insert_arc(s, t, 4);
+  Path<G> by_euclid(g), by_manhattan(g);
+  AStar_Min_Path<G, Dft_Dist<G>, Euclidean_Heuristic<G>> euclid;
+  AStar_Min_Path<G, Dft_Dist<G>, Manhattan_Heuristic<G>> manhattan;
+  EXPECT_EQ(euclid.find_path(g, s, t, by_euclid), 3);
+  EXPECT_EQ(manhattan.find_path(g, s, t, by_manhattan), 3);
+  EXPECT_EQ(by_euclid.size(), 3u);
+  EXPECT_EQ(by_manhattan.size(), 3u);
+}
+
+// A* with the euclidean heuristic, among points of long long near 2^60,
+// finds the path of least cost: a heuristic below the floor of the
+// distance by 2^-50 of it, but exact along an axis, was 1024 above at b,
+// on the axis of t, than at a, a step aside, and A* did not take a again
+// once it reached it through the arc of 10
+TEST(AStarHeuristicsTest, AStepAsideNearTwoToTheSixtyFindsWhatDijkstraFinds)
+{
+  using G = Plane_Graph<long long, long long>;
+  constexpr long long far = 1LL << 60;
+  G g;
+  auto s = g.insert_node(Plane_Point<long long>{far, 2});
+  auto a = g.insert_node(Plane_Point<long long>{far, 1});
+  auto b = g.insert_node(Plane_Point<long long>{far, 0});
+  auto t = g.insert_node(Plane_Point<long long>{0, 0});
+  g.insert_arc(s, a, 10);
+  g.insert_arc(s, b, 2);
+  g.insert_arc(b, a, 1);
+  g.insert_arc(a, t, far + 1);
+  Path<G> by_euclid(g), by_dijkstra(g);
+  AStar_Min_Path<G, Dft_Dist<G>, Euclidean_Heuristic<G>> euclid;
+  Dijkstra_Min_Paths<G> dijkstra;
+  EXPECT_EQ(dijkstra.find_min_path(g, s, t, by_dijkstra), far + 4);
+  EXPECT_EQ(euclid.find_path(g, s, t, by_euclid), far + 4);
+  EXPECT_EQ(by_euclid.size(), 4u);
+}
+
+// With an integer distance, the euclidean heuristic is the floor of the
+// distance, exact, and the largest number of the type for a distance
+// beyond it: in double, (268447629, 23171), (1800000000, 60000) and
+// (200000000, 20000), whose squares fit, gave one more than the floor,
+// and a distance of LLONG_MAX - 5 along an axis came out of the range of
+// long long; below the floor by 2^-50 of the distance, (3e9, 4e9) gave
+// 4999999999. The Manhattan one adds up the differences exactly, and
+// rounds them once: two in float, 2^24 + 3 and 3, gave 16777224 for
+// 16777222
+TEST(AStarHeuristicsTest, IntegerDistancesAreTheFloorOfTheDistance)
+{
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 268447629, 23171, 268447629);
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 200000000, 20000, 200000000);
+  expect_heuristic<Euclidean_Heuristic, int, int>(0, 0, 1800000000, 60000, 1800000000);
+  expect_heuristic<Euclidean_Heuristic, int, int>(-5, 7, 5, -17, 26);
+  // a sum of squares that fits, whose double is 2^64, and one that does not
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 4294967048LL, 1459556,
+                                                              4294967295LL);
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 4294967295LL, 4294967295LL,
+                                                              6074000998LL);
+  constexpr long long largest = std::numeric_limits<long long>::max();
+  constexpr unsigned long long ularge = std::numeric_limits<unsigned long long>::max();
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, largest - 5, 0, largest - 5);
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 0, largest - 5, largest - 5);
+  expect_heuristic<Euclidean_Heuristic, unsigned long long, unsigned long long>(0, 0, ularge - 5, 0,
+                                                                               ularge - 5);
+  expect_heuristic<Euclidean_Heuristic, long long, int>(0, 0, 1LL << 31, 0,
+                                                        std::numeric_limits<int>::max());
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(std::numeric_limits<long long>::min(),
+                                                              0, largest, largest, largest);
+  expect_heuristic<Euclidean_Heuristic, long long, long long>(0, 0, 1LL << 62, 1LL << 62,
+                                                              6521908912666391106LL);
+  // squares beyond 64 bits: the floor from 128 bits, which a double
+  // misses by up to 1472 in these, until it is beyond the type
+  constexpr unsigned long long two_32 = 1ULL << 32;
+  const unsigned long long beyond[][3] = {
+    {3000000000ULL, 4000000000ULL, 5000000000ULL},
+    {two_32, 1, two_32},
+    {two_32, two_32, 6074000999ULL},
+    {two_32 + 1, two_32 - 1, 6074000999ULL},
+    {1ULL << 60, 1, 1ULL << 60},
+    {(1ULL << 62) + 12345, (1ULL << 40) + 777, 4611686018427531321ULL},
+    {1ULL << 63, 1ULL << 63, 13043817825332782212ULL},
+    {10000000000000000000ULL, 1000000000000000000ULL, 10049875621120890270ULL},
+    {12345678901234567ULL, 9876543210987654321ULL, 9876550927033883200ULL},
+    {ularge - 1, 1, ularge - 1},
+    {ularge, 1, ularge},
+    {ularge - 1, 6074001000ULL, ularge}, // beyond the type, though the sum fits in 128 bits
+    {ularge, ularge, ularge},
+  };
+  for (const auto & [dx, dy, floor] : beyond)
+    {
+      expect_heuristic<Euclidean_Heuristic, unsigned long long, unsigned long long>(0, 0, dx, dy,
+                                                                                   floor);
+      expect_heuristic<Euclidean_Heuristic, unsigned long long, unsigned long long>(0, 0, dy, dx,
+                                                                                   floor);
+    }
+  {
+    // a double distance from the exact sum of the squares: from the sum
+    // of their doubles, it was one unit of the last place below
+    using G = Plane_Graph<long long, double>;
+    G g;
+    auto a = g.insert_node(Plane_Point<long long>{0, 0});
+    auto b = g.insert_node(Plane_Point<long long>{3037000477LL, 1000157LL});
+    const unsigned long long sum = 3037000477ULL * 3037000477ULL + 1000157ULL * 1000157ULL;
+    EXPECT_EQ(Euclidean_Heuristic<G>()(a, b), std::sqrt(static_cast<double>(sum)));
+  }
+
+  expect_heuristic<Manhattan_Heuristic, int, float>(0, 0, (1 << 24) + 3, 3, 16777222.0f);
+  expect_heuristic<Manhattan_Heuristic, long long, double>(0, 0, (1LL << 53) + 3, 3,
+                                                           9007199254740998.0);
+  expect_heuristic<Manhattan_Heuristic, long long, int>(0, 0, 1LL << 31, 1LL << 31,
+                                                        std::numeric_limits<int>::max());
+  expect_heuristic<Manhattan_Heuristic, long long, long long>(std::numeric_limits<long long>::min(),
+                                                              std::numeric_limits<long long>::min(),
+                                                              largest, largest, largest);
+}
+
+namespace
+{
+  // A point whose coordinates are volatile
+  struct Volatile_Point
+  {
+    volatile int x;
+    volatile int y;
+  };
+
+  // A distance that an int and a double make, explicitly
+  struct Measure
+  {
+    double value = 0;
+    Measure() = default;
+    explicit Measure(int v) : value(v) {}
+    explicit Measure(double v) : value(v) {}
+  };
+}
+
+// Volatile integer coordinates and a distance of a class that an int and
+// a double make did not compile: the differences went by reference, and
+// a sum in unsigned long long chose neither constructor
+TEST(AStarHeuristicsTest, VolatileCoordinatesAndClassDistancesCompile)
+{
+  using V = List_Graph<Graph_Node<Volatile_Point>, Graph_Arc<int>>;
+  V v;
+  auto a = v.insert_node(Volatile_Point{0, 0});
+  auto b = v.insert_node(Volatile_Point{3, 4});
+  EXPECT_EQ(Euclidean_Heuristic<V>()(a, b), 5);
+  EXPECT_EQ(Manhattan_Heuristic<V>()(a, b), 7);
+
+  using M = List_Graph<Graph_Node<Plane_Point<int>>, Graph_Arc<Measure>>;
+  static_assert(ArcDistance<Dft_Dist<M>, M>);
+  M m;
+  auto p = m.insert_node(Plane_Point<int>{0, 0});
+  auto q = m.insert_node(Plane_Point<int>{3, 4});
+  EXPECT_DOUBLE_EQ(Euclidean_Heuristic<M>()(p, q).value, 5.0);
+  EXPECT_DOUBLE_EQ(Manhattan_Heuristic<M>()(p, q).value, 7.0);
+}
+
+namespace
+{
+  // A coordinate whose difference, a double, only an lvalue takes
+  struct Lvalue_Coordinate
+  {
+    double value;
+    double operator-(const Lvalue_Coordinate & other) const & { return value - other.value; }
+    double operator-(const Lvalue_Coordinate & other) && = delete;
+  };
+
+  // A coordinate of an enumeration without scope, whose difference is an int
+  enum Plain_Enum_Coordinate : int { };
+}
+
+// Coordinates that are not integers are subtracted as they were, without
+// a conversion to their type: one of a class whose difference only an
+// lvalue takes, or is of another type, and one of an enumeration, whose
+// difference is an int, did not compile
+TEST(AStarHeuristicsTest, OtherCoordinatesSubtractAsTheyDid)
+{
+  using L = Lvalue_Coordinate;
+  expect_heuristic<Euclidean_Heuristic, L, double>(L{0}, L{0}, L{3}, L{4}, 5);
+  expect_heuristic<Manhattan_Heuristic, L, double>(L{0}, L{0}, L{3}, L{4}, 7);
+  using P = Plain_Enum_Coordinate;
+  expect_heuristic<Euclidean_Heuristic, P, int>(P(0), P(0), P(3), P(4), 5);
+  expect_heuristic<Manhattan_Heuristic, P, int>(P(0), P(0), P(3), P(4), 7);
+}
+
+// With UTM coordinates in metres in int, A* with the euclidean heuristic
+// gave a longer path than Dijkstra in a quarter of the graphs of 100 km
+// of side
+TEST(AStarHeuristicsTest, EuclideanOverUtmCoordinatesFindsWhatDijkstraFinds)
+{
+  using G = Plane_Graph<int, int>;
+  constexpr int side = 100000;
+  for (unsigned seed = 0; seed < 40; ++seed)
+    {
+      std::mt19937 rng(seed);
+      std::uniform_int_distribution<int> coordinate(0, side);
+      G g;
+      Array<G::Node *> nodes;
+      for (int i = 0; i < 60; ++i)
+        nodes.append(g.insert_node(Plane_Point<int>{600000 + coordinate(rng),
+                                                    1000000 + coordinate(rng)}));
+      for (size_t i = 0; i < nodes.size(); ++i)
+        for (size_t j = i + 1; j < nodes.size(); ++j)
+          {
+            const auto & p = nodes(i)->get_info();
+            const auto & q = nodes(j)->get_info();
+            const double d = std::hypot(double(p.x) - q.x, double(p.y) - q.y);
+            if (d < side * 0.35 and rng() % 3 == 0)
+              g.insert_arc(nodes(i), nodes(j), int(std::ceil(d)));
+          }
+
+      AStar_Min_Path<G, Dft_Dist<G>, Euclidean_Heuristic<G>> astar;
+      Dijkstra_Min_Paths<G> dijkstra;
+      for (size_t k = 1; k < nodes.size(); ++k)
+        {
+          Path<G> by_astar(g), by_dijkstra(g);
+          const int astar_cost = astar.find_path(g, nodes(0), nodes(k), by_astar);
+          const int dijkstra_cost = dijkstra.find_min_path(g, nodes(0), nodes(k), by_dijkstra);
+          ASSERT_EQ(astar_cost, dijkstra_cost) << "seed " << seed << ", node " << k;
+        }
+    }
 }
 
 int main(int argc, char **argv)

@@ -440,3 +440,25 @@ TEST(ArrayStack, base_of_empty_stack_throws)
   s.base() = 1;
   EXPECT_EQ(s.top(1), 1);
 }
+
+// put() and get(), the names of a queue, push and pop, so that an
+// ArrayStack is the frontier of a depth-first traversal (Graph_Traverse)
+TEST(ArrayStack, put_and_get_push_and_pop)
+{
+  ArrayStack<string> s(2);
+  EXPECT_EQ(s.put(string(40, 'a')), string(40, 'a'));
+  string b(40, 'b');
+  string & top = s.put(std::move(b));
+  EXPECT_EQ(&top, &s.top());
+  EXPECT_EQ(top, string(40, 'b'));
+  const string c(40, 'c');
+  s.put(c); // beyond the capacity
+  ASSERT_EQ(s.size(), 3u);
+  EXPECT_EQ(s.get(), string(40, 'c'));
+  EXPECT_EQ(s.get(), string(40, 'b'));
+  s.put(string(40, 'd'));
+  EXPECT_EQ(s.get(), string(40, 'd'));
+  EXPECT_EQ(s.get(), string(40, 'a'));
+  EXPECT_TRUE(s.is_empty());
+  EXPECT_THROW((void) s.get(), std::underflow_error);
+}
