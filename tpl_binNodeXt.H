@@ -158,21 +158,24 @@ Node * select_rec(Node * r, const size_t i)
 Node * select_ne(Node * r, const size_t pos) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
-  for (size_t i = pos; i != COUNT(LLINK(r)); /* nothing */)
+  size_t i = pos; // in the subtree of r
+  while (true)
     {
       assert(i < COUNT(r) and
 	     COUNT(LLINK(r)) + COUNT(RLINK(r)) + 1 == COUNT(r));
 
-      if (i < COUNT(LLINK(r)))
-        r = LLINK(r);
-      else
-        {
-          i -= COUNT(LLINK(r)) + 1;
-          r = RLINK(r);
-        }
-    }
+      // Both children are read, and the next one is chosen without a jump
+      Node * const left = LLINK(r);
+      Node * const right = RLINK(r);
+      __builtin_prefetch(right);
+      const size_t num_left = COUNT(left);
+      if (i == num_left)
+        return r;
 
-  return r;
+      const bool goes_right = i > num_left;
+      i -= goes_right * (num_left + 1); // those of the left, and r, come before
+      r = goes_right ? right : left;
+    }
 }
 
       /** Iterative selection of a node according to inorder position
