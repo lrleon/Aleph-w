@@ -101,6 +101,10 @@
 # include <ah-graph-concepts.H>
 
 # include <fstream>
+# include <sstream>
+# include <string>
+# include <string_view>
+# include <type_traits>
 # include <tpl_dynArray.H>
 # include <tpl_sort_utils.H>
 # include <tpl_graph.H>
@@ -618,21 +622,87 @@ namespace Aleph {
     return rank;
   }
 
+  /// What the writers of Graphviz use
+  namespace graphviz_detail
+  {
+    /** Write a text between the quotes of a label.
+
+        A quote would end the label, so that one goes after a backslash, but
+        one that is after an escaping backslash already: a text can have the
+        escapes of DOT, as `\n`, and they stay as they are. A backslash at
+        the end, which would escape the quote that ends the label, goes
+        twice.
+
+        @param[in] out the stream.
+        @param[in] text the text.
+    */
+    inline void write_text_in_label(std::ostream & out, const std::string_view text)
+    {
+      bool escaped = false; // whether a backslash escapes the next character
+      size_t from = 0;      // the first character that is not written yet
+      for (size_t i = 0; i < text.size(); ++i)
+        {
+          if (text[i] == '"' and not escaped)
+            {
+              out << text.substr(from, i - from) << '\\';
+              from = i;
+            }
+          escaped = text[i] == '\\' and not escaped;
+        }
+      out << text.substr(from);
+      if (escaped)
+        out << '\\';
+    }
+
+    /** Write an info between the quotes of a label, as operator << writes
+        it, with its quotes escaped as those of a text. The stream gets the
+        format and the state that the operator leaves.
+
+        @param[in] out the stream.
+        @param[in] info the info of a node or of an arc.
+    */
+    template <class Info>
+    void write_in_label(std::ostream & out, Info && info)
+    {
+      using T = std::remove_cvref_t<Info>;
+      if constexpr (std::is_arithmetic_v<T> and sizeof(T) > 1)
+        out << info;
+      else if constexpr (std::is_same_v<T, std::string> or std::is_same_v<T, std::string_view>)
+        write_text_in_label(out, info);
+      else
+        {
+          std::ostringstream text;
+          text.copyfmt(out); // a number is written as in the stream
+          text << info;
+          write_text_in_label(out, text.str());
+          out.copyfmt(text); // as the info left it
+          out.setstate(text.rdstate());
+        }
+    }
+  } // namespace graphviz_detail
+
+  /// Writes the info of a node as its label, with its quotes escaped if
+  /// they are not already
   template <class GT>
   struct Dft_Node_Attr
   {
     void operator () (const GT&, typename GT::Node * p, std::ostream & out)
     {
-      out << "label = \"" << p->get_info() << "\"";
+      out << "label = \"";
+      graphviz_detail::write_in_label(out, p->get_info());
+      out << '"';
     }
   };
 
+  /// Writes the info of an arc as its label, as Dft_Node_Attr does
   template <class GT>
   struct Dft_Arc_Attr
   {
     void operator () (const GT&, typename GT::Arc * a, std::ostream & out)
     {
-      out << "label = \"" << a->get_info() << "\"";
+      out << "label = \"";
+      graphviz_detail::write_in_label(out, a->get_info());
+      out << '"';
     }
   };
 

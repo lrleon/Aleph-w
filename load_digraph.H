@@ -84,6 +84,7 @@
 #include <string>
 #include <string_view>
 #include <tpl_graph.H>
+#include <generate_graph.H>
 #include <topological_sort.H>
 #include <Tarjan.H>
 
@@ -369,17 +370,30 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
       else if (plazo == "lp")
         output << "color=Red";
 
-      output << " label=\"" << info.first;
+      // a quote in the id or in a field goes escaped
+      auto text = [&output] (const std::string & s) { graphviz_detail::write_text_in_label(output, s); };
+      output << " label=\"";
+      text(info.first);
 
       const bool has_fields = not info.second.is_empty();
       if (not only_num and has_fields)
-        output << "\\n" << node_field(info, 6);
+        {
+          output << "\\n";
+          text(node_field(info, 6));
+        }
 
       if (with_power and has_fields)
-        output << "\\nP=" << node_field(info, 5);
+        {
+          output << "\\nP=";
+          text(node_field(info, 5));
+        }
 
       if (with_nes and has_fields)
-        output << "\\n" << node_field(info, 4) << "%";
+        {
+          output << "\\n";
+          text(node_field(info, 4));
+          output << "%";
+        }
 
       output << "\" ";
 

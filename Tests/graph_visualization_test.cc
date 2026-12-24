@@ -44,6 +44,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <algorithm>
+#include <iomanip>
 
 #include <tpl_graph.H>
 #include <tpl_graph_utils.H>
@@ -239,6 +242,146 @@ TEST_F(SimpleGraphTest, DftArcAttrOutputsLabel)
   string result = out.str();
 
   EXPECT_NE(result.find("label"), string::npos);
+}
+
+namespace
+{
+  /// A number that is written between quotes
+  struct Quoted
+  {
+    double value; ///< the number
+
+    /// Writes it
+    friend ostream & operator << (ostream & out, const Quoted & q) { return out << '"' << q.value << '"'; }
+  };
+
+  /// A thing with an id, that converts to it, and is written by its name
+  struct Thing
+  {
+    /// Its id
+    operator string_view() const { return "id"; }
+
+    /// Writes its name
+    friend ostream & operator << (ostream & out, const Thing &) { return out << "name"; }
+  };
+
+  /// What cannot be written
+  struct Unwritable
+  {
+    /// Fails
+    friend ostream & operator << (ostream & out, const Unwritable &)
+    {
+      out << "part";
+      out.setstate(ios::failbit);
+      return out;
+    }
+  };
+
+  /// A number that is written with two decimals, as those that follow it
+  struct Rounded
+  {
+    double value; ///< the number
+
+    /// Writes it
+    friend ostream & operator << (ostream & out, const Rounded & r)
+    {
+      return out << fixed << setprecision(2) << r.value;
+    }
+  };
+
+  /// What changes when it is written
+  struct Counted
+  {
+    int times = 0; ///< how many times it was written
+
+    /// Writes them, with this one
+    friend ostream & operator << (ostream & out, Counted & c) { return out << ++c.times; }
+  };
+}
+
+// A quote in an info ended the label, and Graphviz rejected the rest. In
+// every text of up to six characters of a quote, a backslash and a letter
+TEST(GraphvizLabel, AQuoteOfAnInfoDoesNotEndIt)
+{
+  using Graph = List_Graph<Graph_Node<string>, Graph_Arc<string>>;
+  Graph g;
+  auto p = g.insert_node("");
+  auto a = g.insert_arc(p, p, "");
+
+  auto label_of = [&] (const string & info)
+    {
+      p->get_info() = info;
+      a->get_info() = info;
+      ostringstream node, arc;
+      Dft_Node_Attr<Graph>()(g, p, node);
+      Dft_Arc_Attr<Graph>()(g, a, arc);
+      EXPECT_EQ(node.str(), arc.str());
+      return node.str();
+    };
+
+  EXPECT_EQ(label_of("a\"b"), "label = \"a\\\"b\"");
+  EXPECT_EQ(label_of("a\\\"b"), "label = \"a\\\"b\"");          // escaped already
+  EXPECT_EQ(label_of("a\\nb\\l"), "label = \"a\\nb\\l\"");       // escapes of DOT
+  EXPECT_EQ(label_of("a\\\\\"b"), "label = \"a\\\\\\\"b\"");     // a backslash, escaped, and a quote
+  EXPECT_EQ(label_of("a\\"), "label = \"a\\\\\"");
+
+  // Another info is written by its operator <<, with the format of the stream
+  ostringstream out;
+  out << fixed << setprecision(2);
+  graphviz_detail::write_in_label(out, Quoted{1.5});
+  graphviz_detail::write_in_label(out, 2.25);
+  graphviz_detail::write_in_label(out, '"');
+  EXPECT_EQ(out.str(), "\\\"1.50\\\"2.25\\\"");
+
+  ostringstream name;
+  graphviz_detail::write_in_label(name, Thing());
+  EXPECT_EQ(name.str(), "name");
+  EXPECT_TRUE(name.good());
+  graphviz_detail::write_in_label(name, Unwritable());
+  EXPECT_TRUE(name.fail());
+  ostringstream left;
+  graphviz_detail::write_in_label(left, Rounded{2.0 / 3});
+  graphviz_detail::write_in_label(left, 1.0 / 3);
+  EXPECT_EQ(left.str(), "0.670.33"); // the operator leaves the format, as before
+
+  // and may take the info by reference
+  using Counting = List_Graph<Graph_Node<Counted>, Graph_Arc<Counted>>;
+  Counting h;
+  auto q = h.insert_node(Counted());
+  auto b = h.insert_arc(q, q, Counted());
+  ostringstream counts;
+  Dft_Node_Attr<Counting>()(h, q, counts);
+  Dft_Arc_Attr<Counting>()(h, b, counts);
+  EXPECT_EQ(counts.str(), "label = \"1\"label = \"1\"");
+
+  string text;
+  size_t texts = 0;
+  auto check = [&] (auto && self) -> void
+    {
+      ++texts;
+      // The label as Graphviz reads it: up to the first quote that no
+      // backslash escapes, which is the last character
+      const string label = label_of(text);
+      size_t end = string("label = \"").size();
+      while (end < label.size() and label[end] != '"')
+        end += label[end] == '\\' ? 2 : 1;
+      EXPECT_EQ(end, label.size() - 1) << text << " gives " << label;
+
+      // and without the backslashes it has the characters of the text
+      auto bare = [] (string s) { s.erase(remove(s.begin(), s.end(), '\\'), s.end()); return s; };
+      EXPECT_EQ(bare(label), "label = \"" + bare(text) + "\"");
+
+      if (text.size() == 6)
+        return;
+      for (const char c : {'"', '\\', 'n'})
+        {
+          text.push_back(c);
+          self(self);
+          text.pop_back();
+        }
+    };
+  check(check);
+  EXPECT_EQ(texts, 1093u);
 }
 
 // Test Dummy_Attr always returns false

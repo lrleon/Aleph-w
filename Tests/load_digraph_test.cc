@@ -275,6 +275,20 @@ TEST(GenerateDotFile, QuotesAnIdOnlyIfDotNeedsIt)
     EXPECT_NE(dot.find(line), std::string::npos) << line << dot;
 }
 
+// A quote in the id or in a field ended the label, and Graphviz rejected
+// the file
+TEST(GenerateDotFile, EscapesTheQuotesOfALabel)
+{
+  FlagReset _;
+  with_power = with_nes = true;
+  std::stringstream nodes("header\nThe \"A\"|cp|it|x|1\"2|\"5|\"Alpha\\\n"), arcs("");
+  Digrafo g;
+  load_digraph(g, nodes, arcs);
+  std::stringstream out;
+  generate_dot_file(g, out);
+  EXPECT_NE(out.str().find("label=\"The \\\"A\\\"\\n\\\"Alpha\\\\\\nP=\\\"5\\n1\\\"2%\" "), std::string::npos) << out.str();
+}
+
 // A node that only an arc names has no fields, and reading them threw: a
 // digraph loaded from its arcs alone could not be written
 TEST(GenerateDotFile, WritesTheNodesThatOnlyTheArcsName)
