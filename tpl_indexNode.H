@@ -73,6 +73,9 @@
 # ifndef TPL_INDEXNODE_H
 # define TPL_INDEXNODE_H
 
+# include <type_traits>
+# include <utility>
+
 # include <tpl_dynSetTree.H>
 # include <tpl_graph.H>
 # include <ah-errors.H>
@@ -80,15 +83,61 @@
 namespace Aleph
 {
 
+  /** @brief Default comparison of the nodes of an index: by their infos.
+   *
+   * IndexNode, Index_Graph and Nodes_Index use it.
+   *
+   * @tparam GT The graph type.
+   */
   template <class GT>
   struct Dft_Node_Cmp
   {
+    /// Whether the info of `p1` is less than that of `p2`
     bool
     operator () (typename GT::Node * p1, typename GT::Node * p2) const
     {
       return p1->get_info() < p2->get_info();
     }
   };
+
+  /// What the indexes of nodes and of arcs share
+  namespace graph_index_detail
+  {
+    /** @brief Remove from a graph the arcs of a node, one by one.
+     *
+     * The removal of a node of a digraph makes a list of its arcs before it
+     * removes any, and without memory it throws and the graph is as it was,
+     * but not an index that had removed the node already. One by one, the
+     * arcs go without asking for memory, but those of a network, which
+     * registers the ends that become a source or a sink, and then so does
+     * the node, which has none.
+     *
+     * @tparam GT The graph type.
+     * @tparam Remove What removes an arc, given by its pointer.
+     * @param[in] g The graph.
+     * @param[in] p A node of `g`.
+     * @param[in] remove Removes an arc from `g`, and from an index if it has one.
+     */
+    template <class GT, class Remove>
+    void remove_arcs_of(GT & g, typename GT::Node * p, Remove && remove)
+    {
+      if (not g.is_digraph())
+        {
+          while (g.get_num_arcs(p) > 0)
+            remove(typename GT::Node_Arc_Iterator(p).get_curr());
+          return;
+        }
+
+      // The list of a node of a digraph has only the arcs that leave it
+      for (typename GT::Arc_Iterator it(g); it.has_curr(); )
+        {
+          auto a = it.get_curr();
+          it.next_ne(); // before a goes
+          if (g.get_src_node(a) == p or g.get_tgt_node(a) == p)
+            remove(a);
+        }
+    }
+  } // namespace graph_index_detail
 
   /**
    * @class IndexNode
@@ -112,7 +161,9 @@ namespace Aleph
    * \endcode
    * By default, IndexNode uses a class that compares the value returned by
    * get_info() on each node. For this, the < operator of the GT::Node_Type
-   * must be implemented.
+   * must be implemented. A key is looked for with a node out of the graph,
+   * which has only its info: the class must read of a node nothing that the
+   * graph gives to it when it goes in.
    * @tparam SN The filter class for the node iterator, if one is constructed.
    * @tparam Tree The binary search tree type used internally for indexing keys.
    *              By default, Treaps are used.
@@ -135,58 +186,109 @@ namespace Aleph
     GT & g;
     SN sn;
 
+    // Its remove_node() says whether the node was in the index
+    template <class, class, template <class, class> class> friend class Index_Graph;
+
+    // Whether the index has p itself: a null pointer is not in it, nor is
+    // p if the index has another node with its key
+    bool has(GT_Node * p)
+    {
+      return p != nullptr and search(p) == p;
+    }
+
+    // Removes p from the index, if it is there, and says whether it was;
+    // another node with its key stays
+    bool take_out(GT_Node * p)
+    {
+      if (not has(p))
+        return false;
+
+      index.remove(p);
+      return true;
+    }
+
+    // Inserts into the index a node without arcs that the graph has just
+    // taken. The node is out of the graph again if the index has another one
+    // with its key, which it gives, or no memory for it, and then it throws
+    GT_Node * index_or_remove(GT_Node * p)
+    {
+      GT_Node * q = nullptr;
+      try
+        {
+          q = insert(p);
+        }
+      catch (...)
+        {
+          g.remove_node(p);
+          throw;
+        }
+      if (q != p)
+        g.remove_node(p);
+      return q;
+    }
+
   public:
 
     /**
      * @brief Inserts the node p into the index.
+     *
+     * The index has one node for each key: if it has one with that of
+     * `p`, it keeps it, as IndexArc::insert() does.
+     *
      * @param p Pointer to the node to be stored in the index.
-     * @return A pointer to the inserted node.
+     * @return The node of the index with that key: `p`, or the one that
+     *         was there.
      * @throw std::bad_alloc if there is not enough memory.
+     * @note Before 7.11.2 it always returned `p`.
      */
     GT_Node * insert(GT_Node * p)
     {
-      index.put(p);
-      return p;
+      return *index.contains_or_insert(p).first;
     }
 
     /**
-     * @brief Creates a new node with generic content info, inserts it into
-     *        the graph, and then into the index.
-     * @param info Content associated with the new node.
-     * @return A pointer to the created node.
-     * @throw std::bad_alloc if there is not enough memory.
+     * @brief The node of an info: the one that the index has, or a new one.
+     *
+     * If the index has a node with the key of `info`, it gives that node.
+     * Otherwise it creates one, and inserts it into the graph and into the
+     * index.
+     *
+     * @param info Content associated with the node.
+     * @return A pointer to the node of the index with the key of `info`.
+     * @throw std::bad_alloc if there is not enough memory. Then the graph
+     *        and the index are as they were.
+     * @note Before 7.11.2, with a key that the index had, it inserted into
+     *       the graph another node, which the index did not see, and the
+     *       removal of that node took the first one out of the index.
      */
     GT_Node * insert_in_graph(const GT_Node_Type & info)
     {
-      GT_Node * ret_val = g.insert_node(info);
+      // A node that only its graph knows how to make goes in, and out again
+      // if the index has another one with its key
+      if constexpr (std::is_constructible_v<GT_Node, const GT_Node_Type &>)
+        if (GT_Node * p = search(info); p != nullptr)
+          return p;
 
-      try
-        {
-          insert(ret_val);
-          return ret_val;
-        }
-      catch (...)
-        {
-          g.remove_node(ret_val);
-          throw;
-        }
+      return index_or_remove(g.insert_node(info));
     }
 
-    /// @brief See `insert_in_graph(const GT_Node_Type & info)`.
+    /** @brief See `insert_in_graph(const GT_Node_Type & info)`.
+     *
+     * It moves `info`, also if the index has a node with its key, and does
+     * not copy it.
+     */
     GT_Node * insert_in_graph(GT_Node_Type && info)
     {
-      GT_Node * ret_val = g.insert_node(std::forward<GT_Node_Type>(info));
+      if constexpr (std::is_constructible_v<GT_Node, GT_Node_Type &&>)
+        {
+          GT_Node node(std::move(info));
+          if (GT_Node * p = search(&node); p != nullptr)
+            return p;
 
-      try
-        {
-          insert(ret_val);
-          return ret_val;
+          return index_or_remove(g.insert_node(std::move(node.get_info())));
         }
-      catch (...)
-        {
-          g.remove_node(ret_val);
-          throw;
-        }
+      else
+        return index_or_remove(g.insert_node(std::move(info)));
     }
 
     /**
@@ -223,22 +325,33 @@ namespace Aleph
       return search(&dummy_node);
     }
 
-    /// Removes the node at address p from the index.
+    /** @brief Removes the node p from the index, if it is there.
+     *
+     * Another node with the key of `p` stays in the index.
+     *
+     * @param p Pointer to the node to be removed; nothing changes if it is
+     *        null.
+     */
     void remove(GT_Node * p)
     {
-      index.remove(p);
+      take_out(p);
     }
 
     /**
      * @brief Removes the node p from the graph and the index.
      * @param p Pointer to the node to be removed.
-     * @throw std::domain_error if the node is not in the index (which
-     *        likely means it's not in the graph either).
+     * @throw std::domain_error if the node is null or is not in the index,
+     *        also if this one has another node with its key; then nothing
+     *        changes.
      */
     void remove_from_graph(GT_Node * p)
     {
-      index.find(p); // Throws an exception if p is not in the index
-      index.remove(p);
+      ah_domain_error_if(not take_out(p))
+        << "IndexNode::remove_from_graph: the node is not in the index";
+
+      // Without its arcs, its removal asks for no memory, so that the graph
+      // cannot keep a node that the index has lost
+      graph_index_detail::remove_arcs_of(g, p, [this] (auto a) { g.remove_arc(a); });
       g.remove_node(p);
     }
 
@@ -254,7 +367,7 @@ namespace Aleph
       for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
         {
           GT_Node * p = it.get_curr_ne();
-          if (search(p) != p)
+          if (not has(p))
             insert(p);
         }
     }

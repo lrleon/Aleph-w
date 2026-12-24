@@ -2456,9 +2456,19 @@ namespace Aleph
 
         @param[in] other the index to copy.
         @return this index.
-        @throw bad_alloc if there is no memory for the copy.
+        @throw bad_alloc if there is no memory for the copy; then this index
+        is as it was. Before 7.11.2 it had some of its tables and some of
+        those of `other`.
     */
-    In_Arcs_Index & operator = (const In_Arcs_Index & other) = default;
+    In_Arcs_Index & operator = (const In_Arcs_Index & other)
+    {
+      if (this == &other)
+        return *this; // its iterators go on
+
+      In_Arcs_Index copy(other);
+      swap(copy);
+      return *this;
+    }
 
     /** Exchange this index with another, which is left with the previous
         arcs of this one.
@@ -5236,19 +5246,33 @@ namespace Aleph
 
   /** Fast graph comparison.
 
-        If the data types stored in the nodes are sortable then this method
-        can respond if two graphs are isomorphic in \f$O(V \lg V) + O(E)\f$.
+        Two graphs are equal if their nodes have the same infos and, between
+        the nodes of each two infos, the arcs have the same infos, each one
+        as many times, whatever the order in which the nodes and the arcs
+        went in. The infos of the nodes must be sortable, and those of the
+        arcs comparable with `==`. It takes
+        \f$O(V \lg V + E \lg V + E \lg E)\f$, and, for \f$k\f$ parallel arcs
+        between two nodes, \f$O(k^2)\f$ comparisons of their infos.
+
+        If some nodes of a graph have the same info, it does not tell which
+        is which: the graphs can be compared only if the infos of the nodes
+        differ. A graph is equal to itself in any case.
 
         Both graphs must be of same type.
 
-        \warning The cookies of nodes are used and set
-
-        Since this function uses node indexes, this is defined in
-        `tpl_indexGraph.H`.
+        This function is defined in `tpl_indexGraph.H`.
 
         @param[in] g1 a graph
         @param[in] g2 a graph
         \return `true` if the graphs are equal; `false` otherwise
+        \throw std::domain_error if the two graphs, both directed or
+        neither, with as many nodes and as many arcs, have the same infos
+        in their nodes, and some of them have the same one
+        \throw std::bad_alloc if there is not enough memory
+        \note Before 7.11.2, `are_equal(g1, g2)` could differ from
+        `are_equal(g2, g1)` with repeated infos, a graph with parallel arcs
+        could be other than its copy, and the cookies of the nodes of `g1`
+        led to those of `g2`; now it does not touch them
         \see find_depth_first_spanning_tree() find_breadth_first_spanning_tree()
         \see Kruskal_Min_Spanning_Tree Prim_Min_Spanning_Tree
         \see Dijkstra_Min_Paths Bellman_Ford

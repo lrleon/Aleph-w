@@ -36,7 +36,9 @@
  * This program replaces the global operator new, so that a test can make
  * one allocation fail. If insert_arc(), remove_node() or, in a network,
  * remove_arc() or disconnect_arc() throws std::bad_alloc, the graph must
- * be as it was: no node may keep an arc that the graph freed.
+ * be as it was: no node may keep an arc that the graph freed. An index of
+ * the nodes or of the arcs of a graph must have those that the graph has,
+ * also when one of its operations throws.
  */
 
 #include <gtest/gtest.h>
@@ -48,9 +50,12 @@
 #include <vector>
 
 #include <tpl_agraph.H>
+#include <tpl_array.H>
 #include <tpl_cut_nodes.H>
 #include <tpl_graph.H>
+#include <tpl_graph_indexes.H>
 #include <tpl_graph_utils.H>
+#include <tpl_indexGraph.H>
 #include <tpl_net.H>
 #include <tpl_sgraph.H>
 
@@ -501,4 +506,200 @@ TYPED_TEST(CopiesWithoutMemory, EachNodeIsDeletedOnce)
     });
 
   fail_each_allocation([&] { (void) g.insert_node(7); });
+}
+
+// Without memory for an arc, the index did not have it and the graph did;
+// and without memory for the list that the removal of a node of a digraph
+// made, the graph kept a node that the index had lost, with its arcs
+TYPED_TEST(GraphWithoutMemory, AnIndexGraphGoesWithItsGraph)
+{
+  using G = TypeParam;
+  enum class Op { new_node, new_arc, no_node };
+  for (const Op op : {Op::new_node, Op::new_arc, Op::no_node})
+    for (size_t k = 1; ; ++k)
+      {
+        SCOPED_TRACE(testing::Message() << "operation " << int(op) << ", allocation " << k);
+        ASSERT_LT(k, 100u);
+        G g;
+        Index_Graph<G> idx(g);
+        auto a = idx.insert_node(1), b = idx.insert_node(2), c = idx.insert_node(3);
+        idx.insert_arc(a, b, 1);
+        idx.insert_arc(b, c, 2);
+        idx.insert_arc(c, a, 3);
+        idx.insert_arc(b, b, 4);
+
+        bool thrown = false;
+        {
+          Fail_At failing(k);
+          try
+            {
+              if (op == Op::new_node)
+                idx.insert_node(4);
+              else if (op == Op::new_arc)
+                idx.insert_arc(a, a, 5);
+              else
+                idx.remove_node(b);
+            }
+          catch (const std::bad_alloc &)
+            {
+              thrown = true;
+            }
+        }
+
+        const size_t nodes = thrown or op == Op::new_arc ? 3 : op == Op::new_node ? 4 : 2;
+        const size_t arcs = thrown or op == Op::new_node ? 4 : op == Op::new_arc ? 5 : 1;
+        ASSERT_EQ(g.get_num_nodes(), nodes);
+        ASSERT_EQ(g.get_num_arcs(), arcs);
+        ASSERT_EQ(idx.get_num_nodes(), nodes);
+        ASSERT_EQ(idx.get_num_arcs(), arcs);
+        for (typename G::Node_Iterator it(g); it.has_curr(); it.next_ne())
+          EXPECT_EQ(idx.search_node(it.get_curr_ne()), it.get_curr_ne());
+        for (typename G::Arc_Iterator it(g); it.has_curr(); it.next_ne())
+          {
+            auto e = it.get_curr_ne();
+            EXPECT_EQ(idx.search_arc(g.get_src_node(e), g.get_tgt_node(e)), e);
+          }
+        if (not thrown)
+          break;
+      }
+}
+
+// The same with the indexes of tpl_graph_indexes.H, whose nodes and arcs
+// stayed in the graph if the index had no memory for them
+TYPED_TEST(GraphWithoutMemory, TheIndexesOfNodesAndOfArcsGoWithTheirGraph)
+{
+  using G = TypeParam;
+  using Node = typename G::Node;
+  enum class Op { info, node, find_info, find_node, arc, no_node, no_node_alone };
+  for (const Op op : {Op::info, Op::node, Op::find_info, Op::find_node, Op::arc, Op::no_node,
+                      Op::no_node_alone})
+    for (size_t k = 1; ; ++k)
+      {
+        SCOPED_TRACE(testing::Message() << "operation " << int(op) << ", allocation " << k);
+        ASSERT_LT(k, 100u);
+        G g;
+        Nodes_Index<G> nodes(g);
+        auto a = nodes.insert_in_graph(1), b = nodes.insert_in_graph(2);
+        g.insert_arc(a, b, 1);
+        g.insert_arc(b, a, 2);
+        Arcs_Index<G> arcs(g);
+        const size_t num_arcs = arcs.size();
+        IndexNode<G> alone(g); // that of tpl_indexNode.H, without one of the arcs
+        const bool removal = op == Op::no_node or op == Op::no_node_alone;
+        Node * fresh = op == Op::node or op == Op::find_node ? new Node(3) : nullptr;
+
+        bool thrown = false;
+        {
+          Fail_At failing(k);
+          try
+            {
+              if (op == Op::info)
+                nodes.insert_in_graph(3);
+              else if (op == Op::node)
+                nodes.insert_in_graph(fresh);
+              else if (op == Op::find_info)
+                nodes.search_or_insert_in_graph(3);
+              else if (op == Op::find_node)
+                nodes.search_or_insert_in_graph(fresh);
+              else if (op == Op::arc)
+                arcs.insert_in_graph(a, a, 3);
+              else if (op == Op::no_node)
+                nodes.remove_from_graph(b);
+              else
+                alone.remove_from_graph(b);
+            }
+          catch (const std::bad_alloc &)
+            {
+              thrown = true;
+            }
+        }
+
+        ASSERT_EQ(g.get_num_nodes(), thrown or op == Op::arc ? 2u : removal ? 1u : 3u);
+        if (op == Op::no_node_alone)
+          {
+            ASSERT_EQ(alone.size(), g.get_num_nodes());
+            for (typename G::Node_Iterator it(g); it.has_curr(); it.next_ne())
+              EXPECT_EQ(alone.search(it.get_curr_ne()), it.get_curr_ne());
+          }
+        else
+          {
+            ASSERT_EQ(nodes.size(), g.get_num_nodes());
+            for (typename G::Node_Iterator it(g); it.has_curr(); it.next_ne())
+              EXPECT_EQ(nodes.search(it.get_curr_ne()), it.get_curr_ne());
+          }
+        if (not removal or thrown)
+          {
+            ASSERT_EQ(g.get_num_arcs(), op == Op::arc and not thrown ? 3u : 2u);
+            ASSERT_EQ(arcs.size(), num_arcs + (op == Op::arc and not thrown ? 1 : 0));
+          }
+        if (not thrown)
+          break;
+      }
+}
+
+// The assignment copied the tables of the index one after the other: without
+// memory for one, the index had some of its own and some of the other's
+TYPED_TEST(GraphWithoutMemory, AnAssignmentLeavesTheIncomingArcsAsTheyWere)
+{
+  using G = TypeParam;
+  G small, big;
+  auto a = small.insert_node(1), b = small.insert_node(2);
+  small.insert_arc(a, b, 1);
+  small.insert_arc(b, b, 2);
+  Array<typename G::Node *> p;
+  for (int i = 0; i < 40; ++i)
+    p.append(big.insert_node(i));
+  for (size_t i = 0; i < p.size(); ++i)
+    big.insert_arc(p(i), p((i + 1) % p.size()), int(i));
+
+  const In_Arcs_Index<G> of_big(big), of_small(small);
+  for (size_t k = 1; ; ++k)
+    {
+      SCOPED_TRACE(testing::Message() << "allocation " << k);
+      ASSERT_LT(k, 100u);
+      In_Arcs_Index<G> in(small);
+      bool thrown = false;
+      {
+        Fail_At failing(k);
+        try
+          {
+            in = of_big;
+          }
+        catch (const std::bad_alloc &)
+          {
+            thrown = true;
+          }
+      }
+      if (not thrown)
+        {
+          EXPECT_EQ(in.size(), of_big.size());
+          for (auto q : p)
+            EXPECT_EQ(in.in_degree(q), of_big.in_degree(q));
+          EXPECT_GT(k, 1u); // it failed once at least
+          break;
+        }
+      ASSERT_EQ(in.size(), of_small.size());
+      EXPECT_EQ(in.in_degree(a), of_small.in_degree(a));
+      EXPECT_EQ(in.in_degree(b), of_small.in_degree(b));
+    }
+}
+
+// An iterator is good while its index lives: the assignment of the index to
+// itself must neither ask for memory nor free the tables that they read
+TYPED_TEST(GraphWithoutMemory, AnAssignmentToItselfLeavesItsIterators)
+{
+  using G = TypeParam;
+  G g;
+  auto a = g.insert_node(1), b = g.insert_node(2);
+  auto arc = g.insert_arc(a, b, 1);
+  In_Arcs_Index<G> in(g);
+  typename In_Arcs_Index<G>::Iterator it(in, b);
+  const In_Arcs_Index<G> & same = in;
+  {
+    Fail_At failing(1);
+    EXPECT_NO_THROW(in = same);
+  }
+  EXPECT_EQ(in.size(), 1u);
+  ASSERT_TRUE(it.has_curr());
+  EXPECT_EQ(it.get_curr(), arc);
 }
