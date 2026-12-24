@@ -1055,7 +1055,7 @@ SegmentationResult segment_image(size_t rows, size_t cols,
  */
 struct SurveyQuestion
 {
-  size_t id;
+  size_t id;          ///< For the caller: the survey does not use it
   int min_responses;  ///< Minimum number of responses needed
   int max_responses;  ///< Maximum responses accepted
 };
@@ -1065,10 +1065,10 @@ struct SurveyQuestion
  */
 struct SurveyRespondent
 {
-  size_t id;
+  size_t id;                               ///< For the caller: the survey does not use it
   int min_questions;                       ///< Minimum questions to answer
   int max_questions;                       ///< Maximum questions can answer
-  std::vector<size_t> eligible_questions;  ///< Questions this respondent can answer
+  std::vector<size_t> eligible_questions;  ///< Places, from 0, of the questions it can answer
 };
 
 /** @brief Result of survey design.
@@ -1077,7 +1077,7 @@ struct SurveyRespondent
 struct SurveyDesignResult
 {
   bool feasible{false};
-  std::vector<std::pair<size_t, size_t>> assignments;  ///< (respondent, question)
+  std::vector<std::pair<size_t, size_t>> assignments;  ///< Places of (respondent, question)
 };
 
 /** @brief Design survey assignment using network flow.
@@ -1085,11 +1085,12 @@ struct SurveyDesignResult
  *  Assign respondents to questions such that:
  *  - Each question gets [min, max] responses
  *  - Each respondent answers [min, max] questions
- *  - Respondents only answer eligible questions
+ *  - Respondents only answer eligible questions, each one once, also if it
+ *    is several times among those of the respondent
  *
  *  The minimums are the lower bounds of a circulation, which
  *  solve_circulation() finds. There is none if a minimum is negative or
- *  above its maximum.
+ *  above its maximum, nor without questions or without respondents.
  *
  *  @param questions Vector of questions with constraints.
  *  @param respondents Vector of respondents with constraints and eligibility.
@@ -1100,7 +1101,9 @@ struct SurveyDesignResult
 inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &questions,
                                         const std::vector<SurveyRespondent> &respondents)
 {
-  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, int>>;
+  // In long long, the bounds add up without overflowing: with an int, two
+  // respondents without a limit, of INT_MAX, threw
+  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, long long>>;
   using Node = Net::Node;
   using Arc = Net::Arc;
 
@@ -1121,7 +1124,7 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
   // each respondent, to the questions it may answer, to the sink, and
   // back to the source
   Net net;
-  DynMapTree<Arc *, int> lower;
+  DynMapTree<Arc *, long long> lower;
 
   Node *source = net.insert_node();
   Node *sink = net.insert_node();
@@ -1134,7 +1137,10 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
       lower.insert(a, questions[i].min_responses);
     }
 
-  int most = 0;  // the most answers there may be
+  long long most = 0;  // the most answers there may be
+  // The respondent that each question was last linked to, 0 if none, else
+  // its place plus 1: a question that is twice in its list counts once
+  Array<size_t> linked(questions.size(), 0);
   std::vector<std::vector<std::pair<size_t, Arc *>>> answers(respondents.size());
   for (size_t i = 0; i < respondents.size(); ++i)
     {
@@ -1144,18 +1150,21 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
       most += respondents[i].max_questions;
 
       for (size_t q : respondents[i].eligible_questions)
-        if (q < questions.size())
-          answers[i].push_back({q, net.insert_arc(r, question_nodes[q], 1)});
+        if (q < questions.size() and linked(q) != i + 1)
+          {
+            answers[i].push_back({q, net.insert_arc(r, question_nodes[q], 1)});
+            linked(q) = i + 1;
+          }
     }
 
   net.insert_arc(sink, source, most);
 
   auto circulation = solve_circulation(net,
-                                       [](Node *) { return 0; },
+                                       [](Node *) { return 0LL; },
                                        [&lower](Arc *a)
                                          {
                                            auto p = lower.search(a);
-                                           return p == nullptr ? 0 : p->second;
+                                           return p == nullptr ? 0LL : p->second;
                                          });
 
   result.feasible = circulation.feasible;

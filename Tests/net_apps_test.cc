@@ -459,6 +459,30 @@ TEST_F(SurveyDesignTest, EligibilityConstraints)
     }
 }
 
+// A question that is twice in the list of a respondent counts once: it was
+// two answers of one respondent, and met a minimum of two
+TEST_F(SurveyDesignTest, AQuestionThatIsTwiceInAListIsOneAnswer)
+{
+  EXPECT_FALSE(design_survey({{0, 0, 2}}, {{0, 2, 2, {0, 0}}}).feasible);
+  EXPECT_FALSE(design_survey({{0, 2, 2}}, {{0, 0, 2, {0, 0}}}).feasible);
+
+  const auto r = design_survey({{0, 3, 3}, {1, 2, 3}}, {{0, 2, 2, {1, 0, 1}}, {1, 1, 2, {0, 0}}, {2, 2, 9, {0, 1, 1, 0}}});
+  ASSERT_TRUE(r.feasible);
+  std::string pairs;
+  for (const auto & [respondent, question] : r.assignments)
+    pairs += std::to_string(respondent) + std::to_string(question) + ' ';
+  EXPECT_EQ(pairs, "01 00 10 20 21 ");
+}
+
+// Maximums that stand for no limit add up: that of two respondents went
+// beyond an int, and threw, as did two large minimums, which no survey has
+TEST_F(SurveyDesignTest, BoundsAsLargeAsAnIntAddUp)
+{
+  constexpr int most = std::numeric_limits<int>::max();
+  EXPECT_TRUE(design_survey({{0, 1, most}, {1, 2, most}}, {{0, 0, most, {0, 1}}, {1, 1, most, {1}}}).feasible);
+  EXPECT_FALSE(design_survey({{0, most, most}, {1, most, most}}, {{0, 0, 2, {0, 1}}}).feasible);
+}
+
 TEST_F(SurveyDesignTest, EmptySurvey)
 {
   std::vector<SurveyQuestion> questions;

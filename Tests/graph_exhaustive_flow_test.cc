@@ -4046,7 +4046,7 @@ TEST(ExhaustiveNetApps, SurveysMatchTheOracle)
 {
   Check check("design_survey()");
 
-  const std::vector<std::pair<int, int>> bounds = {{0, 1}, {1, 1}, {0, 2}, {1, 2}};
+  const std::vector<std::pair<int, int>> bounds = {{0, 1}, {1, 1}, {0, 2}, {1, 2}, {2, 2}};
   for (size_t nq = 1; nq <= 2; ++nq)
     for (size_t nr = 1; nr <= 2; ++nr)
       {
@@ -4067,6 +4067,8 @@ TEST(ExhaustiveNetApps, SurveysMatchTheOracle)
                 for (size_t j = 0; j < nq; ++j)
                   if ((pick[nq + 2 * i + 1] >> j) & 1U)
                     eligible.push_back(j);
+                if (i == 0 and not eligible.empty())
+                  eligible.push_back(eligible.front());  // twice, which is once
                 r.push_back({i, lo, hi, eligible});
               }
             Check & c = check;
