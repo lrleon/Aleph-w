@@ -1293,12 +1293,15 @@ namespace Aleph
         through this one, so that it sees the nodes that `sn` shows and
         only the arcs between them.
 
-        It keeps the address of the graph, which must outlive it, and a
-        copy of each filter, as an iterator does: an iterator that takes
-        it as its filter calls its own copies. It calls them as
-        `Filter_Iterator` does: as non-`const` lvalues, with a temporary
-        pointer, an `Arc *` or a `Node *` whatever the type of the ends
-        that the graph gives, and it takes their results as conditions.
+        It keeps the address of the graph and a reference to the filter
+        of the nodes, which must outlive it, and a copy of the filter of
+        the arcs, as an iterator does. An iterator that takes it as its
+        filter copies it: the filter of the nodes, which can hold a set
+        of them, would be copied for the arcs of each node. It calls them
+        as `Filter_Iterator` does: as non-`const` lvalues, with a
+        temporary pointer, an `Arc *` or a `Node *` whatever the type of
+        the ends that the graph gives, and it takes their results as
+        conditions.
 
         @tparam GT Type of the graph.
         @tparam SN Type of the filter of the nodes.
@@ -1315,7 +1318,7 @@ namespace Aleph
       using Arc = typename GT::Arc;
 
       const GT * g; ///< The graph of the arcs
-      SN sn;        ///< The filter of the nodes
+      SN & sn;      ///< The filter of the nodes
       SA sa;        ///< The filter of the arcs
 
       /// Whether `sn` shows `p`

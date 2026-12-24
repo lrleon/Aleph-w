@@ -120,7 +120,7 @@ namespace hamiltonian_detail
           in.insert(it.get_curr(), 0);
         }
       using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-      const Arcs arcs{&g, sn, sa}; // copies, as the iterators take them
+      const Arcs arcs{&g, sn, sa}; // sn itself, and a copy of sa for each iterator
       for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
         {
           Node * p = it.get_curr();

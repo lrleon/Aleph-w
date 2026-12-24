@@ -42,6 +42,8 @@
 #include <hamiltonian.H>
 #include <tpl_graph.H>
 
+#include "graph_filter_catalog.H"
+
 using namespace Aleph;
 
 // =============================================================================
@@ -714,6 +716,47 @@ TEST(HamiltonianShownNodes, ACycleOfFourMeetsTheBoundsBesideAHiddenNode)
   EXPECT_TRUE((Test_Hamiltonian_Sufficiency<Digraph, DSN>()(d)));
   EXPECT_TRUE((Test_Dirac_Condition<Digraph, DSN>()(d)));
   EXPECT_EQ((Test_Dirac_Condition<Digraph, DSN>().find_min_degree_vertex(d).first), 2u);
+}
+
+namespace
+{
+  /// The copies of its filter of the nodes that each function of the tests
+  /// of Hamilton makes on a cycle of n nodes, both ways, as text
+  template <class GT>
+  std::string copies_on_a_cycle(int n)
+  {
+    using SN = graph_filters::Counts_Its_Copies;
+    GT g;
+    Array<typename GT::Node *> p;
+    for (int i = 0; i < n; ++i)
+      p.append(g.insert_node(i));
+    for (int i = 0; i < n; ++i)
+      {
+        auto next = p(size_t((i + 1) % n));
+        g.insert_arc(p(size_t(i)), next, 1);
+        if (g.is_digraph())
+          g.insert_arc(next, p(size_t(i)), 1);
+      }
+
+    Test_Hamiltonian_Sufficiency<GT, SN> ore;
+    Test_Dirac_Condition<GT, SN> dirac;
+    using graph_filters::copies_in;
+    std::string s = std::to_string(copies_in([&] { (void) ore(g); }));
+    s += ' ' + std::to_string(copies_in([&] { (void) dirac(g); }));
+    s += ' ' + std::to_string(copies_in([&] { (void) dirac.min_required_degree(g); }));
+    s += ' ' + std::to_string(copies_in([&] { (void) dirac.find_min_degree_vertex(g); }));
+    return s;
+  }
+} // namespace
+
+// The iterators of the arcs of each node copied the filter of the nodes,
+// which can hold a set of them
+TEST(HamiltonianShownNodes, TheFilterOfTheNodesIsNotCopiedForEachNode)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  using Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  EXPECT_EQ(copies_on_a_cycle<Graph>(100), copies_on_a_cycle<Graph>(10));
+  EXPECT_EQ(copies_on_a_cycle<Digraph>(100), copies_on_a_cycle<Digraph>(10));
 }
 
 // The triangle of the shown nodes satisfies Ore and Dirac, and with its arc

@@ -1221,6 +1221,41 @@ TEST(EulerianUserFilters, AFilterOfTheNodesThatThrowsLeavesTheirCookies)
 
 namespace
 {
+  /// The copies of its filter of the nodes that each function of Euler makes
+  /// on a cycle of n nodes, as text
+  template <class GT>
+  std::string copies_on_a_cycle(size_t n)
+  {
+    using SN = graph_filters::Counts_Its_Copies;
+    GT g;
+    Array<typename GT::Node *> p;
+    for (size_t i = 0; i < n; ++i)
+      p.append(g.insert_node(int(i)));
+    for (size_t i = 0; i < n; ++i)
+      g.insert_arc(p(i), p((i + 1) % n), 1);
+
+    Test_Eulerian<GT, SN> test;
+    Find_Eulerian_Path<GT, SN> find;
+    using graph_filters::copies_in;
+    std::string s = std::to_string(copies_in([&] { EXPECT_EQ(test.compute(g), Eulerian_Type::Cycle); }));
+    s += ' ' + std::to_string(copies_in([&] { EXPECT_TRUE(test.test_degree_only(g)); }));
+    s += ' ' + std::to_string(copies_in([&] { EXPECT_EQ(find(g).path.size(), n); }));
+    return s;
+  }
+} // namespace
+
+// The iterators of the arcs of each node copied the filter of the nodes,
+// which can hold a set of them
+TEST(EulerianUserFilters, TheFilterOfTheNodesIsNotCopiedForEachNode)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  using Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  EXPECT_EQ(copies_on_a_cycle<Graph>(100), copies_on_a_cycle<Graph>(10));
+  EXPECT_EQ(copies_on_a_cycle<Digraph>(100), copies_on_a_cycle<Digraph>(10));
+}
+
+namespace
+{
   /// Two shown nodes, each with a loop, that only a hidden node joins, with
   /// an arc to each or from each: no walk goes along both loops
   template <class GT>

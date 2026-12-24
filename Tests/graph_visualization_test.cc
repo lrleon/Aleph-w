@@ -1424,6 +1424,32 @@ TEST(GraphvizUserFilters, FiltersOfTemporaryPointersGiveTheSubgraph)
   expect_the_path_of_three_nodes<Temporary_Nodes, Temporary_Arcs>();
 }
 
+// The ranks copied the filter of the nodes, which can hold a set of them,
+// for the arcs of each node
+TEST(GraphvizUserFilters, TheFilterOfTheNodesIsNotCopiedForEachNode)
+{
+  using GT = Labeled_Digraph;
+  using SN = graph_filters::Counts_Its_Copies;
+  using graph_filters::copies_in;
+  auto copies_on_a_path = [] (int n)
+    {
+      GT g;
+      auto last = g.insert_node(0);
+      for (int i = 1; i < n; ++i)
+        {
+          auto p = g.insert_node(i);
+          g.insert_arc(last, p, 1);
+          last = p;
+        }
+      To_Graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, SN> to;
+      ostringstream out;
+      string s = to_string(copies_in([&] { to(g, out); }));
+      s += ' ' + to_string(copies_in([&] { to.digraph(g, out); }));
+      return s + ' ' + to_string(copies_in([&] { to.ranks(g, out); }));
+    };
+  EXPECT_EQ(copies_on_a_path(100), copies_on_a_path(10));
+}
+
 // A const filter of the nodes, which the writers build by value: its least
 // label is 0, and the node of a negative label is not written
 TEST(GraphvizUserFilters, AConstFilterOfTheNodesIsValueInitialized)

@@ -312,7 +312,8 @@ namespace Aleph {
     output << std::endl;
 
     using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    const Arcs arcs{&g, SN(), sa}; // those between two shown nodes
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
     for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
@@ -424,7 +425,8 @@ namespace Aleph {
     const std::string arrow = g.is_digraph() ? "->" : "--";
 
     using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    const Arcs arcs{&g, SN(), sa}; // those between two shown nodes
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
     for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
@@ -513,7 +515,8 @@ namespace Aleph {
     const std::string arrow = "->";
 
     using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    const Arcs arcs{&g, SN(), sa}; // those between two shown nodes
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
     for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
@@ -596,7 +599,8 @@ namespace Aleph {
     // without arcs, is in the first rank, and is not written; that rank has
     // no other node only if sn shows none, and then there is no rank
     using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    Arcs arcs{&g, SN(), sa};
+    SN sn = SN();
+    Arcs arcs{&g, sn, sa};
     DynMapTreap<typename GT::Node*, size_t> nodes_table;
     DynList<DynList<typename GT::Node*>> ranks =
       Q_Topological_Sort<GT, Out_Iterator, Arcs>(arcs).ranks(g);

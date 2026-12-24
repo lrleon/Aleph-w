@@ -283,11 +283,9 @@ class Test_Eulerian
   /// sn shows, which the classification and the walk take alike
   using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
 
-  /// The arcs of g that the two filters show together, through copies
-  /// of the filters, as the iterators take them
-  Arcs arcs_of(const GT & g) const
-    noexcept(std::is_nothrow_copy_constructible_v<SN> and
-             std::is_nothrow_copy_constructible_v<SA>)
+  /// The arcs of g that the two filters show together, through the filter
+  /// of the nodes and a copy of that of the arcs, as the iterators take it
+  Arcs arcs_of(const GT & g) const noexcept(std::is_nothrow_copy_constructible_v<SA>)
   {
     return Arcs{&g, sn.get(), sa.get()};
   }
@@ -551,11 +549,9 @@ class Find_Eulerian_Path
   /// sn shows, which the classification and the walk take alike
   using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
 
-  /// The arcs of g that the two filters show together, through copies
-  /// of the filters, as the iterators take them
-  Arcs arcs_of(const GT & g) const
-    noexcept(std::is_nothrow_copy_constructible_v<SN> and
-             std::is_nothrow_copy_constructible_v<SA>)
+  /// The arcs of g that the two filters show together, through the filter
+  /// of the nodes and a copy of that of the arcs, as the iterators take it
+  Arcs arcs_of(const GT & g) const noexcept(std::is_nothrow_copy_constructible_v<SA>)
   {
     return Arcs{&g, sn.get(), sa.get()};
   }
