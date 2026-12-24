@@ -306,118 +306,133 @@ Node *Euclidian_Graph<Node, Arc>::search_node(const Point &point)
   return nullptr;
 }
 
+/** @brief The points of the nodes of a Euclidean graph, with the most
+ *  extreme ones, to draw it.
+ *
+ *  A plane keeps a copy of each point, so that it does not need the graph
+ *  once it is built, and a copy of a plane does not need the other one.
+ *
+ *  @note Before 7.11.2 the extreme points of a copy were those of the plane
+ *        that was copied, also once this was destroyed.
+ *
+ *  @tparam __Euclidian_Graph the type of the graph, as `Euclidian_Graph`.
+ *  @ingroup Graphs
+ */
 template <class __Euclidian_Graph>
 class Abstract_Euclidian_Plane
 {
-  Point *ptr_east_point;
-  Point *ptr_north_point;
-  Point *ptr_west_point;
-  Point *ptr_south_point;
-
   DynArray<Point> points;
 
-  Geom_Number x_node_ratio;
-  Geom_Number y_node_ratio;
+  // The places in points of the most extreme ones, if there is a point
+  size_t east_point = 0;
+  size_t north_point = 0;
+  size_t west_point = 0;
+  size_t south_point = 0;
 
-  Geom_Number x_scale;
-  Geom_Number y_scale;
+  Geom_Number x_node_ratio = 0;
+  Geom_Number y_node_ratio = 0;
+
+  Geom_Number x_scale = 1;
+  Geom_Number y_scale = 1;
+
+  // Adds p, which is an extreme point where it goes beyond the ones that
+  // there are
+  void add(const Point &p)
+  {
+    const size_t last = points.size();
+    points.append(p);
+    if (last == 0)
+      return; // it is the four of them, in the place 0
+
+    if (p.get_x() < points.access(west_point).get_x())
+      west_point = last;
+    if (p.get_y() > points.access(north_point).get_y())
+      north_point = last;
+    if (p.get_x() > points.access(east_point).get_x())
+      east_point = last;
+    if (p.get_y() < points.access(south_point).get_y())
+      south_point = last;
+  }
+
+  // The point in the place at, if there is a point
+  const Point &extreme(const size_t at) const
+  {
+    ah_logic_error_if(points.size() < 1) << "There are no points on plane";
+    return points.access(at);
+  }
 
 public:
-  Abstract_Euclidian_Plane()
-    : ptr_east_point(nullptr), ptr_north_point(nullptr), ptr_west_point(nullptr),
-      ptr_south_point(nullptr), x_node_ratio(0), y_node_ratio(0), x_scale(1), y_scale(1)
-  {
-    // Empty
-  }
+  /// A plane without points
+  Abstract_Euclidian_Plane() = default;
 
+  /// A copy of a plane, with its own points. A move copies too: that of the
+  /// array of points exchanges them, and the places of the extreme ones
+  /// would stay
+  Abstract_Euclidian_Plane(const Abstract_Euclidian_Plane &) = default;
+
+  /// Copy a plane, as the constructor does
+  Abstract_Euclidian_Plane &operator = (const Abstract_Euclidian_Plane &) = default;
+
+  /** @brief A plane with the point of each node of a graph.
+   *
+   *  @param[in] graph the graph.
+   *  @throw std::bad_alloc if there is not enough memory.
+   */
   Abstract_Euclidian_Plane(__Euclidian_Graph &graph)
-    : ptr_east_point(nullptr), ptr_north_point(nullptr), ptr_west_point(nullptr),
-      ptr_south_point(nullptr), x_node_ratio(0), y_node_ratio(0), x_scale(1), y_scale(1)
   {
-    if (graph.get_num_nodes() < 1)
-      return;
-
-    typename __Euclidian_Graph::Node_Iterator itor(graph);
-    points.append(itor.get_curr()->get_position());
-    ptr_west_point = ptr_north_point = ptr_east_point = ptr_south_point = &points.access(0);
-
-    for (int i = 1; itor.has_curr(); itor.next_ne(), ++i)
-      {
-        const Point &p = itor.get_curr()->get_position();
-        points.append(p);
-        if (p.get_x() < ptr_west_point->get_x())
-          ptr_west_point = &points.access(i);
-        if (p.get_y() > ptr_north_point->get_y())
-          ptr_north_point = &points.access(i);
-        if (p.get_x() > ptr_east_point->get_x())
-          ptr_east_point = &points.access(i);
-        if (p.get_y() < ptr_south_point->get_y())
-          ptr_south_point = &points.access(i);
-      }
+    for (typename __Euclidian_Graph::Node_Iterator itor(graph); itor.has_curr(); itor.next_ne())
+      add(itor.get_curr()->get_position());
   }
 
-  ~Abstract_Euclidian_Plane()
-  {
-    /* Empty */
-  }
-
+  /** @brief Add the point of a node.
+   *
+   *  The extreme points are chosen as the points go in; of those that tie,
+   *  the first one. A change through the reference that it returns does not
+   *  choose them again.
+   *
+   *  @param[in] node the node.
+   *  @return the copy of its point that the plane keeps.
+   *  @throw std::domain_error if `node` is null.
+   *  @throw std::bad_alloc if there is not enough memory; then the plane is
+   *         as it was.
+   */
   Point &add_point(typename __Euclidian_Graph::Node *node)
   {
     ah_domain_error_if(node == nullptr) << "node is nullptr";
-    points.append(node->get_position());
-    Point &p = points.top();
-    if (points.size() == 1)
-      ptr_west_point = ptr_north_point = ptr_east_point = ptr_south_point = &points.access(0);
-    else
-      {
-        if (p.get_x() < ptr_west_point->get_x())
-          ptr_west_point = &p;
-        if (p.get_y() > ptr_north_point->get_y())
-          ptr_north_point = &p;
-        if (p.get_x() > ptr_east_point->get_x())
-          ptr_east_point = &p;
-        if (p.get_y() < ptr_south_point->get_y())
-          ptr_south_point = &p;
-      }
-    return p;
+    add(node->get_position());
+    return points.top();
   }
 
-  const Point &get_west_point() const
-  {
-    ah_logic_error_if(points.size() < 1) << "There are no points on plane";
-    return *ptr_west_point;
-  }
+  /// The point that went in with the least x; std::logic_error if there are
+  /// no points
+  const Point &get_west_point() const { return extreme(west_point); }
 
-  const Point &get_north_point() const
-  {
-    ah_logic_error_if(points.size() < 1) << "There are no points on plane";
-    return *ptr_north_point;
-  }
+  /// The point that went in with the greatest y; std::logic_error if there
+  /// are no points
+  const Point &get_north_point() const { return extreme(north_point); }
 
-  const Point &get_east_point() const
-  {
-    ah_logic_error_if(points.size() < 1) << "There are no points on plane";
-    return *ptr_east_point;
-  }
+  /// The point that went in with the greatest x; std::logic_error if there
+  /// are no points
+  const Point &get_east_point() const { return extreme(east_point); }
 
-  const Point &get_south_point() const
-  {
-    ah_logic_error_if(points.size() < 1) << "There are no points on plane";
-    return *ptr_south_point;
-  }
+  /// The point that went in with the least y; std::logic_error if there are
+  /// no points
+  const Point &get_south_point() const { return extreme(south_point); }
 
+  /// The difference of x between the east and the west points; 0 without points
   Geom_Number get_width() const
   {
     if (points.size() < 1)
       return Geom_Number(0);
-    return ptr_east_point->get_x() - ptr_west_point->get_x();
+    return get_east_point().get_x() - get_west_point().get_x();
   }
 
+  /// The difference of y between the north and the south points; 0 without points
   Geom_Number get_height() const
   {
     if (points.size() < 1)
       return Geom_Number(0);
-    return ptr_north_point->get_y() - ptr_south_point->get_y();
+    return get_north_point().get_y() - get_south_point().get_y();
   }
 
   const Geom_Number &get_x_node_ratio() const
