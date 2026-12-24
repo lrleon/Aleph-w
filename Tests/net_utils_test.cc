@@ -15,6 +15,8 @@
 #include <tpl_maxflow.H>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <sstream>
 #include <string>
 #if defined(_WIN32)
 #  include <process.h>
@@ -296,6 +298,58 @@ TEST_F(NetUtilsTest, NetworkToJsonString)
   EXPECT_TRUE(json.find("\"num_nodes\": 4") != std::string::npos);
   EXPECT_TRUE(json.find("\"source\"") != std::string::npos);
   EXPECT_TRUE(json.find("\"sink\"") != std::string::npos);
+}
+
+
+namespace
+{
+  /// An amount in cents, which converts to them and is written in units
+  struct Cents
+  {
+    int cents; ///< the amount
+
+    /// The cents
+    operator int() const { return cents; }
+
+    /// Writes the units
+    friend std::ostream & operator << (std::ostream & out, Cents & c) { return out << c.cents / 100.0; }
+  };
+}
+
+// An infinite capacity was written as inf, which is no JSON
+TEST_F(NetUtilsTest, JsonHasNoInfiniteNumber)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  TestNet net;
+  auto a = net.insert_node(), b = net.insert_node(), c = net.insert_node();
+  net.insert_arc(a, b, inf);
+  net.insert_arc(b, c, 2.5);
+  net.insert_arc(a, c, inf)->flow = inf;
+  net.insert_arc(a, c, 1)->flow = std::numeric_limits<double>::quiet_NaN();
+  export_network_to_json(net, json_file.string());
+  std::ifstream file(json_file);
+  const std::string saved((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+  const std::string json = network_to_json_string(net);
+  EXPECT_EQ(saved, json);
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 1, \"cap\": null, \"flow\": 0}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 1, \"tgt\": 2, \"cap\": 2.5, \"flow\": 0}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 2, \"cap\": null, \"flow\": null}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 2, \"cap\": 1, \"flow\": null}"), std::string::npos) << json;
+  EXPECT_EQ(json.find("inf"), std::string::npos) << json;
+  EXPECT_EQ(json.find("nan"), std::string::npos) << json;
+
+  // A capacity of a byte is a number, and not a character
+  Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, unsigned char>> bytes;
+  auto u = bytes.insert_node(), v = bytes.insert_node();
+  bytes.insert_arc(u, v, 65, 10);
+  EXPECT_NE(network_to_json_string(bytes).find("\"cap\": 65, \"flow\": 10}"), std::string::npos);
+
+  // and another type is written by its operator <<, which may change it
+  Cents price{1250};
+  std::ostringstream out;
+  net_utils_detail::write_json_number(out, price);
+  EXPECT_EQ(out.str(), "12.5");
 }
 
 

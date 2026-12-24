@@ -78,11 +78,13 @@
 #ifndef NET_UTILS_H
 #define NET_UTILS_H
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <random>
 #include <chrono>
 #include <iomanip>
+#include <type_traits>
 #include <tpl_net.H>
 #include <tpl_netcost.H>
 #include <tpl_dynMapTree.H>
@@ -665,6 +667,27 @@ std::string network_to_dot_string(const Net& net,
 // JSON SERIALIZATION
 //==============================================================================
 
+namespace net_utils_detail
+{
+  /// Writes a capacity or a flow in JSON, whose numbers are finite: null
+  /// stands for an infinite one, and for NaN. One of a char is a number too
+  template <typename T>
+  void write_json_number(std::ostream & out, T && x)
+  {
+    using Number = std::remove_cvref_t<T>;
+    if constexpr (std::is_floating_point_v<Number>)
+      if (not std::isfinite(x))
+        {
+          out << "null";
+          return;
+        }
+    if constexpr (std::is_integral_v<Number> and sizeof(Number) == 1)
+      out << int(x);
+    else
+      out << x;
+  }
+} // namespace net_utils_detail
+
 /** @brief Export network to JSON format.
  *
  *  Creates a JSON file with network structure including:
@@ -688,6 +711,9 @@ std::string network_to_dot_string(const Net& net,
  *    ]
  *  }
  *  ```
+ *
+ *  An infinite capacity or flow is `null`, since JSON has no infinite
+ *  number. Before 7.11.2 it was `inf`, which no reader of JSON takes.
  *
  *  @ingroup Networks
  */
@@ -731,9 +757,11 @@ void export_network_to_json(const Net& net, const std::string& filename)
       out << "    {"
           << "\"src\": " << node_ids[net.get_src_node(arc)] << ", "
           << "\"tgt\": " << node_ids[net.get_tgt_node(arc)] << ", "
-          << "\"cap\": " << arc->cap << ", "
-          << "\"flow\": " << arc->flow
-          << "}";
+          << "\"cap\": ";
+      net_utils_detail::write_json_number(out, arc->cap);
+      out << ", \"flow\": ";
+      net_utils_detail::write_json_number(out, arc->flow);
+      out << "}";
     }
   out << "\n  ]\n";
   out << "}\n";
@@ -781,9 +809,11 @@ std::string network_to_json_string(const Net& net)
       out << "    {"
           << "\"src\": " << node_ids[net.get_src_node(arc)] << ", "
           << "\"tgt\": " << node_ids[net.get_tgt_node(arc)] << ", "
-          << "\"cap\": " << arc->cap << ", "
-          << "\"flow\": " << arc->flow
-          << "}";
+          << "\"cap\": ";
+      net_utils_detail::write_json_number(out, arc->cap);
+      out << ", \"flow\": ";
+      net_utils_detail::write_json_number(out, arc->flow);
+      out << "}";
     }
   out << "\n  ]\n";
   out << "}\n";
