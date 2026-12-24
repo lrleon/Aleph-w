@@ -149,6 +149,21 @@ TEST_F(ProjectSelectionTest, APrerequisiteOfAGreatCostIsNotLeftOut)
   EXPECT_EQ(text_of(solve_project_selection<unsigned>({{0, 5U, {1}}, {1, 0U}})), "5 = 5 - 0: 0 1");
 }
 
+// The prerequisites and the selection are ids, whatever they are: they
+// were places in the vector, where 42 was none, and 1 and 0, the other
+// project
+TEST_F(ProjectSelectionTest, TheProjectsGoByTheirIds)
+{
+  EXPECT_EQ(text_of(solve_project_selection<int>({{10, 9, {42}}, {42, -7}})), "2 = 9 - 7: 10 42");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{10, 9, {42}}, {42, -10}})), "0 = 0 - 0:");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{2, 9, {0}}, {1, 5}, {0, -7}, {std::numeric_limits<size_t>::max(), 1}})),
+            "8 = 15 - 7: 2 1 0 " + std::to_string(std::numeric_limits<size_t>::max()));
+
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1}, {8, 1}, {7, 1}}), std::domain_error);
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1, {9}}, {8, 1}}), std::domain_error);
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1, {0}}, {8, 1}}), std::domain_error);
+}
+
 // A loss is not selected for its rounding: 0.4 needs a cost of 0.6, that
 // needs 0.1, that needs 0.4, so that they go together, at a loss of 0.1.
 // With the cost cut down to the sum of the profits, what the rounding of

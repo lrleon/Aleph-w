@@ -3680,15 +3680,17 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
   auto run_in = [&] (const Spec & s, const Spec & p, const auto unit)
         {
           using T = std::remove_const_t<decltype(unit)>;
-          // Project i requires project j for each arc i -> j
+          // Project i requires project j for each arc i -> j; its id is not
+          // its place
+          auto id_of = [] (const int i) { return size_t(20 - 3 * i); };
           std::vector<Project<T>> projects;
           for (int i = 0; i < s.n; ++i)
             {
               std::vector<size_t> pre;
               for (const auto & a : s.arcs)
                 if (a[0] == i)
-                  pre.push_back(size_t(a[1]));
-              projects.emplace_back(size_t(i), T(T(p.w[size_t(i)]) * unit), pre);
+                  pre.push_back(id_of(a[1]));
+              projects.emplace_back(id_of(i), T(T(p.w[size_t(i)]) * unit), pre);
             }
           // The best profit, and the least of the sets that have it, which
           // is in all of them: it is the one that the min cut gives
@@ -3716,7 +3718,7 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
               all += std::max(0L, w);
               if (((least >> i) & 1UL) == 0)
                 continue;
-              want.push_back(size_t(i));
+              want.push_back(id_of(i));
               revenue += std::max(0L, w);
               cost += std::max(0L, -w);
             }
@@ -3742,7 +3744,7 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
                   long profit = 0;
                   bool closed = true;
                   for (int i = 0; i < s.n; ++i)
-                    if (chosen.count(size_t(i)) > 0)
+                    if (chosen.count(id_of(i)) > 0)
                       {
                         profit += long(p.w[size_t(i)]);
                         for (const size_t j : projects[size_t(i)].prerequisites)

@@ -501,7 +501,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
 template <typename Value_Type>
 struct Project
 {
-  size_t id;                          ///< Unique project ID
+  size_t id;                          ///< Unique project ID, any number
   Value_Type profit;                  ///< Profit (positive) or cost (negative)
   std::vector<size_t> prerequisites;  ///< IDs of prerequisite projects
   std::string name;                   ///< Optional name
@@ -519,7 +519,7 @@ template <typename Value_Type>
 struct ProjectSelectionResult
 {
   Value_Type max_profit{0};      ///< Maximum achievable profit
-  std::vector<size_t> selected;  ///< IDs of selected projects
+  std::vector<size_t> selected;  ///< IDs of selected projects, in their order
   Value_Type total_revenue{0};   ///< Sum of positive profits
   Value_Type total_cost{0};      ///< Sum of negative profits (costs)
 };
@@ -547,12 +547,15 @@ struct ProjectSelectionResult
  *  @tparam Value_Type Type for profit values.
  *  @param projects Vector of projects.
  *  @return ProjectSelectionResult with optimal selection.
+ *  @throw std::domain_error if two projects have the same id, or if a
+ *         prerequisite is not the id of a project.
  *  @throw std::overflow_error if, in an integer type, the revenue of the
  *         selection does not fit in it, or the positive profits add up
  *         beyond long long, or beyond the type if it is not smaller.
  *  @note Before 7.11.2 a prerequisite that costs more than half the
  *        largest number of the type was not always selected with the
- *        project that asks for it.
+ *        project that asks for it; and the prerequisites and the selected
+ *        projects were places in `projects`, from 0, and not ids.
  *
  *  @par Example
  *  ```cpp
@@ -579,6 +582,16 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
 
   if (projects.empty())
     return result;
+
+  DynMapTree<size_t, size_t> places;  // of the projects, by their ids
+  for (size_t i = 0; i < projects.size(); ++i)
+    ah_domain_error_if(places.insert(projects[i].id, i) == nullptr)
+      << "solve_project_selection: there are two projects " << projects[i].id;
+  for (const auto &project : projects)
+    for (const size_t prereq : project.prerequisites)
+      ah_domain_error_if(places.search(prereq) == nullptr)
+        << "solve_project_selection: there is no project " << prereq << ", which "
+        << project.id << " asks for";
 
   Sum sum_positive{0};
   for (const auto &project : projects)
@@ -635,8 +648,7 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
 
       // Add prerequisite edges
       for (size_t prereq : projects[i].prerequisites)
-        if (prereq < projects.size())
-          net.insert_arc(project_nodes[i], project_nodes[prereq], uncut);
+        net.insert_arc(project_nodes[i], project_nodes[places.find(prereq)], uncut);
     }
 
   // Solve min-cut (via max-flow)
@@ -684,7 +696,7 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
   for (size_t i = 0; i < projects.size(); ++i)
     if (reachable.contains(project_nodes[i]))
       {
-        result.selected.push_back(i);
+        result.selected.push_back(projects[i].id);
         if (const Sum p = projects[i].profit; p > 0)
           revenue += p;
         else
