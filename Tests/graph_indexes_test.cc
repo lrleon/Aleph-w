@@ -138,3 +138,46 @@ TEST(NodesIndex, BothFamiliesIndexAGraph)
   Arcs_Index<UGraph> arcs(g);
   EXPECT_EQ(arcs.search(p, q, 3), a);
 }
+
+TEST(NodesIndex, ARepeatedInfoInsertsNoNode)
+{
+  DGraph g;
+  Nodes_Index<DGraph> index(g);
+  auto * p = index.insert_in_graph(1);
+  auto * q = index.insert_in_graph(2);
+  g.insert_arc(p, q, 0);
+
+  EXPECT_EQ(index.insert_in_graph(1), nullptr);
+  EXPECT_EQ(index.insert_in_graph(new DGraph::Node(1)), nullptr);
+  EXPECT_EQ(index.search_or_insert_in_graph(2), q);
+  EXPECT_EQ(index.search_or_insert_in_graph(new DGraph::Node(2)), q);
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+  EXPECT_EQ(index.search(1), p);
+}
+
+// The index has another node, or another arc, with the key of the one that
+// is to go: it took that one out of the index
+TEST(NodesIndex, WhatTheIndexDoesNotHaveIsNotRemoved)
+{
+  DGraph g;
+  Nodes_Index<DGraph> nodes(g);
+  auto * p = nodes.insert_in_graph(1);
+  auto * other = g.insert_node(1);
+  EXPECT_THROW(nodes.remove_from_graph(other), std::domain_error);
+  EXPECT_EQ(nodes.search(1), p);
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+
+  Arcs_Index<DGraph> arcs(g);
+  auto * a = arcs.insert_in_graph(p, other, 0);
+  EXPECT_EQ(arcs.insert_in_graph(p, other, 1), nullptr);
+  EXPECT_EQ(g.get_num_arcs(), 1u);
+  auto * parallel = g.insert_arc(p, other, 2);
+  EXPECT_THROW(arcs.remove_from_graph(parallel), std::domain_error);
+  EXPECT_EQ(arcs.search(p, other, 0), a);
+  EXPECT_EQ(g.get_num_arcs(), 2u);
+
+  nodes.remove_from_graph(p); // with its arcs
+  EXPECT_EQ(g.get_num_nodes(), 1u);
+  EXPECT_EQ(g.get_num_arcs(), 0u);
+  EXPECT_EQ(nodes.search(1), nullptr);
+}

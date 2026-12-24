@@ -231,3 +231,81 @@ TYPED_TEST(ExhaustiveIndex, SearchesMatchWhatTheGraphHas)
   nodes.expect();
   arcs_in.expect();
 }
+
+// A second node with an info that the index has was in the graph and not in
+// the index, and its removal took the first one out of the index
+TYPED_TEST(ExhaustiveIndex, ARepeatedInfoGivesTheNodeThatIsThere)
+{
+  using GT = TypeParam;
+  GT g;
+  Index_Graph<GT> idx(g);
+  auto * p = idx.insert_node(42);
+  auto * q = idx.insert_node(7);
+  auto * a = idx.insert_arc(p, q, 1);
+
+  EXPECT_EQ(idx.insert_node(42), p);
+  EXPECT_EQ(idx.insert_node(7), q);
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+  EXPECT_EQ(idx.get_num_nodes(), 2u);
+  EXPECT_EQ(idx.search_node(42), p);
+  EXPECT_EQ(idx.search_arc(p, q), a);
+
+  idx.remove_node(p);
+  EXPECT_EQ(idx.search_node(42), nullptr);
+  EXPECT_EQ(idx.search_node(7), q);
+  EXPECT_EQ(g.get_num_nodes(), 1u);
+  EXPECT_EQ(g.get_num_arcs(), 0u);
+  EXPECT_EQ(idx.get_num_arcs(), 0u);
+}
+
+// The graph can get, apart from the index, a node with the info of another
+// that the index has: it is not the one of the index, whose removal it was
+TYPED_TEST(ExhaustiveIndex, ANodeThatTheIndexDoesNotHaveIsNotRemoved)
+{
+  using GT = TypeParam;
+  GT g;
+  Index_Graph<GT> idx(g);
+  auto * p = idx.insert_node(42);
+  auto * other = g.insert_node(42);
+  g.insert_arc(p, other, 1);
+
+  EXPECT_THROW(idx.remove_node(other), std::domain_error);
+  EXPECT_EQ(idx.search_node(42), p);
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+  EXPECT_EQ(g.get_num_arcs(), 1u);
+
+  IndexNode<GT> nodes(g);
+  auto * kept = nodes.search(42);
+  auto * lost = kept == p ? other : p;
+  EXPECT_EQ(nodes.insert(lost), kept);
+  EXPECT_THROW(nodes.remove_from_graph(lost), std::domain_error);
+  nodes.remove(lost);
+  EXPECT_EQ(nodes.search(42), kept);
+  EXPECT_EQ(nodes.size(), 1u);
+}
+
+// A node with the key of one of the index was taken for it as the end of an
+// arc, which then joined two graphs
+TYPED_TEST(ExhaustiveIndex, AnArcTakesOnlyNodesOfTheIndex)
+{
+  using GT = TypeParam;
+  GT g, h;
+  Index_Graph<GT> idx(g), of_h(h);
+  auto * p = idx.insert_node(42);
+  auto * q = idx.insert_node(7);
+  auto * foreign = of_h.insert_node(42);
+  auto * apart = g.insert_node(42); // of the graph, but not of the index
+  for (auto * end : {foreign, apart})
+    {
+      EXPECT_THROW(idx.insert_arc(end, q, 1), std::domain_error);
+      EXPECT_THROW(idx.insert_arc(q, end, 1), std::domain_error);
+      EXPECT_THROW(idx.insert_arc(end, end, 1), std::domain_error);
+    }
+  EXPECT_EQ(g.get_num_arcs(), 0u);
+  EXPECT_EQ(h.get_num_arcs(), 0u);
+  EXPECT_EQ(h.get_num_arcs(foreign), 0u);
+  EXPECT_EQ(idx.get_num_arcs(), 0u);
+
+  auto * a = idx.insert_arc(p, q, 1);
+  EXPECT_EQ(idx.search_arc(p, q), a);
+}

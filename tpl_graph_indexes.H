@@ -126,6 +126,26 @@ class Nodes_Index : public DynSetTree<typename GT::Node *, Tree, Compare>
       this->insert(it.get_curr());
   }
 
+  // Inserts into the index the node p, which the graph has just taken. It
+  // is out of the graph again, and freed, if the index has another node with
+  // its key, which it gives, or if it has no memory for it, and then it throws
+  GT_Node * index_or_remove(GT_Node * p)
+  {
+    GT_Node * q = nullptr;
+    try
+      {
+        q = *this->search_or_insert(p);
+      }
+    catch (...)
+      {
+        g.remove_node(p);
+        throw;
+      }
+    if (q != p)
+      g.remove_node(p);
+    return q;
+  }
+
 public:
   /**
    * @brief Constructor that initializes the index with existing graph nodes
@@ -154,58 +174,46 @@ public:
   /**
    * @brief Inserts a node into the graph and index.
    *
-   * @param p Node to insert
-   * @return Pointer to the inserted node, or nullptr if insertion failed
+   * @param p Node to insert, made with new
+   * @return Pointer to the inserted node, or nullptr if the index has one
+   *         with its key; then p is freed
+   * @throw bad_alloc if memory allocation fails; then p is freed, and the
+   *        graph and the index are as they were
    */
   GT_Node * insert_in_graph(GT_Node * p)
   {
     g.insert_node(p);
-
-    if (this->insert(p) == nullptr)
-      {
-        g.remove_node(p);
-        return nullptr;
-      }
-
-    return p;
+    return index_or_remove(p) == p ? p : nullptr;
   }
 
   /**
    * @brief Searches for a node in the index and graph, inserting it if not found.
    *
-   * @param p Node to search for or insert
-   * @return Pointer to the found or inserted node
+   * @param p Node to search for or insert, made with new
+   * @return Pointer to the found node, and then p is freed, or to the
+   *         inserted one
+   * @throw bad_alloc if memory allocation fails; then p is freed, and the
+   *        graph and the index are as they were
    */
   GT_Node * search_or_insert_in_graph(GT_Node * p)
   {
     g.insert_node(p);
-    GT_Node ** ptr_node = this->search_or_insert(p);
-    GT_Node * q = *ptr_node;
-
-    if (p != q)
-      g.remove_node(p);
-
-    return q;
+    return index_or_remove(p);
   }
 
   /**
    * @brief Inserts a node with generic content into the graph and index.
    *
    * @param info Node content
-   * @return Pointer to the inserted node, or nullptr if insertion failed
-   * @throw bad_alloc if memory allocation fails
+   * @return Pointer to the inserted node, or nullptr if the index has one
+   *         with its key
+   * @throw bad_alloc if memory allocation fails; then the graph and the
+   *        index are as they were
    */
   GT_Node * insert_in_graph(const GT_Node_Info & info)
   {
     GT_Node * p = g.insert_node(info);
-    
-    if (this->insert(p) == nullptr)
-      {
-        g.remove_node(p);
-        return nullptr;
-      }
-
-    return p;
+    return index_or_remove(p) == p ? p : nullptr;
   }
 
   /**
@@ -213,18 +221,12 @@ public:
    *
    * @param info Node content
    * @return Pointer to the found or inserted node
-   * @throw bad_alloc if memory allocation fails
+   * @throw bad_alloc if memory allocation fails; then the graph and the
+   *        index are as they were
    */
   GT_Node * search_or_insert_in_graph(const GT_Node_Info & info)
   {
-    GT_Node * p = g.insert_node(info);
-    GT_Node ** ptr_node = this->search_or_insert(p);
-    GT_Node * q = *ptr_node;
-
-    if (p != q)
-      g.remove_node(p);
-
-    return q;
+    return index_or_remove(g.insert_node(info));
   }
 
   /**
@@ -273,11 +275,16 @@ public:
    * @brief Removes a node from the graph and index.
    *
    * @param p Node to remove
-   * @throw domain_error if the node is not found in the index
+   * @throw domain_error if the node is not found in the index, also if this
+   *        one has another node with its key; then nothing changes
    */
   void remove_from_graph(GT_Node * p)
   {
-    Tree_Type::find(p); // throws exception if p is not in the index
+    ah_domain_error_if(search(p) != p)
+      << "Nodes_Index::remove_from_graph: the node is not in the index";
+
+    // Without its arcs, its removal asks for no memory
+    graph_index_detail::remove_arcs_of(g, p, [this] (auto a) { g.remove_arc(a); });
     Tree_Type::remove(p);
     g.remove_node(p);
   }
@@ -379,21 +386,30 @@ public:
    * @param src Source node
    * @param tgt Target node
    * @param info Arc content
-   * @return Pointer to the inserted arc, or nullptr if insertion failed
-   * @throw bad_alloc if memory allocation fails
+   * @return Pointer to the inserted arc, or nullptr if the index has one
+   *         with its key
+   * @throw bad_alloc if memory allocation fails; then the graph and the
+   *        index are as they were
    */
   GT_Arc * insert_in_graph(GT_Node * src, GT_Node * tgt,
                            const GT_Arc_Info & info)
   {
     GT_Arc * a = g.insert_arc(src, tgt, info);
-    
-    if (this->insert(a) == nullptr)
+    bool taken = false;
+    try
+      {
+        taken = this->insert(a) != nullptr;
+      }
+    catch (...)
       {
         g.remove_arc(a);
-        return nullptr;
+        throw;
       }
+    if (taken)
+      return a;
 
-    return a;
+    g.remove_arc(a);
+    return nullptr;
   }
 
   /**
@@ -478,11 +494,14 @@ public:
    * @brief Removes an arc from the graph and index.
    *
    * @param a Arc to remove
-   * @throw domain_error if the arc is not found in the index
+   * @throw domain_error if the arc is not found in the index, also if this
+   *        one has another arc with its key; then nothing changes
    */
   void remove_from_graph(GT_Arc * a)
   {
-    Tree_Type::find(a);
+    ah_domain_error_if(Tree_Type::find(a) != a)
+      << "Arcs_Index::remove_from_graph: the arc is not in the index";
+
     Tree_Type::remove(a);
     g.remove_arc(a);
   }

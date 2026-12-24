@@ -136,11 +136,15 @@ public:
     // empty
   }
 
-  /** Creates a new node and inserts it into the graph and the index.
+  /** Gives the node of an info: the one that the index has, or a new
+      one, which it inserts into the graph and into the index.
 
       @param[in] info information to be copied into the node.
-      @return pointer to the new node.
-      @throw bad_alloc if there is not enough memory.
+      @return pointer to the node of the index with the key of `info`.
+      @throw bad_alloc if there is not enough memory; then the graph and
+      the index are as they were.
+      @note Before 7.11.2, with a key that the index had, it inserted into
+      the graph another node, which the index did not see.
    */
   GT_Node * insert_node(const GT_Node_Type & info)
   {
@@ -155,15 +159,19 @@ public:
       @param[in] info information to be copied into the arc. By default
       it is whatever the GT_Arc_Type() constructor gives.
       @return pointer to the new arc.
+      @throw domain_error if a node is not in the index, also if this one
+      has another node with its key; then nothing changes.
       @throw bad_alloc if there is not enough memory.
+      @note Before 7.11.2 a node of another graph went in as an end if the
+      index had one with its key.
    */
   GT_Arc * insert_arc(GT_Node * src, GT_Node * tgt,
                       const GT_Arc_Type & info = GT_Arc_Type())
   {
-    ah_domain_error_if(idx_node.search(src) == nullptr)
+    ah_domain_error_if(idx_node.search(src) != src)
         << "src node not in index";
 
-    ah_domain_error_if(idx_node.search(tgt) == nullptr)
+    ah_domain_error_if(idx_node.search(tgt) != tgt)
         << "tgt node not in index";
 
     return idx_arc.insert_in_graph(src, tgt, info);
@@ -206,23 +214,23 @@ public:
     return idx_arc.search(src, tgt);
   }
 
-  /** Removes node p from the graph and from the index.
+  /** Removes node p and its arcs from the graph and from the index.
 
       @param[in] p pointer to the node to remove
+      @throw domain_error if the node is not in the index, also if this
+      one has another node with its key; then nothing changes.
   */
   void remove_node(GT_Node * p)
   {
-    // remove from the index the arcs that the removal of the node from
-    // the graph frees: those of its list and, in a digraph, whose lists
-    // hold the arcs out, those that come in from other nodes
-    for (typename GT::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
-      idx_arc.remove(it.get_curr());
-    if (g.is_digraph())
-      for (typename GT::Arc_Iterator it(g); it.has_curr(); it.next_ne())
-        if (auto a = it.get_curr(); g.get_tgt_node(a) == p and g.get_src_node(a) != p)
-          idx_arc.remove(a);
+    ah_domain_error_if(not idx_node.take_out(p))
+      << "Index_Graph::remove_node: the node is not in the index";
 
-    return idx_node.remove_from_graph(p);
+    // The arcs that go with the node, those of its list and, in a digraph,
+    // whose lists hold the arcs out, those that come in from other nodes.
+    // Without them, the removal of the node from the graph asks for no
+    // memory: the graph cannot keep a node that the index has lost
+    graph_index_detail::remove_arcs_of(g, p, [this] (GT_Arc * a) { idx_arc.remove_from_graph(a); });
+    g.remove_node(p);
   }
 
   /// Removes arc a from the graph and from the index
