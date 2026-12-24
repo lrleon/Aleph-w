@@ -514,6 +514,250 @@ TEST_F(HamiltonianDigraphTest, DiracCompleteTournament)
 // Main
 // =============================================================================
 
+// =============================================================================
+// A filter of the nodes: the conditions are those of the subgraph of the nodes
+// that it shows and of the arcs between them, whose nodes n counts (T09)
+// =============================================================================
+
+namespace
+{
+  /// Shows the nodes whose numbers are below a bound
+  template <class GT>
+  struct Nodes_Below
+  {
+    int bound = 0;
+
+    bool operator () (typename GT::Node * p) const noexcept { return p->get_info() < bound; }
+  };
+} // namespace
+
+// K3,4 with only its part of three nodes shown: the subgraph is three nodes
+// without arcs, and no condition holds. With n = 7 and the degrees of the
+// whole graph, both held, though no Hamilton cycle has a part of 3 nodes
+// beside one of 4
+TEST_F(HamiltonianUndirectedTest, AFilterOfTheNodesTakesTheirSubgraph)
+{
+  Node * p[7];
+  for (int i = 0; i < 7; ++i)
+    p[i] = add_node(i);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 3; j < 7; ++j)
+      add_edge(p[i], p[j]);
+
+  using Filter = Nodes_Below<Graph>;
+  EXPECT_FALSE((Test_Hamiltonian_Sufficiency<Graph, Filter>(Filter{3})(g)));
+  EXPECT_FALSE((Test_Dirac_Condition<Graph, Filter>(Filter{3})(g)));
+  Test_Dirac_Condition<Graph, Filter> dirac(Filter{3});
+  const auto [degree, node] = dirac.find_min_degree_vertex(g);
+  EXPECT_EQ(degree, 0u);
+  ASSERT_NE(node, nullptr);
+  EXPECT_LT(node->get_info(), 3);
+
+  EXPECT_FALSE(Test_Hamiltonian_Sufficiency<Graph>()(g));
+  EXPECT_FALSE(Test_Dirac_Condition<Graph>()(g));
+}
+
+// A triangle beside three hidden nodes without arcs: the conditions hold on
+// the triangle, of n = 3, whose least degree is 2; with n = 6, Dirac failed
+TEST_F(HamiltonianUndirectedTest, HiddenNodesDoNotCountInN)
+{
+  build_complete_graph(3);
+  for (int i = 3; i < 6; ++i)
+    add_node(i);
+
+  using Filter = Nodes_Below<Graph>;
+  EXPECT_TRUE((Test_Hamiltonian_Sufficiency<Graph, Filter>(Filter{3})(g)));
+  EXPECT_TRUE((Test_Dirac_Condition<Graph, Filter>(Filter{3})(g)));
+  EXPECT_EQ((Test_Dirac_Condition<Graph, Filter>(Filter{3}).min_required_degree(g)), 2u);
+  EXPECT_EQ((Test_Dirac_Condition<Graph, Filter>(Filter{0}).min_required_degree(g)), 0u);
+  EXPECT_FALSE(Test_Dirac_Condition<Graph>()(g));
+  EXPECT_EQ(Test_Dirac_Condition<Graph>().min_required_degree(g), 3u);
+}
+
+// The complete digraph of three nodes beside two hidden ones: Ghouila-Houri
+// holds on it, of n = 3; with n = 5, it failed
+TEST_F(HamiltonianDigraphTest, HiddenNodesDoNotCountInN)
+{
+  Node * p[5];
+  for (int i = 0; i < 5; ++i)
+    p[i] = add_node(i);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      if (i != j)
+        add_arc(p[i], p[j]);
+
+  using Filter = Nodes_Below<Digraph>;
+  EXPECT_TRUE((Test_Dirac_Condition<Digraph, Filter>(Filter{3})(g)));
+  EXPECT_TRUE((Test_Hamiltonian_Sufficiency<Digraph, Filter>(Filter{3})(g)));
+  EXPECT_FALSE(Test_Dirac_Condition<Digraph>()(g));
+}
+
+// Three shown nodes without arcs between them, each with arcs to and from
+// four hidden ones: the subgraph has no arc, and neither Woodall nor
+// Ghouila-Houri holds; with the arcs to the hidden nodes, both held
+TEST_F(HamiltonianDigraphTest, ArcsToHiddenNodesDoNotCount)
+{
+  Node * p[7];
+  for (int i = 0; i < 7; ++i)
+    p[i] = add_node(i);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 3; j < 7; ++j)
+      {
+        add_arc(p[i], p[j]);
+        add_arc(p[j], p[i]);
+      }
+
+  using Filter = Nodes_Below<Digraph>;
+  EXPECT_FALSE((Test_Hamiltonian_Sufficiency<Digraph, Filter>(Filter{3})(g)));
+  EXPECT_FALSE((Test_Dirac_Condition<Digraph, Filter>(Filter{3})(g)));
+  const auto [degree, node] = Test_Dirac_Condition<Digraph, Filter>(Filter{3}).find_min_degree_vertex(g);
+  EXPECT_EQ(degree, 0u);
+  ASSERT_NE(node, nullptr);
+  EXPECT_LT(node->get_info(), 3);
+}
+
+// =============================================================================
+// Filters whose results convert to bool only explicitly, as NodeFilter and
+// ArcFilter admit, with an operator && of their own that gives the same type
+// =============================================================================
+
+namespace
+{
+  /// A result of a filter that converts to bool only explicitly
+  struct Verdict
+  {
+    bool value; ///< What it says
+
+    /// What it says
+    explicit operator bool () const noexcept { return value; }
+
+    /// Both verdicts, as a verdict, which does not convert to bool by itself
+    friend Verdict operator && (Verdict a, Verdict b) noexcept { return {a.value and b.value}; }
+  };
+
+  /// Shows the nodes whose label is not negative
+  template <class GT>
+  struct Verdict_On_Nodes
+  {
+    /// Whether p is shown
+    Verdict operator () (typename GT::Node * p) const noexcept { return {p->get_info() >= 0}; }
+  };
+
+  /// Shows the arcs whose label is not zero
+  template <class GT>
+  struct Verdict_On_Arcs
+  {
+    /// Whether a is shown
+    Verdict operator () (typename GT::Arc * a) const noexcept { return {a->get_info() != 0}; }
+  };
+
+  /// The complete graph or digraph of the nodes 0, 1 and 2 and of a hidden
+  /// node of label -1, inserted second, so that it is the source of some
+  /// arcs and the target of others; the arcs are shown but for that from 0
+  /// to 1 if hide_01
+  template <class GT>
+  void complete_with_a_hidden_node(GT & g, bool hide_01)
+  {
+    const int label[4] = {0, -1, 1, 2};
+    typename GT::Node * p[4];
+    for (int i = 0; i < 4; ++i)
+      p[i] = g.insert_node(label[i]);
+    for (int i = 0; i < 4; ++i)
+      for (int j = g.is_digraph() ? 0 : i + 1; j < 4; ++j)
+        if (i != j)
+          g.insert_arc(p[i], p[j], hide_01 and label[i] == 0 and label[j] == 1 ? 0 : 1);
+  }
+
+  /// The cycle of the nodes 0, 1, 2 and 3, both ways in a digraph, and a
+  /// hidden node of label -1 joined to 0 and to 2 both ways
+  template <class GT>
+  void cycle_of_four_with_a_hidden_node(GT & g)
+  {
+    typename GT::Node * p[4];
+    for (int i = 0; i < 4; ++i)
+      p[i] = g.insert_node(i);
+    auto h = g.insert_node(-1);
+    for (int i = 0; i < 4; ++i)
+      {
+        g.insert_arc(p[i], p[(i + 1) % 4], 1);
+        if (g.is_digraph())
+          g.insert_arc(p[(i + 1) % 4], p[i], 1);
+      }
+    for (int i : {0, 2})
+      {
+        g.insert_arc(h, p[i], 1);
+        g.insert_arc(p[i], h, 1);
+      }
+  }
+} // namespace
+
+// A cycle of four shown nodes meets the bounds of Ore and Dirac, or of
+// Woodall and Ghouila-Houri, which n = 5 would break: the pairs that no arc
+// joins have degrees of sum 4, and each degree is 2. The arcs to the hidden
+// node do not count either
+TEST(HamiltonianShownNodes, ACycleOfFourMeetsTheBoundsBesideAHiddenNode)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  using Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  using SN = Verdict_On_Nodes<Graph>;
+  using DSN = Verdict_On_Nodes<Digraph>;
+
+  Graph g;
+  cycle_of_four_with_a_hidden_node(g);
+  EXPECT_TRUE((Test_Hamiltonian_Sufficiency<Graph, SN>()(g)));
+  EXPECT_TRUE((Test_Dirac_Condition<Graph, SN>()(g)));
+  EXPECT_EQ((Test_Dirac_Condition<Graph, SN>().min_required_degree(g)), 2u);
+  EXPECT_EQ((Test_Dirac_Condition<Graph, SN>().find_min_degree_vertex(g).first), 2u);
+
+  Digraph d;
+  cycle_of_four_with_a_hidden_node(d);
+  EXPECT_TRUE((Test_Hamiltonian_Sufficiency<Digraph, DSN>()(d)));
+  EXPECT_TRUE((Test_Dirac_Condition<Digraph, DSN>()(d)));
+  EXPECT_EQ((Test_Dirac_Condition<Digraph, DSN>().find_min_degree_vertex(d).first), 2u);
+}
+
+// The triangle of the shown nodes satisfies Ore and Dirac, and with its arc
+// from 0 to 1 hidden it does not: degrees and n of the shown subgraph,
+// through filters of verdicts
+TEST_F(HamiltonianUndirectedTest, FiltersOfVerdictsTakeTheShownSubgraph)
+{
+  using SN = Verdict_On_Nodes<Graph>;
+  using SA = Verdict_On_Arcs<Graph>;
+  static_assert(NodeFilter<SN, Graph> and ArcFilter<SA, Graph>);
+  for (bool hide_01 : {false, true})
+    {
+      Graph k;
+      complete_with_a_hidden_node(k, hide_01);
+      EXPECT_EQ((Test_Hamiltonian_Sufficiency<Graph, SN, SA>()(k)), not hide_01) << hide_01;
+      EXPECT_EQ((Test_Dirac_Condition<Graph, SN, SA>()(k)), not hide_01) << hide_01;
+      EXPECT_EQ((Test_Dirac_Condition<Graph, SN, SA>().min_required_degree(k)), 2u);
+      const auto [degree, node] = Test_Dirac_Condition<Graph, SN, SA>().find_min_degree_vertex(k);
+      EXPECT_EQ(degree, hide_01 ? 1u : 2u);
+      ASSERT_NE(node, nullptr);
+      EXPECT_GE(node->get_info(), 0);
+    }
+}
+
+// The same in a digraph: Woodall and Ghouila-Houri on the complete digraph
+// of the shown nodes
+TEST_F(HamiltonianDigraphTest, FiltersOfVerdictsTakeTheShownSubgraph)
+{
+  using SN = Verdict_On_Nodes<Digraph>;
+  using SA = Verdict_On_Arcs<Digraph>;
+  static_assert(NodeFilter<SN, Digraph> and ArcFilter<SA, Digraph>);
+  for (bool hide_01 : {false, true})
+    {
+      Digraph k;
+      complete_with_a_hidden_node(k, hide_01);
+      EXPECT_EQ((Test_Hamiltonian_Sufficiency<Digraph, SN, SA>()(k)), not hide_01) << hide_01;
+      EXPECT_EQ((Test_Dirac_Condition<Digraph, SN, SA>()(k)), not hide_01) << hide_01;
+      const auto [degree, node] = Test_Dirac_Condition<Digraph, SN, SA>().find_min_degree_vertex(k);
+      EXPECT_EQ(degree, hide_01 ? 1u : 2u);
+      ASSERT_NE(node, nullptr);
+      EXPECT_GE(node->get_info(), 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
