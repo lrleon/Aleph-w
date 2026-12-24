@@ -578,10 +578,10 @@ namespace Aleph
 
     /** @brief Split the tree according to a key that could be in the tree
 
-        `split_dup(key, t1, t2)` splits the tree according to `key` in two
-        trees `t1` which contains the keys lesser or equal than `key` and
-        `t2` which contains the keys greater than `key`, as the other trees
-        do. It splits with the comparison criteria of the tree.
+        `split_key_dup(key, t1, t2)` splits the tree according to `key` in
+        two trees `t1` which contains the keys lesser or equal than `key`
+        and `t2` which contains the keys greater than `key`, as the other
+        trees do. It splits with the comparison criteria of the tree.
 
         @param[in] key for splitting
         @param[out] t1 resulting tree with the keys lesser or equal than `key`
