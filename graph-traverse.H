@@ -48,6 +48,7 @@
 #include <cassert>
 #include <tpl_agraph.H>
 #include <tpl_arrayStack.H>
+#include <tpl_arrayQueue.H>
 #include <tpl_dynListStack.H>
 #include <tpl_dynListQueue.H>
 
@@ -82,6 +83,17 @@ inline constexpr bool marks_when_found = false;
 /// A queue of lists gives the arcs back in the order in which they went in.
 template <>
 inline constexpr bool marks_when_found<DynListQueue> = true;
+
+/// And so does a queue in an array.
+template <>
+inline constexpr bool marks_when_found<ArrayQueue> = true;
+
+/// And one of fixed capacity, which then needs room for an arc for each
+/// node, and not for each arc: those to the nodes not yet visited of a
+/// complete digraph of 60 nodes do not fit in the 1024 items that it has
+/// if it is not given a capacity.
+template <>
+inline constexpr bool marks_when_found<FixedQueue> = true;
 } // namespace graph_traverse_detail
 /// @endcond
 } // namespace Aleph
@@ -97,21 +109,22 @@ inline constexpr bool marks_when_found<DynListQueue> = true;
     @tparam Q Queue type: ArrayStack for DFS, DynListQueue for BFS
     @tparam Show_Arc Arc filter functor
 
-    @note A queue (`DynListQueue`) marks a node `GT_Processing` when an
-          arc finds it; any other frontier, as a stack, leaves it
-          unmarked until it visits it. Then `operator()(start, op)` and
-          `exec()` put in a queue only the arc that finds a node, and in a
-          stack every arc to a node not yet visited, so that the stack
-          can hold an arc for each arc of the graph: the node that a
-          later arc finds is visited from there, as in a depth-first
-          search. The overload with an operation for the arcs puts in,
-          with any frontier, every arc to a node not yet visited, and
-          calls `arc_op` for each one. Before 7.11.2 a stack marked a node
-          when an arc found it too, so that a filter or an operation that
-          reads the marks saw it marked, and `operator()(start, op)` and
-          `exec()` visited in an order that no depth-first search gives:
-          with the arcs 0→1, 0→2, 0→3 and 3→1, they visited 0, 3, 2 and 1,
-          where 1 comes before 2 because 3 finds it.
+    @note A queue of the library (`DynListQueue`, `ArrayQueue` or
+          `FixedQueue`) marks a node `GT_Processing` when an arc finds
+          it; any other frontier, as a stack, leaves it unmarked until it
+          visits it. Then `operator()(start, op)` and `exec()` put in a
+          queue only the arc that finds a node, and in a stack every arc
+          to a node not yet visited, so that the stack can hold an arc
+          for each arc of the graph: the node that a later arc finds is
+          visited from there, as in a depth-first search. The overload
+          with an operation for the arcs puts in, with any frontier,
+          every arc to a node not yet visited, and calls `arc_op` for
+          each one. Before 7.11.2 a stack marked a node when an arc found
+          it too, so that a filter or an operation that reads the marks
+          saw it marked, and `operator()(start, op)` and `exec()` visited
+          in an order that no depth-first search gives: with the arcs
+          0→1, 0→2, 0→3 and 3→1, they visited 0, 3, 2 and 1, where 1
+          comes before 2 because 3 finds it.
 
     @note The stack of `Graph_Traverse_DFS`, and the frontier when `Q`
           is not given, is an `ArrayStack`, which takes memory only when

@@ -1247,7 +1247,8 @@ namespace
 
   // Every simple graph of up to max_nodes nodes, and every multigraph of
   // the harness's domain of 3 nodes and 3 arcs, unmasked and with the arc
-  // 1 hidden, for the four frontiers
+  // 1 hidden, for the stacks and the queues that can be a frontier and for
+  // a stack and a queue that graph-traverse.H does not list
   template <class GT>
   void check_every_small_graph(int max_nodes)
   {
@@ -1259,6 +1260,8 @@ namespace
         check_orders<GT, DynListStack>(check, s, hidden, true, false);
         check_orders<GT, Unlisted_Stack>(check, s, hidden, true, false);
         check_orders<GT, DynListQueue>(check, s, hidden, false, true);
+        check_orders<GT, ArrayQueue>(check, s, hidden, false, true);
+        check_orders<GT, FixedQueue>(check, s, hidden, false, true);
         check_orders<GT, Unlisted_Queue>(check, s, hidden, false, false);
       };
     const size_t simple = graph_harness::for_each_simple_graph(1, max_nodes, directed,
@@ -1290,6 +1293,42 @@ TEST(GraphTraverseOrders, TheDepthFirstTraversalsKeepTheirArcsInAnArray)
   static_assert(std::is_same_v<Graph_Traverse_Generator<GT, Itor>,
                                Graph_Traverse_DFS_Generator<GT, Itor>>);
   static_assert(not graph_traverse_detail::marks_when_found<ArrayStack>);
+}
+
+// A FixedQueue holds an arc for each node that waits for its visit, 59 on a
+// complete digraph of 60 nodes, whose 1711 arcs that lead at once to a node
+// not yet visited do not fit in its 1024 items
+TEST(GraphTraverseOrders, AFixedQueueHoldsAnArcForEachNodeOfACompleteDigraph)
+{
+  using GT = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  using Itor = Node_Arc_Iterator<GT>;
+  constexpr int n = 60;
+  GT g;
+  Array<GT::Node *> nodes;
+  for (int i = 0; i < n; ++i)
+    nodes.append(g.insert_node(i));
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j)
+      if (i != j)
+        g.insert_arc(nodes(size_t(i)), nodes(size_t(j)), 1);
+
+  Graph_Traverse<GT, Itor, FixedQueue> t(g);
+  Array<int> by_op, by_exec, by_generator;
+  EXPECT_EQ(t(nodes(0), [&] (GT::Node * p) { by_op.append(p->get_info()); return true; }), size_t(n));
+  EXPECT_EQ(t.exec(nodes(0), [&] (GT::Node * p, GT::Arc *) { by_exec.append(p->get_info()); return true; }),
+            size_t(n));
+  Graph_Traverse_Generator<GT, Itor, FixedQueue> generator(g);
+  for (GT::Node * p : generator.traverse(nodes(0)))
+    by_generator.append(p->get_info());
+
+  // The start and then its neighbors, in the order of its arcs
+  Array<int> want;
+  want.append(0);
+  for (Itor it(nodes(0)); it.has_curr(); it.next_ne())
+    want.append(it.get_tgt_node()->get_info());
+  EXPECT_TRUE(by_op == want);
+  EXPECT_TRUE(by_exec == want);
+  EXPECT_TRUE(by_generator == want);
 }
 
 template <class GT>
