@@ -284,20 +284,6 @@ typename Net::Flow_Type reduced_cost(const Net &net, typename Net::Arc *arc, boo
 
 namespace mincost_detail
 {
-  // Whether two totals of flow are the same: exactly, or, for a floating
-  // type, but for rounding, as check_network() takes them
-  template <typename Flow_Type>
-  bool same_total(const Flow_Type & a, const Flow_Type & b) noexcept
-  {
-    if constexpr (std::is_floating_point_v<Flow_Type>)
-      return std::abs(a - b) <= std::max(std::abs(a), std::abs(b)) * 1e-9;
-    else
-      return a == b;
-  }
-} // namespace mincost_detail
-
-namespace mincost_detail
-{
 /// ssp_shortest_path(), with the distances in Sum. If Checked, a node
 /// is reached when it is in the tree, and a distance at the largest
 /// number is one; a node that only paths beyond Sum reach throws
@@ -959,8 +945,9 @@ struct TransshipmentResult
  *  @return TransshipmentResult with feasibility and cost.
  *
  *  @throws std::range_error if the demand of a node is the least number
- *  of a signed integer type, as INT_MIN, whose negation does not fit;
- *  before anything changes. One above it, as INT_MIN + 1, is a demand.
+ *  of a signed integer type, as INT_MIN, whose negation does not fit (one
+ *  above it, as INT_MIN + 1, is a demand), or if the supplies add up
+ *  beyond the type, and the demands to the same; before anything changes.
  *  @throws std::bad_alloc if there is not enough memory,
  *  std::domain_error if the network has a cycle of negative cost, or
  *  std::overflow_error if the cost of the flow, or a sum of costs within,
@@ -1018,8 +1005,7 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
   // balance. The least number of a signed integer type is refused before
   // anything changes, as its negation, the capacity of its arc to the
   // super sink, overflowed
-  Flow_Type total_supply{0};
-  Flow_Type total_demand{0};
+  netcost_detail::Flow_Total<Flow_Type> total_supply, total_demand;
   auto demands = Array<std::pair<Node *, Flow_Type>>::create_reserved(net.get_num_nodes());
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     {
@@ -1029,10 +1015,13 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
           << "solve_transshipment: the demand of a node is the least number of its type";
       demands.append(std::make_pair(it.get_curr_ne(), d));
       if (d > 0)
-        total_supply += d;
+        total_supply.add(d);
       else
-        total_demand -= d;
+        total_demand.add(Flow_Type(-d));
     }
+  const bool balanced = netcost_detail::same_total(total_supply, total_demand);
+  ah_range_error_if(balanced and total_supply.carries != 0)
+    << "solve_transshipment: the total of the supplies does not fit in its type";
 
   // The flow starts at zero: the paths of least cost took the flow of the
   // arcs as their start, and a second call shipped the demands again over
@@ -1044,14 +1033,14 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
     it.get_curr_ne()->flow = Flow_Type{0};
 
   // Check balance
-  if (not mincost_detail::same_total(total_supply, total_demand))
+  if (not balanced)
     {
       result.feasible = false;
       return result;
     }
 
   // Zero total flow: trivially feasible with no flow needed.
-  if (total_supply == Flow_Type{0})
+  if (total_supply.is_zero())
     {
       result.feasible = true;
       return result;
@@ -1314,6 +1303,8 @@ struct TransportationResult
  *
  *  @throws std::invalid_argument if costs.size() != supplies.size(), any
  *          costs[i].size() != demands.size(), or any supply/demand is negative.
+ *  @throws std::range_error if the supplies add up beyond the type, and
+ *          the demands to the same.
  *  @throws std::overflow_error if the cost of the shipments, or a sum of
  *          costs within, does not fit, as successive_shortest_paths(). A
  *          cost of the largest number is a cost, and not a forbidden route.
@@ -1370,28 +1361,29 @@ TransportationResult<Cost_Type> solve_transportation(const std::vector<Cost_Type
 
   // Compute totals first — needed both for the early-exit guard and the
   // balance check that follows.
-  Cost_Type total_supply = Cost_Type{0};
-  Cost_Type total_demand = Cost_Type{0};
+  netcost_detail::Flow_Total<Cost_Type> total_supply, total_demand;
   for (auto s : supplies)
-    total_supply += s;
+    total_supply.add(s);
   for (auto d : demands)
-    total_demand += d;
+    total_demand.add(d);
 
   // If either side is empty no graph can be built: it is feasible if both
   // totals are zero, exactly. Within the rounding of each other, an
   // infinite supply without destinations was feasible
   if (m == 0 or n == 0)
     {
-      result.feasible = total_supply == Cost_Type{0} and total_demand == Cost_Type{0};
+      result.feasible = total_supply.is_zero() and total_demand.is_zero();
       return result;
     }
 
   // Check supply-demand balance for the non-trivial case, but for rounding
-  if (not mincost_detail::same_total(total_supply, total_demand))
+  if (not netcost_detail::same_total(total_supply, total_demand))
     {
       result.feasible = false;
       return result;
     }
+  ah_range_error_if(total_supply.carries != 0)
+    << "solve_transportation: the total of the supplies does not fit in its type";
 
   Net net;
 

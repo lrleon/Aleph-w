@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <tpl_array.H>
 #include <tpl_mincost.H>
 #include <tpl_netcost.H>
 
@@ -924,6 +925,88 @@ TEST(TransportationValidationTest, EachSupplyAndDemandIsJudged)
   EXPECT_FALSE(solve_transportation<double>({}, {inf}, {}).feasible);
   EXPECT_TRUE(solve_transportation<double>({0, 0}, {}, std::vector<std::vector<double>>(2)).feasible);  // std-interop: its interface takes std::vector
   EXPECT_FALSE(solve_transportation<double>({1e-300}, {}, std::vector<std::vector<double>>(1)).feasible);  // std-interop: its interface takes std::vector
+}
+
+namespace
+{
+  using netcost_detail::same_total;
+
+  /// Whether a total of three amounts of T, a type of 8 bits, is the exact
+  /// one, with the times that it passed the type, for every pair of them
+  /// and each corner; and whether two totals are the same only if they are
+  template <typename T>
+  void expect_exact_totals()
+  {
+    const int most = std::numeric_limits<T>::max();
+    size_t wrong = 0;
+    for (int a = 0; a <= most; ++a)
+      for (int b = 0; b <= most; ++b)
+        for (const int c : {0, 1, most / 2, most - 1, most})
+          {
+            netcost_detail::Flow_Total<T> total, other;
+            for (const int x : {a, b, c})
+              total.add(T(x));
+            other.add(T(a));
+            other.add(T(c));
+            const int exact = a + b + c;
+            wrong += int(total.sum) + int(total.carries) * (most + 1) != exact
+              or total.is_zero() != (exact == 0) or same_total(total, other) != (b == 0);
+          }
+    EXPECT_EQ(wrong, 0u);
+  }
+}
+
+// The supplies and the demands are not the same if they differ in a number
+// of times the type: four supplies of 2^30 in an int, with no demand, were
+// 0, and all was shipped. If they are the same, that flow does not fit,
+// and it throws, before anything changes
+TEST(TransportationValidationTest, TotalsBeyondTheTypeAreNotOthers)
+{
+  expect_exact_totals<signed char>();
+  expect_exact_totals<unsigned char>();
+
+  constexpr int e30 = 1 << 30;
+  const auto none = solve_transportation<int>({e30, e30, e30, e30}, {}, {{}, {}, {}, {}});
+  EXPECT_FALSE(none.feasible);
+  EXPECT_FALSE(solve_transportation<int>({e30, e30, 1}, {1}, {{0}, {0}, {0}}).feasible);
+  EXPECT_THROW((void) solve_transportation<int>({e30, e30}, {e30, e30}, {{0, 0}, {0, 0}}), std::range_error);
+  EXPECT_TRUE(solve_transportation<int>({e30, e30 - 1}, {e30 - 1, e30}, {{0, 0}, {0, 0}}).feasible);
+
+  // In a double, finite amounts whose sum is not
+  constexpr double most = std::numeric_limits<double>::max(), big = 0.75 * most;
+  EXPECT_THROW((void) solve_transportation<double>({big, big}, {big, big}, {{0, 0}, {0, 0}}), std::range_error);
+  EXPECT_FALSE(solve_transportation<double>({big, big}, {big, big / 2}, {{0, 0}, {0, 0}}).feasible);
+  EXPECT_FALSE(solve_transportation<double>({big, big, big}, {big, big}, {{0, 0}, {0, 0}, {0, 0}}).feasible);
+  auto total = [] (const Array<double> & amounts)
+    {
+      netcost_detail::Flow_Total<double> t;
+      for (const double x : amounts)
+        t.add(x);
+      return t;
+    };
+  EXPECT_TRUE(same_total(total({big, big, big, big, big}), total({most, most, most, big})));
+  EXPECT_EQ(total({big, big, big, big, big}).carries, 2u); // 3.75 times the largest number
+  EXPECT_TRUE(same_total(total({most}), total({most, 0x1p970})));
+  EXPECT_EQ(total({most}).carries, 0u);
+  EXPECT_EQ(total({most, 0x1p970}).carries, 1u);
+  EXPECT_FALSE(same_total(total({most, most}), total({most})));
+  for (const Array<double> & amounts : {Array<double>({most, most}), Array<double>({}), Array<double>({1.0})})
+    EXPECT_FALSE(same_total(total({std::numeric_limits<double>::infinity()}), total(amounts)));
+
+  using Net = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, int>>;
+  auto supply = [] (Net::Node * p) { return p->get_info(); };
+  Net alone;
+  for (int i = 0; i < 4; ++i)
+    alone.insert_node(e30);
+  EXPECT_FALSE(solve_transshipment(alone, supply).feasible);
+
+  Net pairs;
+  for (int i = 0; i < 2; ++i)
+    pairs.insert_arc(pairs.insert_node(e30), pairs.insert_node(-e30), e30, 1)->flow = 5;
+  EXPECT_THROW((void) solve_transshipment(pairs, supply), std::range_error);
+  EXPECT_EQ(pairs.get_num_nodes(), 4u);
+  for (Arc_Iterator<Net> it(pairs); it.has_curr(); it.next_ne())
+    EXPECT_EQ(it.get_curr_ne()->flow, 5);
 }
 
 int main(int argc, char** argv)
