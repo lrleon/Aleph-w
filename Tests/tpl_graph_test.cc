@@ -692,6 +692,30 @@ TEST_F(PathTest, PathIterator)
   EXPECT_EQ(node_count, 3);
 }
 
+// On the last node both threw overflow_error, instead of giving no arc
+TEST_F(PathTest, PairsAndTuplesOfEachNode)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+  path.append(arcs[1]);
+
+  Path<Graph>::Iterator it(path);
+  for (size_t i = 0; i < 3; ++i, it.next())
+    {
+      SCOPED_TRACE(testing::Message() << "node " << i);
+      Graph::Arc * const arc = i < 2 ? arcs[i] : nullptr;
+      EXPECT_EQ(it.get_pair(), std::make_pair(nodes[i], arc));
+      EXPECT_EQ(it.get_tuple(), std::make_tuple(nodes[i], arc));
+      EXPECT_EQ(it.get_tuple_ne(), it.get_tuple());
+    }
+  EXPECT_THROW((void) it.get_pair(), std::overflow_error);
+  EXPECT_THROW((void) it.get_tuple(), std::overflow_error);
+
+  const Path<Graph> empty(g);
+  EXPECT_THROW((void) Path<Graph>::Iterator(empty).get_pair(), std::overflow_error);
+  EXPECT_THROW((void) Path<Graph>::Iterator(empty).get_tuple(), std::overflow_error);
+}
+
 TEST_F(PathTest, PathNodesList)
 {
   Path<Graph> path(g, nodes[0]);

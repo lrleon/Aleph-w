@@ -4486,10 +4486,12 @@ namespace Aleph
             the second element its outcoming arc
             \throw overflow_error if path is empty of iterator has not
             current node
+            \note Before 7.11.2 it threw `overflow_error` on the last node
         */
       std::pair<Node *, Arc *> get_pair() const
       {
-        return std::make_pair(get_current_node(), get_current_arc());
+        const Path_Desc & here = this->get_curr_path_desc();
+        return std::make_pair(here.node, here.arc);
       }
 
       /** Return a tuple with the current node and arc
@@ -4501,10 +4503,12 @@ namespace Aleph
             the second element its outcoming arc
             \throw overflow_error if path is empty of iterator has not
             current node
+            \note Before 7.11.2 it threw `overflow_error` on the last node
         */
       std::tuple<Node *, Arc *> get_tuple() const
       {
-        return std::make_tuple(get_current_node(), get_current_arc());
+        const Path_Desc & here = this->get_curr_path_desc();
+        return std::make_tuple(here.node, here.arc);
       }
 
       std::tuple<Node *, Arc *> get_tuple_ne() const noexcept
