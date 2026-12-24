@@ -67,6 +67,11 @@
 # ifndef TPL_INDEXGRAPH
 # define TPL_INDEXGRAPH
 
+# include <memory>
+# include <utility>
+
+# include <ahSort.H>
+# include <tpl_array.H>
 # include <tpl_indexNode.H>
 # include <tpl_indexArc.H>
 
@@ -246,37 +251,121 @@ public:
   size_t get_num_nodes() const { return idx_node.size(); }
 };
 
+  /// The parts of are_equal()
+  namespace are_equal_detail
+  {
+    /// An arc, with the places of its ends among the nodes in order
+    template <class GT>
+    struct Placed_Arc
+    {
+      size_t src = 0;                   ///< that of its source, or the first one
+      size_t tgt = 0;                   ///< that of its target, or the last one
+      typename GT::Arc * arc = nullptr; ///< the arc
+
+      /// Whether its ends go before those of `a`
+      bool operator < (const Placed_Arc & a) const noexcept
+      {
+        return src < a.src or (src == a.src and tgt < a.tgt);
+      }
+    };
+
+    /** The nodes of a graph, in the order of their infos.
+
+        @tparam GT the graph type.
+        @param[in] g the graph.
+        @return the nodes.
+        @throw bad_alloc if there is not enough memory.
+    */
+    template <class GT>
+    Array<typename GT::Node *> nodes_in_order(const GT & g)
+    {
+      auto nodes = Array<typename GT::Node *>::create_reserved(g.get_num_nodes());
+      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        nodes.append(it.get_curr_ne());
+      in_place_sort(nodes, Dft_Node_Cmp<GT>());
+      return nodes;
+    }
+
+    /** The arcs of a graph, in the order of the places of their ends.
+
+        If the graph is not directed, the first end of an arc is the one
+        whose place is less.
+
+        @tparam GT the graph type.
+        @param[in] g the graph.
+        @param[in] nodes its nodes, in the order of their infos, all of them
+        different.
+        @return the arcs.
+        @throw bad_alloc if there is not enough memory.
+    */
+    template <class GT>
+    Array<Placed_Arc<GT>> arcs_in_order(const GT & g, const Array<typename GT::Node *> & nodes)
+    {
+      // p is among those from low to high - 1
+      auto place_of = [&nodes, less = Dft_Node_Cmp<GT>()] (typename GT::Node * p)
+        {
+          size_t low = 0;
+          for (size_t high = nodes.size(); high - low > 1; )
+            if (const size_t middle = low + (high - low) / 2; less(p, nodes(middle)))
+              high = middle;
+            else
+              low = middle;
+          return low;
+        };
+
+      auto arcs = Array<Placed_Arc<GT>>::create_reserved(g.get_num_arcs());
+      for (Arc_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        {
+          typename GT::Arc * a = it.get_curr_ne();
+          size_t src = place_of(g.get_src_node(a)), tgt = place_of(g.get_tgt_node(a));
+          if (not g.is_digraph() and tgt < src)
+            std::swap(src, tgt);
+          arcs.append(Placed_Arc<GT>{src, tgt, a});
+        }
+      in_place_sort(arcs);
+      return arcs;
+    }
+  } // namespace are_equal_detail
+
   template <AlephGraph GT> inline
   bool are_equal(const GT & g1, const GT & g2)
   {
-    if (g1.vsize() != g2.vsize() or g1.esize() != g2.esize())
+    if (std::addressof(g1) == std::addressof(g2))
+      return true;
+
+    if (g1.vsize() != g2.vsize() or g1.esize() != g2.esize() or g1.is_digraph() != g2.is_digraph())
       return false;
 
-    {
-      IndexNode<GT> t2(const_cast<GT&>(g2));
-      if (not g1.all_nodes([&t2] (auto p)
-                           {
-                             auto q = t2.search(p);
-                             if (q == nullptr)
-                               return false;
-                             GT::map_nodes(p, q);
-                             return true;
-                           }))
-        return false;
-    }
+    // The infos of the nodes: the two graphs must have the same ones, and
+    // then each one must tell a node from the others
+    const auto nodes1 = are_equal_detail::nodes_in_order(g1);
+    const auto nodes2 = are_equal_detail::nodes_in_order(g2);
+    const Dft_Node_Cmp<GT> less{};
+    bool repeated = false;
+    for (size_t i = 0; i < nodes1.size(); ++i)
+      {
+        if (less(nodes1(i), nodes2(i)) or less(nodes2(i), nodes1(i)))
+          return false;
+        repeated = repeated or (i > 0 and not less(nodes1(i - 1), nodes1(i)));
+      }
+    ah_domain_error_if(repeated)
+      << "are_equal: some nodes have the same info, which does not tell one from another";
 
-    IndexArc<GT> t2(const_cast<GT&>(g2));
-    return g1.all_arcs([idx = &t2, &g1] (auto a)
-                       {
-                         auto s1 = g1.get_src_node(a);
-                         auto t1 = g1.get_tgt_node(a);
-                         auto s2 = mapped_node<GT>(s1);
-                         auto t2 = mapped_node<GT>(t1);
-                         auto a2 = idx->search(s2, t2);
-                         if (a2 == nullptr)
-                           return false;
-                         return a2->get_info() == a->get_info();
-                       });
+    // The arcs between each two nodes, in any order: the next one of g1 is
+    // matched with one of g2 that is still free, which goes to its place
+    const auto arcs1 = are_equal_detail::arcs_in_order(g1, nodes1);
+    auto arcs2 = are_equal_detail::arcs_in_order(g2, nodes2);
+    for (size_t i = 0; i < arcs1.size(); ++i)
+      {
+        size_t j = i;
+        while (j < arcs2.size() and not (arcs1(i) < arcs2(j)) and not (arcs2(j) < arcs1(i))
+               and not (arcs2(j).arc->get_info() == arcs1(i).arc->get_info()))
+          ++j;
+        if (j == arcs2.size() or arcs1(i) < arcs2(j) or arcs2(j) < arcs1(i))
+          return false;
+        std::swap(arcs2(i), arcs2(j));
+      }
+    return true;
   }
 
 }
