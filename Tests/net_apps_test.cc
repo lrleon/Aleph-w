@@ -118,6 +118,105 @@ TEST_F(ProjectSelectionTest, ChainDependency)
   EXPECT_GE(result.max_profit, 70.0);
 }
 
+namespace
+{
+  /// A selection of projects, as a text
+  template <typename T>
+  std::string text_of(const ProjectSelectionResult<T> & r)
+  {
+    std::ostringstream out;
+    out << r.max_profit << " = " << r.total_revenue << " - " << r.total_cost << ':';
+    for (const size_t project : r.selected)
+      out << ' ' << project;
+    return out.str();
+  }
+}
+
+// A prerequisite that costs more than half the largest number of the type
+// goes with the project that asks for it: the arc between them had that
+// capacity, the min cut went through it, and the project was selected
+// without its prerequisite, for a profit that no selection has. And the
+// profits add up beyond an int, where each one of the selection fits
+TEST_F(ProjectSelectionTest, APrerequisiteOfAGreatCostIsNotLeftOut)
+{
+  EXPECT_EQ(text_of(solve_project_selection<int>({{0, 1'500'000'000, {1}}, {1, -1'400'000'000}})),
+            "100000000 = 1500000000 - 1400000000: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{0, 2'000'000'000, {2}}, {1, 2'000'000'000, {3}},
+                                                  {2, -1'000'000'000}, {3, -2'100'000'000}})),
+            "1000000000 = 2000000000 - 1000000000: 0 2");
+  EXPECT_EQ(text_of(solve_project_selection<double>({{0, 1.5e308, {1}}, {1, -1.25e308}})),
+            "2.5e+307 = 1.5e+308 - 1.25e+308: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<unsigned>({{0, 5U, {1}}, {1, 0U}})), "5 = 5 - 0: 0 1");
+}
+
+// A loss is not selected for its rounding: 0.4 needs a cost of 0.6, that
+// needs 0.1, that needs 0.4, so that they go together, at a loss of 0.1.
+// With the cost cut down to the sum of the profits, what the rounding of
+// 0.5 - 0.4 left took them for a profit of 0
+TEST_F(ProjectSelectionTest, ALossOfTenthsIsNotSelected)
+{
+  EXPECT_EQ(text_of(solve_project_selection<double>({{0, 0.4, {1}}, {1, -0.6, {2}}, {2, 0.1, {0}}})), "0 = 0 - 0:");
+}
+
+namespace
+{
+  /// An amount of a user, with what a selection of projects asks for: it
+  /// adds up only in place
+  struct Units
+  {
+    long long value = 0;  ///< how many
+
+    constexpr Units(const long long v = 0) : value(v) {}
+
+    /// By value
+    auto operator <=> (const Units &) const = default;
+
+    Units & operator += (const Units & u) { value += u.value; return *this; }  ///< Adds u
+    Units & operator -= (const Units & u) { value -= u.value; return *this; }  ///< Takes u away
+    Units operator - (const Units & u) const { return value - u.value; }       ///< The difference
+    Units operator - () const { return -value; }                               ///< The opposite
+    Units operator / (const long long n) const { return value / n; }           ///< A part of n
+  };
+}
+
+/// The largest amount, from which a flow takes the least slack of a path
+template <>
+struct std::numeric_limits<Units> : std::numeric_limits<long long>
+{
+  /// The largest one
+  static constexpr Units max() noexcept { return std::numeric_limits<long long>::max(); }
+};
+
+// A type of the user takes part in a selection, as it did
+TEST_F(ProjectSelectionTest, AnAmountOfAUserIsAProfit)
+{
+  const auto r = solve_project_selection<Units>({{0, 9, {1}}, {1, -7}, {2, -1}});
+  EXPECT_EQ(r.max_profit.value, 2);
+  EXPECT_EQ(r.total_revenue.value, 9);
+  EXPECT_EQ(r.total_cost.value, 7);
+  EXPECT_EQ(r.selected.size(), 2u);
+}
+
+// At the bounds of long long: a cost of its least number, whose opposite
+// does not fit, was no capacity, and it threw
+TEST_F(ProjectSelectionTest, TheBoundsOfLongLongAreProfits)
+{
+  constexpr long long most = std::numeric_limits<long long>::max(), least = std::numeric_limits<long long>::min();
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, most, {1}}, {1, 7 - most}})),
+            "7 = 9223372036854775807 - 9223372036854775800: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, 5, {1}}, {1, least}, {2, 3}})), "3 = 3 - 0: 2");
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, most, {1}}, {1, least}})), "0 = 0 - 0:");
+}
+
+// A sum that does not fit throws, instead of giving another one: that of
+// all the profits in long long, or the revenue of the selection in its type
+TEST_F(ProjectSelectionTest, ARevenueBeyondTheTypeThrows)
+{
+  EXPECT_THROW((void) solve_project_selection<int>({{0, 1'500'000'000}, {1, 1'500'000'000}}), std::overflow_error);
+  constexpr long long most = std::numeric_limits<long long>::max();
+  EXPECT_THROW((void) solve_project_selection<long long>({{0, most}, {1, 1, {2}}, {2, -2}}), std::overflow_error);
+}
+
 
 //==============================================================================
 // Baseball Elimination Tests

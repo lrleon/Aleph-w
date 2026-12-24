@@ -536,12 +536,23 @@ struct ProjectSelectionResult
  *  This is the "closure" problem, solved by min-cut:
  *  - Create source connected to all positive-profit projects (capacity = profit)
  *  - Create sink connected from all negative-profit projects (capacity = -profit)
- *  - Create infinite-capacity edges for prerequisites
+ *  - Create edges for prerequisites of infinite capacity, or, in an
+ *    integer type, of the sum of the positive profits, which is that of the
+ *    cut that leaves out every project: the min cut that is taken, the
+ *    nearest one to the source, has none of them
  *  - Max profit = sum of positive profits - min cut
+ *
+ *  The profits of an integer type of fewer bits add up in long long.
  *
  *  @tparam Value_Type Type for profit values.
  *  @param projects Vector of projects.
  *  @return ProjectSelectionResult with optimal selection.
+ *  @throw std::overflow_error if, in an integer type, the revenue of the
+ *         selection does not fit in it, or the positive profits add up
+ *         beyond long long, or beyond the type if it is not smaller.
+ *  @note Before 7.11.2 a prerequisite that costs more than half the
+ *        largest number of the type was not always selected with the
+ *        project that asks for it.
  *
  *  @par Example
  *  ```cpp
@@ -560,7 +571,8 @@ struct ProjectSelectionResult
 template <typename Value_Type>
 ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Project<Value_Type>> &projects)
 {
-  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, Value_Type>>;
+  using Sum = netcost_detail::Cost_Sum<Value_Type>;  // that of the profits
+  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, Sum>>;
   using Node = typename Net::Node;
 
   ProjectSelectionResult<Value_Type> result;
@@ -568,8 +580,24 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
   if (projects.empty())
     return result;
 
+  Sum sum_positive{0};
+  for (const auto &project : projects)
+    if (project.profit > 0)
+      {
+        if constexpr (std::is_integral_v<Sum>)
+          ah_overflow_error_if(not netcost_detail::add_fits(sum_positive, Sum(project.profit), sum_positive))
+            << "solve_project_selection: the sum of the profits does not fit in its type";
+        else
+          sum_positive += project.profit;
+      }
+
+  // The arc of a prerequisite. No flow is above sum_positive; if one fills
+  // it, it is the maximum, and it leaves no project within reach
+  Sum uncut = sum_positive;
+  if constexpr (std::numeric_limits<Sum>::has_infinity)
+    uncut = std::numeric_limits<Sum>::infinity();
+
   Net net;
-  const Value_Type INF = std::numeric_limits<Value_Type>::max() / 2;
 
   // Create source and sink
   Node *source = net.insert_node();
@@ -581,34 +609,38 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
     project_nodes[i] = net.insert_node();
 
   // Connect based on profits
-  Value_Type sum_positive{0};
-
   for (size_t i = 0; i < projects.size(); ++i)
     {
-      Value_Type p = projects[i].profit;
+      const Sum p = projects[i].profit;
 
       // Source to all projects (capacity = profit if positive, 0 otherwise)
       // This ensures all project nodes are not sources
-      Value_Type source_cap = (p > 0) ? p : Value_Type{0};
-      net.insert_arc(source, project_nodes[i], source_cap);
-      if (p > 0)
-        sum_positive += p;
+      net.insert_arc(source, project_nodes[i], p > 0 ? p : Sum{0});
 
       // All projects connect to sink (cost projects with capacity = -profit,
-      // others with capacity 0 to ensure proper network structure)
-      Value_Type sink_cap = (p < 0) ? -p : Value_Type{0};
+      // others with capacity 0 to ensure proper network structure). The
+      // opposite of the least integer does not fit, and the largest one is
+      // enough, as no flow is above it. A floating cost stays as it is: cut
+      // down to the sum of the profits, 0.6 beside profits of 0.4 and 0.1 was
+      // paid, but for rounding, and selected
+      Sum sink_cap{0};
+      if (p < 0)
+        {
+          bool fits = true;
+          if constexpr (std::is_integral_v<Sum>)
+            fits = p != std::numeric_limits<Sum>::min();
+          sink_cap = fits ? Sum(-p) : std::numeric_limits<Sum>::max();
+        }
       net.insert_arc(project_nodes[i], sink, sink_cap);
 
-      // Add prerequisite edges (infinite capacity)
+      // Add prerequisite edges
       for (size_t prereq : projects[i].prerequisites)
         if (prereq < projects.size())
-          net.insert_arc(project_nodes[i], project_nodes[prereq], INF);
+          net.insert_arc(project_nodes[i], project_nodes[prereq], uncut);
     }
 
   // Solve min-cut (via max-flow)
-  Value_Type min_cut = dinic_maximum_flow(net);
-
-  result.max_profit = sum_positive - min_cut;
+  const Sum min_cut = dinic_maximum_flow(net);
 
   // Find selected projects (reachable from source in residual graph)
   DynSetTree<Node *> reachable;
@@ -632,13 +664,13 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
             continue;
 
           // Check residual capacity
-          Value_Type residual;
+          Sum residual;
           if (net.get_src_node(arc) == u)
             residual = arc->cap - arc->flow;
           else
             residual = arc->flow;
 
-          if (residual > Value_Type{0})
+          if (residual > Sum{0})
             {
               reachable.insert(v);
               queue.put(v);
@@ -646,17 +678,25 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
         }
     }
 
-  // Projects reachable from source are selected
+  // Projects reachable from source are selected. They cost no more than
+  // their revenue, so that all fits if the revenue does
+  Sum revenue{0}, cost{0};
   for (size_t i = 0; i < projects.size(); ++i)
     if (reachable.contains(project_nodes[i]))
       {
         result.selected.push_back(i);
-        if (projects[i].profit > 0)
-          result.total_revenue += projects[i].profit;
+        if (const Sum p = projects[i].profit; p > 0)
+          revenue += p;
         else
-          result.total_cost += -projects[i].profit;
+          cost += -p;
       }
+  if constexpr (std::is_integral_v<Value_Type>)
+    ah_overflow_error_if(revenue > Sum(std::numeric_limits<Value_Type>::max()))
+      << "solve_project_selection: a revenue of " << revenue << " does not fit in its type";
 
+  result.max_profit = Value_Type(sum_positive - min_cut);
+  result.total_revenue = Value_Type(revenue);
+  result.total_cost = Value_Type(cost);
   return result;
 }
 

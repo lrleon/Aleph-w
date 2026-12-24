@@ -3674,19 +3674,26 @@ TEST(ExhaustiveNetApps, CirculationsMatchTheOracle)
 TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
 {
   Check check("solve_project_selection()");
-  auto run = [&] (const Spec & s, const Spec & p)
+  // The profits of p, each one times unit: in the type of unit, a selection
+  // or a sum may not fit
+  size_t refused = 0;
+  auto run_in = [&] (const Spec & s, const Spec & p, const auto unit)
         {
+          using T = std::remove_const_t<decltype(unit)>;
           // Project i requires project j for each arc i -> j
-          std::vector<Project<long>> projects;
+          std::vector<Project<T>> projects;
           for (int i = 0; i < s.n; ++i)
             {
               std::vector<size_t> pre;
               for (const auto & a : s.arcs)
                 if (a[0] == i)
                   pre.push_back(size_t(a[1]));
-              projects.emplace_back(size_t(i), long(p.w[size_t(i)]), pre);
+              projects.emplace_back(size_t(i), T(T(p.w[size_t(i)]) * unit), pre);
             }
+          // The best profit, and the least of the sets that have it, which
+          // is in all of them: it is the one that the min cut gives
           long best = 0;
+          unsigned long least = 0;
           for (unsigned long set = 0; set < (1UL << s.n); ++set)
             {
               bool closed = true;
@@ -3695,30 +3702,81 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
               long profit = 0;
               for (int i = 0; i < s.n; ++i)
                 profit += ((set >> i) & 1UL) ? long(p.w[size_t(i)]) : 0;
-              if (closed)
-                best = std::max(best, profit);
+              if (closed and profit >= best)
+                {
+                  least = profit > best ? set : least & set;
+                  best = profit;
+                }
             }
-          check.run();
-          const auto r = solve_project_selection(projects);
-          std::set<size_t> chosen(r.selected.begin(), r.selected.end());
-          long profit = 0, revenue = 0, cost = 0;
-          bool closed = chosen.size() == r.selected.size();
-          for (size_t i : chosen)
+          long revenue = 0, cost = 0, all = 0;
+          std::vector<size_t> want; // std-interop: solve_project_selection() gives one
+          for (int i = 0; i < s.n; ++i)
             {
-              profit += long(p.w[i]);
-              revenue += std::max(0L, long(p.w[i]));
-              cost += std::max(0L, -long(p.w[i]));
-              for (size_t j : projects[i].prerequisites)
-                closed = closed and chosen.count(j) > 0;
+              const long w = long(p.w[size_t(i)]);
+              all += std::max(0L, w);
+              if (((least >> i) & 1UL) == 0)
+                continue;
+              want.push_back(size_t(i));
+              revenue += std::max(0L, w);
+              cost += std::max(0L, -w);
             }
-          const std::string what = "profits " + matrix_text({p.w}) + ": ";
-          if (r.max_profit != best)
-            check.fail(s, what + "the profit is " + std::to_string(r.max_profit) + ", not "
-                       + std::to_string(best));
-          else if (not closed or profit != best or r.total_revenue != revenue
-                   or r.total_cost != cost)
-            check.fail(s, what + "the selection is not closed, or not of that profit");
+          bool fits = true;
+          if constexpr (std::is_integral_v<T>)
+            {
+              constexpr long long widest = std::numeric_limits<long long>::max();
+              fits = revenue <= long(std::numeric_limits<T>::max() / unit) and all <= long(widest / (long long)(unit));
+            }
+
+          check.run();
+          const std::string what = "profits " + matrix_text({p.w}) + " times " + std::to_string(unit) + ": ";
+          try
+            {
+              const auto r = solve_project_selection(projects);
+              if (not fits)
+                check.fail(s, what + "it does not throw");
+              else if (unit == T(1) / T(10))
+                {
+                  // With tenths, whose sums round, a closed set of the best
+                  // profit, the least one or not
+                  const std::set<size_t> chosen(r.selected.begin(), r.selected.end());
+                  long profit = 0;
+                  bool closed = true;
+                  for (int i = 0; i < s.n; ++i)
+                    if (chosen.count(size_t(i)) > 0)
+                      {
+                        profit += long(p.w[size_t(i)]);
+                        for (const size_t j : projects[size_t(i)].prerequisites)
+                          closed = closed and chosen.count(j) > 0;
+                      }
+                  if (not closed or profit != best)
+                    check.fail(s, what + "a selection of profit " + std::to_string(profit) + ", not "
+                               + std::to_string(best) + (closed ? "" : ", and not closed"));
+                }
+              else if (r.max_profit != T(T(best) * unit))
+                check.fail(s, what + "the profit is " + std::to_string(r.max_profit) + ", not that of "
+                           + std::to_string(best));
+              else if (r.selected != want)
+                check.fail(s, what + "the selection is not the least one of that profit");
+              else if (r.total_revenue != T(T(revenue) * unit) or r.total_cost != T(T(cost) * unit))
+                check.fail(s, what + "the revenue or the cost is not that of the selection");
+            }
+          catch (const std::overflow_error &)
+            {
+              ++refused;
+              if (fits)
+                check.fail(s, what + "it throws");
+            }
         };
+  // The large units are a third of the largest number, as the profits go
+  // from -3 to 3: a prerequisite may cost more than half that number
+  auto run = [&] (const Spec & s, const Spec & p)
+    {
+      run_in(s, p, 1L);
+      run_in(s, p, std::numeric_limits<int>::max() / 3);
+      run_in(s, p, std::numeric_limits<long long>::max() / 3);
+      run_in(s, p, 0.25);
+      run_in(s, p, 0.1);
+    };
   // Project i requires j for each arc i -> j: every digraph of 3 nodes and
   // 3 arcs with each assignment of the profits -2, -1, 1 and 2, and random
   // ones of 5 and 6 projects
@@ -3743,6 +3801,7 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
       run(s, p);
     }
   check.expect();
+  EXPECT_GT(refused, 0u);
 }
 
 namespace
