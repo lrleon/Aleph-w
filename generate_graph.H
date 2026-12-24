@@ -560,6 +560,9 @@ namespace Aleph {
    *  @note Before 7.11.2, SN was neither applied nor built: a filter
    *  without a default constructor compiled, and hid no node.
    *
+   *  @note The ranks use the counters of the nodes, which the filters
+   *  must not read.
+   *
    *  @see Q_Topological_Sort For rank computation
    *  @ingroup Graphs
    */

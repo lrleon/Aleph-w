@@ -1124,6 +1124,135 @@ TEST(EulerianUserFilters, WhatAFilterOfTheNodesThrowsComesOut)
   graph_harness::with_each_throw(in_a_digraph, Throwing_Nodes(), "digraph");
 }
 
+namespace
+{
+  /// Shows the nodes without a cookie
+  struct Without_Cookie
+  {
+    /// Whether p is shown
+    template <class Node>
+    bool operator () (Node * p) const noexcept { return NODE_COOKIE(p) == nullptr; }
+  };
+
+  /// The cycle 0, 1, 2 beside the node 3, which has an arc to 0, in p; the
+  /// cookie of each node i of p for which with(i) is true points to marks[i]
+  template <class GT, class With>
+  void cycle_beside_a_node(GT & g, typename GT::Node * (&p)[4], int (&marks)[4], With with)
+  {
+    for (int i = 0; i < 4; ++i)
+      p[i] = g.insert_node(i);
+    for (int i = 0; i < 3; ++i)
+      g.insert_arc(p[i], p[(i + 1) % 3], 1);
+    g.insert_arc(p[3], p[0], 1);
+    for (int i = 0; i < 4; ++i)
+      NODE_COOKIE(p[i]) = with(i) ? &marks[i] : nullptr;
+  }
+
+  /// A filter of the cookies finds what the nodes have on entry, also once
+  /// the test of the connection has kept its own data in them, and the
+  /// nodes have it on exit
+  template <class GT>
+  void expect_a_filter_of_the_cookies()
+  {
+    // Two nodes apart, each with a loop: no walk goes along both arcs
+    GT apart;
+    for (int i : {0, 1})
+      {
+        auto p = apart.insert_node(i);
+        apart.insert_arc(p, p, 1);
+      }
+    EXPECT_EQ((Test_Eulerian<GT, Without_Cookie>().compute(apart)), Eulerian_Type::None);
+    for (Node_Iterator<GT> it(apart); it.has_curr(); it.next_ne())
+      EXPECT_EQ(NODE_COOKIE(it.get_curr()), nullptr);
+
+    GT g;
+    typename GT::Node * p[4];
+    int marks[4] = {};
+    cycle_beside_a_node(g, p, marks, [] (int i) { return i == 3; });
+    EXPECT_EQ((Test_Eulerian<GT, Without_Cookie>().compute(g)), Eulerian_Type::Cycle);
+    EXPECT_EQ((Find_Eulerian_Path<GT, Without_Cookie>()(g).path.size()), 3u);
+    for (int i = 0; i < 4; ++i)
+      EXPECT_EQ(NODE_COOKIE(p[i]), i == 3 ? static_cast<void *>(&marks[i]) : nullptr) << i;
+  }
+
+  /// The nodes keep their cookies when their filter throws, at any of its
+  /// calls
+  template <class GT>
+  void expect_the_cookies_after_a_throw()
+  {
+    using graph_filters::Filter_Throws;
+    GT g;
+    typename GT::Node * p[4];
+    int marks[4] = {};
+    cycle_beside_a_node(g, p, marks, [] (int) { return true; });
+    long k = 0;
+    for (bool threw = true; threw; )
+      {
+        threw = false;
+        Filter_Throws::calls = 0;
+        Filter_Throws::throw_at = ++k;
+        try
+          {
+            EXPECT_EQ((Find_Eulerian_Path<GT, Throwing_Nodes>()(g).path.size()), 3u);
+          }
+        catch (const graph_filters::Thrown_By_Filter &)
+          {
+            threw = true;
+          }
+        Filter_Throws::throw_at = 0;
+        for (int i = 0; i < 4; ++i)
+          ASSERT_EQ(NODE_COOKIE(p[i]), static_cast<void *>(&marks[i])) << "call " << k << ", node " << i;
+      }
+    EXPECT_GT(k, 20); // it threw in the degrees, the connection and the walk
+  }
+} // namespace
+
+TEST(EulerianUserFilters, AFilterOfTheCookiesFindsWhatTheNodesHave)
+{
+  expect_a_filter_of_the_cookies<List_Graph<Graph_Node<int>, Graph_Arc<int>>>();
+  expect_a_filter_of_the_cookies<List_Digraph<Graph_Node<int>, Graph_Arc<int>>>();
+}
+
+TEST(EulerianUserFilters, AFilterOfTheNodesThatThrowsLeavesTheirCookies)
+{
+  expect_the_cookies_after_a_throw<List_Graph<Graph_Node<int>, Graph_Arc<int>>>();
+  expect_the_cookies_after_a_throw<List_Digraph<Graph_Node<int>, Graph_Arc<int>>>();
+}
+
+namespace
+{
+  /// Two shown nodes, each with a loop, that only a hidden node joins, with
+  /// an arc to each or from each: no walk goes along both loops
+  template <class GT>
+  void expect_two_pieces_apart(bool out_of_the_hidden_one)
+  {
+    GT g;
+    auto a = g.insert_node(0), b = g.insert_node(1), h = g.insert_node(-1);
+    for (auto p : {a, b})
+      {
+        g.insert_arc(p, p, 1);
+        if (out_of_the_hidden_one)
+          g.insert_arc(h, p, 1);
+        else
+          g.insert_arc(p, h, 1);
+      }
+
+    using SN = Label_Not_Negative;
+    EXPECT_EQ((Test_Eulerian<GT, SN>().compute(g)), Eulerian_Type::None) << out_of_the_hidden_one;
+    EXPECT_TRUE((Test_Eulerian<GT, SN>().test_degree_only(g))) << out_of_the_hidden_one;
+    EXPECT_EQ((Find_Eulerian_Path<GT, SN>()(g).type), Eulerian_Type::None) << out_of_the_hidden_one;
+  }
+} // namespace
+
+TEST(EulerianHiddenNode, TwoPiecesThatAHiddenNodeJoinsAreApart)
+{
+  for (bool out : {false, true})
+    {
+      expect_two_pieces_apart<List_Graph<Graph_Node<int>, Graph_Arc<int>>>(out);
+      expect_two_pieces_apart<List_Digraph<Graph_Node<int>, Graph_Arc<int>>>(out);
+    }
+}
+
 template <class GT>
 class EulerianShownNodes : public ::testing::Test {};
 

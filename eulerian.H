@@ -98,6 +98,7 @@
 
 # include <ah-graph-concepts.H>
 
+# include <cookie_guard.H>
 # include <tpl_graph.H>
 # include <tpl_graph_utils.H>
 
@@ -136,19 +137,48 @@ namespace eulerian_detail
     return d;
   }
 
-  /** @brief Whether the arcs that sa shows are all in one component.
+  /** @brief Whether the arcs that a filter shows are all in one component.
 
       Their ends join the components, in either direction, which is what
-      an Eulerian walk needs besides the degrees; the nodes without arcs
-      do not count, and a graph without arcs has them all together. The
-      cookies of the nodes hold a union-find, and are left null.
+      an Eulerian walk needs besides the degrees. Only the nodes with
+      arcs count: at first each one is a component, and each arc that
+      joins two of them leaves one less. A graph without arcs has them
+      all together.
+
+      The cookies of the nodes hold a union-find meanwhile, and get back
+      what they had. The filter of the nodes can read them: it is asked
+      once for each node, before its cookie changes, which is null
+      meanwhile if the node is hidden. The filter of the arcs must not
+      read the cookies of the nodes.
+
+      @param g the graph.
+      @param arcs the filter of the arcs: those between two shown nodes.
+      @param with_arcs how many shown nodes have some of those arcs.
+      @return true if the arcs are all in one component.
+      @throw bad_alloc if some node has a cookie and there is not enough
+             memory to keep them. Then, and if a filter throws, the
+             cookies are as they were.
    */
-  template <class GT, class SA>
-  bool arcs_are_together(const GT & g, SA & sa)
+  template <class GT, class SN, class SA>
+  bool arcs_are_together(const GT & g,
+                         graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA> & arcs,
+                         const size_t with_arcs)
   {
     using Node = typename GT::Node;
+
+    if (with_arcs < 2)
+      return true; // no arcs, or the loops of a node
+
+    // If no node has a cookie, to clear them gives them back
+    const bool any_cookie = has_node_cookie(g);
+    const Cookie_Saver<GT> saved_cookies(g, any_cookie, false);
+    const Cookie_Guard<GT> cleared_cookies(g, not any_cookie, false);
+
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
-      NODE_COOKIE(it.get_curr()) = it.get_curr();
+      {
+        Node * p = it.get_curr();
+        NODE_COOKIE(p) = arcs.shows(p) ? p : nullptr;
+      }
 
     auto root = [] (Node * x) noexcept
       {
@@ -164,26 +194,23 @@ namespace eulerian_detail
         return r;
       };
 
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    size_t components = with_arcs;
+    for (Arc_Iterator<GT, SA> it(g, arcs.sa); components > 1 and it.has_curr(); it.next_ne())
       {
-        Node * a = root(g.get_src_node(it.get_curr_ne()));
-        Node * b = root(g.get_tgt_node(it.get_curr_ne()));
-        if (a != b)
-          NODE_COOKIE(a) = b;
-      }
+        Node * p = g.get_src_node(it.get_curr_ne());
+        Node * q = g.get_tgt_node(it.get_curr_ne());
+        if (NODE_COOKIE(p) == nullptr or NODE_COOKIE(q) == nullptr)
+          continue; // an end is hidden
 
-    bool together = true;
-    Node * component = nullptr;
-    for (Arc_Iterator<GT, SA> it(g, sa); together and it.has_curr(); it.next_ne())
-      {
-        Node * r = root(g.get_src_node(it.get_curr_ne()));
-        if (component == nullptr)
-          component = r;
-        together = r == component;
+        p = root(p);
+        q = root(q);
+        if (p != q)
+          {
+            NODE_COOKIE(p) = q;
+            --components;
+          }
       }
-
-    g.reset_cookie_nodes();
-    return together;
+    return components == 1;
   }
 } // namespace eulerian_detail
 
@@ -214,6 +241,12 @@ namespace eulerian_detail
  *
  * - Time: O(V + E) including connectivity check
  * - Space: O(V) for connectivity check
+ *
+ * @note The filter of the nodes finds in the cookie of a node what it has
+ *       on entry, and on exit the nodes have it still. The connectivity
+ *       check keeps its data in those cookies, so that the filter of the
+ *       arcs must not read them; in a digraph, the counters of the nodes
+ *       hold the arcs that enter them, and neither filter must read them.
  *
  * @par Example
  * @code
@@ -273,13 +306,18 @@ class Test_Eulerian
 
     Arcs arcs = arcs_of(g);
     size_t odd_degree_count = 0;
+    size_t with_arcs = 0; // the nodes that have some arc
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
-      odd_degree_count += eulerian_detail::degree(g, it.get_curr(), arcs) % 2;
+      {
+        const size_t deg = eulerian_detail::degree(g, it.get_curr(), arcs);
+        odd_degree_count += deg % 2;
+        with_arcs += deg > 0 ? 1 : 0;
+      }
 
     if (odd_degree_count != 0 and odd_degree_count != 2)
       return Eulerian_Type::None; // more than 2 odd degrees: not Eulerian
 
-    if (not eulerian_detail::arcs_are_together(g, arcs))
+    if (not eulerian_detail::arcs_are_together(g, arcs, with_arcs))
       return Eulerian_Type::None;
 
     return odd_degree_count == 0 ? Eulerian_Type::Cycle : Eulerian_Type::Path;
@@ -309,6 +347,7 @@ class Test_Eulerian
     size_t start_vertices = 0;   // out - in == 1
     size_t end_vertices = 0;     // in - out == 1
     size_t imbalanced = 0;       // |in - out| > 1
+    size_t with_arcs = 0;        // in + out > 0
 
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
       {
@@ -316,6 +355,7 @@ class Test_Eulerian
         const long out_deg = long(eulerian_detail::degree(g, p, arcs));
         const long in_deg = NODE_COUNTER(p);
         const long diff = out_deg - in_deg;
+        with_arcs += out_deg > 0 or in_deg > 0 ? 1 : 0;
 
         if (diff == 0)
           continue;  // Balanced vertex
@@ -331,7 +371,7 @@ class Test_Eulerian
     if (imbalanced > 0 or not (cycle or (start_vertices == 1 and end_vertices == 1)))
       return Eulerian_Type::None;
 
-    if (not eulerian_detail::arcs_are_together(g, arcs))
+    if (not eulerian_detail::arcs_are_together(g, arcs, with_arcs))
       return Eulerian_Type::None;
 
     return cycle ? Eulerian_Type::Cycle : Eulerian_Type::Path;
@@ -469,6 +509,13 @@ public:
  *
  * - Time: O(E)
  * - Space: O(E) for storing the path
+ *
+ * @note The filter of the nodes finds in the cookie of a node what it has
+ *       on entry, and on exit the nodes have it still. The filters must
+ *       not read what the algorithm uses: the filter of the arcs, the
+ *       cookies of the nodes; both, in a digraph, the counters of the
+ *       nodes; and both, the arcs' counters and cookies, which the walk
+ *       resets.
  *
  * @par Example
  * @code
