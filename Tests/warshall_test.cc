@@ -274,6 +274,88 @@ TEST_F(WarshallTest, Idempotence)
                 mat2(static_cast<long>(i), static_cast<long>(j)));
 }
 
+// The matrix was made again only for another graph: when its graph had more
+// nodes, it kept the dimension of before, and its entries were others
+TEST_F(WarshallTest, AUsedMatrixIsThatOfTheGraphNow)
+{
+  TestGraph g;
+  Bit_Mat_Graph<TestGraph> used;
+  auto expect_as_new = [&g, &used] (const char * what)
+    {
+      SCOPED_TRACE(what);
+      warshall_compute_transitive_clausure(g, used);
+      Bit_Mat_Graph<TestGraph> fresh;
+      warshall_compute_transitive_clausure(g, fresh);
+      ASSERT_EQ(used.get_num_nodes(), g.get_num_nodes());
+      for (Node_Iterator<TestGraph> p(g); p.has_curr(); p.next_ne())
+        for (Node_Iterator<TestGraph> q(g); q.has_curr(); q.next_ne())
+          EXPECT_EQ(int(used(p.get_curr(), q.get_curr())), int(fresh(p.get_curr(), q.get_curr())));
+    };
+
+  expect_as_new("no nodes");
+  auto a = g.insert_node(1), b = g.insert_node(2);
+  auto ab = g.insert_arc(a, b);
+  expect_as_new("two nodes");
+  auto c = g.insert_node(3), d = g.insert_node(4);
+  g.insert_arc(b, c);
+  g.insert_arc(c, d);
+  expect_as_new("two nodes more");
+  g.remove_arc(ab);
+  expect_as_new("an arc less");
+  g.remove_node(b);
+  expect_as_new("a node less");
+
+  Bit_Mat_Graph<TestGraph> of_dimension(9);
+  warshall_compute_transitive_clausure(g, of_dimension);
+  EXPECT_EQ(of_dimension.get_num_nodes(), 3u);
+  EXPECT_EQ(int(of_dimension(c, d)), 1);
+  EXPECT_EQ(int(of_dimension(d, a)), 0);
+}
+
+// Shows the arcs up to an attribute
+struct UpTo
+{
+  int limit = 100;
+
+  bool operator () (TestGraph::Arc * a) const noexcept { return a->get_info() <= limit; }
+};
+
+// The middle of a path is any node, also the last one of the matrix
+TEST_F(WarshallTest, TheMiddleOfAPathIsAnyNode)
+{
+  constexpr int paths[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  for (const auto & [from, middle, to] : paths)
+    {
+      SCOPED_TRACE(testing::Message() << from << " -> " << middle << " -> " << to);
+      TestGraph h;
+      TestGraph::Node * p[3] = {h.insert_node(0), h.insert_node(1), h.insert_node(2)};
+      h.insert_arc(p[from], p[middle], 1);
+      h.insert_arc(p[middle], p[to], 1);
+      Bit_Mat_Graph<TestGraph> mat;
+      warshall_compute_transitive_clausure(h, mat);
+      EXPECT_EQ(int(mat(p[from], p[to])), 1);
+      EXPECT_EQ(int(mat(p[to], p[from])), 1); // the graph is not directed
+    }
+}
+
+// The closure is that of the filter of the call, whatever the matrix had
+TEST_F(WarshallTest, AUsedMatrixIsThatOfTheFilterNow)
+{
+  auto a = g.insert_node(1), b = g.insert_node(2), c = g.insert_node(3);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, c, 2);
+
+  Bit_Mat_Graph<TestGraph, UpTo> used;
+  for (const int limit : {100, 1, 0, 100, 1})
+    {
+      SCOPED_TRACE(testing::Message() << "arcs up to " << limit);
+      warshall_compute_transitive_clausure(g, used, UpTo{limit});
+      EXPECT_EQ(int(used(a, b)), limit >= 1);
+      EXPECT_EQ(int(used(b, c)), limit >= 2);
+      EXPECT_EQ(int(used(a, c)), limit >= 2);
+    }
+}
+
 TEST_F(WarshallTest, StarGraph)
 {
   auto center = g.insert_node(0);

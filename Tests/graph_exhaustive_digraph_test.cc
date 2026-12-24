@@ -903,22 +903,29 @@ TYPED_TEST(ExhaustiveDigraph, WarshallMatchesTheClosureOfTheOracle)
   using GT = TypeParam;
   Check warshall("warshall_compute_transitive_clausure()");
 
+  // A matrix that one digraph after another uses: a digraph can have the
+  // address of the one before, for which the matrix was not made again
+  Bit_Mat_Graph<GT> used;
   for_each_spec(domain(4, 3), true, [&] (const Spec & s)
     {
       warshall.run();
       Built<GT> b(s);
-      Bit_Mat_Graph<GT> mat;
-      warshall_compute_transitive_clausure(b.g, mat);
       const auto r = oracle::closure(s, true);
-      for (int u = 0; u < s.n; ++u)
-        for (int v = 0; v < s.n; ++v)
-          if (bool(int(mat(b.nodes[size_t(u)], b.nodes[size_t(v)]))) != r[size_t(u)][size_t(v)])
-            {
-              warshall.fail(s, "says " + std::string(r[size_t(u)][size_t(v)] ? "no " : "")
-                            + "path of one arc or more from " + std::to_string(u)
-                            + " to " + std::to_string(v));
-              return;
-            }
+      Bit_Mat_Graph<GT> fresh;
+      for (auto mat : {&fresh, &used})
+        {
+          warshall_compute_transitive_clausure(b.g, *mat);
+          for (int u = 0; u < s.n; ++u)
+            for (int v = 0; v < s.n; ++v)
+              if (bool(int((*mat)(b.nodes[size_t(u)], b.nodes[size_t(v)]))) != r[size_t(u)][size_t(v)])
+                {
+                  warshall.fail(s, std::string(mat == &used ? "in a used matrix, it" : "it") + " says "
+                                + std::string(r[size_t(u)][size_t(v)] ? "no " : "")
+                                + "path of one arc or more from " + std::to_string(u)
+                                + " to " + std::to_string(v));
+                  return;
+                }
+        }
     });
 
   warshall.expect();
