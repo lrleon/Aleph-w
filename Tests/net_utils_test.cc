@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <string>
 #if defined(_WIN32)
@@ -314,6 +315,85 @@ namespace
     /// Writes the units
     friend std::ostream & operator << (std::ostream & out, Cents & c) { return out << c.cents / 100.0; }
   };
+}
+
+namespace
+{
+  /// Numbers with a mark for each thousand, and another one for the fraction
+  class Marked_Numbers : public std::numpunct<char>
+  {
+    char thousand, fraction;
+
+    char do_thousands_sep() const override { return thousand; }
+    char do_decimal_point() const override { return fraction; }
+    std::string do_grouping() const override { return "\3"; }
+
+  public:
+    /// With those marks
+    Marked_Numbers(const char t, const char f) : thousand(t), fraction(f) {}
+  };
+
+  /// The global locale, with those marks, while it lives
+  class Global_Numbers
+  {
+    std::locale before;
+
+  public:
+    /// With those marks
+    Global_Numbers(const char t, const char f)
+      : before(std::locale::global(std::locale(std::locale::classic(), new Marked_Numbers(t, f))))
+    {}
+
+    ~Global_Numbers() { std::locale::global(before); }
+
+    Global_Numbers(const Global_Numbers &) = delete;
+    Global_Numbers & operator = (const Global_Numbers &) = delete;
+  };
+
+  /// All that a file has
+  std::string text_of(const std::filesystem::path & path)
+  {
+    std::ifstream file(path);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  }
+}
+
+// The numbers of a file are those of its format, whatever the global
+// locale of the program: with one that marks the thousands, 1234.5 was
+// 1,234.5, or 1.234,5, and the node 1000, 1,000
+TEST_F(NetUtilsTest, TheFilesDoNotHaveTheNumbersOfTheGlobalLocale)
+{
+  TestNet net;
+  auto first = net.insert_node(), last = first;
+  for (int i = 1; i <= 1001; ++i)
+    {
+      auto p = net.insert_node();
+      net.insert_arc(last, p, 1234.5);
+      last = p;
+    }
+  DotExportOptions bare;
+  bare.show_flow = bare.show_capacity = false;
+  auto files = [&]
+    {
+      export_network_to_dot(net, dot_file.string(), bare);
+      export_network_to_json(net, json_file.string());
+      export_network_to_dimacs(net, dimacs_file.string());
+      return text_of(dot_file) + network_to_dot_string(net, bare) + text_of(json_file)
+             + network_to_json_string(net) + text_of(dimacs_file);
+    };
+  const std::string want = files();
+  for (const auto & [thousand, fraction] : {std::pair(',', '.'), std::pair('.', ',')})
+    {
+      SCOPED_TRACE(testing::Message() << "1" << thousand << "234" << fraction << "5");
+      const Global_Numbers _(thousand, fraction);
+      EXPECT_TRUE(files() == want);
+      EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
+    }
+
+  // One that an older version wrote with those marks still loads there
+  const Global_Numbers _(',', '.');
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 1,234\n";
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
 }
 
 // An infinite capacity was written as inf, which is no JSON

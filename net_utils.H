@@ -85,6 +85,7 @@
 #include <random>
 #include <chrono>
 #include <iomanip>
+#include <locale>
 #include <type_traits>
 #include <tpl_net.H>
 #include <tpl_netcost.H>
@@ -493,6 +494,7 @@ void export_network_to_dot(const Net& net, const std::string& filename,
   std::ofstream out(filename);
   if (not out)
     return;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
 
   // Build node ID map
   DynMapTree<Node*, size_t> node_ids;
@@ -586,6 +588,7 @@ std::string network_to_dot_string(const Net& net,
   using Node = typename Net::Node;
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
 
   // Build node ID map
   DynMapTree<Node*, size_t> node_ids;
@@ -726,6 +729,7 @@ void export_network_to_json(const Net& net, const std::string& filename)
   std::ofstream out(filename);
   if (not out)
     return;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
 
   // Build node ID map
   DynMapTree<Node*, size_t> node_ids;
@@ -782,6 +786,7 @@ std::string network_to_json_string(const Net& net)
   using Node = typename Net::Node;
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
 
   // Build node ID map
   DynMapTree<Node*, size_t> node_ids;
@@ -870,6 +875,7 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
   std::ofstream out(filename);
   if (not out)
     return;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
 
   // Build node ID map (1-based for DIMACS)
   DynMapTree<Node*, size_t> node_ids;
