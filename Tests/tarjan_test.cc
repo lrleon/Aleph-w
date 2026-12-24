@@ -36,12 +36,15 @@
  * @brief Tests for Tarjan
  */
 #include <algorithm>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include <tpl_graph.H>
 #include <Tarjan.H>
+#include <tpl_dynSetTree.H>
 
 using namespace Aleph;
 
@@ -1772,4 +1775,434 @@ TEST(TarjanTest, KeepsNoFrameAfterAnOperation)
     EXPECT_EQ(Counted_Copies::alive, kept);
   }
   EXPECT_EQ(Counted_Copies::alive, 0);
+}
+
+// ============================================================================
+// Cycles with a filter of the arcs: every arc of the cycle is one that the
+// filter shows, also with loops, parallel arcs and a filter of addresses
+// ============================================================================
+
+namespace
+{
+  /// Shows the arcs whose label is at least min, which the copy of an arc keeps
+  template <class GT>
+  struct Label_At_Least
+  {
+    int min = 1;
+
+    bool operator () (typename GT::Arc * a) const noexcept { return a->get_info() >= min; }
+  };
+
+  /// Shows the arcs of a set, by their addresses, which the copy of an arc lacks
+  template <class GT>
+  struct These_Arcs
+  {
+    const DynSetTree<typename GT::Arc *> * arcs = nullptr;
+
+    bool operator () (typename GT::Arc * a) const noexcept { return arcs->contains(a); }
+  };
+
+  /// The arcs of a path, in its order
+  template <class GT>
+  Array<typename GT::Arc *> arcs_of(const Path<GT> & path)
+  {
+    Array<typename GT::Arc *> arcs;
+    path.for_each_arc([&arcs] (typename GT::Arc * a) { arcs.append(a); });
+    return arcs;
+  }
+
+  /// Why path is not a cycle of g, of distinct nodes, whose arcs sa shows
+  template <class GT, class SA>
+  std::string why_not_a_cycle(const GT & g, const Path<GT> & path, SA sa)
+  {
+    Array<typename GT::Node *> nodes;
+    path.for_each_node([&nodes] (typename GT::Node * p) { nodes.append(p); });
+    const Array<typename GT::Arc *> arcs = arcs_of(path);
+    if (arcs.is_empty() or nodes.size() != arcs.size() + 1)
+      return "it is not a path of one arc or more";
+    if (nodes[0] != nodes[nodes.size() - 1])
+      return "it does not end where it starts";
+    for (size_t i = 0; i < arcs.size(); ++i)
+      {
+        if (not sa(arcs[i]))
+          return "its arc " + std::to_string(i) + " is hidden";
+        if (g.get_src_node(arcs[i]) != nodes[i] or g.get_tgt_node(arcs[i]) != nodes[i + 1])
+          return "its arc " + std::to_string(i) + " does not join its nodes";
+        for (size_t j = 0; j < i; ++j)
+          if (nodes[j] == nodes[i])
+            return "its node " + std::to_string(i) + " repeats";
+      }
+    return "";
+  }
+} // namespace
+
+template <class GT>
+class TarjanFilteredCycle : public ::testing::Test {};
+
+using Tarjan_Representations =
+  ::testing::Types<List_Digraph<Graph_Node<int>, Graph_Arc<int>>,
+                   List_SDigraph<Graph_Snode<int>, Graph_Sarc<int>>,
+                   Array_Digraph<Graph_Anode<int>, Graph_Aarc<int>>>;
+TYPED_TEST_SUITE(TarjanFilteredCycle, Tarjan_Representations);
+
+// A hidden loop beside a shown one, in either order: the cycle is the shown
+// loop, from no node and from its node (T02)
+TYPED_TEST(TarjanFilteredCycle, TheLoopIsTheShownOne)
+{
+  using GT = TypeParam;
+  for (int first : {0, 1})
+    {
+      GT g;
+      auto p = g.insert_node(0);
+      auto a = g.insert_arc(p, p, first);
+      auto b = g.insert_arc(p, p, 1 - first);
+      auto shown = first == 1 ? a : b;
+
+      Tarjan_Connected_Components<GT, Out_Iterator, Label_At_Least<GT>> tarjan;
+      Path<GT> path(g);
+      ASSERT_TRUE(tarjan.compute_cycle(g, path));
+      EXPECT_EQ(why_not_a_cycle(g, path, Label_At_Least<GT>()), "") << "first " << first;
+      ASSERT_EQ(arcs_of(path).size(), 1u);
+      EXPECT_EQ(arcs_of(path)[0], shown);
+
+      Path<GT> from(g);
+      ASSERT_TRUE(tarjan.compute_cycle(g, p, from));
+      ASSERT_EQ(arcs_of(from).size(), 1u);
+      EXPECT_EQ(arcs_of(from)[0], shown);
+    }
+}
+
+// Two parallel arcs from a to b, the hidden one in either place, and a shown
+// arc back: the cycle takes the shown parallel and the arc back (T02)
+TYPED_TEST(TarjanFilteredCycle, TheParallelArcIsTheShownOne)
+{
+  using GT = TypeParam;
+  for (int first : {0, 1})
+    {
+      GT g;
+      auto a = g.insert_node(0), b = g.insert_node(1);
+      auto x = g.insert_arc(a, b, first);
+      auto y = g.insert_arc(a, b, 1 - first);
+      auto back = g.insert_arc(b, a, 2);
+      auto shown = first == 1 ? x : y;
+
+      Tarjan_Connected_Components<GT, Out_Iterator, Label_At_Least<GT>> tarjan;
+      auto check = [&] (const Path<GT> & path)
+        {
+          EXPECT_EQ(why_not_a_cycle(g, path, Label_At_Least<GT>()), "") << "first " << first;
+          const auto arcs = arcs_of(path);
+          ASSERT_EQ(arcs.size(), 2u);
+          EXPECT_TRUE((arcs[0] == shown and arcs[1] == back) or
+                      (arcs[0] == back and arcs[1] == shown)) << "first " << first;
+        };
+
+      Path<GT> path(g);
+      ASSERT_TRUE(tarjan.compute_cycle(g, path));
+      check(path);
+      for (auto p : {a, b})
+        {
+          Path<GT> from(g);
+          ASSERT_TRUE(tarjan.compute_cycle(g, p, from));
+          check(from);
+        }
+    }
+}
+
+namespace
+{
+  /// The first arc from u to v that sa shows, in the order of Out_Iterator
+  template <class GT, class SA>
+  typename GT::Arc * first_shown_arc(const GT & g, typename GT::Node * u,
+                                     typename GT::Node * v, const SA & sa)
+  {
+    for (Out_Iterator<GT, SA> it(u, sa); it.has_curr(); it.next_ne())
+      if (g.get_tgt_node(it.get_curr()) == v)
+        return it.get_curr();
+    return nullptr;
+  }
+
+  /// Why path is not a cycle of shown arcs that takes, between each two of
+  /// its nodes, the first arc that sa shows
+  template <class GT, class SA>
+  std::string why_not_of_first_arcs(const GT & g, const Path<GT> & path, const SA & sa)
+  {
+    if (std::string why = why_not_a_cycle(g, path, sa); not why.empty())
+      return why;
+    const Array<typename GT::Arc *> arcs = arcs_of(path);
+    for (size_t i = 0; i < arcs.size(); ++i)
+      if (arcs[i] != first_shown_arc(g, g.get_src_node(arcs[i]), g.get_tgt_node(arcs[i]), sa))
+        return "its arc " + std::to_string(i) + " is not the first that the filter shows";
+    return "";
+  }
+} // namespace
+
+// Arcs both ways between a and b, two or more of them shown each way, in
+// several orders among hidden ones: each step of the cycle takes the first
+// arc between its two nodes that the filter shows, as without a filter it
+// takes the first arc, from no node and from each one, through Tarjan and
+// through Compute_Cycle_In_Digraph, with a filter of labels and with one of
+// addresses (T02)
+TYPED_TEST(TarjanFilteredCycle, EachStepTakesTheFirstShownArc)
+{
+  using GT = TypeParam;
+  using Node = typename GT::Node;
+  using Arc = typename GT::Arc;
+
+  // The labels of the arcs from a to b, and after the dot those from b to
+  // a, in the order in which they are inserted: 1 shown, 0 hidden
+  for (const char * labels : {"11.11", "011.101", "101.0011", "0111.110"})
+    {
+      GT g;
+      Node * a = g.insert_node(0);
+      Node * b = g.insert_node(1);
+      DynSetTree<Arc *> shown;
+      Node * from = a, * to = b;
+      for (const char * c = labels; *c != '\0'; ++c)
+        if (*c == '.')
+          std::swap(from, to);
+        else if (Arc * arc = g.insert_arc(from, to, *c - '0'); *c == '1')
+          shown.insert(arc);
+
+      auto mismatch = [&] (const auto & sa) -> std::string
+        {
+          using SA = std::decay_t<decltype(sa)>;
+          Tarjan_Connected_Components<GT, Out_Iterator, SA> tarjan(sa);
+          Path<GT> path(g);
+          if (not tarjan.compute_cycle(g, path))
+            return "compute_cycle";
+          if (std::string why = why_not_of_first_arcs(g, path, sa); not why.empty())
+            return "compute_cycle: " + why;
+          for (Node * p : {a, b})
+            {
+              Path<GT> cycle(g);
+              if (not tarjan.compute_cycle(g, p, cycle))
+                return "compute_cycle from " + std::to_string(p->get_info());
+              if (std::string why = why_not_of_first_arcs(g, cycle, sa); not why.empty())
+                return "compute_cycle from " + std::to_string(p->get_info()) + ": " + why;
+              const Path<GT> found = Compute_Cycle_In_Digraph<GT, Out_Iterator, SA>(sa)(g, p);
+              if (std::string why = why_not_of_first_arcs(g, found, sa); not why.empty())
+                return "Compute_Cycle_In_Digraph from " + std::to_string(p->get_info()) + ": " + why;
+            }
+          return "";
+        };
+      EXPECT_EQ(mismatch(Label_At_Least<GT>()), "") << "labels " << labels;
+      EXPECT_EQ(mismatch(These_Arcs<GT>{&shown}), "") << "addresses, labels " << labels;
+    }
+}
+
+// A filter that tells the arcs by their addresses, which the copy of a block
+// lacks: the cycle is that of the two arcs between a and b, and has_cycle
+// agrees, through Tarjan and through Compute_Cycle_In_Digraph (T11)
+TYPED_TEST(TarjanFilteredCycle, AFilterOfAddressesGivesItsCycle)
+{
+  using GT = TypeParam;
+  GT g;
+  auto a = g.insert_node(0), b = g.insert_node(1);
+  DynSetTree<typename GT::Arc *> shown;
+  shown.insert(g.insert_arc(a, b, 0));
+  shown.insert(g.insert_arc(b, a, 0));
+  const These_Arcs<GT> sa{&shown};
+
+  Tarjan_Connected_Components<GT, Out_Iterator, These_Arcs<GT>> tarjan(sa);
+  EXPECT_TRUE(tarjan.has_cycle(g));
+  Path<GT> path(g);
+  ASSERT_TRUE(tarjan.compute_cycle(g, path));
+  EXPECT_EQ(why_not_a_cycle(g, path, sa), "");
+  EXPECT_EQ(arcs_of(path).size(), 2u);
+
+  const Path<GT> found = Compute_Cycle_In_Digraph<GT, Out_Iterator, These_Arcs<GT>>(sa)(g);
+  EXPECT_EQ(why_not_a_cycle(g, found, sa), "");
+  const Path<GT> from_b = Compute_Cycle_In_Digraph<GT, Out_Iterator, These_Arcs<GT>>(sa)(g, b);
+  EXPECT_EQ(why_not_a_cycle(g, from_b, sa), "");
+}
+
+// Every digraph of one or two nodes whose pairs of nodes, loops included,
+// have no arc, a shown one, a hidden one, or one of each in either order,
+// and every digraph of three nodes whose pairs have no arc, a shown one, or
+// a hidden one and then a shown one (no shown loop alone): compute_cycle,
+// from no node and from each one, finds a cycle exactly when there is one
+// of shown arcs, or one that the node reaches, and all of its arcs are
+// shown, and from a node, the node reaches it; has_cycle agrees. A filter
+// of labels and one of addresses, each through one object for all the
+// digraphs
+TYPED_TEST(TarjanFilteredCycle, EverySmallDigraphGivesACycleOfShownArcs)
+{
+  using GT = TypeParam;
+  using Node = typename GT::Node;
+  using Arc = typename GT::Arc;
+
+  // The labels of the arcs of an ordered pair of nodes, 1 shown, 0 hidden
+  const Array<Array<int>> five = {{}, {1}, {0}, {0, 1}, {1, 0}};
+  const Array<Array<int>> three = {{}, {1}, {0, 1}};
+  const Array<Array<int>> loops_of_three = {{}, {0, 1}};
+
+  DynSetTree<Arc *> shown;
+  Tarjan_Connected_Components<GT, Out_Iterator, Label_At_Least<GT>> by_label;
+  Tarjan_Connected_Components<GT, Out_Iterator, These_Arcs<GT>> by_address(These_Arcs<GT>{&shown});
+
+  size_t digraphs = 0;
+  for (size_t n = 1; n <= 3; ++n)
+    {
+      const Array<Array<int>> & options = n < 3 ? five : three;
+      const Array<Array<int>> & loop_options = n < 3 ? five : loops_of_three;
+      size_t total = 1;
+      for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j < n; ++j)
+          total *= i == j ? loop_options.size() : options.size();
+
+      for (size_t code = 0; code < total; ++code, ++digraphs)
+        {
+          GT g;
+          Array<Node *> node;
+          for (size_t i = 0; i < n; ++i)
+            node.append(g.insert_node(int(i)));
+
+          bool reach[3][3] = {}; // a path of shown arcs, one or more, from i to j
+          shown.empty();
+          std::string arcs = "n=" + std::to_string(n) + " arcs=";
+          for (size_t i = 0, c = code; i < n; ++i)
+            for (size_t j = 0; j < n; ++j)
+              {
+                const Array<Array<int>> & o = i == j ? loop_options : options;
+                for (int label : o[c % o.size()])
+                  {
+                    Arc * a = g.insert_arc(node[i], node[j], label);
+                    if (label == 1)
+                      {
+                        reach[i][j] = true;
+                        shown.insert(a);
+                      }
+                    arcs += std::to_string(i) + (label == 1 ? "->" : "-x") + std::to_string(j) + " ";
+                  }
+                c /= o.size();
+              }
+          for (size_t k = 0; k < n; ++k)
+            for (size_t i = 0; i < n; ++i)
+              for (size_t j = 0; j < n; ++j)
+                reach[i][j] = reach[i][j] or (reach[i][k] and reach[k][j]);
+          bool some_cycle = false;
+          for (size_t i = 0; i < n; ++i)
+            some_cycle = some_cycle or reach[i][i];
+
+          auto mismatch = [&] (auto & tarjan, auto sa) -> std::string
+            {
+              if (tarjan.has_cycle(g) != some_cycle)
+                return "has_cycle";
+              Path<GT> path(g);
+              if (tarjan.compute_cycle(g, path) != some_cycle)
+                return "compute_cycle";
+              if (some_cycle and why_not_a_cycle(g, path, sa) != "")
+                return "compute_cycle: " + why_not_a_cycle(g, path, sa);
+              for (size_t s = 0; s < n; ++s)
+                {
+                  bool reachable = reach[s][s];
+                  for (size_t v = 0; v < n; ++v)
+                    reachable = reachable or (reach[s][v] and reach[v][v]);
+                  Path<GT> from(g);
+                  if (tarjan.compute_cycle(g, node[s], from) != reachable)
+                    return "compute_cycle from " + std::to_string(s);
+                  if (reachable and why_not_a_cycle(g, from, sa) != "")
+                    return "compute_cycle from " + std::to_string(s) + ": " +
+                           why_not_a_cycle(g, from, sa);
+                  // the nodes of a cycle reach one another: s reaches all
+                  // of them if it reaches the first
+                  if (const size_t v = reachable ? size_t(from.get_first_node()->get_info()) : s;
+                      v != s and not reach[s][v])
+                    return "compute_cycle from " + std::to_string(s) + ": the cycle starts at " +
+                           std::to_string(v) + ", which it does not reach";
+                }
+              return "";
+            };
+          ASSERT_EQ(mismatch(by_label, Label_At_Least<GT>()), "") << "labels, " << arcs;
+          ASSERT_EQ(mismatch(by_address, These_Arcs<GT>{&shown}), "") << "addresses, " << arcs;
+        }
+    }
+  EXPECT_EQ(digraphs, 5u + 625u + 8u * 729u);
+}
+
+// ============================================================================
+// Iterators of the user, as a search takes them: one without get_curr_ne(),
+// and one that serves only the filter of the arcs that Tarjan takes
+// ============================================================================
+
+namespace
+{
+  /// The arcs that leave a node that sa shows, without get_curr_ne()
+  template <class G, class SA>
+  class Out_Arcs_Without_Get_Curr_Ne
+  {
+    Out_Iterator<G, SA> it;
+
+  public:
+    /// The arcs of p that sa shows
+    Out_Arcs_Without_Get_Curr_Ne(typename G::Node * p, const SA & sa) : it(p, sa) {}
+
+    /// Whether there is a current arc
+    bool has_curr() const noexcept { return it.has_curr(); }
+
+    /// The current arc
+    typename G::Arc * get_curr() const { return it.get_curr(); }
+
+    /// Moves to the next arc
+    void next() { it.next(); }
+
+    /// Moves to the next arc, which there is
+    void next_ne() noexcept { it.next_ne(); }
+  };
+
+  /// The arcs that leave a node, for the filter of labels alone
+  template <class G, class SA>
+  class Out_Arcs_Of_Labels : public Out_Iterator<G, SA>
+  {
+    static_assert(std::is_same_v<SA, Label_At_Least<G>>,
+                  "Out_Arcs_Of_Labels serves only Label_At_Least");
+
+  public:
+    using Out_Iterator<G, SA>::Out_Iterator;
+  };
+
+  /// Why Tarjan with the iterator Itor does not give the cycle of a and b, of
+  /// shown arcs, beside a hidden arc from a to b
+  template <template <typename, class> class Itor>
+  std::string why_not_the_cycle_of_two_nodes()
+  {
+    using GT = TestDigraph;
+    using SA = Label_At_Least<GT>;
+    GT g;
+    auto a = g.insert_node(0), b = g.insert_node(1);
+    g.insert_arc(a, b, 0);
+    g.insert_arc(a, b, 1);
+    g.insert_arc(b, a, 1);
+
+    Tarjan_Connected_Components<GT, Itor, SA> tarjan;
+    if (not tarjan.has_cycle(g))
+      return "has_cycle";
+    Path<GT> path(g);
+    if (not tarjan.compute_cycle(g, path))
+      return "compute_cycle";
+    if (std::string why = why_not_a_cycle(g, path, SA()); not why.empty())
+      return "compute_cycle: " + why;
+    Path<GT> from(g);
+    if (not tarjan.compute_cycle(g, b, from))
+      return "compute_cycle from b";
+    if (std::string why = why_not_a_cycle(g, from, SA()); not why.empty())
+      return "compute_cycle from b: " + why;
+    const Path<GT> found = Compute_Cycle_In_Digraph<GT, Itor, SA>()(g);
+    if (std::string why = why_not_a_cycle(g, found, SA()); not why.empty())
+      return "Compute_Cycle_In_Digraph: " + why;
+    return "";
+  }
+} // namespace
+
+// An iterator without get_curr_ne(), which a search reads with get_curr()
+TEST(TarjanUserIterators, AnIteratorWithoutGetCurrNeGivesTheCycle)
+{
+  EXPECT_EQ(why_not_the_cycle_of_two_nodes<Out_Arcs_Without_Get_Curr_Ne>(), "");
+}
+
+// An iterator for one filter alone, the one that Tarjan takes: no search of
+// the block may take it with another filter
+TEST(TarjanUserIterators, AnIteratorOfOneFilterGivesTheCycle)
+{
+  EXPECT_EQ(why_not_the_cycle_of_two_nodes<Out_Arcs_Of_Labels>(), "");
 }
