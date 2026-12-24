@@ -123,7 +123,9 @@ struct NetworkGenParams
  *
  *  @tparam Net Network type.
  *  @param params Generation parameters.
- *  @return Generated network.
+ *  @return Generated network, empty if it has no nodes.
+ *  @throw std::domain_error if ensure_connected is true and the arcs are
+ *         fewer than those that connect the nodes, one less than them.
  *  @note Before 7.11.2 a random arc could enter the source or leave the
  *        sink, and then the network had none: such an arc goes now the
  *        other way, and the rest of the network of a seed is the same.
@@ -147,6 +149,11 @@ Net generate_random_network(const NetworkGenParams& params)
   using Flow_Type = typename Net::Flow_Type;
 
   Net net;
+  if (params.num_nodes == 0)
+    return net;
+  ah_domain_error_if(params.ensure_connected and params.num_arcs < params.num_nodes - 1)
+    << "generate_random_network: " << params.num_arcs << " arcs do not connect "
+    << params.num_nodes << " nodes";
 
   // Initialize RNG
   unsigned seed = params.seed;
@@ -248,7 +255,7 @@ Net generate_random_network(size_t num_nodes, size_t num_arcs,
  *  @param capacity Capacity for all arcs.
  *  @param bidirectional If true, create arcs in both directions, but none
  *         into the source nor out of the sink.
- *  @return Generated grid network.
+ *  @return Generated grid network, empty if it has no rows or no columns.
  *  @note Before 7.11.2 a grid in both directions had arcs into the source
  *        and out of the sink, and so it had neither.
  *
@@ -268,6 +275,8 @@ Net generate_grid_network(size_t rows, size_t cols,
   using Node = typename Net::Node;
 
   Net net;
+  if (rows == 0 or cols == 0)
+    return net;
   std::vector<std::vector<Node*>> nodes(rows, std::vector<Node*>(cols));
 
   // Create nodes

@@ -270,6 +270,42 @@ TEST_F(NetUtilsTest, AGridHasOneSourceAndOneSink)
         }
 }
 
+// A network of size zero is empty: a grid without rows or without columns,
+// and one at random without nodes, took 1 from 0, and fell
+TEST_F(NetUtilsTest, ANetworkOfSizeZeroIsEmpty)
+{
+  for (const auto & [rows, cols] : {std::pair(0, 0), std::pair(0, 3), std::pair(3, 0)})
+    for (const bool both : {true, false})
+      EXPECT_EQ(generate_grid_network<TestNet>(rows, cols, 10.0, both).get_num_nodes(), 0u) << rows << " x " << cols;
+  for (const bool connected : {true, false})
+    {
+      NetworkGenParams params;
+      params.num_nodes = 0;
+      params.ensure_connected = connected;
+      EXPECT_EQ(generate_random_network<TestNet>(params).get_num_nodes(), 0u);
+    }
+}
+
+// Three nodes are not connected by one arc: the arcs left to add were a
+// number below 0, and it went on until there was no memory
+TEST_F(NetUtilsTest, TooFewArcsDoNotConnectANetwork)
+{
+  NetworkGenParams params;
+  params.seed = 5;
+  for (params.num_nodes = 1; params.num_nodes <= 5; ++params.num_nodes)
+    for (params.num_arcs = 0; params.num_arcs <= 5; ++params.num_arcs)
+      {
+        SCOPED_TRACE(testing::Message() << params.num_nodes << " nodes, " << params.num_arcs << " arcs");
+        params.ensure_connected = true;
+        if (params.num_arcs + 1 < params.num_nodes)
+          EXPECT_THROW((void) generate_random_network<TestNet>(params), std::domain_error);
+        else
+          EXPECT_NO_THROW((void) generate_random_network<TestNet>(params));
+        params.ensure_connected = false;
+        EXPECT_EQ(generate_random_network<TestNet>(params).get_num_arcs(), params.num_nodes == 1 ? 0 : params.num_arcs);
+      }
+}
+
 
 //==============================================================================
 // Bipartite Network Generator Tests
