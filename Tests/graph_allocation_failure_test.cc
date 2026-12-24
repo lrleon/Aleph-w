@@ -207,6 +207,65 @@ TYPED_TEST(GraphWithoutMemory, RemoveNodeLeavesTheGraphAsItWasOrRemovesIt)
     }
 }
 
+// The arc to a new last node went into the path before the node did, so that
+// without memory for the node the last one was left with an arc; and the
+// assignment emptied the path before it made the copy
+TYPED_TEST(GraphWithoutMemory, APathIsAsItWas)
+{
+  using G = TypeParam;
+  using P = Path<G>;
+  G g;
+  auto a = g.insert_node(1), b = g.insert_node(2), c = g.insert_node(3);
+  auto ab = g.insert_arc(a, b, 1), bc = g.insert_arc(b, c, 2);
+  const P ends(g, c);
+
+  // change() on the path of the arc joined, from first to last
+  auto check = [&] (const char * name, auto first, auto joined, auto last, auto && change)
+    {
+      for (size_t k = 1; ; ++k)
+        {
+          SCOPED_TRACE(testing::Message() << name << ", allocation " << k);
+          ASSERT_LT(k, 100u);
+          P path(g, first);
+          path.append(joined);
+          bool thrown = false;
+          {
+            Fail_At failing(k);
+            try
+              {
+                change(path);
+              }
+            catch (const std::bad_alloc &)
+              {
+                thrown = true;
+              }
+          }
+          ASSERT_TRUE(path.check());
+          if (not thrown)
+            {
+              EXPECT_GT(k, 1u); // it failed once at least
+              EXPECT_NE(path.size(), 2u);
+              return;
+            }
+          ASSERT_EQ(path.size(), 2u);
+          EXPECT_EQ(path.get_first_node(), first);
+          EXPECT_EQ(path.get_first_arc(), joined);
+          EXPECT_EQ(path.get_last_node(), last);
+        }
+    };
+
+  check("append(Arc *)", a, ab, b, [&] (P & p) { p.append(bc); });
+  check("append(Node *)", a, ab, b, [&] (P & p) { p.append(c); });
+  check("append_directed(Arc *)", a, ab, b, [&] (P & p) { p.append_directed(bc); });
+  check("append_directed(Node *)", a, ab, b, [&] (P & p) { p.append_directed(c); });
+  check("insert(Arc *)", b, bc, c, [&] (P & p) { p.insert(ab); });
+  check("insert(Node *)", b, bc, c, [&] (P & p) { p.insert(a); });
+  check("insert_directed(Arc *)", b, bc, c, [&] (P & p) { p.insert_directed(ab); });
+  check("insert_directed(Node *)", b, bc, c, [&] (P & p) { p.insert_directed(a); });
+  check("operator =", a, ab, b, [&] (P & p) { p = ends; });
+  check("init", a, ab, b, [&] (P & p) { p.init(c); });
+}
+
 namespace
 {
   using Net = Net_Graph<Net_Node<int>, Net_Arc<int, int>>;
