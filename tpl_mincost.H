@@ -194,7 +194,10 @@ namespace mincost_detail
   /// fit, it adds two others first, as one of two pairs of them fits when
   /// the whole does (two of opposite signs do). It does not negate the
   /// cost, whose opposite does not fit for LLONG_MIN: in the residual of
-  /// such an arc it overflowed. The sums are checked at once, with one
+  /// such an arc it overflowed. That of an unsigned type and an arc with
+  /// room fits if its sum passes the type as many times, once or none, as
+  /// its difference goes below 0: no pair of the terms of 4 + (2^64 - 2)
+  /// - 5 fits, and the whole does. The sums are checked at once, with one
   /// exception, as Dijkstra computes one for each arc that it looks at. A
   /// floating one is as reduced_cost() gives it, with its rounding, unless
   /// it is not finite: then it adds the other pair first, as for an
@@ -222,6 +225,14 @@ namespace mincost_detail
         using netcost_detail::add_fits;
         using netcost_detail::sub_fits;
         Sum partial = Sum{0}, r = Sum{0};
+        if constexpr (std::is_unsigned_v<Sum>)
+          if (forward)
+            {
+              partial = cost + pi_src;
+              ah_overflow_error_if((partial < cost) != (partial < pi_tgt))
+                << "successive_shortest_paths: a reduced cost does not fit in its type";
+              return partial - pi_tgt;
+            }
         const bool fits = forward  // cost + pi_src - pi_tgt, or pi_tgt - pi_src - cost
           ? (add_fits(cost, pi_src, partial) and sub_fits(partial, pi_tgt, r))
             or (sub_fits(cost, pi_tgt, partial) and add_fits(partial, pi_src, r))

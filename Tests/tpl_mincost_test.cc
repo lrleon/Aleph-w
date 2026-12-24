@@ -929,6 +929,73 @@ TEST(TransportationValidationTest, EachSupplyAndDemandIsJudged)
 
 namespace
 {
+  /// How many reduced costs in Sum, an integer type of 8 bits, of a cost
+  /// and two potentials, each one of the corners of the type, are not the
+  /// exact one, or do not throw if it does not fit
+  template <typename Sum>
+  size_t wrong_reduced_costs()
+  {
+    using Net = Net_Cost_Graph<Net_Cost_Node<Empty_Class>, Net_Cost_Arc<Empty_Class, Sum>>;
+    constexpr int least = std::numeric_limits<Sum>::min(), most = std::numeric_limits<Sum>::max();
+    Array<int> corners;
+    for (int i = least; i <= most; ++i)
+      if (i < least + 4 or i > most - 4 or (i > most / 2 - 3 and i < most / 2 + 4) or (i > -4 and i < 4))
+        corners.append(i);
+
+    Net net;
+    auto u = net.insert_node(), v = net.insert_node();
+    auto arc = net.insert_arc(u, v, 1, 0);
+    SSP_Node_Info<Sum> of_u, of_v;
+    NODE_COOKIE(u) = &of_u;
+    NODE_COOKIE(v) = &of_v;
+    size_t wrong = 0;
+    for (const int cost : corners)
+      for (const int pi_u : corners)
+        for (const int pi_v : corners)
+          for (const bool forward : {true, false})
+            {
+              arc->cost = Sum(cost);
+              of_u.potential = Sum(pi_u);
+              of_v.potential = Sum(pi_v);
+              const int exact = forward ? cost + pi_u - pi_v : pi_v - pi_u - cost;
+              const bool fits = exact >= least and exact <= most;
+              try
+                {
+                  wrong += mincost_detail::checked_reduced_cost<Sum>(net, arc, forward) != exact or not fits;
+                }
+              catch (const std::overflow_error &)
+                {
+                  wrong += fits;
+                }
+            }
+    NODE_COOKIE(u) = NODE_COOKIE(v) = nullptr;
+    return wrong;
+  }
+}
+
+// A reduced cost of an unsigned flow that fits is taken, and it threw if
+// neither pair of its terms fits, as 4 + (2^64 - 2) - 5, that of the arc
+// from u to v here. One that does not fit throws
+TEST(SSPTest, AnUnsignedReducedCostThatFitsIsTaken)
+{
+  EXPECT_EQ(wrong_reduced_costs<unsigned char>(), 0u);
+  EXPECT_EQ(wrong_reduced_costs<signed char>(), 0u);
+
+  constexpr unsigned long long most = std::numeric_limits<unsigned long long>::max();
+  Net_Cost_Graph<Net_Cost_Node<Empty_Class>, Net_Cost_Arc<Empty_Class, unsigned long long>> net;
+  auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, u, 1, most - 1);
+  net.insert_arc(s, v, 1, 5);
+  net.insert_arc(u, v, 1, 4);
+  net.insert_arc(v, t, 0, 0);
+  net.insert_arc(s, t, 1, 0);
+  const auto [flow, cost] = successive_shortest_paths(net);
+  EXPECT_EQ(flow, 1u);
+  EXPECT_EQ(cost, 0u);
+}
+
+namespace
+{
   using netcost_detail::same_total;
 
   /// Whether a total of three amounts of T, a type of 8 bits, is the exact
