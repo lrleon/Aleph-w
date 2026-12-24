@@ -636,3 +636,70 @@ TYPED_TEST(GraphWithoutMemory, TheIndexesOfNodesAndOfArcsGoWithTheirGraph)
           break;
       }
 }
+
+// The assignment copied the tables of the index one after the other: without
+// memory for one, the index had some of its own and some of the other's
+TYPED_TEST(GraphWithoutMemory, AnAssignmentLeavesTheIncomingArcsAsTheyWere)
+{
+  using G = TypeParam;
+  G small, big;
+  auto a = small.insert_node(1), b = small.insert_node(2);
+  small.insert_arc(a, b, 1);
+  small.insert_arc(b, b, 2);
+  Array<typename G::Node *> p;
+  for (int i = 0; i < 40; ++i)
+    p.append(big.insert_node(i));
+  for (size_t i = 0; i < p.size(); ++i)
+    big.insert_arc(p(i), p((i + 1) % p.size()), int(i));
+
+  const In_Arcs_Index<G> of_big(big), of_small(small);
+  for (size_t k = 1; ; ++k)
+    {
+      SCOPED_TRACE(testing::Message() << "allocation " << k);
+      ASSERT_LT(k, 100u);
+      In_Arcs_Index<G> in(small);
+      bool thrown = false;
+      {
+        Fail_At failing(k);
+        try
+          {
+            in = of_big;
+          }
+        catch (const std::bad_alloc &)
+          {
+            thrown = true;
+          }
+      }
+      if (not thrown)
+        {
+          EXPECT_EQ(in.size(), of_big.size());
+          for (auto q : p)
+            EXPECT_EQ(in.in_degree(q), of_big.in_degree(q));
+          EXPECT_GT(k, 1u); // it failed once at least
+          break;
+        }
+      ASSERT_EQ(in.size(), of_small.size());
+      EXPECT_EQ(in.in_degree(a), of_small.in_degree(a));
+      EXPECT_EQ(in.in_degree(b), of_small.in_degree(b));
+    }
+}
+
+// An iterator is good while its index lives: the assignment of the index to
+// itself must neither ask for memory nor free the tables that they read
+TYPED_TEST(GraphWithoutMemory, AnAssignmentToItselfLeavesItsIterators)
+{
+  using G = TypeParam;
+  G g;
+  auto a = g.insert_node(1), b = g.insert_node(2);
+  auto arc = g.insert_arc(a, b, 1);
+  In_Arcs_Index<G> in(g);
+  typename In_Arcs_Index<G>::Iterator it(in, b);
+  const In_Arcs_Index<G> & same = in;
+  {
+    Fail_At failing(1);
+    EXPECT_NO_THROW(in = same);
+  }
+  EXPECT_EQ(in.size(), 1u);
+  ASSERT_TRUE(it.has_curr());
+  EXPECT_EQ(it.get_curr(), arc);
+}

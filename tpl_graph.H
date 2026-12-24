@@ -2456,9 +2456,19 @@ namespace Aleph
 
         @param[in] other the index to copy.
         @return this index.
-        @throw bad_alloc if there is no memory for the copy.
+        @throw bad_alloc if there is no memory for the copy; then this index
+        is as it was. Before 7.11.2 it had some of its tables and some of
+        those of `other`.
     */
-    In_Arcs_Index & operator = (const In_Arcs_Index & other) = default;
+    In_Arcs_Index & operator = (const In_Arcs_Index & other)
+    {
+      if (this == &other)
+        return *this; // its iterators go on
+
+      In_Arcs_Index copy(other);
+      swap(copy);
+      return *this;
+    }
 
     /** Exchange this index with another, which is left with the previous
         arcs of this one.
