@@ -345,6 +345,34 @@ TEST(KGraphVertexConnectivity, BowtieGraphHasConnectivityOne)
   EXPECT_EQ(k, 1L);
 }
 
+// A second arc between two nodes is not a second neighbor
+TEST(KGraphVertexConnectivity, ParallelEdgesAndLoopsDoNotCount)
+{
+  Graph g;
+  const auto nodes = make_nodes(g, 2);
+  g.insert_arc(nodes[0], nodes[1]);
+  g.insert_arc(nodes[0], nodes[1]);
+  g.insert_arc(nodes[1], nodes[1]);
+
+  EXPECT_EQ((vertex_connectivity<Graph, Heap_Preflow_Maximum_Flow>(g)), 1);
+  EXPECT_EQ((edge_connectivity<Graph, Heap_Preflow_Maximum_Flow>(g)), 2);
+}
+
+// The path 3 - 0 - 1 - 2 with its first and its last arcs twice: it threw
+// domain_error, and lost the arcs that it had out of its network
+TEST(KGraphVertexConnectivity, PathWithItsEndsDoubled)
+{
+  Graph g;
+  const auto nodes = make_nodes(g, 4);
+  g.insert_arc(nodes[3], nodes[0]);
+  g.insert_arc(nodes[3], nodes[0]);
+  g.insert_arc(nodes[0], nodes[1]);
+  g.insert_arc(nodes[1], nodes[2]);
+  g.insert_arc(nodes[1], nodes[2]);
+
+  EXPECT_EQ((vertex_connectivity<Graph, Heap_Preflow_Maximum_Flow>(g)), 1);
+}
+
 // The cut of a node with a loop was 1, and with more, the greatest long
 TEST(KGraphMinCut, LoopsOfTheOnlyNodeAreNoCut)
 {

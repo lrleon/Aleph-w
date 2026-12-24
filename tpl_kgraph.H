@@ -73,6 +73,8 @@
 # include <ah-graph-concepts.H>
 
 # include <limits>
+# include <htlist.H>
+# include <tpl_array.H>
 # include <tpl_dynSetTree.H>
 # include <tpl_net.H>
 # include <cookie_guard.H>
@@ -499,29 +501,41 @@ namespace Aleph
   /** @brief Compute vertex connectivity of an undirected graph.
    *
    * Uses a max-flow node-splitting reduction to compute the minimum number
-   * of vertices whose removal disconnects the graph.
+   * of vertices whose removal disconnects the graph: the least number of
+   * paths that share no other node, over the pairs of nodes that are not
+   * neighbors. In a graph where every two nodes are neighbors, no removal
+   * does, and it is the number of nodes less one. Neither a loop nor an arc
+   * parallel to another one changes it.
+   *
+   * It computes at most \f$d V\f$ maximum flows, where \f$d\f$ is the least
+   * number of neighbors of a node, on a network of \f$2V + 2\f$ nodes
+   * (S. Even, 1975).
    *
    * The arc filter `SA` is applied when computing degrees, connectivity,
    * and when building the auxiliary network.
    *
    * Side effects:
    * - Uses the `Depth_First` control bit on nodes and arcs to test connectivity.
-   * - Uses the node cookies to store the GT -> Net mapping (and auxiliary
-   *   mappings during the reduction) while the auxiliary network exists.
-   *   On exit, by return or by exception, each node has the cookie that it
-   *   had on entry.
+   * - Uses the node cookies to find the neighbors of each node. On exit, by
+   *   return or by exception, each node has the cookie that it had on entry.
    * - The filter must not change a cookie, since what it writes is not given
    *   back, nor depend on the cookie of a node, which the function uses.
    *
    * @tparam GT Graph type (undirected).
-   * @tparam Max_Flow Maximum flow functor.
+   * @tparam Max_Flow Maximum flow functor. The maximum flows run on the same
+   *         network, so it must leave the arcs and their capacities as they
+   *         are, as those of the library do.
    * @tparam SA Arc filter functor.
    *
    * @param[in,out] g Graph to analyze.
    * @param[in] sa the filter of the arcs, which each iterator copies.
-   * @return Vertex connectivity of `g` (0 for empty or disconnected graphs).
-   * @note For connected graphs with minimum filtered degree <= 1, returns
-   *       that degree without running max flow.
+   * @return Vertex connectivity of `g` (0 for disconnected graphs and for
+   *         those of fewer than two nodes).
+   * @note If the graph is connected and a node has only one neighbor, returns
+   *       1 without running max flow.
+   * @note Before 7.11.2, loops and parallel arcs counted as neighbors: the
+   *       connectivity of two nodes joined by two arcs was 2, and some graphs
+   *       with such arcs threw `std::domain_error`.
    * @throw std::domain_error If `g` is a digraph.
    * @throw std::bad_alloc If there is not enough memory.
    *
@@ -535,145 +549,100 @@ namespace Aleph
     ah_domain_error_if(g.is_digraph())
       << "vertex_connectivity() does not work on digraphs";
 
-    const auto num_nodes = g.get_num_nodes();
+    const size_t num_nodes = g.get_num_nodes();
     if (num_nodes <= 1)
       return 0;
 
-    typename GT::Node *source_node = nullptr;
-    long min_degree = std::numeric_limits<long>::max();
-    for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
-      {
-        auto p = it.get_curr();
-        long degree = 0;
-        for (Node_Arc_Iterator<GT, SA> it_arc(p, sa); it_arc.has_curr();
-             it_arc.next_ne())
-          ++degree;
-        if (degree < min_degree)
-          {
-            min_degree = degree;
-            source_node = p;
-          }
-      }
-
     Depth_First_Traversal<GT, Default_Visit_Op<GT>, SA> dfs(sa);
-    if (dfs(g, source_node) != num_nodes)
+    if (dfs(g, Node_Iterator<GT>(g).get_curr()) != num_nodes)
       return 0;
 
-    if (min_degree <= 1)
-      return min_degree;
+    // The neighbors of each node, by their places among the nodes, each one
+    // once. The cookie of a node leads to its list; the nodes get back the
+    // cookies that they have, when the function exits
+    Array<DynList<size_t>> neighbors = Array<DynList<size_t>>::create(num_nodes);
+    long min_k = 0; // the least cut that is known
+    {
+      Cookie_Saver<GT> saved_cookies(g, true, false);
+      size_t i = 0;
+      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        NODE_COOKIE(it.get_curr()) = &neighbors(i++);
 
-    typedef Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class>> Net;
-    Net net;
-
-    // The nodes get back the cookies that they have, when the function
-    // exits: none is left pointing to a node of the network
-    Cookie_Saver<GT> saved_cookies(g, true, false);
-
-    for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
-      {
-        auto p = it.get_curr();
-        NODE_COOKIE(p) = net.insert_node();
-      }
-
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
-      {
-        auto a = it.get_curr();
-        auto src = mapped_node<GT, Net>(g.get_src_node(a));
-        auto tgt = mapped_node<GT, Net>(g.get_tgt_node(a));
-        net.insert_arc(tgt, src, static_cast<typename Net::Flow_Type>(1));
-        net.insert_arc(src, tgt, static_cast<typename Net::Flow_Type>(1));
-      }
-
-    long min_k = min_degree;
-
-    for (Node_Iterator<Net> k(net); k.has_curr() and min_k > 1; k.next_ne())
-      {
-        auto source = k.get_curr();
-        DynDlist<typename Net::Arc *> to_source_list;
-        for (_In_Iterator<Net> it(source); it.has_curr(); it.next_ne())
-          to_source_list.append(it.get_curr());
-
-        for (typename DynDlist<typename Net::Arc *>::Iterator it(to_source_list);
-             it.has_curr(); it.next_ne())
-          net.disconnect_arc(it.get_curr());
-
+      // Calls op(p, q) for each node p and each neighbor q of it, once
+      auto for_each_neighbor = [&g, &sa, &neighbors, num_nodes] (auto && op)
         {
-          Node_Iterator<Net> j(k);
-          for (j.next(); j.has_curr(); j.next_ne())
-            {
-              auto sink = j.get_curr();
-              if (search_arc<Net>(net, source, sink) != nullptr)
-                continue; // adjacent nodes: skip to next sink
-
-              DynDlist<typename Net::Arc *> from_sink_arcs;
-
-              for (_Out_Iterator<Net> it(sink); it.has_curr(); it.next_ne())
-                from_sink_arcs.append(it.get_curr());
-
-              for (typename DynDlist<typename Net::Arc *>::Iterator
-                   it(from_sink_arcs); it.has_curr(); it.next_ne())
-                net.disconnect_arc(it.get_curr());
-
+          Array<size_t> last_of(num_nodes, num_nodes); // the last node with each one as neighbor
+          size_t p = 0;
+          for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne(), ++p)
+            for (Node_Arc_Iterator<GT, SA> it_arc(it.get_curr(), sa); it_arc.has_curr(); it_arc.next_ne())
               {
-                // Build node-splitting network to model vertex capacities.
-                Net aux_net;
-                {
-                  DynMapTreap<typename Net::Node *, typename Net::Arc *> map;
-                  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-                    {
-                      auto p = it.get_curr();
-                      if (p == source or p == sink)
-                        {
-                          NODE_COOKIE(p) = aux_net.insert_node();
-                          continue;
-                        }
-
-                      auto ps = aux_net.insert_node(p->get_info());
-                      auto pt = aux_net.insert_node(p->get_info());
-                      map.insert(p, aux_net.insert_arc(ps, pt, typename Net::Flow_Type(1)));
-                    }
-
-                  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-                    {
-                      auto a = it.get_curr();
-                      auto nsrc = net.get_src_node(a);
-                      auto ntgt = net.get_tgt_node(a);
-                      typename Net::Node *asrc = nullptr;
-                      typename Net::Node *atgt = nullptr;
-
-                      if (nsrc == source)
-                        asrc = static_cast<typename Net::Node *>(NODE_COOKIE(nsrc));
-                      else
-                        {
-                          auto arc = map.find(nsrc);
-                          asrc = aux_net.get_tgt_node(arc);
-                        }
-
-                      if (ntgt == sink)
-                        atgt = static_cast<typename Net::Node *>(NODE_COOKIE(ntgt));
-                      else
-                        {
-                          auto arc = map.find(ntgt);
-                          atgt = aux_net.get_src_node(arc);
-                        }
-                      aux_net.insert_arc(asrc, atgt, typename Net::Flow_Type(1));
-                    }
-                } // end mapping block
-
-                const auto flow = Max_Flow<Net>()(aux_net);
-                if (flow < min_k)
-                  min_k = flow;
+                auto other = it_arc.get_tgt_node_ne();
+                const auto list = static_cast<DynList<size_t> *>(NODE_COOKIE(other));
+                const auto q = static_cast<size_t>(list - &neighbors(0));
+                if (q == p or last_of(q) == p)
+                  continue; // a loop, or an arc parallel to another one
+                last_of(q) = p;
+                op(p, q);
               }
+        };
 
-              while (not from_sink_arcs.is_empty())
-                net.connect_arc(from_sink_arcs.get());
+      // The least number of neighbors, before there is a list of them
+      Array<size_t> degree(num_nodes, 0);
+      for_each_neighbor([&degree] (const size_t p, size_t) { ++degree(p); });
+      size_t least = num_nodes;
+      for (size_t p = 0; p < num_nodes; ++p)
+        least = std::min(least, degree(p));
+      min_k = static_cast<long>(least);
+      if (min_k <= 1)
+        return min_k;
 
-              net.reset(); // reset flow to zero
-            }
+      for_each_neighbor([&neighbors] (const size_t p, const size_t q) { neighbors(p).append(q); });
+    }
 
-          while (not to_source_list.is_empty())
-            net.connect_arc(to_source_list.get());
-        }
+    // The network of the paths that share no node: each node is an arc of
+    // capacity 1, from where the paths come in to where they go out, and each
+    // two neighbors, two arcs, from where each one goes out to where the
+    // other one comes in
+    typedef Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class>> Net;
+    typedef typename Net::Flow_Type Flow_Type;
+    Net net;
+    Array<typename Net::Node *> in(num_nodes, nullptr), out(num_nodes, nullptr);
+    for (size_t p = 0; p < num_nodes; ++p)
+      {
+        in(p) = net.insert_node();
+        out(p) = net.insert_node();
+        net.insert_arc(in(p), out(p), Flow_Type(1));
+      }
+    for (size_t p = 0; p < num_nodes; ++p)
+      for (auto it = neighbors(p).get_it(); it.has_curr(); it.next_ne())
+        net.insert_arc(out(p), in(it.get_curr()), Flow_Type(1));
+
+    // If a set of fewer than min_k nodes separates the graph, one at least
+    // of the first min_k nodes is not in it, and the first of these is
+    // separated from a later node. So those are sources enough
+    Array<size_t> neighbor_of(num_nodes, num_nodes); // the last source with each one as neighbor
+    for (size_t p = 0; p < static_cast<size_t>(min_k) and min_k > 1; ++p)
+      {
+        for (auto it = neighbors(p).get_it(); it.has_curr(); it.next_ne())
+          neighbor_of(it.get_curr()) = p;
+
+        for (size_t q = p + 1; q < num_nodes and min_k > 1; ++q)
+          {
+            if (neighbor_of(q) == p)
+              continue; // no set of other nodes separates two neighbors
+
+            const auto source = net.insert_node();
+            const auto sink = net.insert_node();
+            net.insert_arc(source, out(p), static_cast<Flow_Type>(min_k));
+            net.insert_arc(in(q), sink, static_cast<Flow_Type>(min_k));
+
+            // The arc of the source bounds the flow to min_k
+            min_k = static_cast<long>(Max_Flow<Net>()(net));
+
+            net.remove_node(source);
+            net.remove_node(sink);
+            net.reset(); // reset flow to zero
+          }
       }
 
     return min_k;

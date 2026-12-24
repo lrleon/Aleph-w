@@ -75,13 +75,8 @@
  * states and the counters, as the bipartition that they called before
  * did: a test sets that data before each call, and looks at it after.
  *
- * What the tests leave out, since something else fails there first:
- *
- * - vertex_connectivity() with loops or parallel arcs, with which it
- *   counts badly, throws and loses memory, and with an allocation that
- *   fails, with which it loses the arcs that it has out of its network;
- * - the matching of the flow on a digraph, where it reads a null pointer
- *   on some.
+ * What the tests leave out, since something else fails there first: the
+ * matching of the flow on a digraph, where it reads a null pointer on some.
  */
 
 #include <algorithm>
@@ -285,12 +280,10 @@ namespace
   {
     std::string name;
     std::function<std::string(GT &)> run;
-    bool simple_only = false;  ///< only on graphs without loops or parallel arcs
-    bool loses_memory = false; ///< if an allocation of it fails
-    bool no_digraph = false;   ///< it does not take every digraph
-    bool matching = false;     ///< it is a matching
-    Failures kept;             ///< the cookies are not those of before
-    Failures same;             ///< the result is not that of the cookies in nullptr
+    bool no_digraph = false; ///< it does not take every digraph
+    bool matching = false;   ///< it is a matching
+    Failures kept;           ///< the cookies are not those of before
+    Failures same;           ///< the result is not that of the cookies in nullptr
   };
 
   /// The seed of the cuts of Karger
@@ -305,15 +298,11 @@ namespace
     using Node = typename GT::Node;
     using Arc = typename GT::Arc;
     DynList<Call<GT>> r;
-    // vertex_connectivity() counts badly, throws and loses memory with
-    // loops or parallel arcs, and loses the arcs that it has out of its
-    // network when an allocation fails
-    auto add = [&r] (const char * name, std::function<std::string(GT &)> run, const bool vertex = false)
+    auto add = [&r] (const char * name, std::function<std::string(GT &)> run)
       {
         Call<GT> c;
         c.name = name;
         c.run = std::move(run);
-        c.simple_only = c.loses_memory = vertex;
         r.append(std::move(c));
       };
 
@@ -338,7 +327,7 @@ namespace
     add("vertex_connectivity()", [sa] (GT & g)
       {
         return text_of(vertex_connectivity<GT, Random_Preflow_Maximum_Flow, SA>(g, sa));
-      }, true);
+      });
 
     add("Karger_Min_Cut::operator()", [sa] (GT & g)
       {
@@ -520,21 +509,6 @@ namespace
     return r;
   }
 
-  /// Whether s has neither loops nor parallel arcs
-  [[nodiscard]] bool is_simple(const Spec & s)
-  {
-    for (size_t i = 0; i < s.arcs.size(); ++i)
-      {
-        if (s.arcs[i][0] == s.arcs[i][1])
-          return false;
-        for (size_t j = 0; j < i; ++j)
-          if ((s.arcs[i][0] == s.arcs[j][0] and s.arcs[i][1] == s.arcs[j][1])
-              or (s.arcs[i][0] == s.arcs[j][1] and s.arcs[i][1] == s.arcs[j][0]))
-            return false;
-      }
-    return true;
-  }
-
   /// Runs c on g, and gives its result, or domain_error if it throws it
   template <class GT>
   [[nodiscard]] std::string result_of(Call<GT> & c, GT & g)
@@ -551,14 +525,10 @@ namespace
 
   /// Calls c on b.g, the graph of s, with its cookies in each state, and
   /// counts in c the calls that do not give them back, and those whose
-  /// result is not that of the first call. seen is what c sees of s
-  /// through its filter
+  /// result is not that of the first call
   template <class GT>
-  void check_call(Call<GT> & c, Built<GT> & b, const Spec & s, const Spec & seen)
+  void check_call(Call<GT> & c, Built<GT> & b, const Spec & s)
   {
-    if (c.simple_only and not is_simple(seen))
-      return;
-
     std::string first;
     for (const Before before : Every_Before)
       {
@@ -575,13 +545,6 @@ namespace
           c.same.add(s.str() + ", cookies " + name_of(before) + ": it gives " + got + ", and with them in nullptr "
                      + first);
       }
-  }
-
-  /// As check_call(), for a call that sees every arc of s
-  template <class GT>
-  void check_call(Call<GT> & c, Built<GT> & b, const Spec & s)
-  {
-    check_call(c, b, s, s);
   }
 
   /// Expects no failure of c
@@ -649,6 +612,8 @@ namespace
     r.append(Named{"K4", spec_of(4, {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}})});
     r.append(Named{"two parallel arcs", spec_of(2, {{0, 1}, {0, 1}})});
     r.append(Named{"a loop", spec_of(1, {{0, 0}})});
+    r.append(Named{"two loops", spec_of(1, {{0, 0}, {0, 0}})});
+    r.append(Named{"a path of double ends", spec_of(4, {{3, 0}, {3, 0}, {0, 1}, {1, 2}, {1, 2}})});
     r.append(Named{"K33", spec_of(6, {{0, 3}, {0, 4}, {0, 5}, {1, 3}, {1, 4}, {1, 5}, {2, 3}, {2, 4}, {2, 5}})});
     r.append(Named{"a cube", spec_of(8, {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4},
                                           {0, 4}, {1, 5}, {2, 6}, {3, 7}})});
@@ -678,8 +643,10 @@ namespace
     {"a square", "2", "2", "2", "2"},
     {"a triangle with a tail", "1", "1", "1", "domain_error"},
     {"K4", "3", "3", "3", "domain_error"},
-    {"two parallel arcs", "2", "", "2", "1"},
-    {"a loop", "", "", "domain_error", "domain_error"},
+    {"two parallel arcs", "2", "1", "2", "1"},
+    {"a loop", "0", "0", "domain_error", "domain_error"},
+    {"two loops", "0", "0", "domain_error", "domain_error"},
+    {"a path of double ends", "1", "1", "1", "2"},
     {"K33", "3", "3", "3", "3"},
     {"a cube", "3", "3", "3", "4"},
     {"two triangles and a bridge", "1", "1", "1", "domain_error"},
@@ -752,11 +719,9 @@ TYPED_TEST(CookiesReturned, EveryCallWithAFilterGivesBackTheCookies)
     {
       if (s.arcs.empty())
         return;
-      Spec seen = s; // what the filter shows
-      seen.arcs.erase(seen.arcs.begin());
       Built<GT> b(s);
       for (auto it = all.get_it(); it.has_curr(); it.next_ne())
-        check_call(it.get_curr(), b, s, seen);
+        check_call(it.get_curr(), b, s);
     });
 
   for (auto it = all.get_it(); it.has_curr(); it.next_ne())
@@ -792,8 +757,6 @@ TYPED_TEST(CookiesReturned, EveryExitOfEveryAlgorithmGivesBackTheCookies)
           for (auto it = all.get_it(); it.has_curr(); it.next_ne())
             {
               Call<GT> & c = it.get_curr();
-              if (c.simple_only and not is_simple(spec))
-                continue;
               check_call(c, b, spec);
 
               const std::string want = expected_of(*expected, c.name);
@@ -1044,9 +1007,6 @@ TYPED_TEST(CookiesReturned, AnAllocationThatFailsLeavesTheCookies)
   for (auto it = all.get_it(); it.has_curr(); it.next_ne())
     {
       Call<GT> & c = it.get_curr();
-      if (c.loses_memory)
-        continue;
-
       size_t failed = 0;
       for (auto g = graphs.get_it(); g.has_curr(); g.next_ne())
         for (const Before before : {Before::null, Before::marks})
@@ -1167,8 +1127,6 @@ TYPED_TEST(CookiesReturned, CookiesInNullptrStayInNullptr)
   for (auto g = graphs.get_it(); g.has_curr(); g.next_ne())
     for (auto it = all.get_it(); it.has_curr(); it.next_ne())
       {
-        if (it.get_curr().simple_only and not is_simple(g.get_curr().spec))
-          continue;
         Built<GT> b(g.get_curr().spec);
         (void) result_of(it.get_curr(), b.g);
         for (auto p : b.nodes)
@@ -1203,9 +1161,6 @@ TYPED_TEST(CookiesReturned, TheCookiesThatOnlySomeItemsHaveComeBack)
       for (auto it = all.get_it(); it.has_curr(); it.next_ne())
         {
           Call<GT> & c = it.get_curr();
-          if (c.simple_only and not is_simple(named.spec))
-            continue;
-
           b.g.reset_cookie_nodes();
           b.g.reset_cookie_arcs();
           const std::string first = result_of(c, b.g);
