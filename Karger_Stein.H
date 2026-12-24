@@ -74,7 +74,7 @@
  *  @endcode
  *
  *  @see Karger_Min_Cut The main class with both standard and fast methods
- *  @see Stoer_Wagner_Min_Cut Deterministic O(nm + n² log n) algorithm
+ *  @see Stoer_Wagner_Min_Cut Deterministic O(n³ + nm log n) algorithm
  *
  *  @ingroup Graphs
  *  @author Leandro Rabindranath León

@@ -31,7 +31,7 @@
  *    - Best for: Large sparse graphs, approximate solutions OK
  *
  * 2. STOER-WAGNER (Deterministic)
- *    - Time: O(nm + n² log n)
+ *    - Time: O(n³ + nm log n)
  *    - Space: O(n²)
  *    - Pros: Always correct, handles weights naturally
  *    - Cons: O(n²) space for adjacency matrix
@@ -551,7 +551,7 @@ void example_algorithm_selection()
   cout << "  ┌────────────────┬───────────────────┬───────────────────┐\n";
   cout << "  │ Criterion      │ Karger-Stein      │ Stoer-Wagner      │\n";
   cout << "  ├────────────────┼───────────────────┼───────────────────┤\n";
-  cout << "  │ Time           │ O(n² log³ n)      │ O(nm + n² log n)  │\n";
+  cout << "  │ Time           │ O(n² log³ n)      │ O(n³ + nm log n)  │\n";
   cout << "  │ Space          │ O(n + m)          │ O(n²)             │\n";
   cout << "  │ Deterministic? │ No (randomized)   │ Yes               │\n";
   cout << "  │ Weighted?      │ No                │ Yes               │\n";

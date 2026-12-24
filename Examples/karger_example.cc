@@ -158,7 +158,7 @@ int main()
     cout << "  Disadvantage: More complex implementation\n\n";
     
     cout << "Stoer-Wagner:\n";
-    cout << "  Time:         O(nm + n² log n)\n";
+    cout << "  Time:         O(n³ + nm log n)\n";
     cout << "  Type:         Deterministic\n";
     cout << "  Advantage:    Always correct, faster for sparse graphs\n";
     cout << "  Disadvantage: More complex\n\n";
