@@ -902,6 +902,30 @@ TEST(TransportationValidationTest, BothEmptyFeasible)
   EXPECT_TRUE(result.feasible);
 }
 
+// Each supply and each demand is judged by itself, but for rounding: a
+// destination of 1, which the shipments of least cost leave empty beside
+// one of 1e14, is not met, though the shipments add up to the supply but
+// for rounding; it is when they reach it, as the deficit of 1 in 1e14 is
+// rounding. An infinite supply is not shipped by finite demands. With one
+// of the sides empty, only totals of zero are feasible: an infinite
+// supply without destinations was
+TEST(TransportationValidationTest, EachSupplyAndDemandIsJudged)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const auto left = solve_transportation<double>({1e14}, {1e14, 1}, {{0, 1}});
+  EXPECT_FALSE(left.feasible);
+  EXPECT_EQ(left.shipments[0][1], 0.0);
+  const auto reached = solve_transportation<double>({1e14}, {1e14, 1}, {{1, 0}});
+  EXPECT_TRUE(reached.feasible);
+  EXPECT_EQ(reached.shipments[0][1], 1.0);
+
+  EXPECT_FALSE(solve_transportation<double>({inf}, {5}, {{1}}).feasible);
+  EXPECT_FALSE(solve_transportation<double>({inf}, {}, std::vector<std::vector<double>>(1)).feasible);  // std-interop: its interface takes std::vector
+  EXPECT_FALSE(solve_transportation<double>({}, {inf}, {}).feasible);
+  EXPECT_TRUE(solve_transportation<double>({0, 0}, {}, std::vector<std::vector<double>>(2)).feasible);  // std-interop: its interface takes std::vector
+  EXPECT_FALSE(solve_transportation<double>({1e-300}, {}, std::vector<std::vector<double>>(1)).feasible);  // std-interop: its interface takes std::vector
+}
+
 int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

@@ -139,6 +139,130 @@ constexpr bool flow_type_ok(const void *) noexcept
 {
   return true;
 }
+
+/** @brief The rounding that the flows of a network may carry: 1000
+    epsilons of its largest finite flow, as the tolerance of the flows of
+    Network_Simplex; 0 for an integer flow.
+
+    The flows are what the algorithms add up and take away: cap - flow
+    of an arc that is almost filled rounds at the scale of its flow, and
+    that error passes to every arc of the path. A capacity does not
+    count: an arc of a capacity of 1e18, which stands for one without a
+    bound and carries little, would take as rounding a deficit of 1e5.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @return The tolerance.
+*/
+template <class Net>
+typename Net::Flow_Type rounding_tolerance(const Net & net) noexcept
+{
+  using Flow_Type = typename Net::Flow_Type;
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    {
+      Flow_Type largest{0};
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        if (const Flow_Type flow = std::abs(it.get_curr_ne()->flow); std::isfinite(flow))
+          largest = std::max(largest, flow);
+      return 1000 * std::numeric_limits<Flow_Type>::epsilon() * largest;
+    }
+  else
+    {
+      (void) net;
+      return Flow_Type{0};
+    }
+}
+
+/** @brief The tolerance of rounding of flows `in` and `out`: for a
+    floating flow, 1e-9 of the larger of them, and zero for an integer
+    one. Net_Graph::node_tolerance() gives it.
+
+    @tparam Flow_Type Type of the flows.
+    @param[in] in A flow, as that into a node.
+    @param[in] out Another flow, as that out of it.
+    @return The tolerance.
+*/
+template <typename Flow_Type>
+Flow_Type flow_tolerance(const Flow_Type & in, const Flow_Type & out) noexcept
+{
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    return std::max(std::abs(in), std::abs(out)) * 1e-9;
+  else
+    {
+      (void) in;
+      (void) out;
+      return Flow_Type{0};
+    }
+}
+
+/** @brief Whether the flow of an arc fills its capacity, as that of an
+    arc from a super-source, or to a super-sink, must to ship all of a
+    supply or to receive all of a demand.
+
+    Exactly for an integer flow. For a floating flow, but for rounding:
+    within the tolerance that check_node() gives the flows of the arc,
+    flow_tolerance(), 1e-9 of its capacity, as the sums that bring
+    the flow to the arc round, 2.4 - 1.1 an ulp below 1.3 in binary; or
+    within `tol`, that of the whole network (see rounding_tolerance()), as
+    a path through an arc of a far larger flow carries what its rounding
+    leaves: one of 500000001.9, which is 500000001.89999998 in
+    binary, takes 1.89999998 past 5e8 to a demand of 1.9. That of the
+    network forgives at most a thousandth of the capacity: it is of the
+    largest flow, and with one of 1e14, about 22, it took a demand of 1,
+    or of 21, that nothing reached, as met. A real deficit stays beyond
+    both, also that of a supply or a demand far smaller than the others,
+    as one of 1 beside one of 1e10, and an arc without flow never fills a
+    capacity above 0. Only an infinite flow fills an infinite capacity:
+    its tolerance would take any flow, and inf - inf is NaN. It asks of
+    `Net` no more than FlowNetwork: a network of the user that hid
+    Net_Graph::node_tolerance() did not circulate.
+
+    @tparam Net Network type.
+    @param[in] a Arc of `Net`.
+    @param[in] tol Tolerance of the network, as rounding_tolerance() gives.
+    @return true if the flow of `a` fills its capacity.
+*/
+template <class Net>
+bool fills(const typename Net::Arc * a, const typename Net::Flow_Type & tol) noexcept
+{
+  if constexpr (std::is_floating_point_v<typename Net::Flow_Type>)
+    {
+      if (a->flow == a->cap)
+        return true;
+      if (not std::isfinite(a->cap))
+        return false;
+      const auto gap = std::abs(a->cap - a->flow);
+      return gap <= flow_tolerance(a->cap, a->flow)
+             or (gap <= tol and gap <= std::abs(a->cap) / 1000);
+    }
+  else
+    {
+      (void) tol;
+      return a->flow == a->cap;
+    }
+}
+
+/** Whether the flow fills each arc of `p`, a super-source or a
+    super-sink, but for rounding (see fills()). It reads the arcs with
+    the Node_Arc_Iterator of the network: those of a super-source leave
+    it and those of a super-sink enter it. Out_Iterator and In_Iterator
+    need of that iterator what a network of the user may not have, as
+    an Item_Type: one with a Node_Arc_Iterator of its own without it did
+    not compile.
+
+    @tparam Net Network type.
+    @param[in] p A super-source or a super-sink of a network of type `Net`.
+    @param[in] tol Tolerance of the network, as rounding_tolerance() gives.
+    @return true if the flow of each arc of `p` fills its capacity.
+*/
+template <class Net>
+bool fills_each_arc(typename Net::Node * p, const typename Net::Flow_Type & tol)
+{
+  for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+    if (not fills<Net>(it.get_curr_ne(), tol))
+      return false;
+  return true;
+}
 }  // namespace net_detail
 
 /** @brief Arc of a flow network implemented with adjacency lists.
@@ -457,10 +581,7 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
   */
   static Flow_Type node_tolerance(const Flow_Type &in, const Flow_Type &out) noexcept
   {
-    if constexpr (std::is_floating_point_v<Flow_Type>)
-      return std::max(std::abs(in), std::abs(out)) * 1e-9;
-    else
-      return Flow_Type{0};
+    return net_detail::flow_tolerance(in, out);
   }
 
   /** @brief Return true if `node` satisfies flow conservation constraints.

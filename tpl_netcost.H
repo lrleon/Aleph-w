@@ -530,6 +530,106 @@ namespace Aleph
   } // namespace net_detail
 
 
+  namespace netcost_detail
+  {
+    /// The type in which the algorithms add up costs, potentials and
+    /// distances: long long for an integer flow of fewer bits, whose sums
+    /// overflowed with costs that fit, as a path of arcs of cost 1e9 in an
+    /// int; the type of the flow else.
+    template <typename F>
+    using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
+                                        long long, F>;
+
+    /// a + b in `r`, if an integer sum fits in its type, by comparing with
+    /// the bounds, as add_fits() does with a compiler without the builtin
+    /// of GCC and Clang; a floating one always does. If not, `r` stays. It
+    /// is apart so that a test runs it with any compiler.
+    template <typename T>
+    [[nodiscard]] bool portable_add_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+          return false;
+      r = a + b;
+      return true;
+    }
+
+    /// a - b in `r`, if an integer difference fits in its type, by
+    /// comparing with the bounds, as portable_add_fits(); a floating one
+    /// always does. If not, `r` stays.
+    template <typename T>
+    [[nodiscard]] bool portable_sub_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+          return false;
+      r = a - b;
+      return true;
+    }
+
+    /// a + b in `r`, if an integer sum fits in its type; a floating one
+    /// always does. If not, `r` stays. GCC and Clang check with their
+    /// builtin, which the hot loops of the paths of least cost need; other
+    /// compilers, and a bool, which GCC does not let the builtin take,
+    /// compare with the bounds (portable_add_fits()).
+    template <typename T>
+    [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
+    {
+#if defined(__GNUC__)
+      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+        {
+          T s;
+          if (__builtin_add_overflow(a, b, &s))
+            return false;
+          r = s;
+          return true;
+        }
+      else
+#endif
+        return portable_add_fits(a, b, r);
+    }
+
+    /// a - b in `r`, if an integer difference fits in its type; a
+    /// floating one always does. If not, `r` stays; as add_fits(), with
+    /// the builtin of GCC and Clang, or portable_sub_fits().
+    template <typename T>
+    [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
+    {
+#if defined(__GNUC__)
+      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+        {
+          T s;
+          if (__builtin_sub_overflow(a, b, &s))
+            return false;
+          r = s;
+          return true;
+        }
+      else
+#endif
+        return portable_sub_fits(a, b, r);
+    }
+
+    /// a * b in `r`, if an integer product fits in its type; a floating
+    /// one always does.
+    template <typename T>
+    [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
+    {
+      if constexpr (std::is_integral_v<T>)
+        if (a != T{0} and b != T{0})
+          {
+            constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
+            const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
+                                       : (b > T{0} ? a >= lo / b : a >= hi / b);
+            if (not fits)
+              return false;
+          }
+      r = a * b;
+      return true;
+    }
+  } // namespace netcost_detail
+
   /** Residual arc type with mirror pointer.
 
       Extends Net_Cost_Arc with a flag indicating if this is a residual
@@ -560,6 +660,27 @@ namespace Aleph
   template <typename Ftype>
   using Residual_Net = Net_Cost_Graph<Net_Node<Empty_Class>, Res_Arc<Ftype>>;
 
+  namespace netcost_detail
+  {
+    /// The cost of an arc of a residual network for Bellman_Ford, added up
+    /// in Cost_Sum: that of a residual arc is the opposite of the cost of
+    /// its image, which create_residual_arc() cannot give it for the least
+    /// integer. With an int flow, the opposite of INT_MIN overflowed the
+    /// arc, and arcs of cost 1e9 the sums.
+    template <class Rnet>
+    struct Residual_Cost
+    {
+      /// The type of the sums of Bellman_Ford.
+      using Distance_Type = Cost_Sum<typename Rnet::Flow_Type>;
+
+      /// The cost of `a`, in Distance_Type.
+      Distance_Type operator ()(typename Rnet::Arc *a) const noexcept
+      {
+        return a->is_residual ? -Distance_Type(a->img->cost) : Distance_Type(a->cost);
+      }
+    };
+  } // namespace netcost_detail
+
 
   /** Create a pair of residual arcs in the residual network.
 
@@ -577,6 +698,10 @@ namespace Aleph
       @return Pointer to the forward arc.
 
       @pre flow <= cap; the cost may be negative
+      @note The opposite of the least integer has no value in its type:
+      for a signed integer cost that is the least, the backward arc has
+      the largest, and max_flow_min_cost_by_cycle_canceling() reads the
+      cost of its image.
       @ingroup Networks
   */
   template <class Res_Net>
@@ -590,8 +715,15 @@ namespace Aleph
   {
     assert(flow <= cap);
 
+    using F = typename Res_Net::Flow_Type;
+    F rcost;
+    if constexpr (std::is_integral_v<F> and std::is_signed_v<F>)
+      rcost = cost == std::numeric_limits<F>::lowest() ? std::numeric_limits<F>::max() : F(-cost);
+    else
+      rcost = -cost;
+
     auto arc = residual_net.insert_arc(src, tgt, cap, cost);
-    auto rarc = residual_net.insert_arc(tgt, src, cap, -cost);
+    auto rarc = residual_net.insert_arc(tgt, src, cap, rcost);
 
     arc->is_residual = false;
     arc->flow = flow;
@@ -602,7 +734,7 @@ namespace Aleph
     rarc->flow = arc->cap - arc->flow;
 
     assert(arc->cap == cap and arc->flow == flow and arc->cost == cost);
-    assert(rarc->cap == cap and rarc->flow == cap - flow and rarc->cost == -cost);
+    assert(rarc->cap == cap and rarc->flow == cap - flow and rarc->cost == rcost);
 
     return arc;
   }
@@ -842,6 +974,13 @@ namespace Aleph
               - Final iteration factor used
 
       @throw bad_alloc If there is not enough memory.
+      @throw overflow_error With a long long flow, if the cost of an arc is
+             LLONG_MIN, whose opposite, the cost of its residual arc, does
+             not fit: before anything changes. With an integer flow of
+             fewer bits, the sums of costs are in long long, and a cost of
+             INT_MIN does not overflow them; with a long long flow, they
+             are long long, and the costs along a path must add up within
+             it, or Bellman_Ford throws overflow_error.
       @throw domain_error If network is not single source and single sink,
              if the maximum flow is infinite, as through a path from the
              source to the sink of arcs of infinite capacity, which has no
@@ -877,13 +1016,24 @@ namespace Aleph
     // map each one to its image in the residual network
     Cookie_Saver<Net> saved_cookies(net);
 
+    // The sums of costs are in Cost_Sum, long long for an integer flow of
+    // fewer bits; in a long long, the opposite of the least cost, that of
+    // its residual arc, has no value: refused before anything changes.
+    // The arcs are read with Arc_Iterator, as FlowNetwork asks, and not
+    // with all_arcs(), which a network of the user may define otherwise
+    using Ftype = typename Net::Flow_Type;
+    if constexpr (std::is_integral_v<Ftype> and std::is_signed_v<Ftype>
+                  and std::is_same_v<netcost_detail::Cost_Sum<Ftype>, Ftype>)
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        ah_overflow_error_if(it.get_curr_ne()->cost == std::numeric_limits<Ftype>::lowest())
+          << "max_flow_min_cost_by_cycle_canceling(): the opposite of the least cost does not fit in its type";
+
     Max_Flow_Algo<Net>()(net); // First compute maximum flow
     net_detail::refuse_infinite_maximum_flow(net, "max_flow_min_cost_by_cycle_canceling()");
 
-    using Ftype = typename Net::Flow_Type;
     using Rnet = Residual_Net<Ftype>;
     constexpr bool floating = std::is_floating_point_v<Ftype>;
-    using Cost = std::conditional_t<floating, Rcost_With_Tolerance<Rnet>, Rcost<Rnet>>;
+    using Cost = std::conditional_t<floating, Rcost_With_Tolerance<Rnet>, netcost_detail::Residual_Cost<Rnet>>;
     using Filt = std::conditional_t<floating, Res_Filt_With_Tolerance<Rnet>, Res_Filt<Rnet>>;
     using BF = Bellman_Ford<Rnet, Cost, Arc_Iterator, Out_Iterator, Filt>;
 
@@ -1274,6 +1424,13 @@ namespace Aleph
       cost while maintaining the same flow value. The lower bound of every
       arc is 0: it supports no other.
 
+      The potentials of the nodes, sums of costs along the tree, and the
+      reduced costs are in long long for an integer flow of fewer bits:
+      in an int they overflowed along a tree of arcs of cost 1e9, and the
+      simplex took the expensive arcs, or threw.
+      With a long long flow they are long long, and the costs along a path
+      of the tree must add up within it.
+
       @warning With a floating flow, the comparisons are within tolerances
       relative to the whole network (see run()): 1000 epsilons, some
       2.2e-13, of the largest finite capacity or flow, and of the largest
@@ -1309,7 +1466,12 @@ namespace Aleph
 
   private:
     Net &net;
-    DynArray<Node_Info> node_info;
+    // The potentials, in the type of the sums of costs: in an int they
+    // overflowed along a tree of arcs of cost 1e9, and an arc of cost
+    // INT_MIN overflowed the first one
+    using Sum = netcost_detail::Cost_Sum<Flow_Type>;
+    using Sum_Info = Simplex_Node_Info<Sum>;
+    DynArray<Sum_Info> node_info;
     DynArray<Arc_Info> arc_info;
     DynMapTree<Node *, size_t> node_to_idx;
     DynMapTree<Arc *, size_t> arc_to_idx;
@@ -1434,10 +1596,10 @@ namespace Aleph
     }
 
     /// Get node info reference.
-    Node_Info &ninfo(Node *p) { return node_info(node_to_idx.find(p)); }
+    Sum_Info &ninfo(Node *p) { return node_info(node_to_idx.find(p)); }
 
     /// Get node info const reference.
-    const Node_Info &ninfo(Node *p) const { return node_info(node_to_idx.find(p)); }
+    const Sum_Info &ninfo(Node *p) const { return node_info(node_to_idx.find(p)); }
 
     /// Get arc info reference.
     Arc_Info &ainfo(Arc *a) { return arc_info(arc_to_idx.find(a)); }
@@ -1455,17 +1617,17 @@ namespace Aleph
     long depth(Node *p) const { return ninfo(p).depth; }
 
     /// Get potential.
-    Flow_Type potential(Node *p) const { return ninfo(p).potential; }
+    Sum potential(Node *p) const { return ninfo(p).potential; }
 
     /// Compute reduced cost of an arc.
     /// Reduced cost = c_ij - pi_i + pi_j
     /// For optimality: reduced cost >= 0 for arcs at lower bound (flow = 0)
     ///                 reduced cost <= 0 for arcs at upper bound (flow = cap)
-    Flow_Type reduced_cost(Arc *a) const
+    Sum reduced_cost(Arc *a) const
     {
       auto src = static_cast<Node *>(a->src_node);
       auto tgt = static_cast<Node *>(a->tgt_node);
-      return a->cost - ninfo(src).potential + ninfo(tgt).potential;
+      return Sum(a->cost) - ninfo(src).potential + ninfo(tgt).potential;
     }
 
     /// Initialize data structures.
@@ -1482,7 +1644,7 @@ namespace Aleph
         {
           auto p = it.get_curr();
           node_to_idx.insert(p, idx);
-          node_info.touch(idx) = Node_Info{};
+          node_info.touch(idx) = Sum_Info{};
           ++idx;
         }
 
@@ -1674,7 +1836,7 @@ namespace Aleph
     Arc *find_entering_arc()
     {
       Arc *best = nullptr;
-      Flow_Type best_violation = cost_tol;  // Threshold to avoid tiny violations
+      Sum best_violation = cost_tol;  // Threshold to avoid tiny violations
       bool best_is_increase = true;
 
       for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
