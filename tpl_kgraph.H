@@ -102,9 +102,11 @@ namespace Aleph
    *
    * @param[in,out] g Graph to analyze.
    * @param[in] sa the filter of the arcs, which each iterator copies.
-   * @return Edge connectivity of `g` (0 for empty or disconnected graphs).
+   * @return Edge connectivity of `g` (0 for disconnected graphs and for
+   *         those of fewer than two nodes, which no arcs separate).
    * @note For connected graphs with minimum filtered degree <= 1, returns
    *       that degree without running max flow.
+   * @note Before 7.11.2, that of a node with loops was the number of loops.
    * @throw std::domain_error If `g` is a digraph.
    * @throw std::bad_alloc If there is not enough memory.
    *
@@ -119,7 +121,7 @@ namespace Aleph
       << "edge_connectivity() does not work on digraphs";
 
     const auto num_nodes = g.get_num_nodes();
-    if (num_nodes == 0)
+    if (num_nodes <= 1)
       return 0;
 
     typename GT::Node *source_node = nullptr;
@@ -242,6 +244,9 @@ namespace Aleph
    *       minimum-degree node.
    * @note If the graph is connected and the minimum filtered degree is <= 1,
    *       the cut isolates a minimum-degree node.
+   * @note If the graph has only one node, returns 0, with the node in `l`,
+   *       also if it has loops. Before 7.11.2, with a loop it returned 1,
+   *       and with more, the greatest `long`.
    *
    * Side effects:
    * - Uses the `Depth_First` control bit on nodes and arcs to test connectivity.
@@ -286,6 +291,12 @@ namespace Aleph
     const auto num_nodes = g.get_num_nodes();
     if (num_nodes == 0)
       return 0;
+
+    if (num_nodes == 1)
+      {
+        l.insert(Node_Iterator<GT>(g).get_curr());
+        return 0;
+      }
 
     typename GT::Node *source_node = nullptr;
     long min_degree = std::numeric_limits<long>::max();

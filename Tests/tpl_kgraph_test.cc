@@ -345,6 +345,27 @@ TEST(KGraphVertexConnectivity, BowtieGraphHasConnectivityOne)
   EXPECT_EQ(k, 1L);
 }
 
+// The cut of a node with a loop was 1, and with more, the greatest long
+TEST(KGraphMinCut, LoopsOfTheOnlyNodeAreNoCut)
+{
+  Graph g;
+  const auto nodes = make_nodes(g, 1);
+  for (int loops = 0; loops < 3; ++loops)
+    {
+      SCOPED_TRACE(testing::Message() << loops << " loops");
+      DynSetTree<Graph::Node *> l, r;
+      DynDlist<Graph::Arc *> cut;
+      EXPECT_EQ(compute_min_cut(g, l, r, cut), 0);
+      EXPECT_EQ(l.size(), 1u);
+      EXPECT_TRUE(l.contains(nodes[0]));
+      EXPECT_TRUE(r.is_empty());
+      EXPECT_TRUE(cut.is_empty());
+      EXPECT_EQ((edge_connectivity<Graph, Heap_Preflow_Maximum_Flow>(g)), 0);
+      EXPECT_EQ((vertex_connectivity<Graph, Heap_Preflow_Maximum_Flow>(g)), 0);
+      g.insert_arc(nodes[0], nodes[0]);
+    }
+}
+
 TEST(KGraphPreconditions, RejectsDigraphs)
 {
   TestDigraph g;
