@@ -567,7 +567,7 @@ public:
   {
     size_t num_nodes;
     input.read(reinterpret_cast<char*>(&num_nodes), sizeof(num_nodes));
-    ah_runtime_error_if(not input.good())
+    ah_runtime_error_if(input.fail())
       << "Failed to read node count from binary stream";
 
     if (verbose_mode)
@@ -584,7 +584,7 @@ public:
               std::cout << " " << i;
 
             load_node(input, g, p.get());
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to load node " << i << " from binary stream";
 
             nodes_table.add(g, std::move(p));
@@ -592,7 +592,7 @@ public:
 
         size_t num_arcs;
         input.read(reinterpret_cast<char*>(&num_arcs), sizeof(num_arcs));
-        ah_runtime_error_if(not input.good())
+        ah_runtime_error_if(input.fail())
           << "Failed to read arc count from binary stream";
 
         if (verbose_mode)
@@ -603,12 +603,12 @@ public:
           {
             int src_idx;
             input.read(reinterpret_cast<char*>(&src_idx), sizeof(int));
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to read source index for arc " << i;
 
             int tgt_idx;
             input.read(reinterpret_cast<char*>(&tgt_idx), sizeof(int));
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to read target index for arc " << i;
 
             auto src = nodes_table.node(src_idx, i, "source");
@@ -619,7 +619,7 @@ public:
               std::cout << " " << src_idx << "--" << tgt_idx << " ";
 
             load_arc(input, g, a);
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to load arc " << i << " data";
 
             if (verbose_mode)
@@ -720,6 +720,10 @@ public:
    *  an arc whose end is not a node of the stream, the nodes and arcs that
    *  the load added are removed: the graph is as it was.
    *
+   *  The last line can be without its end of line, unless it ends in an
+   *  empty info, as a label that std::getline() reads, of which there is
+   *  nothing else. Before 7.11.2 such a text was rejected.
+   *
    *  @param input Text input stream
    *  @throw std::runtime_error If read operations fail or stream is corrupted
    *
@@ -732,10 +736,11 @@ public:
     size_t num_arcs;
 
     input >> num_nodes >> num_arcs;
-    ah_runtime_error_if(not input.good())
+    ah_runtime_error_if(input.fail())
       << "Failed to read node/arc count from text stream";
 
-    input.ignore();
+    if (input.good()) // without nodes, the text can end here
+      input.ignore();
 
     if (verbose_mode)
       std::cout << "Loading " << num_nodes << " nodes ...";
@@ -751,7 +756,7 @@ public:
               std::cout << " " << i;
 
             load_node(input, g, p.get());
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to load node " << i << " from text stream";
 
             nodes_table.add(g, std::move(p));
@@ -767,7 +772,7 @@ public:
             int tgt_idx;
 
             input >> src_idx >> tgt_idx;
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to read arc " << i << " indices from text stream";
 
             auto src = nodes_table.node(src_idx, i, "source");
@@ -778,7 +783,7 @@ public:
               std::cout << " " << src_idx << "--" << tgt_idx << " ";
 
             load_arc(input, g, a);
-            ah_runtime_error_if(not input.good())
+            ah_runtime_error_if(input.fail())
               << "Failed to load arc " << i << " data from text stream";
 
             if (verbose_mode)

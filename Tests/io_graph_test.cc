@@ -900,7 +900,7 @@ int main(int argc, char **argv)
 }
 
 //============================================================================
-// Streams that fail
+// Streams that fail, and texts without their last end of line
 //============================================================================
 
 // The saves say that they throw if they cannot write, and they did not look:
@@ -980,5 +980,56 @@ TEST_F(IOGraphTest, ASaveToAStreamThatFailsThrows)
   if (std::ofstream full("/dev/full", std::ios::binary); full.is_open())
     {
       EXPECT_THROW(io.save(full), std::runtime_error);
+    }
+}
+
+// The end of the text after the last number is not a failure
+TEST_F(IOGraphTest, ATextWithoutItsLastEndOfLineLoads)
+{
+  Graph none, nodes;
+  nodes.insert_node(5);
+  nodes.insert_node(6);
+  for (Graph * graph : {&none, &nodes, &g})
+    {
+      SCOPED_TRACE(testing::Message() << graph->get_num_nodes() << " nodes");
+      std::ostringstream out;
+      IO_Graph<Graph>(*graph).save_in_text_mode(out);
+      std::string text = out.str();
+      ASSERT_EQ(text.back(), '\n');
+      text.pop_back();
+
+      Graph loaded;
+      std::istringstream in(text);
+      ASSERT_NO_THROW(IO_Graph<Graph>(loaded).load_in_text_mode(in));
+      EXPECT_EQ(get_node_values(loaded), get_node_values(*graph));
+      EXPECT_EQ(get_arc_values(loaded), get_arc_values(*graph));
+    }
+}
+
+// A text that is cut at any place loads all the nodes and arcs that it says,
+// or it throws and leaves the graph as it was
+TEST_F(IOGraphTest, ATextThatIsCutLoadsWholeOrNotAtAll)
+{
+  std::ostringstream out;
+  IO_Graph<Graph>(g).save_in_text_mode(out);
+  const std::string text = out.str();
+  for (size_t n = 0; n <= text.size(); ++n)
+    {
+      SCOPED_TRACE(testing::Message() << "the first " << n << " characters of " << text.size());
+      Graph graph;
+      graph.insert_node(-1);
+      std::istringstream in(text.substr(0, n));
+      try
+        {
+          IO_Graph<Graph>(graph).load_in_text_mode(in);
+          EXPECT_EQ(graph.get_num_nodes(), 5U);
+          EXPECT_EQ(graph.get_num_arcs(), 3U);
+        }
+      catch (const std::runtime_error &)
+        {
+          EXPECT_LT(n, text.size());
+          EXPECT_EQ(graph.get_num_nodes(), 1U);
+          EXPECT_EQ(graph.get_num_arcs(), 0U);
+        }
     }
 }
