@@ -76,8 +76,11 @@
 # ifndef TPL_BINNODEXT_H
 # define TPL_BINNODEXT_H
 
+# include <algorithm>
 # include <cstddef>
 # include <limits>
+# include <memory>
+# include <utility>
 
 # include <ah-concepts.H>
 
@@ -479,22 +482,293 @@ std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
 }
 
 
-/** Hang a node from a link found with link_of_key().
+/** @brief The way down to a key in a tree with counters.
 
-    @param[in,out] link the empty link where `p` hangs
-    @param[in] p node to hang
-    @param[in] way the nodes above the link, each of which has one more
-    node below
-    @return `p`
+    To insert, to remove or to split by key, a tree with counters goes down
+    to the key, and it changes what it met only when it knows whether the
+    key is there. So it notes the nodes down, and by which side it goes on
+    from each one.
+
+    It compares the key once with each node: it goes on by the left of a
+    greater one, and by the right of any other one, even if that has the
+    key. After the node with the key it only meets greater ones. So it is
+    the last one that is not greater, and only that one is compared again.
+
+    For example, in the tree of the keys 10 to 50 whose root is 40, with 20
+    on its left and 10 and 30 below 20, the way to 20 goes by 40, 20 and 30,
+    and ends at the left link of 30. The last one that is not greater than
+    20 is 20 itself: the key is there. The way to 25 is the same, and its
+    last one that is not greater is also 20: the key is not there, and it
+    would hang from the left link of 30.
+
+    No jump of the way down depends on the key: the processor would miss it
+    half of the times. The two children of a node are read, and the next one
+    is chosen between them.
+
+    A way that went back up, with end_at_key(), split() or insert(), does not
+    go down again.
+
+    @note Only a way of more than `Bin_Tree_Depth_Bound` nodes takes memory
+    from the heap, before any change in the tree. If there is none,
+    `std::bad_alloc` leaves the tree as it was; in a function that is
+    `noexcept`, it terminates the program.
+    @ingroup Trees
+*/
+template <RankedBinNodeLike Node>
+class Path_To_Key
+{
+  using Key = typename Node::key_type;
+
+  struct Step
+  {
+    Node * node;
+    size_t side; // by which it goes on: 1, the left, and 0, the right
+  };
+
+  Node *& root;
+  Node * end; // the node, or Node::NullPtr, of the link where the way ends
+  Step here[Bin_Tree_Depth_Bound];
+  std::unique_ptr<Step[]> heap; // only for a longer way
+  Step * steps = here;
+  size_t capacity = Bin_Tree_Depth_Bound;
+  size_t length = 0;
+
+  // The place in the way, counted from 1, of the last node that is not
+  // greater than the key, and of the last one that is; 0 if there is none
+  size_t last[2] = {0, 0};
+
+  void grow()
+  {
+    std::unique_ptr<Step[]> more(new Step[2 * capacity]);
+    std::copy(steps, steps + capacity, more.get());
+    heap = std::move(more);
+    steps = heap.get();
+    capacity *= 2;
+  }
+
+public:
+  /// @brief A way that has not left the root of a tree yet.
+  explicit Path_To_Key(Node *& root_of_tree) noexcept
+    : root(root_of_tree), end(root_of_tree) {}
+
+  Path_To_Key(const Path_To_Key &) = delete;
+
+  Path_To_Key & operator = (const Path_To_Key &) = delete;
+
+  /** @brief Go on down until a node stops the way.
+
+      @param[in] key to look for, the same one in all the way
+      @param[in] cmp comparison criteria
+      @param[in] stop called as `stop(p)` with each node, before the key is
+      compared with it; if it gives `true`, the way ends at the link of `p`
+      @return how many nodes the way has, without that of its end
+      @throws anything that `cmp` or `stop` throw, and `std::bad_alloc`
+  */
+  template <class Compare, class Stop>
+  [[gnu::always_inline]] inline // without it, GCC calls it and is slower
+  size_t go_down(const Key & key, Compare & cmp, Stop && stop)
+  {
+    Node * p = end;
+    size_t n = length;
+    while (true)
+      {
+        Step * const noted = steps;
+        const size_t room = capacity;
+        while (n < room and p != Node::NullPtr and not stop(p))
+          {
+            Node * const left = LLINK(p);
+            Node * const right = RLINK(p);
+            __builtin_prefetch(left);
+            __builtin_prefetch(right);
+
+            const bool goes_left = cmp(key, KEY(p));
+            noted[n++] = {p, goes_left};
+            last[goes_left] = n;
+            p = goes_left ? left : right;
+          }
+
+        if (n < room)
+          break;
+        grow(); // out of the loop, where a call makes it slower
+      }
+
+    end = p;
+    return length = n;
+  }
+
+  /// @brief Go on down to an empty link; see go_down(key, cmp, stop).
+  template <class Compare>
+  [[gnu::always_inline]] inline
+  size_t go_down(const Key & key, Compare & cmp)
+  {
+    return go_down(key, cmp, [] (Node *) noexcept { return false; });
+  }
+
+  /** @brief The node of the way that has the key.
+
+      @param[in] key the one of the way
+      @param[in] cmp comparison criteria
+      @return the node, or `nullptr` if none has the key
+      @throws anything that `cmp` throws
+  */
+  template <class Compare>
+  [[nodiscard]] Node * node_with_key(const Key & key, Compare & cmp) const
+  {
+    if (last[0] == 0)
+      return nullptr;
+
+    Node * const p = steps[last[0] - 1].node;
+    return cmp(KEY(p), key) ? nullptr : p;
+  }
+
+  /// @brief End the way at the link of node_with_key(), which is not `nullptr`.
+  void end_at_key() noexcept { length = last[0] - 1; }
+
+  /// @brief The link where the way ends.
+  [[nodiscard]] Node *& link() const noexcept
+  {
+    if (length == 0)
+      return root;
+
+    const auto & [p, side] = steps[length - 1];
+    Node ** const links[2] = {&RLINK(p), &LLINK(p)};
+    return *links[side]; // without a jump
+  }
+
+  /// @brief Count one node more below each one of the way.
+  void count_one_more() noexcept
+  {
+    const Step * const noted = steps;
+    for (size_t i = 0, n = length; i < n; ++i)
+      ++COUNT(noted[i].node);
+  }
+
+  /// @brief Count one node less below each one of the way.
+  void count_one_less() noexcept
+  {
+    const Step * const noted = steps;
+    for (size_t i = 0, n = length; i < n; ++i)
+      --COUNT(noted[i].node);
+  }
+
+  /** @brief Go back up, and split the subtree that the way leaves.
+
+      Each node hangs from its side, as in the recursion: a greater one takes
+      on its left what is already in `tg`, and any other one takes on its
+      right what is already in `ts`. What a node counted, less what the next
+      one of the way counted, is the node itself and the subtree that goes
+      with it; its side grows by that number, which is what the node counts
+      now.
+
+      For example, in the same tree, the way to 35 goes by 40, 20 and 30. On
+      the way back up, 30 is the first one of `ts`; 20, which goes with 10,
+      takes it on its right, and counts 3; and 40, which goes with 50, is the
+      first one of `tg`, and counts 2.
+
+      @param[in] above how many nodes of the way are not split; it ends at the
+      link that hangs from them, whose subtree is no longer there
+      @param[out] ts the tree of the nodes that are not greater than the key
+      @param[out] tg the tree of the greater ones
+      @pre The way ends at an empty link.
+  */
+  void split(const size_t above, Node *& ts, Node *& tg) noexcept
+  {
+    Node * tree[2] = {Node::NullPtr, Node::NullPtr}; // ts and tg
+    size_t num[2] = {0, 0}; // the nodes of each one
+    size_t below = 0;       // what the previous node counted
+    const Step * const noted = steps;
+    for (size_t i = length; i > above; --i)
+      {
+        const auto [p, side] = noted[i - 1];
+        const size_t count = COUNT(p);
+        num[side] += count - below;
+        below = count;
+        COUNT(p) = num[side];
+
+        Node ** const link = side == 1 ? &LLINK(p) : &RLINK(p);
+        *link = tree[side]; // chosen in one step with the link, GCC jumps
+        tree[side] = p;
+      }
+
+    length = above;
+    ts = tree[0];
+    tg = tree[1];
+  }
+
+  /** @brief Insert a node above those that the way met after `above` nodes.
+
+      @param[in] above how many nodes of the way stay above `p`
+      @param[in] p node with the key of the way; it takes on its left and on
+      its right the two parts of the subtree in whose place it goes
+      @pre The way ends at an empty link.
+  */
+  void insert(const size_t above, Node * p) noexcept
+  {
+    split(above, LLINK(p), RLINK(p));
+    COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
+    link() = p;
+    count_one_more();
+  }
+};
+
+/** Search or insert a node that may go above others, in a ranked tree.
+
+    The node goes down by its key until it goes above another one, whose
+    subtree is split by the key to hang from the new node. All the
+    insertions are this one: as a leaf, if the node goes above none; as root,
+    if it goes above the first one; and in a treap, or in a randomized tree,
+    if its priority, or the chance, says so.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p` if it was inserted; otherwise, the node of the tree that has
+    its key
+    @throws anything that `cmp` throws; then the tree is left as it was.
+    It is `noexcept` only if `cmp` cannot throw.
     @ingroup Trees
  */
-template <RankedBinNodeLike Node> inline
-Node * hang_and_count(Node *& link, Node * p, const Node_Path<Node> & way) noexcept
+template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
+Node * search_or_insert_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  for (Node * q : way)
-    ++COUNT(q);
+  Path_To_Key<Node> path(root);
+  const size_t above = path.go_down(KEY(p), cmp, goes_above);
+  path.go_down(KEY(p), cmp);
+  if (Node * const q = path.node_with_key(KEY(p), cmp); q != nullptr)
+    return q;
 
-  return link = p;
+  path.insert(above, p);
+  return p;
+}
+
+/** Insert in a ranked tree a node that may go above others, and whose key
+    may be repeated.
+
+    As search_or_insert_above_xt(), but it always inserts. The node goes after
+    those that have its same key.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p`
+    @throws anything that `cmp` throws; then the tree is left as it was.
+    It is `noexcept` only if `cmp` cannot throw.
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
+Node * insert_dup_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  Path_To_Key<Node> path(root);
+  const size_t above = path.go_down(KEY(p), cmp, goes_above);
+  path.go_down(KEY(p), cmp);
+  path.insert(above, p);
+  return p;
 }
 
     /** Insert a node in an extended binary search tree.
@@ -515,12 +789,8 @@ Node * insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  Node_Path<Node> way;
-  Node *& link = link_of_key(r, KEY(p), cmp, [&way] (Node * q) { way.append(q); });
-  if (link != Node::NullPtr)
-    return Node::NullPtr; // the key is already in the tree
-
-  return hang_and_count(link, p, way);
+  const auto never = [] (Node *) noexcept { return false; }; // a leaf goes above none
+  return search_or_insert_above_xt(r, p, cmp, never) == p ? p : Node::NullPtr;
 }
 
 
@@ -548,8 +818,8 @@ Node * insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  // p is always inserted, so the nodes are counted on the way down
-  return link_for_dup_key(r, KEY(p), cmp, [] (Node * q) noexcept { ++COUNT(q); }) = p;
+  const auto never = [] (Node *) noexcept { return false; }; // a leaf goes above none
+  return insert_dup_above_xt(r, p, cmp, never);
 }
 
 
@@ -580,12 +850,8 @@ Node * search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  Node_Path<Node> way;
-  Node *& link = link_of_key(r, KEY(p), cmp, [&way] (Node * q) { way.append(q); });
-  if (link != Node::NullPtr)
-    return link; // the node that already had the key
-
-  return hang_and_count(link, p, way);
+  const auto never = [] (Node *) noexcept { return false; }; // a leaf goes above none
+  return search_or_insert_above_xt(r, p, cmp, never);
 }
 
 
@@ -667,137 +933,6 @@ void split_first_nodes(Node * root, size_t num, Node *& ts, Node *& tg) noexcept
   *loose_in_tg = num != 0 ? Node::NullPtr : p;
 }
 
-/** @brief Split by key a tree with counters going down twice.
-
-    It is what split_on_the_way_back() does if the way down is longer than
-    the nodes that it can note: it goes down once to count the nodes that
-    are not greater, and once more to split the tree by that number. It
-    needs no memory apart.
-
-    The parameters, the result and what it throws are those of
-    split_on_the_way_back().
-    @ingroup Trees
-*/
-template <RankedBinNodeLike Node, class Is_Greater, class Has_Key> inline
-bool split_going_down_twice(Node *& root, Node *& ts, Node *& tg,
-                            Is_Greater & is_greater, Has_Key & has_key)
-  noexcept(noexcept(is_greater(root)) and noexcept(has_key(root)))
-{
-  Node * last = nullptr; // the last node that is not greater
-  size_t num = 0;
-  Node * p = root;
-  while (p != Node::NullPtr)
-    if (is_greater(p))
-      p = LLINK(p);
-    else
-      {
-        last = p;
-        num += COUNT(LLINK(p)) + 1;
-        p = RLINK(p);
-      }
-
-  if (last != nullptr and has_key(last))
-    return false;
-
-  split_first_nodes(root, num, ts, tg);
-  root = Node::NullPtr;
-  return true;
-}
-
-/** @brief Split by key a tree with counters on the way back up.
-
-    On the way down it only compares, and notes each node and its side. So
-    if the key is there, or a comparison throws, there is nothing to undo.
-
-    On the way back up, each node hangs from its side, as in the recursion:
-    a greater one takes on its left what is already in `tg`, and any other
-    one takes on its right what is already in `ts`. What a node counted,
-    less what the next one of the way counted, is the node itself and the
-    subtree that goes with it; its side grows by that number, which is what
-    the node counts now.
-
-    For example, in the tree of the keys 10 to 50 whose root is 40, with 20
-    on its left and 10 and 30 below 20, a split by 35 goes down by 40, 20
-    and 30. On the way back up, 30 is the first one of `ts`; 20, which goes
-    with 10, takes it on its right, and counts 3; and 40, which goes with
-    50, is the first one of `tg`, and counts 2.
-
-    Neither way has a jump that depends on the key: the processor would miss
-    it half of the times. The next node is chosen between two that are
-    already read, and what belongs to a side is in a place of an array.
-
-    @param[in,out] root the tree, which is left empty if it is split
-    @param[out] ts the tree of the nodes that are not greater
-    @param[out] tg the tree of the greater nodes
-    @param[in] is_greater `is_greater(p)` says if the node `p` is greater
-    than the key; it is called once with each node of the way down, and
-    twice with the first ones if there are more than
-    `Bin_Tree_Depth_Bound`
-    @param[in] has_key `has_key(p)` says if the node `p`, which is not
-    greater, has a key that cannot be repeated; it is called at most once
-    @return `true` if it split the tree; `false` if a node has the key, and
-    then nothing changes
-    @throws anything that `is_greater` or `has_key` throws; then nothing
-    changes
-    @ingroup Trees
-*/
-template <RankedBinNodeLike Node, class Is_Greater, class Has_Key>
-[[gnu::always_inline]] inline // without it, GCC calls it and is slower
-bool split_on_the_way_back(Node *& root, Node *& ts, Node *& tg,
-                           Is_Greater && is_greater, Has_Key && has_key)
-  noexcept(noexcept(is_greater(root)) and noexcept(has_key(root)))
-{
-  struct Step
-  {
-    Node * node;
-    size_t side; // 0 if it goes to ts, and 1 if it goes to tg
-  };
-  Step way[Bin_Tree_Depth_Bound];
-  size_t length = 0;
-
-  Node * last[2] = {nullptr, nullptr}; // the last node of each side
-  Node * p = root;
-  while (p != Node::NullPtr)
-    {
-      if (length == Bin_Tree_Depth_Bound)
-        return split_going_down_twice(root, ts, tg, is_greater, has_key);
-
-      Node * const left = LLINK(p);
-      Node * const right = RLINK(p);
-      __builtin_prefetch(left);
-      __builtin_prefetch(right);
-
-      const bool goes_to_tg = is_greater(p);
-      way[length++] = {p, goes_to_tg};
-      last[goes_to_tg] = p;
-      p = goes_to_tg ? left : right;
-    }
-
-  // the last one that is not greater is the only one that can have the key
-  if (last[0] != nullptr and has_key(last[0]))
-    return false;
-
-  Node * tree[2] = {Node::NullPtr, Node::NullPtr};
-  size_t num[2] = {0, 0}; // nodes of each tree
-  size_t below = 0;       // what the previous node counted
-  while (length > 0)
-    {
-      const auto [q, side] = way[--length];
-      const size_t count = COUNT(q);
-      num[side] += count - below;
-      below = count;
-      COUNT(q) = num[side];
-      Node ** const link = side == 1 ? &LLINK(q) : &RLINK(q);
-      *link = tree[side]; // chosen in one step with the link, GCC jumps
-      tree[side] = q;
-    }
-
-  ts = tree[0];
-  tg = tree[1];
-  root = Node::NullPtr;
-  return true;
-}
-
 /** @brief Split an extended binary search tree according to a key
 
     `split_key_rec_xt(root, key, l, r, cmp)` splits a tree according a
@@ -822,12 +957,14 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
                       Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  constexpr bool nothrow = nothrow_compare_v<Compare, typename Node::key_type>;
-  return split_on_the_way_back(root, l, r,
-    [&key, &cmp] (Node * p) noexcept(nothrow)
-    { return static_cast<bool>(cmp(key, KEY(p))); },
-    [&key, &cmp] (Node * p) noexcept(nothrow)
-    { return not static_cast<bool>(cmp(KEY(p), key)); });
+  Path_To_Key<Node> path(root);
+  path.go_down(key, cmp);
+  if (path.node_with_key(key, cmp) != nullptr)
+    return false;
+
+  path.split(0, l, r);
+  root = Node::NullPtr;
+  return true;
 }
 
 
@@ -857,7 +994,7 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
 /** @brief Split an extended binary search tree according to a key which can
     be in the tree.
 
-    `split_key__dup_rec_xt(root, key, l, r, cmp)` splits a tree according a
+    `split_key_dup_rec_xt(root, key, l, r, cmp)` splits a tree according a
     key. The key can be in the tree.
 
     @param[in,out] root pointer to tree root
@@ -877,11 +1014,10 @@ void split_key_dup_rec_xt(Node *& root, const typename Node::key_type & key,
                           Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  constexpr bool nothrow = nothrow_compare_v<Compare, typename Node::key_type>;
-  (void) split_on_the_way_back(root, l, r,
-    [&key, &cmp] (Node * p) noexcept(nothrow)
-    { return static_cast<bool>(cmp(key, KEY(p))); },
-    [] (Node *) noexcept { return false; }); // equal keys go to l
+  Path_To_Key<Node> path(root);
+  path.go_down(key, cmp); // by the right of an equal key, which goes to l
+  path.split(0, l, r);
+  root = Node::NullPtr;
 }
 
 
@@ -925,19 +1061,8 @@ void split_key_dup_rec_xt(Node *& root, const typename Node::key_type & key,
 Node * insert_root_xt(Node *& root, Node * p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  if (root == Node::NullPtr)
-    {
-      root = p;
-      return p;
-    }
-
-  if (not split_key_rec_xt(root, KEY(p), LLINK(p), RLINK(p), cmp))
-    return Node::NullPtr;
-
-  COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-  root = p;
-
-  return p;
+  const auto at_once = [] (Node *) noexcept { return true; }; // the root goes above the first one
+  return search_or_insert_above_xt(root, p, cmp, at_once) == p ? p : Node::NullPtr;
 }
 
 /// @brief See `insert_root_xt(Node *& root, Node * p, Compare & cmp)`.
@@ -967,17 +1092,8 @@ Node * insert_root_xt(Node *& root, Node * p, Compare && cmp = Compare())
 Node * insert_dup_root_xt(Node *& root, Node * p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  if (root == Node::NullPtr)
-    {
-      COUNT(p) = 1;
-      LLINK(p) = RLINK(p) = Node::NullPtr;
-      return root = p;
-    }
-
-  split_key_dup_rec_xt(root, KEY(p), LLINK(p), RLINK(p), cmp);
-  COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-
-  return root = p;
+  const auto at_once = [] (Node *) noexcept { return true; }; // the root goes above the first one
+  return insert_dup_above_xt(root, p, cmp, at_once);
 }
 
 /// @brief See `insert_dup_root_xt(Node *& root, Node * p, Compare & cmp)`.
@@ -1095,15 +1211,14 @@ Node * take_out_key_xt(Node *& root, const typename Node::key_type & key,
                        Compare & cmp, Join && join)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  Node_Path<Node> way;
-  Node *& link = link_of_key(root, key, cmp, [&way] (Node * q) { way.append(q); });
-  if (link == Node::NullPtr)
+  Path_To_Key<Node> path(root);
+  path.go_down(key, cmp);
+  if (path.node_with_key(key, cmp) == nullptr)
     return Node::NullPtr; // the key is not in the tree
 
-  for (Node * q : way)
-    --COUNT(q); // each one has one less node below
-
-  return take_out(link, join);
+  path.end_at_key();
+  path.count_one_less(); // the nodes above that of the key
+  return take_out(path.link(), join);
 }
 
 /** Remove a key of extended binary tree
@@ -1276,70 +1391,6 @@ Node * rotate_to_left_xt(Node* p) noexcept
 }
 
 
-/** Search or insert a node that may go above others, in a ranked tree.
-
-    As search_or_insert_above(), and it counts the nodes.
-
-    @param[in,out] root of tree
-    @param[in] p node to insert, without links and with count 1
-    @param[in] cmp comparison criteria
-    @param[in] goes_above called as `goes_above(q)` with each node on the
-    way down, from the root; `true` if `p` goes above `q`
-    @return `p` if it was inserted; otherwise, the node of the tree that has
-    its key
-    @throws anything that `cmp` throws; then the tree is left as it was.
-    It is `noexcept` only if `cmp` cannot throw.
-    @ingroup Trees
- */
-template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
-Node * search_or_insert_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
-{
-  Node_Path<Node> way;
-  const auto place = search_key_until(root, KEY(p), cmp, goes_above,
-                                      [&way] (Node * q) { way.append(q); });
-  if (place.has_key)
-    return place.link;
-
-  if (insert_root_xt(place.link, p, cmp) == Node::NullPtr) // the key is below
-    return link_of_key(place.link, KEY(p), cmp);
-
-  for (Node * q : way)
-    ++COUNT(q);
-
-  return p;
-}
-
-/** Insert in a ranked tree a node that may go above others, and whose key
-    may be repeated.
-
-    As insert_dup_above(), and it counts the nodes.
-
-    @param[in,out] root of tree
-    @param[in] p node to insert, without links and with count 1
-    @param[in] cmp comparison criteria
-    @param[in] goes_above called as `goes_above(q)` with each node on the
-    way down, from the root; `true` if `p` goes above `q`
-    @return `p`
-    @throws anything that `cmp` throws; then the tree is left as it was.
-    It is `noexcept` only if `cmp` cannot throw.
-    @ingroup Trees
- */
-template <RankedBinNodeLike Node, class Compare, class Goes_Above> inline
-Node * insert_dup_above_xt(Node *& root, Node * p, Compare & cmp, Goes_Above && goes_above)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
-{
-  Node_Path<Node> way;
-  Node *& link = search_dup_key_until(root, KEY(p), cmp, goes_above,
-                                      [&way] (Node * q) { way.append(q); });
-  insert_dup_root_xt(link, p, cmp);
-
-  for (Node * q : way)
-    ++COUNT(q);
-
-  return p;
-}
-
     /** Search or insert a key in an extended binary search tree
 
         @param[in] root of the tree
@@ -1356,10 +1407,8 @@ Node * search_or_insert_root_rec_xt(Node * root, Node * p, Compare & cmp)
 {
   // To insert p as a leaf and to rotate it up to the root gives the same
   // tree as to split by its key and to put p over both parts
-  if (insert_root_xt(root, p, cmp) != Node::NullPtr)
-    return p;
-
-  return searchInBinTree(root, KEY(p), cmp); // the node that has the key
+  const auto at_once = [] (Node *) noexcept { return true; }; // the root goes above the first one
+  return search_or_insert_above_xt(root, p, cmp, at_once);
 }
 
 

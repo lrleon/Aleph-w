@@ -2355,13 +2355,6 @@ inline Node *search_rank_parent(Node *root, const typename Node::key_type &key,
       return root;
 }
 
-/** @brief The nodes that a search met on its way down, from the root.
-
-    @ingroup Trees
- */
-template <class Node>
-using Node_Path = SmallVector<Node *, Bin_Tree_Depth_Bound>;
-
 /** @brief The place where the search of a key stopped.
 
     @ingroup Trees
@@ -2383,20 +2376,16 @@ struct Key_Place
     @param[in] cmp comparison criteria
     @param[in] stop called as `stop(p)` with each node; if it gives `true`,
     the search stops at the link of `p`
-    @param[in] visit called as `visit(p)` with each node that the search
-    leaves above the link, once it knows by which side it goes on
     @return the link where the search stopped, and whether it was because
     its node has the key
-    @throws anything that `cmp`, `stop` or `visit` throw; it is `noexcept`
-    only if none can throw, so that what they throw reaches the caller.
+    @throws anything that `cmp` or `stop` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare, class Stop, class Visit>
+template <BinNodeLike Node, class Compare, class Stop>
 [[nodiscard]] inline Key_Place<Node>
-search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop,
-                 Visit &&visit)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
-           noexcept(stop(root)) and noexcept(visit(root)))
+search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and noexcept(stop(root)))
 {
   Node **link = &root;
   while (*link != Node::NullPtr and not stop(*link))
@@ -2408,8 +2397,6 @@ search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, 
         link = &RLINK(p);
       else
         return {*link, true};
-
-      visit(p);
     }
 
   return {*link, false};
@@ -2430,32 +2417,19 @@ search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, 
     @param[in] root of tree
     @param[in] key to search
     @param[in] cmp comparison criteria
-    @param[in] visit called as `visit(p)` with each node that the search
-    leaves above the link, once it knows by which side it goes on
     @return a reference to the link, which is empty (`Node::NullPtr`) if
     `key` is not in the tree
-    @throws anything that `cmp` or `visit` throw; it is `noexcept` only if
-    neither can throw, so that what they throw reaches the caller.
+    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
+    cannot throw, so that what a comparison throws reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare, class Visit>
-[[nodiscard]] inline Node *&link_of_key(Node *&root, const typename Node::key_type &key,
-                                        Compare &cmp, Visit &&visit)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
-           noexcept(visit(root)))
-{
-  const auto never = [] (Node *) noexcept { return false; };
-  return search_key_until(root, key, cmp, never, visit).link;
-}
-
-
-/// @brief See `link_of_key()`; nothing is done with the nodes on the way.
 template <BinNodeLike Node, class Compare>
 [[nodiscard]] inline Node *&link_of_key(Node *&root, const typename Node::key_type &key,
                                         Compare &cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  return link_of_key(root, key, cmp, [] (Node *) noexcept {});
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_key_until(root, key, cmp, never).link;
 }
 
 
@@ -2469,26 +2443,21 @@ template <BinNodeLike Node, class Compare>
     @param[in] cmp comparison criteria
     @param[in] stop called as `stop(p)` with each node; if it gives `true`,
     the search stops at the link of `p`
-    @param[in] visit called as `visit(p)` with each node that the search
-    leaves above the link
     @return a reference to the link where the search stopped
-    @throws anything that `cmp`, `stop` or `visit` throw; it is `noexcept`
-    only if none can throw, so that what they throw reaches the caller.
+    @throws anything that `cmp` or `stop` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare, class Stop, class Visit>
+template <BinNodeLike Node, class Compare, class Stop>
 [[nodiscard]] inline Node *&
-search_dup_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop,
-                     Visit &&visit)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
-           noexcept(stop(root)) and noexcept(visit(root)))
+search_dup_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and noexcept(stop(root)))
 {
   Node **link = &root;
   while (*link != Node::NullPtr and not stop(*link))
     {
       Node *p = *link;
       link = cmp(key, KEY(p)) ? &LLINK(p) : &RLINK(p);
-      visit(p);
     }
 
   return *link;
@@ -2503,30 +2472,18 @@ search_dup_key_until(Node *&root, const typename Node::key_type &key, Compare &c
     @param[in] root of tree
     @param[in] key to hang
     @param[in] cmp comparison criteria
-    @param[in] visit called as `visit(p)` with each node on the way
     @return a reference to the link, which is empty (`Node::NullPtr`)
-    @throws anything that `cmp` or `visit` throw; it is `noexcept` only if
-    neither can throw, so that what they throw reaches the caller.
+    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
+    cannot throw, so that what a comparison throws reaches the caller.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare, class Visit>
-[[nodiscard]] inline Node *&link_for_dup_key(Node *&root, const typename Node::key_type &key,
-                                             Compare &cmp, Visit &&visit)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
-           noexcept(visit(root)))
-{
-  const auto never = [] (Node *) noexcept { return false; };
-  return search_dup_key_until(root, key, cmp, never, visit);
-}
-
-
-/// @brief See `link_for_dup_key()`; nothing is done with the nodes on the way.
 template <BinNodeLike Node, class Compare>
 [[nodiscard]] inline Node *&link_for_dup_key(Node *&root, const typename Node::key_type &key,
                                              Compare &cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  return link_for_dup_key(root, key, cmp, [] (Node *) noexcept {});
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_dup_key_until(root, key, cmp, never);
 }
 
 
@@ -3036,7 +2993,7 @@ template <BinNodeLike Node, class Compare, class Goes_Above>
 inline Node *search_or_insert_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&goes_above)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  const auto place = search_key_until(root, KEY(p), cmp, goes_above, [] (Node *) noexcept {});
+  const auto place = search_key_until(root, KEY(p), cmp, goes_above);
   if (place.has_key)
     return place.link;
 
@@ -3071,7 +3028,7 @@ inline Node *insert_dup_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&g
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   const auto &key = KEY(p);
-  Node *&link = search_dup_key_until(root, key, cmp, goes_above, [] (Node *) noexcept {});
+  Node *&link = search_dup_key_until(root, key, cmp, goes_above);
 
   Split_Plan<Node> plan(LLINK(p), RLINK(p));
   Node *q = link;
