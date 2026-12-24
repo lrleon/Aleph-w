@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <tpl_indexGraph.H>
 #include <tpl_graph.H>
+#include <tpl_graph_indexes.H> // the other family of indexes, which did not compile beside this one
 
 using namespace Aleph;
 
@@ -506,6 +507,22 @@ TEST_F(IndexGraphTest, EqualityDifferentNodes)
   g2.insert_node(3);  // Different
   
   EXPECT_FALSE(are_equal(g1, g2));
+}
+
+// A graph of an undirected kind can say that it is directed: then its arcs
+// go one way, and are not those of the other one
+TEST_F(IndexGraphTest, EqualityOfAGraphThatSaysThatItIsDirected)
+{
+  GT g1, g2;
+  g2.set_digraph(true);
+  for (GT * x : {&g1, &g2})
+    {
+      auto p = x->insert_node(1), q = x->insert_node(2);
+      x->insert_arc(p, q, 5);
+    }
+
+  EXPECT_FALSE(are_equal(g1, g2));
+  EXPECT_FALSE(are_equal(g2, g1));
 }
 
 TEST_F(IndexGraphTest, EqualityDifferentArcs)

@@ -1012,6 +1012,12 @@ namespace Aleph
       node_list.swap(&g.node_list);
       arc_list.swap(&g.arc_list);
     }
+
+    /** A graph does not swap with a digraph, as a digraph does not with a
+        graph: the digraph would have the arcs of this graph, and its flag,
+        which says that it is not directed. Until 7.11.2 it compiled.
+    */
+    void swap(Digraph<List_Graph> & g) = delete;
   };
 
   /** Default filter for filtered iterators on arcs.
@@ -2516,9 +2522,19 @@ namespace Aleph
 
         @param[in] other the index to copy.
         @return this index.
-        @throw bad_alloc if there is no memory for the copy.
+        @throw bad_alloc if there is no memory for the copy; then this index
+        is as it was. Before 7.11.2 it had some of its tables and some of
+        those of `other`.
     */
-    In_Arcs_Index & operator = (const In_Arcs_Index & other) = default;
+    In_Arcs_Index & operator = (const In_Arcs_Index & other)
+    {
+      if (this == &other)
+        return *this; // its iterators go on
+
+      In_Arcs_Index copy(other);
+      swap(copy);
+      return *this;
+    }
 
     /** Exchange this index with another, which is left with the previous
         arcs of this one.
@@ -4000,17 +4016,22 @@ namespace Aleph
     { /* empty */
     }
 
-    /** Set the first node of a path
+    /** Set the first node of a path, which is then of that node alone
 
           @param start_node pointer to start node of a path
-          @throw bad_alloc if there is no enough memory
+          @throw bad_alloc if there is no enough memory; then the path is
+          as it was
           @note `start_node` (of course) must belong to the graph. This is
           not verified
+          @note Before 7.11.2, on a path with nodes it added the node after
+          them, without an arc to it, and the path was not consistent.
       */
     void init(Node *start_node)
     {
       assert(start_node != nullptr);
-      list.append(Path_Desc(start_node));
+      DynDlist<Path_Desc> one;
+      one.append(Path_Desc(start_node));
+      list.swap(one);
     }
 
     /** Construct a path starting from a given node
@@ -4083,15 +4104,23 @@ namespace Aleph
     /// Move constructor
     Path(Path && path)  noexcept : g(path.g), list(std::move(path.list)) {}
 
-    /// Copy assignment
+    /** Copy assignment, also to a path without a graph, as an attribute
+        that is given one later.
+
+          @param[in] path the path to copy, with its graph
+          @return this path
+          @throw bad_alloc if there is no enough memory; then this path is
+          as it was
+          @note Before 7.11.2 it threw `domain_error` if this path had no
+          graph, and without memory this path was left empty.
+      */
     Path &operator=(const Path & path)
     {
       if (this == &path)
         return *this;
 
-      empty();
-      g = path.g;
-      list = path.list;
+      Path copy(path);
+      swap(copy);
       return *this;
     }
 
@@ -4110,7 +4139,8 @@ namespace Aleph
           The arc must be connected to the last node.
 
           @param[in] arc pointer to arc
-          @throw bad_alloc if there is no enough memory
+          @throw bad_alloc if there is no enough memory; then the path is
+          as it was
           @throw invalid_argument if arc is not linked to the last node of
           path
           @throw domain_error if the graph has not been specified
@@ -4128,8 +4158,8 @@ namespace Aleph
       ah_invalid_argument_if(arc->src_node != last_node and arc->tgt_node != last_node)
       << "arc has not link to last node of path";
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(g->get_connected_node(arc, last_node)));
+      last_path_desc.arc = arc; // once the next node is in: without memory, the last one has no arc
     }
 
     /** Append a node to the path
@@ -4206,8 +4236,8 @@ namespace Aleph
 
       assert(arc->src_node == last_path_desc.node);
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(static_cast<Node *>(arc->tgt_node)));
+      last_path_desc.arc = arc; // as in append(Arc *)
     }
 
     /** Append an arc to a directed path
@@ -4240,8 +4270,8 @@ namespace Aleph
       ah_invalid_argument_if(arc->src_node != last_node)
         << "The arc does not connect the last node";
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(static_cast<Node *>(arc->tgt_node)));
+      last_path_desc.arc = arc; // as in append(Arc *)
     }
 
     /** Insert an arc as the first of a path.
@@ -4536,10 +4566,12 @@ namespace Aleph
             the second element its outcoming arc
             \throw overflow_error if path is empty of iterator has not
             current node
+            \note Before 7.11.2 it threw `overflow_error` on the last node
         */
       std::pair<Node *, Arc *> get_pair() const
       {
-        return std::make_pair(get_current_node(), get_current_arc());
+        const Path_Desc & here = this->get_curr_path_desc();
+        return std::make_pair(here.node, here.arc);
       }
 
       /** Return a tuple with the current node and arc
@@ -4551,10 +4583,12 @@ namespace Aleph
             the second element its outcoming arc
             \throw overflow_error if path is empty of iterator has not
             current node
+            \note Before 7.11.2 it threw `overflow_error` on the last node
         */
       std::tuple<Node *, Arc *> get_tuple() const
       {
-        return std::make_tuple(get_current_node(), get_current_arc());
+        const Path_Desc & here = this->get_curr_path_desc();
+        return std::make_tuple(here.node, here.arc);
       }
 
       std::tuple<Node *, Arc *> get_tuple_ne() const noexcept
@@ -5300,19 +5334,33 @@ namespace Aleph
 
   /** Fast graph comparison.
 
-        If the data types stored in the nodes are sortable then this method
-        can respond if two graphs are isomorphic in \f$O(V \lg V) + O(E)\f$.
+        Two graphs are equal if their nodes have the same infos and, between
+        the nodes of each two infos, the arcs have the same infos, each one
+        as many times, whatever the order in which the nodes and the arcs
+        went in. The infos of the nodes must be sortable, and those of the
+        arcs comparable with `==`. It takes
+        \f$O(V \lg V + E \lg V + E \lg E)\f$, and, for \f$k\f$ parallel arcs
+        between two nodes, \f$O(k^2)\f$ comparisons of their infos.
+
+        If some nodes of a graph have the same info, it does not tell which
+        is which: the graphs can be compared only if the infos of the nodes
+        differ. A graph is equal to itself in any case.
 
         Both graphs must be of same type.
 
-        \warning The cookies of nodes are used and set
-
-        Since this function uses node indexes, this is defined in
-        `tpl_indexGraph.H`.
+        This function is defined in `tpl_indexGraph.H`.
 
         @param[in] g1 a graph
         @param[in] g2 a graph
         \return `true` if the graphs are equal; `false` otherwise
+        \throw std::domain_error if the two graphs, both directed or
+        neither, with as many nodes and as many arcs, have the same infos
+        in their nodes, and some of them have the same one
+        \throw std::bad_alloc if there is not enough memory
+        \note Before 7.11.2, `are_equal(g1, g2)` could differ from
+        `are_equal(g2, g1)` with repeated infos, a graph with parallel arcs
+        could be other than its copy, and the cookies of the nodes of `g1`
+        led to those of `g2`; now it does not touch them
         \see find_depth_first_spanning_tree() find_breadth_first_spanning_tree()
         \see Kruskal_Min_Spanning_Tree Prim_Min_Spanning_Tree
         \see Dijkstra_Min_Paths Bellman_Ford

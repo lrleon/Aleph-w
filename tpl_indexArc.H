@@ -244,7 +244,8 @@ namespace Aleph
         @param[in] tgt Target node.
         @param[in] info Arc payload to copy/move into the new arc.
         @return Pointer to the created arc.
-        @throw std::bad_alloc if there is not enough memory.
+        @throw std::bad_alloc if there is not enough memory; then the graph
+        and the index are as they were.
         @throw std::domain_error if there is already an arc between these nodes.
     */
     GT_Arc * insert_in_graph(GT_Node * src, GT_Node * tgt,
@@ -255,10 +256,7 @@ namespace Aleph
       ah_domain_error_if(a != nullptr)
         << "There is already an arc between these nodes";
 
-      a = g.insert_arc(src, tgt, info);
-      insert(a);
-
-      return a;
+      return index_or_remove(g.insert_arc(src, tgt, info));
     }
 
     /// @brief See `insert_in_graph(GT_Node * src, GT_Node * tgt, const GT_Arc_Type & info)`.
@@ -270,19 +268,22 @@ namespace Aleph
       ah_domain_error_if(a != nullptr)
         << "There is already an arc between these nodes";
 
-      a = g.insert_arc(src, tgt, std::forward<GT_Arc_Type>(info));
-      insert(a);
-
-      return a;
+      return index_or_remove(g.insert_arc(src, tgt, std::forward<GT_Arc_Type>(info)));
     }
 
-    /// Remove an arc from the index.
+    /** Remove an arc from the index.
+
+        @param[in] e Arc to remove.
+        @note The index has one arc for each two nodes, and it is the one
+        that goes: with parallel arcs, which the index does not expect, it
+        can be other than `e`.
+    */
     void remove(GT_Arc * e)
     {
       index.remove(e);
     }
 
-    /// Remove an arc from both index and graph.
+    /// Remove an arc from both index and graph. See the note of `remove()`.
     void remove_from_graph(GT_Arc * a)
     {
       remove(a);
@@ -304,6 +305,22 @@ namespace Aleph
     }
 
   private:
+
+    // Inserts into the index an arc that the graph has just taken, or takes
+    // it out of the graph if the index has no memory for it
+    GT_Arc * index_or_remove(GT_Arc * a)
+    {
+      try
+        {
+          insert(a);
+          return a;
+        }
+      catch (...)
+        {
+          g.remove_arc(a);
+          throw;
+        }
+    }
 
     void init()
     {
