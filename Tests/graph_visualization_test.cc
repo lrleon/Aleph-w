@@ -41,6 +41,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <cctype>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,10 @@
 #include <generate_spanning_tree_picture.H>
 #include <generate_tree.H>
 #include <tpl_tree_node.H>
+#include <ahSort.H>
+#include <tpl_dynMapTree.H>
+
+#include "graph_harness.H"
 
 using namespace std;
 using namespace testing;
@@ -1014,4 +1019,445 @@ TEST(LargeTreeTest, GraphToTreeNodeHandlesLargeTree)
   EXPECT_EQ(count, NUM_NODES);
 
   destroy_tree(treeRoot);
+}
+
+// ============================================================================
+// A filter of the nodes: the writers leave out the hidden nodes and the arcs
+// that lead to them (V1)
+// ============================================================================
+
+namespace
+{
+  using Named_Digraph = List_Digraph<Graph_Node<string>, Graph_Arc<int>>;
+  using Named_Graph = List_Graph<Graph_Node<string>, Graph_Arc<int>>;
+
+  /// Hides the nodes named "hidden"
+  template <class GT>
+  struct Not_Hidden
+  {
+    bool operator () (typename GT::Node * p) const { return p->get_info() != "hidden"; }
+  };
+
+  /// The name of a node, as Generate_Graphviz writes it
+  template <class GT>
+  struct Name_Of
+  {
+    string operator () (typename GT::Node * p) const { return p->get_info(); }
+  };
+
+  /// The label of an arc, as Generate_Graphviz writes it
+  template <class GT>
+  struct Label_Of
+  {
+    string operator () (typename GT::Arc * a) const { return to_string(a->get_info()); }
+  };
+
+  /// What a writer writes, or what it throws
+  template <class Write>
+  string written(Write write)
+  {
+    ostringstream out;
+    try
+      {
+        write(out);
+      }
+    catch (const exception & e)
+      {
+        return string("throws ") + e.what();
+      }
+    return out.str();
+  }
+
+  /// Whether a writer wrote the node "visible" alone, without arcs
+  bool visible_alone(const string & s)
+  {
+    return s.find("\"visible\"") != string::npos and s.find("hidden") == string::npos
+      and s.find("->") == string::npos and s.find("--") == string::npos and s.find("-1") == string::npos;
+  }
+
+  /// The arc from "visible" to "hidden", in a graph or a digraph
+  template <class GT>
+  void visible_to_hidden(GT & g)
+  {
+    g.insert_arc(g.insert_node("visible"), g.insert_node("hidden"), 7);
+  }
+} // namespace
+
+// An arc from a shown node to a hidden one: every writer writes the shown
+// node alone. To_Graphviz threw "key not found" on its two first writers and
+// wrote the hidden node among the ranks, and Generate_Graphviz wrote an arc
+// to a node -1
+TEST(GraphvizNodeFilter, AnArcToAHiddenNodeIsNotWritten)
+{
+  Named_Digraph d;
+  visible_to_hidden(d);
+  To_Graphviz<Named_Digraph, Dft_Node_Attr<Named_Digraph>, Dft_Arc_Attr<Named_Digraph>,
+              Not_Hidden<Named_Digraph>> to_dot;
+  EXPECT_TRUE(visible_alone(written([&] (ostream & out) { to_dot(d, out); }))) << "operator ()";
+  EXPECT_TRUE(visible_alone(written([&] (ostream & out) { to_dot.digraph(d, out); }))) << "digraph";
+  EXPECT_TRUE(visible_alone(written([&] (ostream & out) { to_dot.ranks(d, out); }))) << "ranks";
+  Generate_Graphviz<Named_Digraph, Name_Of<Named_Digraph>, Label_Of<Named_Digraph>,
+                    Dummy_Attr<Named_Digraph>, Dummy_Attr<Named_Digraph>,
+                    Dummy_Attr<Named_Digraph>, Dummy_Attr<Named_Digraph>,
+                    Dft_Show_Arc<Named_Digraph>, Not_Hidden<Named_Digraph>> generate;
+  EXPECT_TRUE(visible_alone(written([&] (ostream & out) { generate(d, out); })))
+    << "Generate_Graphviz";
+
+  Named_Graph g;
+  visible_to_hidden(g);
+  To_Graphviz<Named_Graph, Dft_Node_Attr<Named_Graph>, Dft_Arc_Attr<Named_Graph>,
+              Not_Hidden<Named_Graph>> graph_to_dot;
+  EXPECT_TRUE(visible_alone(written([&] (ostream & out) { graph_to_dot(g, out); })))
+    << "operator () of a graph";
+}
+
+// Without a shown node, the ranks are none
+TEST(GraphvizNodeFilter, RanksOfNoShownNodeAreNone)
+{
+  Named_Digraph d;
+  d.insert_arc(d.insert_node("hidden"), d.insert_node("hidden"), 1);
+  ostringstream out;
+  const size_t ranks = rank_graphviz<Named_Digraph, Dft_Node_Attr<Named_Digraph>,
+                                     Dft_Arc_Attr<Named_Digraph>, Not_Hidden<Named_Digraph>,
+                                     Dft_Show_Arc<Named_Digraph>>(d, out);
+  EXPECT_EQ(ranks, 0u);
+  EXPECT_EQ(out.str().find("subgraph"), string::npos);
+}
+
+namespace
+{
+  /// Shows the nodes of a mask of their numbers; the writers build it by
+  /// default, so that the mask is that of the case that runs
+  template <class GT>
+  struct Shown_By_Mask
+  {
+    static inline unsigned long shown = 0;
+
+    bool operator () (typename GT::Node * p) const noexcept
+    {
+      return ((shown >> p->get_info()) & 1UL) != 0;
+    }
+  };
+
+  /// The label of an arc, by its number
+  template <class GT>
+  struct Number_Of_Arc
+  {
+    string operator () (typename GT::Arc * a) const { return to_string(a->get_info()); }
+  };
+
+  /// The label of a node, by its number
+  template <class GT>
+  struct Number_Of_Node
+  {
+    string operator () (typename GT::Node * p) const { return to_string(p->get_info()); }
+  };
+
+  /// Where the digits of s from i end
+  size_t end_of_digits(const string & s, size_t i)
+  {
+    while (i < s.size() and isdigit(static_cast<unsigned char>(s[i])))
+      ++i;
+    return i;
+  }
+
+  /// What a writer wrote, without its empty lines, with each node by its
+  /// label and its rank, not by its number, and the lines sorted: the same
+  /// text for two graphs that give their nodes in other orders, as a sparse
+  /// graph does, which keeps them by their addresses
+  string canonical(const string & text)
+  {
+    DynMapTree<string, string> label; // of each number
+    DynList<string> lines;
+    string rank, line;
+    istringstream in(text);
+    while (getline(in, line))
+      {
+        if (line.empty())
+          continue;
+        const size_t e = end_of_digits(line, 0);
+        const size_t i = e == 0 ? string::npos : line.find_first_not_of(' ', e);
+        if (line.rfind("subgraph rank_", 0) == 0)
+          rank = line.substr(14);
+        else if (i != string::npos and line[i] == '[') // a node: i [ ... label = "x" ... ]
+          {
+            const size_t l = line.find("label = \"", i);
+            const size_t b = l == string::npos ? i : l + 9;
+            label.insert(line.substr(0, e), line.substr(b, line.find('"', b) - b));
+            line = "node " + line.substr(i) + " rank " + rank;
+          }
+        else if (i != string::npos and (line.compare(i, 2, "->") == 0 or line.compare(i, 2, "--") == 0))
+          { // an arc: i -> j [ ... ]
+            const size_t j = line.find_first_not_of(' ', i + 2);
+            const size_t k = end_of_digits(line, j == string::npos ? line.size() : j);
+            if (j != string::npos and k > j and label.has(line.substr(0, e))
+                and label.has(line.substr(j, k - j)))
+              line = "arc " + label.find(line.substr(0, e)) + line.substr(i, 2)
+                     + label.find(line.substr(j, k - j)) + line.substr(k);
+          }
+        lines.append(line);
+      }
+    string s;
+    Aleph::sort(lines).for_each([&s] (const string & l) { s += l + "\n"; });
+    return s;
+  }
+} // namespace
+
+template <class GT>
+class GraphvizShownNodes : public ::testing::Test {};
+
+TYPED_TEST_SUITE(GraphvizShownNodes, graph_harness::All_Kinds);
+
+// Every multigraph of the domain with every set of shown nodes: each writer
+// writes, or throws, what it writes of the subgraph of the shown nodes and
+// of the arcs between them, built apart with them in the same order, the
+// nodes by their labels
+TYPED_TEST(GraphvizShownNodes, EachWriterWritesTheSubgraph)
+{
+  using GT = TypeParam;
+  using namespace graph_harness;
+  using Mask = Shown_By_Mask<GT>;
+  const bool digraph = GT().is_digraph();
+  Check check("the writers of generate_graph.H, with a filter of the nodes");
+
+  for_each_spec(domain(3, 3), digraph, [&] (const Spec & s)
+    {
+      Built<GT> b(s);
+      for (unsigned long shown = 0; shown < (1UL << s.n); ++shown)
+        {
+          GT sub;
+          typename GT::Node * in_sub[8] = {};
+          for (int i = 0; i < s.n; ++i)
+            if (((shown >> i) & 1UL) != 0)
+              in_sub[i] = sub.insert_node(i);
+          for (size_t i = 0; i < s.arcs.size(); ++i)
+            if (in_sub[s.arcs[i][0]] != nullptr and in_sub[s.arcs[i][1]] != nullptr)
+              sub.insert_arc(in_sub[s.arcs[i][0]], in_sub[s.arcs[i][1]], int(i));
+
+          Mask::shown = shown;
+          To_Graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, Mask> filtered;
+          To_Graphviz<GT> whole;
+          Generate_Graphviz<GT, Number_Of_Node<GT>, Number_Of_Arc<GT>, Dummy_Attr<GT>,
+                            Dummy_Attr<GT>, Dummy_Attr<GT>, Dummy_Attr<GT>,
+                            Dft_Show_Arc<GT>, Mask> filtered_by_names;
+          Generate_Graphviz<GT, Number_Of_Node<GT>, Number_Of_Arc<GT>> whole_by_names;
+          const string at = "nodes " + to_string(shown) + ": ";
+
+          auto differ = [] (auto write_filtered, auto write_sub)
+            {
+              const string a = written(write_filtered), b = written(write_sub);
+              return a != b and canonical(a) != canonical(b);
+            };
+          check.run();
+          if (differ([&] (ostream & o) { filtered(b.g, o); }, [&] (ostream & o) { whole(sub, o); }))
+            check.fail(s, at + "operator ()");
+          if (differ([&] (ostream & o) { filtered.digraph(b.g, o); },
+                     [&] (ostream & o) { whole.digraph(sub, o); }))
+            check.fail(s, at + "digraph()");
+          if (digraph and differ([&] (ostream & o) { filtered.ranks(b.g, o); },
+                                 [&] (ostream & o) { whole.ranks(sub, o); }))
+            check.fail(s, at + "ranks()");
+          if (differ([&] (ostream & o) { filtered_by_names(b.g, o); },
+                     [&] (ostream & o) { whole_by_names(sub, o); }))
+            check.fail(s, at + "Generate_Graphviz");
+        }
+    });
+
+  check.expect();
+}
+
+// ============================================================================
+// Filters of the user that the writers took before 7.11.2: results that
+// convert to bool only explicitly, a pointer taken only as a temporary, as
+// the iterators give it, a const filter of the nodes, which the writers
+// build by value, and a filter of the arcs by const reference or without
+// the operator &
+// ============================================================================
+
+namespace
+{
+  using Labeled_Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+
+  /// A result of a filter that converts to bool only explicitly
+  struct Verdict
+  {
+    bool value; ///< What it says
+
+    /// What it says
+    explicit operator bool () const noexcept { return value; }
+
+    /// Both verdicts, as a verdict, which does not convert to bool by itself
+    friend Verdict operator && (Verdict a, Verdict b) noexcept { return {a.value and b.value}; }
+  };
+
+  /// Shows the nodes whose label is not negative
+  struct Verdict_On_Nodes
+  {
+    /// Whether p is shown
+    Verdict operator () (Labeled_Digraph::Node * p) const noexcept { return {p->get_info() >= 0}; }
+  };
+
+  /// Shows the arcs whose label is not zero
+  struct Verdict_On_Arcs
+  {
+    /// Whether a is shown
+    Verdict operator () (Labeled_Digraph::Arc * a) const noexcept { return {a->get_info() != 0}; }
+  };
+
+  /// Shows the nodes whose label is not negative, given by a temporary
+  struct Temporary_Nodes
+  {
+    /// Whether p is shown
+    bool operator () (Labeled_Digraph::Node *&& p) const noexcept { return p->get_info() >= 0; }
+  };
+
+  /// Shows the arcs whose label is not zero, given by a temporary
+  struct Temporary_Arcs
+  {
+    /// Whether a is shown
+    bool operator () (Labeled_Digraph::Arc *&& a) const noexcept { return a->get_info() != 0; }
+  };
+
+  /// Shows the nodes whose label reaches min, which a value-initialized
+  /// filter takes as 0
+  struct At_Least
+  {
+    int min; ///< The least label shown
+
+    /// Whether p is shown
+    bool operator () (Labeled_Digraph::Node * p) const noexcept { return p->get_info() >= min; }
+  };
+
+  /// Shows the arcs whose label is positive
+  struct Positive_Arcs
+  {
+    /// Whether a is shown
+    bool operator () (Labeled_Digraph::Arc * a) const noexcept { return a->get_info() > 0; }
+  };
+
+  /// Shows the arcs whose label is positive, without the operator &
+  struct Positive_Arcs_Without_Address
+  {
+    /// Whether a is shown
+    bool operator () (Labeled_Digraph::Arc * a) const noexcept { return a->get_info() > 0; }
+
+    /// No address of the filter
+    Positive_Arcs_Without_Address * operator & () = delete;
+  };
+
+  /// The text of a node or of an arc: its label
+  struct Label_Text
+  {
+    /// The label of p
+    string operator () (Labeled_Digraph::Node * p) const { return to_string(p->get_info()); }
+
+    /// The label of a
+    string operator () (Labeled_Digraph::Arc * a) const { return to_string(a->get_info()); }
+  };
+
+  /// The arcs that a writer wrote, or -1 if it threw
+  long long arrows_in(const string & s)
+  {
+    if (s.rfind("throws", 0) == 0)
+      return -1;
+    long long n = 0;
+    for (size_t pos = s.find("->"); pos != string::npos; pos = s.find("->", pos + 2))
+      ++n;
+    return n;
+  }
+
+  /// The arcs that each writer of SN and sa writes on g, those of the
+  /// ranks only if with_ranks; a reference sa must outlive the call
+  template <class SN, class SA, bool with_ranks>
+  Array<long long> arrows_of_each_writer(Labeled_Digraph & g, SA sa)
+  {
+    using GT = Labeled_Digraph;
+    Array<long long> arrows;
+    To_Graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, SN, SA> to(sa);
+    arrows.append(arrows_in(written([&] (ostream & out) { to(g, out); })));
+    arrows.append(arrows_in(written([&] (ostream & out) { to.digraph(g, out); })));
+    if constexpr (with_ranks)
+      arrows.append(arrows_in(written([&] (ostream & out) { to.ranks(g, out); })));
+    Generate_Graphviz<GT, Label_Text, Label_Text, Dummy_Attr<GT>, Dummy_Attr<GT>,
+                      Dummy_Attr<GT>, Dummy_Attr<GT>, SA, SN> generate(sa);
+    arrows.append(arrows_in(written([&] (ostream & out) { generate(g, out); })));
+    return arrows;
+  }
+
+  /// The arrows of each writer, as text
+  string text_of(const Array<long long> & arrows)
+  {
+    string s;
+    for (size_t i = 0; i < arrows.size(); ++i)
+      s += (i == 0 ? "" : " ") + to_string(arrows[i]);
+    return s;
+  }
+
+  /// A path a, b, c of shown arcs, a hidden arc from a to c and an arc to a
+  /// node of a negative label: every writer of SN and SA writes the two
+  /// arcs of the path, and the ranks are three
+  template <class SN, class SA>
+  void expect_the_path_of_three_nodes()
+  {
+    using GT = Labeled_Digraph;
+    static_assert(NodeFilter<SN, GT> and ArcFilter<SA, GT>);
+    GT g;
+    auto a = g.insert_node(0), b = g.insert_node(1), c = g.insert_node(2), h = g.insert_node(-1);
+    g.insert_arc(a, b, 1);
+    g.insert_arc(b, c, 1);
+    g.insert_arc(a, c, 0);
+    g.insert_arc(c, h, 1);
+
+    EXPECT_EQ(text_of(arrows_of_each_writer<SN, SA, true>(g, SA())), "2 2 2 2");
+    ostringstream out;
+    EXPECT_EQ((rank_graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, SN, SA>(g, out)), 3u);
+  }
+} // namespace
+
+TEST(GraphvizUserFilters, FiltersOfVerdictsGiveTheSubgraph)
+{
+  expect_the_path_of_three_nodes<Verdict_On_Nodes, Verdict_On_Arcs>();
+}
+
+TEST(GraphvizUserFilters, FiltersOfTemporaryPointersGiveTheSubgraph)
+{
+  expect_the_path_of_three_nodes<Temporary_Nodes, Temporary_Arcs>();
+}
+
+// A const filter of the nodes, which the writers build by value: its least
+// label is 0, and the node of a negative label is not written
+TEST(GraphvizUserFilters, AConstFilterOfTheNodesIsValueInitialized)
+{
+  using GT = Labeled_Digraph;
+  static_assert(NodeFilter<const At_Least, GT>);
+  GT g;
+  auto a = g.insert_node(0), b = g.insert_node(1);
+  g.insert_node(-1);
+  g.insert_arc(a, b, 1);
+
+  EXPECT_EQ(text_of(arrows_of_each_writer<const At_Least, Dft_Show_Arc<GT>, true>(g, Dft_Show_Arc<GT>())),
+            "1 1 1 1");
+  ostringstream out;
+  To_Graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, const At_Least> to;
+  to(g, out);
+  EXPECT_EQ(out.str().find("-1"), string::npos);
+}
+
+// A filter of the arcs by const reference, and one without the operator &:
+// the arc back, hidden, is not written. The ranks did not take them before
+// 7.11.2: the topological sort kept the filter through its address
+TEST(GraphvizUserFilters, FiltersOfTheArcsByReferenceOrWithoutAddress)
+{
+  using GT = Labeled_Digraph;
+  static_assert(ArcFilter<const Positive_Arcs &, GT> and ArcFilter<Positive_Arcs_Without_Address, GT>);
+  GT g;
+  auto a = g.insert_node(0), b = g.insert_node(1);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, a, 0);
+
+  const Positive_Arcs filter;
+  EXPECT_EQ(text_of(arrows_of_each_writer<Dft_Show_Node<GT>, const Positive_Arcs &, false>(g, filter)),
+            "1 1 1");
+  EXPECT_EQ(text_of(arrows_of_each_writer<Dft_Show_Node<GT>, Positive_Arcs_Without_Address, false>(g, Positive_Arcs_Without_Address())),
+            "1 1 1");
 }
