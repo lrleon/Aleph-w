@@ -37,9 +37,11 @@
 
 # include <cstdio>
 # include <filesystem>
+# include <fstream>
 # include <random>
 # include <stdexcept>
 # include <string>
+# include <utility>
 
 # include <ahSort.H>
 # include <xml_graph.H>
@@ -261,6 +263,72 @@ TEST_F(XmlGraphTest, CopyOfOwnedNonCopyableFunctorThrows)
   XGNonCopyable owner =
       XGNonCopyable(Dft_Node_Reader<G>(), Dft_Arc_Reader<G>(), NonCopyableWriter(), Dft_Arc_Writer<G>());
   EXPECT_THROW((XGNonCopyable(owner)), std::runtime_error);
+}
+
+namespace
+{
+  // Writes text to the file name
+  void write_file(const std::string & name, const std::string & text)
+  {
+    std::ofstream out(name);
+    out << text;
+    ASSERT_TRUE(out.good());
+  }
+}
+
+// The ends of an arc were its first two attributes, whatever their names:
+// another program can write them in another order, or after others
+TEST_F(XmlGraphTest, TheEndsOfAnArcGoByTheirNames)
+{
+  const std::string nodes = "<graph><nodes><node info=\"10\"/><node info=\"20\"/><node info=\"30\"/></nodes><arcs>";
+  for (const std::string arc : {"<arc src=\"0\" tgt=\"2\" w=\"7\"/>", "<arc tgt=\"2\" src=\"0\" w=\"7\"/>",
+                                "<arc w=\"7\" src=\"0\" tgt=\"2\"/>", "<arc tgt=\"2\" w=\"7\" src=\"0\"/>",
+                                "<arc from=\"0\" to=\"2\" w=\"7\"/>"})
+    {
+      SCOPED_TRACE(arc);
+      write_file(file("names.xml"), nodes + arc + "</arcs></graph>");
+      G g = XG()(file("names.xml"));
+      DynList<std::string> want;
+      want.append("10->30:7");
+      want.append("n10");
+      want.append("n20");
+      want.append("n30");
+      EXPECT_EQ(describe(g), sort(want));
+    }
+
+  for (const std::string arc : {"<arc/>", "<arc src=\"0\"/>"})
+    {
+      SCOPED_TRACE(arc);
+      write_file(file("names.xml"), nodes + arc + "</arcs></graph>");
+      EXPECT_THROW((void) XG()(file("names.xml")), std::runtime_error);
+    }
+}
+
+// An element without content can have its end tag: it was read as two nodes,
+// or as two arcs
+TEST_F(XmlGraphTest, AnElementWithAnEndTagIsOne)
+{
+  for (const std::string end : {"/>", "></node>", "> </node>"})
+    for (const std::string end_arc : {"/>", "></arc>"})
+      {
+        SCOPED_TRACE(end + " " + end_arc);
+        write_file(file("names.xml"), "<graph><nodes><node info=\"10\"" + end + "<node" + end + "<node info=\"30\"" + end
+                   + "</nodes><arcs><arc src=\"0\" tgt=\"2\"" + end_arc + "<arc src=\"2\" tgt=\"1\" w=\"4\""
+                   + end_arc + "</arcs></graph>");
+        G g = XG()(file("names.xml"));
+        EXPECT_EQ(g.get_num_nodes(), 3u);
+        ASSERT_EQ(g.get_num_arcs(), 2u);
+        auto it = g.get_arc_it();
+        auto a = it.get_curr();
+        it.next();
+        auto b = it.get_curr();
+        if (a->get_info() == 4)
+          std::swap(a, b);
+        EXPECT_EQ(g.get_src_node(a)->get_info(), 10);
+        EXPECT_EQ(g.get_tgt_node(a)->get_info(), 30);
+        EXPECT_EQ(g.get_src_node(b)->get_info(), 30);
+        EXPECT_EQ(b->get_info(), 4);
+      }
 }
 
 TEST_F(XmlGraphTest, CustomElementNamesRoundTrip)
