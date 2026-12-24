@@ -364,6 +364,29 @@ public:
 };
 
 
+/** @brief Whether some node of a graph has a cookie.
+ *
+ *  A procedure that works with the cookies of the nodes, and that gives
+ *  back the ones that they had, has nothing to keep if no node has one: to
+ *  clear them at the end gives them back, without the array that a
+ *  Cookie_Saver reserves for them, with an entry for each node.
+ *
+ *  @tparam GT Graph type.
+ *  @param g The graph.
+ *  @return true if the cookie of some node of g is not nullptr.
+ *
+ *  @ingroup Graphs
+ */
+template <AlephGraph GT>
+bool has_node_cookie(const GT & g)
+{
+  for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+    if (NODE_COOKIE(it.get_curr()) != nullptr)
+      return true;
+  return false;
+}
+
+
 /** @brief RAII guard that saves and restores graph cookies.
  *
  *  This class saves the current cookie values when constructed and

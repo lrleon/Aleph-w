@@ -848,6 +848,40 @@ TEST_F(PathTest, IsNotCycle)
   EXPECT_FALSE(path.is_cycle());
 }
 
+// A path built without a graph takes one, empty or from a node, and so does
+// one whose node init() set without a graph, which is emptied; a path with
+// nodes is emptied when it takes another graph. set_graph() threw that the
+// graph had not been specified, so that a path built without a graph could
+// never take one
+TEST_F(PathTest, APathWithoutAGraphTakesOne)
+{
+  Path<Graph> path;
+  EXPECT_NO_THROW(path.set_graph(g));
+  EXPECT_TRUE(path.inside_graph(g));
+  EXPECT_TRUE(path.is_empty());
+
+  Path<Graph> from_a_node;
+  EXPECT_NO_THROW(from_a_node.set_graph(g, nodes[0]));
+  EXPECT_TRUE(from_a_node.inside_graph(g));
+  ASSERT_EQ(from_a_node.size(), 1u);
+  EXPECT_EQ(from_a_node.get_first_node(), nodes[0]);
+  from_a_node.append(arcs[0]);
+  EXPECT_EQ(from_a_node.get_last_node(), nodes[1]);
+
+  Path<Graph> started;
+  started.init(nodes[2]);
+  EXPECT_NO_THROW(started.set_graph(g));
+  EXPECT_TRUE(started.inside_graph(g));
+  EXPECT_TRUE(started.is_empty());
+
+  Graph other;
+  auto p = other.insert_node(7);
+  from_a_node.set_graph(other, p);
+  EXPECT_TRUE(from_a_node.inside_graph(other));
+  ASSERT_EQ(from_a_node.size(), 1u);
+  EXPECT_EQ(from_a_node.get_first_node(), p);
+}
+
 // =============================================================================
 // Directed Path Tests
 // =============================================================================
