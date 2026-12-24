@@ -39,6 +39,7 @@
 
 #include <tpl_graph.H>
 #include <tpl_graph_indexes.H>
+#include <tpl_indexGraph.H> // the other family of indexes, which did not compile beside this one
 
 using namespace Aleph;
 
@@ -122,4 +123,18 @@ TEST(ArcsIndex, RemoveFromGraphRemovesFromIndex)
 
   arcs.remove_from_graph(a12);
   ASSERT_EQ(arcs.search(n1, n2, 5), nullptr);
+}
+
+// The two families on the same graph, with the same comparison of nodes
+TEST(NodesIndex, BothFamiliesIndexAGraph)
+{
+  UGraph g;
+  Nodes_Index<UGraph> nodes(g);
+  auto * p = nodes.insert_in_graph(1);
+  auto * q = nodes.insert_in_graph(2);
+  Index_Graph<UGraph> idx(g);
+  EXPECT_EQ(idx.search_node(1), p);
+  auto * a = idx.insert_arc(p, q, 3);
+  Arcs_Index<UGraph> arcs(g);
+  EXPECT_EQ(arcs.search(p, q, 3), a);
 }

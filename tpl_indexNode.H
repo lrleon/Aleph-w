@@ -80,9 +80,16 @@
 namespace Aleph
 {
 
+  /** @brief Default comparison of the nodes of an index: by their infos.
+   *
+   * IndexNode, Index_Graph and Nodes_Index use it.
+   *
+   * @tparam GT The graph type.
+   */
   template <class GT>
   struct Dft_Node_Cmp
   {
+    /// Whether the info of `p1` is less than that of `p2`
     bool
     operator () (typename GT::Node * p1, typename GT::Node * p2) const
     {

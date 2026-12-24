@@ -41,34 +41,12 @@
 
 # include <tpl_dynSetTree.H>
 # include <tpl_graph.H>
+# include <tpl_indexNode.H>
 
 using namespace Aleph;
 
 namespace Aleph
 {
-
-/**
- * @brief Default node comparison class for Nodes_Index.
- *
- * Compares nodes based on their info field.
- *
- * @tparam GT Graph type
- */
-template <class GT>
-struct Dft_Node_Cmp
-{
-  /**
-   * @brief Comparison operator.
-   *
-   * @param p1 First node to compare
-   * @param p2 Second node to compare
-   * @return True if p1's info is less than p2's info
-   */
-  bool operator () (typename GT::Node * p1, typename GT::Node * p2) const
-  {
-    return p1->get_info() < p2->get_info();
-  }
-};
 
 /**
  * @brief Default arc comparison class for Arcs_Index.

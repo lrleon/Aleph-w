@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <tpl_indexGraph.H>
 #include <tpl_graph.H>
+#include <tpl_graph_indexes.H> // the other family of indexes, which did not compile beside this one
 
 using namespace Aleph;
 
