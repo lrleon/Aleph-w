@@ -50,6 +50,8 @@
 # ifndef WARSHALL_H
 # define WARSHALL_H
 
+# include <cstddef>
+
 # include <ah-graph-concepts.H>
 
 # include <tpl_graph.H>
@@ -72,7 +74,10 @@ namespace Aleph {
         (freed when the procedure ends) and the output matrix @p mat.
 
         @param[in] g The graph represented by a List_Graph variant.
-        @param[out] mat Bit matrix where the result is stored.
+        @param[out] mat Bit matrix where the result is stored. It can have
+        been used before, also with @p g: it is the matrix of @p g as it is
+        now. Before 7.11.2, that of a graph with more nodes than when the
+        matrix was used kept the dimension that it had, and was wrong.
         @param[in] sa the filter of the arcs: the closure is that of the
         arcs that it shows.
         @throw std::bad_alloc if there is not enough memory.
@@ -85,14 +90,13 @@ void warshall_compute_transitive_clausure(GT &                    g,
                                           Bit_Mat_Graph<GT, SA> & mat,
                                           SA                      sa = SA())
 {
-  Bit_Mat_Graph<GT, SA> mat_prev(g, sa);
-  if (mat.get_list_graph() != &g)
-    mat.set_list_graph(g, sa);
-  const size_t & n = mat.get_num_nodes();
-  for (int k = 0; k < n; k++) 
+  mat.set_list_graph(g, sa);
+  Bit_Mat_Graph<GT, SA> mat_prev(mat);
+  const auto n = static_cast<std::ptrdiff_t>(mat.get_num_nodes());
+  for (std::ptrdiff_t k = 0; k < n; k++)
     {
-      for (int i = 0; i < n; i++)
-        for (int j = 0; j < n; j++)
+      for (std::ptrdiff_t i = 0; i < n; i++)
+        for (std::ptrdiff_t j = 0; j < n; j++)
           mat(i, j) = mat_prev(i, j) or
                       (mat_prev(i, k) and mat_prev(k, j));
 
