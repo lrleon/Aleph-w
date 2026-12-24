@@ -40,6 +40,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <io_graph.H>
 #include <tpl_graph.H>
@@ -69,6 +71,61 @@ long long process_id() noexcept
   return static_cast<long long>(getpid());
 #endif
 }
+
+/// A place where so many characters fit, and no more, as a disk that fills
+class Limited_Place : public std::streambuf
+{
+  size_t left;
+  std::string got;
+
+protected:
+  int_type overflow(int_type c) override
+  {
+    if (traits_type::eq_int_type(c, traits_type::eof()))
+      return traits_type::not_eof(c);
+    const char one = traits_type::to_char_type(c);
+    return xsputn(&one, 1) == 1 ? c : traits_type::eof();
+  }
+
+  std::streamsize xsputn(const char * s, std::streamsize n) override
+  {
+    const size_t k = std::min(static_cast<size_t>(n), left);
+    got.append(s, k);
+    left -= k;
+    return static_cast<std::streamsize>(k);
+  }
+
+public:
+  /// For n characters
+  explicit Limited_Place(const size_t n) : left(n) {}
+
+  /// What went in
+  [[nodiscard]] const std::string & written() const { return got; }
+};
+
+/// A place that takes every character, but says that they went out only if
+/// they are no more than so many, as a disk that fills behind a cache
+class Cached_Place : public std::stringbuf
+{
+  size_t room;
+
+protected:
+  int sync() override { return str().size() <= room ? 0 : -1; }
+
+public:
+  /// For n characters
+  explicit Cached_Place(const size_t n) : room(n) {}
+};
+
+/// Writes the info of a node or of an arc in a line, and does not flush it
+struct Store_Line
+{
+  template <class GT, class Item>
+  void operator () (std::ostream & out, GT &, Item * item) const { out << item->get_info() << '\n'; }
+
+  template <class GT, class Item>
+  void operator () (std::ofstream &, GT &, Item *) const {}
+};
 }  // namespace
 
 //============================================================================
@@ -840,4 +897,88 @@ int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+//============================================================================
+// Streams that fail
+//============================================================================
+
+// The saves say that they throw if they cannot write, and they did not look:
+// with a place for each number of characters less than those of the graph
+TEST_F(IOGraphTest, ASaveThatDoesNotFitThrows)
+{
+  IO_Graph<Graph> io(g);
+  auto save = [&io] (const bool binary, Limited_Place & place)
+    {
+      if (binary)
+        {
+          std::ofstream out;
+          static_cast<std::ios &>(out).rdbuf(&place);
+          io.save(out);
+        }
+      else
+        {
+          std::ostream out(&place);
+          io.save_in_text_mode(out);
+        }
+    };
+
+  for (const bool binary : {true, false})
+    {
+      Limited_Place large(1U << 20);
+      ASSERT_NO_THROW(save(binary, large));
+      const size_t size = large.written().size();
+      ASSERT_GT(size, 20U);
+      for (size_t n = 0; n < size; ++n)
+        {
+          Limited_Place small(n);
+          EXPECT_THROW(save(binary, small), std::runtime_error)
+            << (binary ? "binary, " : "text, ") << n << " characters of " << size;
+        }
+      Limited_Place exact(size);
+      EXPECT_NO_THROW(save(binary, exact));
+      EXPECT_EQ(exact.written(), large.written());
+    }
+}
+
+TEST_F(IOGraphTest, ASaveToAStreamThatFailsThrows)
+{
+  IO_Graph<Graph> io(g);
+  std::ofstream closed, closed2;
+  EXPECT_THROW(io.save(closed), std::runtime_error);
+  EXPECT_THROW(io.save_in_text_mode(closed2), std::runtime_error);
+
+  std::ostringstream bad;
+  bad.setstate(std::ios::badbit);
+  EXPECT_THROW(io.save_in_text_mode(bad), std::runtime_error);
+
+  // One that was read up to its end ignores what is written in it
+  std::stringstream read("5");
+  int five = 0;
+  read >> five;
+  ASSERT_TRUE(read.eof() and not read.fail());
+  EXPECT_THROW(io.save_in_text_mode(read), std::runtime_error);
+
+  // A place that keeps what it takes says at the end that it did not go out
+  using Lines = IO_Graph<Graph, Dft_Load_Node<Graph>, Store_Line, Dft_Load_Arc<Graph>, Store_Line>;
+  std::ostringstream whole;
+  Lines lines(g);
+  lines.save_in_text_mode(whole);
+  const size_t size = whole.str().size(), counts = std::string("5\n3\n").size();
+  for (size_t n = counts; n <= size; ++n)
+    {
+      Cached_Place place(n);
+      std::ostream out(&place);
+      if (n < size)
+        EXPECT_THROW(lines.save_in_text_mode(out), std::runtime_error) << n << " of " << size;
+      else
+        EXPECT_NO_THROW(lines.save_in_text_mode(out));
+    }
+
+  // A disk without space takes what the stream keeps, and fails when it goes
+  // out. Only Linux has this file
+  if (std::ofstream full("/dev/full", std::ios::binary); full.is_open())
+    {
+      EXPECT_THROW(io.save(full), std::runtime_error);
+    }
 }

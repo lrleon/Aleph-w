@@ -440,6 +440,16 @@ public:
 
 private:
 
+  /// Checks that all that a save wrote went out. The stream may still have
+  /// a part of it, and a disk that is full is seen when that goes out: at
+  /// the close of the file, which the caller may not look at. A stream that
+  /// was read up to its end takes nothing, and does not say that it failed
+  static void check_saved(std::ostream & output)
+  {
+    output.flush();
+    ah_runtime_error_if(not output.good()) << "Failed to write the graph to the stream";
+  }
+
   /// Gives each node that the node filter shows its number in the file,
   /// in the order of the saves, and returns how many there are
   size_t number_shown_nodes(DynMapTreap<typename GT::Node*, int> & nodes_table)
@@ -475,9 +485,11 @@ public:
    *  4. For each arc: source index, target index (int), arc data (via Store_Arc)
    *
    *  @param output Binary output stream (must be opened with std::ios::binary)
-   *  @throw std::runtime_error If write operations fail
+   *  @throw std::runtime_error If write operations fail, as when the stream
+   *         is not open or the disk is full. It flushes the stream to know.
    *
    *  @note Only nodes/arcs passing the filters are saved.
+   *  @note Before 7.11.2 it did not throw if the stream failed.
    */
   void save(std::ofstream & output)
   {
@@ -531,6 +543,8 @@ public:
         if (verbose_mode)
           std::cout << std::endl;
       }
+
+    check_saved(output);
 
     if (verbose_mode)
       std::cout << " done " << std::endl << std::endl;
@@ -637,9 +651,10 @@ public:
    *  ```
    *
    *  @param output Text output stream
-   *  @throw std::runtime_error If write operations fail
+   *  @throw std::runtime_error If write operations fail, as save()
    *
    *  @note Only nodes/arcs passing the filters are saved.
+   *  @note Before 7.11.2 it did not throw if the stream failed.
    */
   void save_in_text_mode(std::ostream & output)
   {
@@ -691,6 +706,8 @@ public:
         if (verbose_mode)
           std::cout << std::endl;
       }
+
+    check_saved(output);
 
     if (verbose_mode)
       std::cout << " done " << std::endl << std::endl;
