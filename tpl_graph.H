@@ -3940,17 +3940,22 @@ namespace Aleph
     { /* empty */
     }
 
-    /** Set the first node of a path
+    /** Set the first node of a path, which is then of that node alone
 
           @param start_node pointer to start node of a path
-          @throw bad_alloc if there is no enough memory
+          @throw bad_alloc if there is no enough memory; then the path is
+          as it was
           @note `start_node` (of course) must belong to the graph. This is
           not verified
+          @note Before 7.11.2, on a path with nodes it added the node after
+          them, without an arc to it, and the path was not consistent.
       */
     void init(Node *start_node)
     {
       assert(start_node != nullptr);
-      list.append(Path_Desc(start_node));
+      DynDlist<Path_Desc> one;
+      one.append(Path_Desc(start_node));
+      list.swap(one);
     }
 
     /** Construct a path starting from a given node
@@ -4019,15 +4024,23 @@ namespace Aleph
     /// Move constructor
     Path(Path && path)  noexcept : g(path.g), list(std::move(path.list)) {}
 
-    /// Copy assignment
+    /** Copy assignment, also to a path without a graph, as an attribute
+        that is given one later.
+
+          @param[in] path the path to copy, with its graph
+          @return this path
+          @throw bad_alloc if there is no enough memory; then this path is
+          as it was
+          @note Before 7.11.2 it threw `domain_error` if this path had no
+          graph, and without memory this path was left empty.
+      */
     Path &operator=(const Path & path)
     {
       if (this == &path)
         return *this;
 
-      empty();
-      g = path.g;
-      list = path.list;
+      Path copy(path);
+      swap(copy);
       return *this;
     }
 
@@ -4046,7 +4059,8 @@ namespace Aleph
           The arc must be connected to the last node.
 
           @param[in] arc pointer to arc
-          @throw bad_alloc if there is no enough memory
+          @throw bad_alloc if there is no enough memory; then the path is
+          as it was
           @throw invalid_argument if arc is not linked to the last node of
           path
           @throw domain_error if the graph has not been specified
@@ -4064,8 +4078,8 @@ namespace Aleph
       ah_invalid_argument_if(arc->src_node != last_node and arc->tgt_node != last_node)
       << "arc has not link to last node of path";
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(g->get_connected_node(arc, last_node)));
+      last_path_desc.arc = arc; // once the next node is in: without memory, the last one has no arc
     }
 
     /** Append a node to the path
@@ -4142,8 +4156,8 @@ namespace Aleph
 
       assert(arc->src_node == last_path_desc.node);
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(static_cast<Node *>(arc->tgt_node)));
+      last_path_desc.arc = arc; // as in append(Arc *)
     }
 
     /** Append an arc to a directed path
@@ -4176,8 +4190,8 @@ namespace Aleph
       ah_invalid_argument_if(arc->src_node != last_node)
         << "The arc does not connect the last node";
 
-      last_path_desc.arc = arc;
       list.append(Path_Desc(static_cast<Node *>(arc->tgt_node)));
+      last_path_desc.arc = arc; // as in append(Arc *)
     }
 
     /** Insert an arc as the first of a path.

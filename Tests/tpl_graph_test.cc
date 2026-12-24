@@ -722,6 +722,43 @@ TEST_F(PathTest, PathCopyConstruction)
   EXPECT_EQ(copy.size(), path.size());
 }
 
+// On a path with nodes it added another one, without an arc to it
+TEST_F(PathTest, InitLeavesThePathWithItsFirstNodeAlone)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+  path.init(nodes[2]);
+  EXPECT_TRUE(path.check());
+  EXPECT_EQ(path.size(), 1u);
+  EXPECT_EQ(path.get_first_node(), nodes[2]);
+  path.append(arcs[2]);
+  EXPECT_TRUE(path.check());
+  EXPECT_EQ(path.get_last_node(), nodes[3]);
+}
+
+// A path without a graph, as an attribute that gets one later, threw
+// domain_error when it was assigned one
+TEST_F(PathTest, AssignmentToAPathWithoutAGraph)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+
+  Path<Graph> copy;
+  copy = path;
+  EXPECT_TRUE(copy.inside_graph(g));
+  EXPECT_TRUE(copy == path);
+
+  const Path<Graph> & same = copy;
+  copy = same;
+  EXPECT_TRUE(copy == path);
+
+  const Path<Graph> none;
+  copy = none;
+  EXPECT_TRUE(copy.is_empty());
+  copy = path;
+  EXPECT_TRUE(copy == path);
+}
+
 TEST_F(PathTest, PathMoveConstruction)
 {
   Path<Graph> path(g, nodes[0]);
