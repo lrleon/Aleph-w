@@ -543,6 +543,8 @@ private:
       ptr[i] = it.get_current_node_ne();
 
     quicksort(ptr);
+    nodes.cut(); // without the entries of the graph that the matrix had
+    arcs.cut();
     arcs.set_default_initial_value(Null_Value);
 
     for (size_t idx = 0; idx < n; ++idx)
@@ -595,7 +597,15 @@ public:
     return *this;
   }
 
-  /// Assign from graph
+  /** @brief Assign from graph.
+   *
+   * The entries are those of the arcs of g alone: none is kept from the
+   * graph that the matrix had, as they were before 7.11.2.
+   *
+   * @param g Graph to copy
+   * @return this matrix
+   * @throw std::bad_alloc if memory allocation fails
+   */
   Matrix_Graph& operator=(GT& g)
   {
     copy(g);
