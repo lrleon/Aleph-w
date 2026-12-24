@@ -289,15 +289,15 @@ namespace Aleph {
            << "ranksep = " << ranksep << std::endl
            << "nodesep = " << nodesep << std::endl << std::endl;
 
-    DynArray<typename GT::Node *> nodes;
+    DynMapTreap<typename GT::Node *, size_t> nodes; // the number of each one
 
     Node_Iterator<GT, SN> it(g);
-    for (int i = 0; it.has_curr(); it.next_ne(), ++i)
+    for (size_t i = 0; it.has_curr(); it.next_ne(), ++i)
       {
         output << i << " [ ";
 
         auto p = it.get_current_node_ne();
-        nodes[i] = p;
+        nodes.insert(p, i);
 
         if (Shade_Node () (p))
           output << "style = bold ";
@@ -320,10 +320,7 @@ namespace Aleph {
         auto src = g.get_src_node(a);
         auto tgt = g.get_tgt_node(a);
 
-        auto src_idx = search_node <GT> (nodes, src);
-        auto tgt_idx = search_node <GT> (nodes, tgt);
-
-        output << src_idx << arc_str << tgt_idx << " [";
+        output << nodes.find(src) << arc_str << nodes.find(tgt) << " [";
 
         if (Shade_Arc () (a))
           output << "style = bold ";
