@@ -65,6 +65,7 @@
 #ifndef TPL_MAT_GRAPH_H
 #define TPL_MAT_GRAPH_H
 
+#include <type_traits>
 #include <utility>
 #include <tpl_graph.H>
 #include <tpl_sort_utils.H>
@@ -319,8 +320,19 @@ public:
     copy_list_graph(*other.lgraph);
   }
 
-  /// Copy assignment
-  Map_Matrix_Graph& operator=(Map_Matrix_Graph& other);
+  /** @brief Copy assignment: the entries of the graph of other, with its
+   * filter.
+   *
+   * It asks for a filter that can be assigned: for another one, as a
+   * lambda with captures, build the matrix.
+   *
+   * @param other Matrix to copy
+   * @return this matrix
+   * @throw std::bad_alloc if memory allocation fails
+   * @note Before 7.11.2 this matrix kept its own filter.
+   */
+  Map_Matrix_Graph& operator=(Map_Matrix_Graph& other)
+    requires std::is_copy_assignable_v<SA>;
 
   /// Assign from graph
   Map_Matrix_Graph& operator=(GT& g);
@@ -393,9 +405,13 @@ public:
 template <class GT, class SA>
 Map_Matrix_Graph<GT, SA>&
 Map_Matrix_Graph<GT, SA>::operator=(Map_Matrix_Graph& other)
+  requires std::is_copy_assignable_v<SA>
 {
   if (this != &other)
-    copy_list_graph(*other.lgraph);
+    {
+      sa = other.sa;
+      copy_list_graph(*other.lgraph);
+    }
   return *this;
 }
 
@@ -587,13 +603,19 @@ public:
     copy(g);
   }
 
-  /// Copy constructor
-  Matrix_Graph(Matrix_Graph& other) { copy(other); }
+  /// Copy constructor, with the filter of other
+  Matrix_Graph(Matrix_Graph& other) : sa(other.sa) { copy(other); }
 
-  /// Copy assignment
+  /// Copy assignment, with the filter of other, which has to be one that
+  /// can be assigned: for another one, build the matrix
   Matrix_Graph& operator=(Matrix_Graph& other)
+    requires std::is_copy_assignable_v<SA>
   {
-    copy(other);
+    if (this != &other)
+      {
+        sa = other.sa;
+        copy(other);
+      }
     return *this;
   }
 

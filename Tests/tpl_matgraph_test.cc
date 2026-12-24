@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1061,4 +1062,79 @@ TEST(AssignedMatrices, NoInfoOfTheFormerNodesIsKept)
   mat = none;
   EXPECT_EQ(mat.get_num_nodes(), 0u);
   EXPECT_EQ(held.use_count(), 1);
+}
+
+namespace
+{
+  // Hides the arcs of an attribute
+  struct Hide_Info
+  {
+    int hidden = -1;
+
+    bool operator () (IntGraph::Arc * a) const noexcept { return a->get_info() != hidden; }
+  };
+}
+
+// The filter goes with the matrix: Map_Matrix_Graph looked at the arcs of the
+// other one through its own filter, and Matrix_Graph left the filter behind
+TEST_F(MatGraphTestBase, AMatrixIsAssignedAndCopiedWithItsFilter)
+{
+  auto arcs_of = [] (auto & m)
+    {
+      int count = 0;
+      for (long i = 0; i < 4; ++i)
+        for (long j = 0; j < 4; ++j)
+          {
+            const auto entry = std::as_const(m)(i, j);
+            if constexpr (std::is_pointer_v<decltype(m(i, j))>)
+              count += entry != nullptr;
+            else
+              count += entry != -1;
+          }
+      return count;
+    };
+
+  Map_Matrix_Graph<IntGraph, Hide_Info> hides(g, Hide_Info{20}), shows(g);
+  ASSERT_EQ(arcs_of(hides), 4); // two arcs, from both ends
+  ASSERT_EQ(arcs_of(shows), 6);
+  shows = hides;
+  EXPECT_EQ(arcs_of(shows), 4);
+  shows = g;
+  EXPECT_EQ(arcs_of(shows), 4);
+  auto & same = hides;
+  hides = same;
+  EXPECT_EQ(arcs_of(hides), 4);
+
+  Matrix_Graph<IntGraph, Hide_Info> hidden(g, -1, Hide_Info{20}), shown(g, -1);
+  ASSERT_EQ(arcs_of(hidden), 4);
+  shown = hidden;
+  EXPECT_EQ(arcs_of(shown), 4);
+  shown = g; // through the filter that came with the other one
+  EXPECT_EQ(arcs_of(shown), 4);
+  Matrix_Graph<IntGraph, Hide_Info> copy(hidden);
+  copy = g;
+  EXPECT_EQ(arcs_of(copy), 4);
+}
+
+// A filter that cannot be assigned: the matrix says that it cannot either,
+// and it can still be copied, and assigned a graph
+TEST_F(MatGraphTestBase, AMatrixIsAssignedOnlyIfItsFilterIs)
+{
+  const int hidden = 20;
+  auto filter = [hidden] (IntGraph::Arc * a) noexcept { return a->get_info() != hidden; };
+  using SA = decltype(filter);
+  using Map = Map_Matrix_Graph<IntGraph, SA>;
+  using Mat = Matrix_Graph<IntGraph, SA>;
+  static_assert(not std::is_assignable_v<Map &, Map &> and not std::is_assignable_v<Mat &, Mat &>);
+  using Shown = Map_Matrix_Graph<IntGraph>;
+  static_assert(std::is_assignable_v<Shown &, Shown &>);
+
+  Mat mat(g, -1, filter);
+  Mat copy(mat);
+  copy = g;
+  int arcs = 0;
+  for (long i = 0; i < 4; ++i)
+    for (long j = 0; j < 4; ++j)
+      arcs += std::as_const(copy)(i, j) != -1;
+  EXPECT_EQ(arcs, 4); // two arcs, from both ends
 }
