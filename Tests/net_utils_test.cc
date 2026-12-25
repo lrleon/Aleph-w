@@ -358,9 +358,9 @@ namespace
   }
 }
 
-// The numbers of a file are those of its format, whatever the global
-// locale of the program: with one that marks the thousands, 1234.5 was
-// 1,234.5, or 1.234,5, and the node 1000, 1,000
+// The numbers of a file, and of the labels of its arcs, are those of its
+// format, whatever the global locale of the program: with one that marks
+// the thousands, 1234.5 was 1,234.5, or 1.234,5, and the node 1000, 1,000
 TEST_F(NetUtilsTest, TheFilesDoNotHaveTheNumbersOfTheGlobalLocale)
 {
   TestNet net;
@@ -371,17 +371,16 @@ TEST_F(NetUtilsTest, TheFilesDoNotHaveTheNumbersOfTheGlobalLocale)
       net.insert_arc(last, p, 1234.5);
       last = p;
     }
-  DotExportOptions bare;
-  bare.show_flow = bare.show_capacity = false;
   auto files = [&]
     {
-      export_network_to_dot(net, dot_file.string(), bare);
+      export_network_to_dot(net, dot_file.string());
       export_network_to_json(net, json_file.string());
       export_network_to_dimacs(net, dimacs_file.string());
-      return text_of(dot_file) + network_to_dot_string(net, bare) + text_of(json_file)
+      return text_of(dot_file) + network_to_dot_string(net) + text_of(json_file)
              + network_to_json_string(net) + text_of(dimacs_file);
     };
   const std::string want = files();
+  EXPECT_NE(want.find("999 -> 1000 [label=\"0/1234.5\""), std::string::npos);
   for (const auto & [thousand, fraction] : {std::pair(',', '.'), std::pair('.', ',')})
     {
       SCOPED_TRACE(testing::Message() << "1" << thousand << "234" << fraction << "5");

@@ -535,6 +535,7 @@ void export_network_to_dot(const Net& net, const std::string& filename,
 
       // Build label
       std::ostringstream label;
+      label.imbue(out.getloc());
       if (options.show_flow or options.show_capacity)
         {
           label << "\"";
@@ -628,6 +629,7 @@ std::string network_to_dot_string(const Net& net,
       out << "  " << node_ids[src] << " -> " << node_ids[tgt];
 
       std::ostringstream label;
+      label.imbue(out.getloc());
       if (options.show_flow or options.show_capacity)
         {
           label << "\"";
