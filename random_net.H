@@ -93,22 +93,34 @@ private:
     DynArray<Node *> tgt_rank = rank.access(tgt_idx_rank);
     const size_t & num_nodes_src_rank = src_rank.size();
     const size_t & num_nodes_tgt_rank = tgt_rank.size();
-    for (int i = 0; i < num_nodes_src_rank; ++i)
+    // Whether each target had an arc with src, one way or the other, before
+    // this call: the index does not see the arcs that go in here, two of
+    // which can be parallel, as before 7.11.2
+    auto all_joined = [&] (Node * src)
+      {
+        for (size_t i = 0; i < num_nodes_tgt_rank; ++i)
+          if (arcs.search(src, tgt_rank.access(i)) == nullptr)
+            return false;
+        return true;
+      };
+    for (size_t i = 0; i < num_nodes_src_rank; ++i)
       {
         auto src = src_rank.access(i);
         const double lambda = density * num_nodes_tgt_rank;
         size_t num_arcs = r->exponential(lambda);
         num_arcs = std::min(num_arcs, num_nodes_tgt_rank);
-        for (int k = 0; k < num_arcs; ++k)
+        size_t misses = 0; // the targets drawn that had an arc with src
+        for (size_t k = 0; k < num_arcs;)
           {
-          repeat:
-            auto tgt_idx = r->uniform_int(num_nodes_tgt_rank);
-            auto tgt = tgt_rank.access(tgt_idx);
-            if (arcs.search(src, tgt) != nullptr)
-              goto repeat;
-
-            const double cap = r->gaussian(cap_sigma) + cap_mean;
-            this->net->insert_arc(src, tgt, cap);
+            auto tgt = tgt_rank.access(r->uniform_int(num_nodes_tgt_rank));
+            if (arcs.search(src, tgt) == nullptr)
+              {
+                const double cap = std::max(0.0, r->gaussian(cap_sigma) + cap_mean);
+                this->net->insert_arc(src, tgt, cap);
+                ++k;
+              }
+            else if (++misses == num_nodes_tgt_rank and all_joined(src))
+              break; // as between two ranks of a node, where it did not end
           }
       }
   }
@@ -145,8 +157,9 @@ private:
       << "Rank sigma " + std::to_string(rank_sigma) + " greater than 1";
     for (int i = 0; i < num_ranks; ++i)
       {
-        const double mu = r->gaussian(rank_sigma * num_nodes_by_rank);
-        const size_t num_nodes = num_nodes_by_rank + mu;
+        // A normal number may be below 0, and a size is not
+        const double size = num_nodes_by_rank + r->gaussian(rank_sigma * num_nodes_by_rank);
+        const size_t num_nodes = size > 0 ? static_cast<size_t>(size) : 0;
         rank.touch(i).reserve(num_nodes);
         DynArray<Node *> & curr_rank = rank.access(i);
         for (int k = 0; k < num_nodes; ++k)
@@ -193,10 +206,12 @@ public:
      normal with half num_nodes_by_rank and sigma deviation. The
      sigma deviation should be a value between 0 and 1. The value of sigma
      that joins for normal distribution will be
-     rank_sigma*num_nodes_by_rank.
+     rank_sigma*num_nodes_by_rank. A rank for which it gives a number
+     below 1 has no nodes; before 7.11.2, one below 0 was a size too.
 
     The capacities of the arches are selected according to a
-     Normal distribution with mean cap_mean and deviation cap_sigma.
+     Normal distribution with mean cap_mean and deviation cap_sigma. One
+     below 0 is 0; before 7.11.2 it threw, as no arc has it.
 
      The arcs of advancement between one rank and another correspond to a
      Exponential distribution with parameter

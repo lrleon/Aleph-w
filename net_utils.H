@@ -39,7 +39,7 @@
  *  - Random networks with various topologies
  *  - Grid networks (useful for benchmarking)
  *  - Bipartite matching networks
- *  - Scale-free networks
+ *  - Layered networks
  *
  *  ## Visualization (DOT/GraphViz)
  *  - Export networks to DOT format
@@ -47,9 +47,8 @@
  *  - Highlight cuts and paths
  *
  *  ## Serialization
- *  - JSON export/import
+ *  - JSON export
  *  - DIMACS format support
- *  - Binary format for large networks
  *
  *  ## Usage Example
  *
@@ -115,9 +114,21 @@ struct NetworkGenParams
  *  Creates a network with random topology and capacities. Guarantees that
  *  the source can reach the sink if ensure_connected is true.
  *
+ *  No arc enters the first node, which is a source, nor leaves the last
+ *  one, which is a sink. They are the only ones if ensure_connected is
+ *  true, as an arc goes from each node to the next one; else a node that
+ *  no arc enters, or that none leaves, is another one, and
+ *  make_super_source() and make_super_sink() join them. A network of one
+ *  node has no arcs.
+ *
  *  @tparam Net Network type.
  *  @param params Generation parameters.
- *  @return Generated network with source and sink set.
+ *  @return Generated network, empty if it has no nodes.
+ *  @throw std::domain_error if ensure_connected is true and the arcs are
+ *         fewer than those that connect the nodes, one less than them.
+ *  @note Before 7.11.2 a random arc could enter the source or leave the
+ *        sink, and then the network had none: such an arc goes now the
+ *        other way, and the rest of the network of a seed is the same.
  *
  *  @par Example
  *  ```cpp
@@ -138,6 +149,11 @@ Net generate_random_network(const NetworkGenParams& params)
   using Flow_Type = typename Net::Flow_Type;
 
   Net net;
+  if (params.num_nodes == 0)
+    return net;
+  ah_domain_error_if(params.ensure_connected and params.num_arcs < params.num_nodes - 1)
+    << "generate_random_network: " << params.num_arcs << " arcs do not connect "
+    << params.num_nodes << " nodes";
 
   // Initialize RNG
   unsigned seed = params.seed;
@@ -154,6 +170,9 @@ Net generate_random_network(const NetworkGenParams& params)
   std::vector<Node*> nodes(params.num_nodes);
   for (size_t i = 0; i < params.num_nodes; ++i)
     nodes[i] = net.insert_node();
+
+  if (params.num_nodes < 2)
+    return net;  // any arc would be a loop
 
   // Set source and sink
   // Sources and sinks are detected automatically by Net_Graph
@@ -184,6 +203,10 @@ Net generate_random_network(const NetworkGenParams& params)
         {
           tgt = (tgt + 1) % params.num_nodes;
         }
+
+      // The first node is the source, and the last one, the sink
+      if (tgt == 0 or src == params.num_nodes - 1)
+        std::swap(src, tgt);
 
       Flow_Type cap = static_cast<Flow_Type>(cap_dist(gen));
       net.insert_arc(nodes[src], nodes[tgt], cap);
@@ -230,13 +253,16 @@ Net generate_random_network(size_t num_nodes, size_t num_arcs,
  *  @param rows Number of rows.
  *  @param cols Number of columns.
  *  @param capacity Capacity for all arcs.
- *  @param bidirectional If true, create arcs in both directions.
- *  @return Generated grid network.
+ *  @param bidirectional If true, create arcs in both directions, but none
+ *         into the source nor out of the sink.
+ *  @return Generated grid network, empty if it has no rows or no columns.
+ *  @note Before 7.11.2 a grid in both directions had arcs into the source
+ *        and out of the sink, and so it had neither.
  *
  *  @par Example
  *  ```cpp
  *  auto net = generate_grid_network<Net_Graph<>>(10, 10, 100.0);
- *  // Creates 100-node grid with 360 arcs
+ *  // Creates 100-node grid with 356 arcs
  *  ```
  *
  *  @ingroup Networks
@@ -249,6 +275,8 @@ Net generate_grid_network(size_t rows, size_t cols,
   using Node = typename Net::Node;
 
   Net net;
+  if (rows == 0 or cols == 0)
+    return net;
   std::vector<std::vector<Node*>> nodes(rows, std::vector<Node*>(cols));
 
   // Create nodes
@@ -256,23 +284,24 @@ Net generate_grid_network(size_t rows, size_t cols,
     for (size_t j = 0; j < cols; ++j)
       nodes[i][j] = net.insert_node();
 
+  // From p to q, which is to its right or below it, and back
+  const Node *source = nodes[0][0], *sink = nodes[rows - 1][cols - 1];
+  auto connect = [&](Node *p, Node *q)
+    {
+      net.insert_arc(p, q, capacity);
+      if (bidirectional and p != source and q != sink)
+        net.insert_arc(q, p, capacity);
+    };
+
   // Create horizontal arcs
   for (size_t i = 0; i < rows; ++i)
     for (size_t j = 0; j < cols - 1; ++j)
-      {
-        net.insert_arc(nodes[i][j], nodes[i][j+1], capacity);
-        if (bidirectional)
-          net.insert_arc(nodes[i][j+1], nodes[i][j], capacity);
-      }
+      connect(nodes[i][j], nodes[i][j + 1]);
 
   // Create vertical arcs
   for (size_t i = 0; i < rows - 1; ++i)
     for (size_t j = 0; j < cols; ++j)
-      {
-        net.insert_arc(nodes[i][j], nodes[i+1][j], capacity);
-        if (bidirectional)
-          net.insert_arc(nodes[i+1][j], nodes[i][j], capacity);
-      }
+      connect(nodes[i][j], nodes[i + 1][j]);
 
   // Source (top-left) and sink (bottom-right) are detected automatically
   // since nodes[0][0] has no incoming arcs and nodes[rows-1][cols-1] has no outgoing arcs
@@ -286,6 +315,10 @@ Net generate_grid_network(size_t rows, size_t cols,
  *  - A super-source connected to all left nodes
  *  - A super-sink connected from all right nodes
  *  - Random arcs between left and right nodes
+ *  - An arc of capacity 0 from each left node without edges to the
+ *    super-sink, and from the super-source to each right one without
+ *    edges, so that there is no other source nor sink; and, without left
+ *    nor right nodes, one from the super-source to the super-sink
  *
  *  Useful for testing maximum bipartite matching.
  *
@@ -335,11 +368,26 @@ Net generate_bipartite_network(size_t left_size, size_t right_size,
       net.insert_arc(right_nodes[i], sink, Flow_Type{1});
     }
 
-  // Create random edges between left and right
+  // Create random edges between left and right. A node without them would
+  // be another source or another sink
+  Array<bool> reached(right_size, false);
   for (size_t i = 0; i < left_size; ++i)
-    for (size_t j = 0; j < right_size; ++j)
-      if (prob_dist(gen) < edge_prob)
-        net.insert_arc(left_nodes[i], right_nodes[j], Flow_Type{1});
+    {
+      bool linked = false;
+      for (size_t j = 0; j < right_size; ++j)
+        if (prob_dist(gen) < edge_prob)
+          {
+            net.insert_arc(left_nodes[i], right_nodes[j], Flow_Type{1});
+            linked = reached(j) = true;
+          }
+      if (not linked)
+        net.insert_arc(left_nodes[i], sink, Flow_Type{0});
+    }
+  for (size_t j = 0; j < right_size; ++j)
+    if (not reached(j))
+      net.insert_arc(source, right_nodes[j], Flow_Type{0});
+  if (left_size == 0 and right_size == 0)
+    net.insert_arc(source, sink, Flow_Type{0});
 
   // Source and sink are detected automatically
 

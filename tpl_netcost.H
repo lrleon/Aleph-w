@@ -628,6 +628,65 @@ namespace Aleph
       r = a * b;
       return true;
     }
+
+    /// A total of amounts that are not negative, as what some nodes need.
+    /// Beyond the type, the sum goes on from 0, if it is an integer type,
+    /// or is halved, if it is a floating one, and carries counts how many
+    /// times: two totals equal modulo the type are not the same, and two
+    /// of finite amounts are not infinite.
+    template <typename F>
+    struct Flow_Total
+    {
+      F sum = F{0};        ///< the total, but for what carries counts
+      size_t carries = 0;  ///< how many times the total passed the type
+
+      /// Add an amount that is not negative.
+      void add(const F & x) noexcept
+      {
+        if constexpr (std::is_floating_point_v<F>)
+          {
+            const F y = carries == 0 ? x : std::ldexp(x, -int(carries));
+            const F t = sum + y;
+            if (std::isfinite(t) or not std::isfinite(sum) or not std::isfinite(y))
+              {
+                sum = t;
+                return;
+              }
+            sum = sum / 2 + y / 2;
+            ++carries;
+          }
+        else if constexpr (std::is_integral_v<F>)
+          {
+            if (add_fits(sum, x, sum))
+              return;
+            sum = F(x - (std::numeric_limits<F>::max() - sum) - 1);
+            ++carries;
+          }
+        else
+          sum += x;  // of a type of the user, which may have no more
+      }
+
+      /// Whether it is 0.
+      [[nodiscard]] bool is_zero() const noexcept { return sum == F{0} and carries == 0; }
+    };
+
+    /// Whether two totals are the same: exactly, or, for a floating type,
+    /// but for rounding, as check_network() takes them. An infinite one is
+    /// not the same as any other: beside one of 0, it was.
+    template <typename F>
+    [[nodiscard]] bool same_total(const Flow_Total<F> & a, const Flow_Total<F> & b) noexcept
+    {
+      if constexpr (std::is_floating_point_v<F>)
+        {
+          if (not (std::isfinite(a.sum) and std::isfinite(b.sum)))
+            return false;
+          const int most = int(std::max(a.carries, b.carries));
+          const F x = std::ldexp(a.sum, int(a.carries) - most), y = std::ldexp(b.sum, int(b.carries) - most);
+          return std::abs(x - y) <= std::max(std::abs(x), std::abs(y)) * 1e-9;
+        }
+      else
+        return a.sum == b.sum and a.carries == b.carries;
+    }
   } // namespace netcost_detail
 
   /** Residual arc type with mirror pointer.

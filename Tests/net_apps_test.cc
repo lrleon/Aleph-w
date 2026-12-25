@@ -16,6 +16,9 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <ah-comb.H>
 #include <net_apps.H>
@@ -113,6 +116,120 @@ TEST_F(ProjectSelectionTest, ChainDependency)
 
   // Net profit: 100 - 10 - 10 - 10 = 70
   EXPECT_GE(result.max_profit, 70.0);
+}
+
+namespace
+{
+  /// A selection of projects, as a text
+  template <typename T>
+  std::string text_of(const ProjectSelectionResult<T> & r)
+  {
+    std::ostringstream out;
+    out << r.max_profit << " = " << r.total_revenue << " - " << r.total_cost << ':';
+    for (const size_t project : r.selected)
+      out << ' ' << project;
+    return out.str();
+  }
+}
+
+// A prerequisite that costs more than half the largest number of the type
+// goes with the project that asks for it: the arc between them had that
+// capacity, the min cut went through it, and the project was selected
+// without its prerequisite, for a profit that no selection has. And the
+// profits add up beyond an int, where each one of the selection fits
+TEST_F(ProjectSelectionTest, APrerequisiteOfAGreatCostIsNotLeftOut)
+{
+  EXPECT_EQ(text_of(solve_project_selection<int>({{0, 1'500'000'000, {1}}, {1, -1'400'000'000}})),
+            "100000000 = 1500000000 - 1400000000: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{0, 2'000'000'000, {2}}, {1, 2'000'000'000, {3}},
+                                                  {2, -1'000'000'000}, {3, -2'100'000'000}})),
+            "1000000000 = 2000000000 - 1000000000: 0 2");
+  EXPECT_EQ(text_of(solve_project_selection<double>({{0, 1.5e308, {1}}, {1, -1.25e308}})),
+            "2.5e+307 = 1.5e+308 - 1.25e+308: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<unsigned>({{0, 5U, {1}}, {1, 0U}})), "5 = 5 - 0: 0 1");
+}
+
+// The prerequisites and the selection are ids, whatever they are: they
+// were places in the vector, where 42 was none, and 1 and 0, the other
+// project
+TEST_F(ProjectSelectionTest, TheProjectsGoByTheirIds)
+{
+  EXPECT_EQ(text_of(solve_project_selection<int>({{10, 9, {42}}, {42, -7}})), "2 = 9 - 7: 10 42");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{10, 9, {42}}, {42, -10}})), "0 = 0 - 0:");
+  EXPECT_EQ(text_of(solve_project_selection<int>({{2, 9, {0}}, {1, 5}, {0, -7}, {std::numeric_limits<size_t>::max(), 1}})),
+            "8 = 15 - 7: 2 1 0 " + std::to_string(std::numeric_limits<size_t>::max()));
+
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1}, {8, 1}, {7, 1}}), std::domain_error);
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1, {9}}, {8, 1}}), std::domain_error);
+  EXPECT_THROW((void) solve_project_selection<int>({{7, 1, {0}}, {8, 1}}), std::domain_error);
+}
+
+// A loss is not selected for its rounding: 0.4 needs a cost of 0.6, that
+// needs 0.1, that needs 0.4, so that they go together, at a loss of 0.1.
+// With the cost cut down to the sum of the profits, what the rounding of
+// 0.5 - 0.4 left took them for a profit of 0
+TEST_F(ProjectSelectionTest, ALossOfTenthsIsNotSelected)
+{
+  EXPECT_EQ(text_of(solve_project_selection<double>({{0, 0.4, {1}}, {1, -0.6, {2}}, {2, 0.1, {0}}})), "0 = 0 - 0:");
+}
+
+namespace
+{
+  /// An amount of a user, with what a selection of projects asks for: it
+  /// adds up only in place
+  struct Units
+  {
+    long long value = 0;  ///< how many
+
+    constexpr Units(const long long v = 0) : value(v) {}
+
+    /// By value
+    auto operator <=> (const Units &) const = default;
+
+    Units & operator += (const Units & u) { value += u.value; return *this; }  ///< Adds u
+    Units & operator -= (const Units & u) { value -= u.value; return *this; }  ///< Takes u away
+    Units operator - (const Units & u) const { return value - u.value; }       ///< The difference
+    Units operator - () const { return -value; }                               ///< The opposite
+    Units operator / (const long long n) const { return value / n; }           ///< A part of n
+  };
+}
+
+/// The largest amount, from which a flow takes the least slack of a path
+template <>
+struct std::numeric_limits<Units> : std::numeric_limits<long long>
+{
+  /// The largest one
+  static constexpr Units max() noexcept { return std::numeric_limits<long long>::max(); }
+};
+
+// A type of the user takes part in a selection, as it did
+TEST_F(ProjectSelectionTest, AnAmountOfAUserIsAProfit)
+{
+  const auto r = solve_project_selection<Units>({{0, 9, {1}}, {1, -7}, {2, -1}});
+  EXPECT_EQ(r.max_profit.value, 2);
+  EXPECT_EQ(r.total_revenue.value, 9);
+  EXPECT_EQ(r.total_cost.value, 7);
+  EXPECT_EQ(r.selected.size(), 2u);
+}
+
+// At the bounds of long long: a cost of its least number, whose opposite
+// does not fit, was no capacity, and it threw
+TEST_F(ProjectSelectionTest, TheBoundsOfLongLongAreProfits)
+{
+  constexpr long long most = std::numeric_limits<long long>::max(), least = std::numeric_limits<long long>::min();
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, most, {1}}, {1, 7 - most}})),
+            "7 = 9223372036854775807 - 9223372036854775800: 0 1");
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, 5, {1}}, {1, least}, {2, 3}})), "3 = 3 - 0: 2");
+  EXPECT_EQ(text_of(solve_project_selection<long long>({{0, most, {1}}, {1, least}})), "0 = 0 - 0:");
+}
+
+// A sum that does not fit throws, instead of giving another one: that of
+// all the profits in long long, or the revenue of the selection in its type
+TEST_F(ProjectSelectionTest, ARevenueBeyondTheTypeThrows)
+{
+  EXPECT_THROW((void) solve_project_selection<int>({{0, 1'500'000'000}, {1, 1'500'000'000}}), std::overflow_error);
+  constexpr long long most = std::numeric_limits<long long>::max();
+  EXPECT_THROW((void) solve_project_selection<long long>({{0, most}, {1, 1, {2}}, {2, -2}}), std::overflow_error);
 }
 
 
@@ -355,6 +472,30 @@ TEST_F(SurveyDesignTest, EligibilityConstraints)
           eligible = true;
       EXPECT_TRUE(eligible);
     }
+}
+
+// A question that is twice in the list of a respondent counts once: it was
+// two answers of one respondent, and met a minimum of two
+TEST_F(SurveyDesignTest, AQuestionThatIsTwiceInAListIsOneAnswer)
+{
+  EXPECT_FALSE(design_survey({{0, 0, 2}}, {{0, 2, 2, {0, 0}}}).feasible);
+  EXPECT_FALSE(design_survey({{0, 2, 2}}, {{0, 0, 2, {0, 0}}}).feasible);
+
+  const auto r = design_survey({{0, 3, 3}, {1, 2, 3}}, {{0, 2, 2, {1, 0, 1}}, {1, 1, 2, {0, 0}}, {2, 2, 9, {0, 1, 1, 0}}});
+  ASSERT_TRUE(r.feasible);
+  std::string pairs;
+  for (const auto & [respondent, question] : r.assignments)
+    pairs += std::to_string(respondent) + std::to_string(question) + ' ';
+  EXPECT_EQ(pairs, "01 00 10 20 21 ");
+}
+
+// Maximums that stand for no limit add up: that of two respondents went
+// beyond an int, and threw, as did two large minimums, which no survey has
+TEST_F(SurveyDesignTest, BoundsAsLargeAsAnIntAddUp)
+{
+  constexpr int most = std::numeric_limits<int>::max();
+  EXPECT_TRUE(design_survey({{0, 1, most}, {1, 2, most}}, {{0, 0, most, {0, 1}}, {1, 1, most, {1}}}).feasible);
+  EXPECT_FALSE(design_survey({{0, most, most}, {1, most, most}}, {{0, 0, 2, {0, 1}}}).feasible);
 }
 
 TEST_F(SurveyDesignTest, EmptySurvey)
@@ -1104,6 +1245,300 @@ TEST_F(CirculationTest, FloatingSumsBeyondTheTypeThrow)
   net.insert_arc(u, v, 1.0);
   EXPECT_NO_THROW(solve_circulation(net, [] (Net::Node *) { return 0.0; },
                                     [] (Net::Arc * a) { return a->cap; }));
+}
+
+namespace
+{
+  /// An arc between two nodes, v and w: whether it leaves v, and its lower
+  /// bound, which is its capacity too
+  struct Full_Arc
+  {
+    bool leaves;   ///< whether it goes from v to w, or from w to v
+    double bound;  ///< its lower bound, and its capacity
+  };
+
+  /// What solve_circulation() says of a node v that needs d and a node w
+  /// that gives it, with those arcs in every order and one without a bound
+  /// from w to v, of capacity DBL_MAX: each answer, once
+  std::string answers_in_any_order(const double d, const Array<Full_Arc> & arcs)
+  {
+    using Net = Plain_Net<double>;
+    Array<size_t> order;
+    for (size_t i = 0; i < arcs.size(); ++i)
+      order.append(i);
+    DynMapTree<std::string, size_t> answers;
+    do
+      {
+        Net net;
+        auto v = net.insert_node(), w = net.insert_node();
+        DynMapTree<Net::Arc *, double> lower;
+        for (const size_t i : order)
+          lower[arcs(i).leaves ? net.insert_arc(v, w, arcs(i).bound) : net.insert_arc(w, v, arcs(i).bound)] = arcs(i).bound;
+        lower[net.insert_arc(w, v, std::numeric_limits<double>::max())] = 0;
+        std::string answer = "range_error";
+        try
+          {
+            answer = solve_circulation(net, [&] (Net::Node * p) { return p == v ? d : -d; },
+                                       [&] (Net::Arc * a) { return lower[a]; }).feasible ? "yes" : "no";
+          }
+        catch (const std::range_error &)
+          {
+            // it is the answer
+          }
+        ++answers[answer];
+      }
+    while (next_permutation(order, Aleph::less<size_t>(), false));
+    std::string text;
+    answers.for_each([&] (const auto & p) { text += p.first + ' '; });
+    return text;
+  }
+}
+
+// Whether a floating sum fits in the type is told when it is whole, with
+// what its roundings took, in whatever order the arcs are. A demand and
+// three bounds that add up to DBL_MAX and 0.375 of its ulp, which rounds
+// to it, or a demand and two bounds that add up to DBL_MAX itself, threw,
+// as the first sum of the demand did not fit. A demand and four bounds
+// that add up to 2^1024 but for a quarter of an ulp of DBL_MAX, which
+// rounds to 2^1024, were no circulation, without an error. And bounds of
+// DBL_MAX and three quarters of its ulp, in three parts, which leave a
+// node, threw only if the large one was not the first
+TEST_F(CirculationTest, AFloatingSumIsJudgedWhenItIsWhole)
+{
+  constexpr double most = std::numeric_limits<double>::max(), quarter = 0x1p969;  // of an ulp of most
+  EXPECT_EQ(answers_in_any_order(0x1.dffffffffffffp+1023, {{true, 0x1.0000000000001p+1020},
+                                                           {true, 0x1.0000000000001p+1021}, {false, 0x1p+1021}}), "yes ");
+  EXPECT_EQ(answers_in_any_order(0x1.ffffffffffffbp+1022, {{true, 0x1p+1023}, {true, 0x1.8p+971}}), "yes ");
+  EXPECT_EQ(answers_in_any_order(0x1p+1023 - 0x1p+971, {{true, 0x1p+1023}, {true, quarter}, {true, quarter}, {true, quarter}}),
+            "range_error ");
+  EXPECT_EQ(answers_in_any_order(0, {{true, most}, {true, quarter}, {true, quarter}, {true, quarter}}), "range_error ");
+  EXPECT_EQ(answers_in_any_order(0, {{true, most}, {true, quarter}, {false, most}}), "yes ");
+}
+
+namespace
+{
+  /// What solve_circulation() says of a node with an arc to or from each of
+  /// as many others, in every order: each answer, once. The bounds of the
+  /// arcs in `out` leave it, and those of `in` enter it; each other node
+  /// takes, or gives, what its arc has to carry, and the node needs d, the
+  /// difference of the two sums: the bounds are the circulation, if they fit
+  template <class F>
+  std::string answers_of_a_hub(const F d, const Array<F> & out, const Array<F> & in)
+  {
+    using Net = Net_Graph<Net_Node<F>, Net_Arc<Empty_Class, F>>; // the info of a node is its demand
+    Array<size_t> order;
+    for (size_t i = 0; i < out.size() + in.size(); ++i)
+      order.append(i);
+    DynMapTree<std::string, size_t> answers;
+    do
+      {
+        Net net;
+        auto hub = net.insert_node(d);
+        for (const size_t i : order)
+          if (i < out.size())
+            net.insert_arc(hub, net.insert_node(out(i)), out(i));
+          else
+            net.insert_arc(net.insert_node(F(-in(i - out.size()))), hub, in(i - out.size()));
+        std::string answer = "range_error";
+        try
+          {
+            answer = solve_circulation(net, [] (typename Net::Node * p) { return p->get_info(); },
+                                       [] (typename Net::Arc * a) { return a->cap; }).feasible ? "yes" : "no";
+          }
+        catch (const std::range_error &)
+          {
+            // it is the answer
+          }
+        ++answers[answer];
+      }
+    while (next_permutation(order, Aleph::less<size_t>(), false));
+    std::string text;
+    answers.for_each([&] (const auto & p) { text += p.first + ' '; });
+    return text;
+  }
+
+  /// The bounds of a side that add up to the largest number of F fit, and
+  /// those that go beyond it, by the least or by far, do not
+  template <class F>
+  void expect_each_side_judged_apart(const F half)
+  {
+    constexpr F most = std::numeric_limits<F>::max(); // less than twice half
+    const F rest = most - half;
+    EXPECT_EQ(answers_of_a_hub<F>(rest, {half}, {half, rest}), "yes ");
+    EXPECT_EQ(answers_of_a_hub<F>(-rest, {half, rest}, {half}), "yes ");
+    EXPECT_EQ(answers_of_a_hub<F>(half, {half}, {half, half}), "range_error ");
+    EXPECT_EQ(answers_of_a_hub<F>(-half, {half, half}, {half}), "range_error ");
+    EXPECT_EQ(answers_of_a_hub<F>(0, {most, most, most}, {most, most, most}), "range_error ");
+  }
+
+  /// The same, where only what the roundings took says that the bounds of a
+  /// side go beyond the type: a quarter of an ulp of its largest number, by
+  /// itself, rounds to it, and three of them do not
+  template <class F>
+  void expect_what_the_roundings_took_judged()
+  {
+    using Limits = std::numeric_limits<F>;
+    constexpr F most = Limits::max();
+    const F quarter = std::ldexp(F(1), Limits::max_exponent - Limits::digits - 2);
+    EXPECT_EQ(answers_of_a_hub<F>(quarter, {most}, {most, quarter}), "yes ");
+    EXPECT_EQ(answers_of_a_hub<F>(-quarter, {most, quarter}, {most}), "yes ");
+    EXPECT_EQ(answers_of_a_hub<F>(3 * quarter, {most}, {most, quarter, quarter, quarter}), "range_error ");
+    EXPECT_EQ(answers_of_a_hub<F>(-3 * quarter, {most, quarter, quarter, quarter}, {most}), "range_error ");
+  }
+}
+
+// The bounds that leave a node, and those that enter it, have to fit in the
+// type each by themselves, also if the demand that they adjust does: the
+// network adds up the flows of each side of a node
+TEST_F(CirculationTest, TheBoundsOfEachSideAreJudgedApart)
+{
+  expect_each_side_judged_apart<int>(1 << 30);
+  expect_each_side_judged_apart<long long>(1LL << 62);
+  expect_each_side_judged_apart<double>(0x1p+1023);
+  expect_each_side_judged_apart<long double>(std::ldexp(1.0L, std::numeric_limits<long double>::max_exponent - 1));
+  expect_what_the_roundings_took_judged<double>();
+  expect_what_the_roundings_took_judged<long double>();
+}
+
+// The flow of an arc is within its bounds, also as it rounds: through one of
+// capacity 0.9 and lower bound 0.3 it was 0.9000000000000001, which no arc of
+// that capacity takes
+TEST_F(CirculationTest, AFlowOfTenthsIsWithinItsBounds)
+{
+  using Net = Plain_Net<double>;
+  for (int cap = 1; cap <= 30; ++cap)
+    for (int lower = 0; lower <= cap; ++lower)
+      {
+        const double most = cap / 10.0, least = lower / 10.0;
+        Net net;
+        auto u = net.insert_node(), v = net.insert_node();
+        auto arc = net.insert_arc(u, v, most);
+        const auto r = solve_circulation(net, [&] (Net::Node * p) { return p == u ? -most : most; },
+                                         [&] (Net::Arc *) { return least; });
+        ASSERT_TRUE(r.feasible) << cap << " tenths, " << lower << " at least";
+        EXPECT_LE(r.flow.find(arc), most) << cap << " tenths, " << lower << " at least";
+        EXPECT_GE(r.flow.find(arc), least) << cap << " tenths, " << lower << " at least";
+        EXPECT_NEAR(r.flow.find(arc), most, 1e-15) << cap << " tenths, " << lower << " at least";
+      }
+}
+
+// A node that gives without end, and no one that needs it, is no
+// circulation: the infinite total was the same as one of 0
+TEST_F(CirculationTest, AnInfiniteSupplyAloneIsNoCirculation)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const double d : {inf, -inf})
+    {
+      Plain_Net<double> net;
+      auto u = net.insert_node(), v = net.insert_node();
+      net.insert_arc(u, v, 1.0);
+      EXPECT_FALSE(solve_circulation(net, [&] (Plain_Net<double>::Node * p) { return p == u ? d : 0.0; },
+                                     [] (Plain_Net<double>::Arc *) { return 0.0; }).feasible) << d;
+    }
+}
+
+// The least numbers of the type, below the normal ones, circulate as any
+// other, as demands and as lower bounds, also beside nodes whose bounds add
+// up beyond the type: only the sums of these are of numbers made smaller
+TEST_F(CirculationTest, TheLeastNumbersCirculate)
+{
+  using Net = Plain_Net<double>;
+  constexpr double least = std::numeric_limits<double>::denorm_min(), most = std::numeric_limits<double>::max();
+  for (const bool linked : {true, false})
+    for (const bool beside : {false, true})
+      {
+        SCOPED_TRACE(testing::Message() << linked << beside);
+        // Two nodes with an arc full of flow from each one to the other
+        auto two_full_arcs = [&] (Net & net)
+          {
+            if (not beside)
+              return;
+            auto p = net.insert_node(), q = net.insert_node();
+            net.insert_arc(p, q, most);
+            net.insert_arc(q, p, most);
+          };
+
+        Net net;
+        auto u = net.insert_node(), v = net.insert_node(), w = net.insert_node();
+        two_full_arcs(net);
+        Net::Arc * to_v = linked ? net.insert_arc(u, v, 1.0) : nullptr;
+        net.insert_arc(u, w, 1.0);
+        const auto r = solve_circulation(net, [&] (Net::Node * p)
+                                         { return p == u ? -9 * least : p == v ? least : p == w ? 8 * least : 0; },
+                                         [&] (Net::Arc * a) { return a->cap == most ? most : 0; });
+        EXPECT_EQ(r.feasible, linked);
+        if (linked)
+          {
+            EXPECT_EQ(r.flow.find(to_v), least);
+          }
+
+        // The flow of a lower bound needs a way back
+        Net bounded;
+        u = bounded.insert_node(), v = bounded.insert_node();
+        two_full_arcs(bounded);
+        Net::Arc * to = bounded.insert_arc(u, v, 1.0);
+        Net::Arc * back = linked ? bounded.insert_arc(v, u, 1.0) : nullptr;
+        const auto b = solve_circulation(bounded, [] (Net::Node *) { return 0.0; },
+                                         [&] (Net::Arc * a) { return a->cap == most ? most : a == to ? least : 0; });
+        EXPECT_EQ(b.feasible, linked);
+        if (linked)
+          {
+            EXPECT_EQ(b.flow.find(to), least);
+            EXPECT_EQ(b.flow.find(back), least);
+          }
+      }
+}
+
+// What some nodes need, in all, and what others give are not the same if
+// they differ in a number of times the type: in a short, needs of 32767,
+// 32767 and 2 were 0, and a circulation, though nobody gives. If they are
+// the same, that flow does not fit, and it throws before anything changes,
+// where the one of a wider type circulates
+TEST_F(CirculationTest, TotalsBeyondTheTypeAreNotOthers)
+{
+  auto circulates = [] (const Array<short> & demands)
+    {
+      Plain_Net<short> net;
+      DynMapTree<Plain_Net<short>::Node *, short> demand;
+      for (const short d : demands)
+        demand[net.insert_node()] = d;
+      return solve_circulation(net, [&] (Plain_Net<short>::Node * p) { return demand[p]; },
+                               [] (Plain_Net<short>::Arc *) -> short { return 0; }).feasible;
+    };
+  EXPECT_FALSE(circulates({32767, 32767, 2}));
+  EXPECT_FALSE(circulates({32767, -32767, -32767, -2}));
+  EXPECT_FALSE(circulates({32767, 32767, 2, -32767, -32767, -1}));
+  EXPECT_THROW((void) circulates({32767, 32767, 2, -32767, -32767, -2}), std::range_error);
+
+  auto two_pairs = [] <typename F> (const F each)
+    {
+      Plain_Net<F> net;
+      DynMapTree<typename Plain_Net<F>::Node *, F> demand;
+      for (int i = 0; i < 2; ++i)
+        {
+          auto gives = net.insert_node(), needs = net.insert_node();
+          net.insert_arc(gives, needs, each)->flow = F(1);
+          demand[gives] = -each;
+          demand[needs] = each;
+        }
+      try
+        {
+          return solve_circulation(net, [&] (typename Plain_Net<F>::Node * p) { return demand[p]; },
+                                   [] (typename Plain_Net<F>::Arc *) { return F(0); }).feasible;
+        }
+      catch (const std::range_error &)
+        {
+          EXPECT_EQ(net.get_num_nodes(), 4u);
+          for (Arc_Iterator<Plain_Net<F>> it(net); it.has_curr(); it.next_ne())
+            EXPECT_EQ(it.get_curr_ne()->flow, F(1));
+          throw;
+        }
+    };
+  EXPECT_THROW((void) two_pairs(1'500'000'000), std::range_error);
+  EXPECT_TRUE(two_pairs(1'500'000'000LL));
+  EXPECT_TRUE(two_pairs(1'000'000'000));
+  EXPECT_THROW((void) two_pairs(0.75 * std::numeric_limits<double>::max()), std::range_error);
+  EXPECT_TRUE(two_pairs(0.5 * std::numeric_limits<double>::max()));
 }
 
 // The cookies of the nodes are those of the user when a circulation ends,
