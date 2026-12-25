@@ -293,6 +293,53 @@ TEST_F(RandomNetworkTest, SingleRank)
   delete net;
 }
 
+// A normal number may be below 0, and neither a size nor a capacity is: a
+// rank of -1 node threw, as did an arc of capacity -1. With the deviation
+// of the size of a rank equal to its mean, one of each six is below 0
+TEST_F(RandomNetworkTest, SizesAndCapacitiesAreNotNegative)
+{
+  size_t without_nodes = 0, without_capacity = 0;
+  for (unsigned int seed = 1; seed <= 100; ++seed)
+    {
+      SCOPED_TRACE(testing::Message() << "seed " << seed);
+      Random_Network_Flow<Net> gen(seed);
+      std::unique_ptr<Net> small(gen(1, 4, 1.0));
+      ASSERT_NE(small, nullptr);
+      EXPECT_LT(small->get_num_nodes(), 30u);
+      without_nodes += small->get_num_nodes() == 0;
+
+      std::unique_ptr<Net> net(gen(4, 10, 0.2, 100, 100));
+      ASSERT_NE(net, nullptr);
+      EXPECT_TRUE(is_valid_network(net.get()));
+      for (Net::Arc_Iterator it(*net); it.has_curr(); it.next_ne())
+        {
+          EXPECT_GE(it.get_curr_ne()->cap, 0);
+          without_capacity += it.get_curr_ne()->cap == 0;
+        }
+    }
+  EXPECT_GT(without_nodes, 0u);
+  EXPECT_GT(without_capacity, 0u);
+}
+
+// Between ranks of a few nodes, an arc of one way can take the only target
+// of the other way, and another one was drawn without end
+TEST_F(RandomNetworkTest, RanksOfAFewNodesEnd)
+{
+  size_t arcs = 0;
+  for (size_t nodes = 1; nodes <= 3; ++nodes)
+    for (unsigned int seed = 1; seed <= 100; ++seed)
+      {
+        SCOPED_TRACE(testing::Message() << nodes << " nodes, seed " << seed);
+        Random_Network_Flow<Net> gen(seed);
+        std::unique_ptr<Net> net(gen(3, nodes, 0, 100, 0, 0.9, 0.85));
+        ASSERT_NE(net, nullptr);
+        EXPECT_EQ(net->get_num_nodes(), 3*nodes);
+        EXPECT_TRUE(is_valid_network(net.get()));
+        arcs += net->get_num_arcs();
+      }
+  EXPECT_GT(arcs, 300u);
+}
+
 TEST_F(RandomNetworkTest, TwoRanks)
 {
   Random_Network_Flow<Net> gen(42);

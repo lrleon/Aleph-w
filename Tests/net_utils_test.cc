@@ -19,6 +19,7 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <random>
 #if defined(_WIN32)
 #  include <process.h>
 #else
@@ -125,6 +126,87 @@ TEST_F(NetUtilsTest, GenerateRandomNetworkConnected)
   EXPECT_GE(net.esize(), params.num_nodes - 1);
 }
 
+// A random network has one source, the first node, and one sink, the last
+// one: an arc into the first one, or out of the last one, was enough for
+// it to have none, and no maximum flow. Such an arc goes the other way, and
+// the rest of the network of a seed is that of the same draws
+TEST_F(NetUtilsTest, ARandomNetworkHasOneSourceAndOneSink)
+{
+  size_t turned = 0;
+  for (size_t n = 2; n <= 8; ++n)
+    for (const size_t m : {n - 1, n, 3 * n})
+      for (unsigned seed = 1; seed <= 20; ++seed)
+        for (const bool connected : {true, false})
+          {
+            SCOPED_TRACE(testing::Message() << n << " nodes, " << m << " arcs, seed " << seed << ", " << connected);
+            NetworkGenParams params;
+            params.num_nodes = n;
+            params.num_arcs = m;
+            params.min_capacity = 1;
+            params.max_capacity = 9;
+            params.ensure_connected = connected;
+            params.seed = seed;
+            auto net = generate_random_network<TestNet>(params);
+            ASSERT_EQ(net.get_num_nodes(), n);
+            ASSERT_EQ(net.get_num_arcs(), m);
+            DynMapTree<TestNet::Node *, size_t> place;
+            for (Node_Iterator<TestNet> it(net); it.has_curr(); it.next_ne())
+              place.insert(it.get_curr_ne(), place.size());
+
+            std::mt19937 gen(seed);
+            std::uniform_real_distribution<double> cap(1, 9);
+            std::uniform_int_distribution<size_t> node(0, n - 1);
+            size_t i = 0;
+            for (Arc_Iterator<TestNet> it(net); it.has_curr(); it.next_ne(), ++i)
+              {
+                auto a = it.get_curr_ne();
+                size_t src = i, tgt = i + 1;
+                if (not connected or i >= n - 1)
+                  {
+                    src = node(gen);
+                    tgt = node(gen);
+                    if (src == tgt)
+                      tgt = (tgt + 1) % n;
+                  }
+                EXPECT_EQ(a->cap, cap(gen));
+                const bool turn = tgt == 0 or src == n - 1;
+                turned += turn;
+                EXPECT_EQ(place.find(net.get_src_node(a)), turn ? tgt : src);
+                EXPECT_EQ(place.find(net.get_tgt_node(a)), turn ? src : tgt);
+              }
+
+            auto first = net.get_first_node();
+            EXPECT_EQ(net.get_in_degree(first), 0u);
+            if (connected)
+              {
+                ASSERT_TRUE(net.is_single_source() and net.is_single_sink());
+                EXPECT_EQ(net.get_source(), first);
+                EXPECT_EQ(place.find(net.get_sink()), n - 1);
+                EXPECT_GE(dinic_maximum_flow(net), 1);
+              }
+          }
+  EXPECT_GT(turned, 0u);
+
+  // The arguments one by one are those parameters
+  auto short_form = generate_random_network<TestNet>(8, 24, 1, 9, 20);
+  NetworkGenParams params;
+  params.num_nodes = 8;
+  params.num_arcs = 24;
+  params.min_capacity = 1;
+  params.max_capacity = 9;
+  params.seed = 20;
+  auto long_form = generate_random_network<TestNet>(params);
+  Arc_Iterator<TestNet> other(long_form);
+  for (Arc_Iterator<TestNet> it(short_form); it.has_curr(); it.next_ne(), other.next_ne())
+    EXPECT_EQ(it.get_curr_ne()->cap, other.get_curr_ne()->cap);
+  EXPECT_FALSE(other.has_curr());
+
+  // Of one node, any arc would be a loop
+  auto one = generate_random_network<TestNet>(1, 7, 1, 9, 5);
+  EXPECT_EQ(one.get_num_nodes(), 1u);
+  EXPECT_EQ(one.get_num_arcs(), 0u);
+}
+
 
 //==============================================================================
 // Grid Network Generator Tests
@@ -162,6 +244,71 @@ TEST_F(NetUtilsTest, GenerateGridNetworkFlowComputation)
   EXPECT_GT(flow, 0.0);
 }
 
+// A grid has one source, its first node, and one sink, the last one, also
+// with its arcs in both directions: the arcs into the first one and out of
+// the last one left it without any
+TEST_F(NetUtilsTest, AGridHasOneSourceAndOneSink)
+{
+  for (size_t rows = 1; rows <= 5; ++rows)
+    for (size_t cols = 1; cols <= 5; ++cols)
+      for (const bool both : {true, false})
+        {
+          if (rows * cols == 1)
+            continue; // the source is the sink
+          SCOPED_TRACE(testing::Message() << rows << " x " << cols << (both ? ", both ways" : ""));
+          auto net = generate_grid_network<TestNet>(rows, cols, 10.0, both);
+          ASSERT_EQ(net.get_num_nodes(), rows * cols);
+          ASSERT_TRUE(net.is_single_source() and net.is_single_sink());
+          EXPECT_EQ(net.get_source(), net.get_first_node());
+
+          // The neighbors of a corner, and the arcs back that the source
+          // and the sink do not have: one of them is that between both
+          const size_t neighbors = (rows > 1) + (cols > 1);
+          const size_t edges = rows * (cols - 1) + cols * (rows - 1);
+          const size_t missing = 2 * neighbors - (rows * cols == 2 ? 1 : 0);
+          EXPECT_EQ(net.get_num_arcs(), both ? 2 * edges - missing : edges);
+          EXPECT_EQ(net.get_out_degree(net.get_source()), neighbors);
+          EXPECT_EQ(net.get_in_degree(net.get_sink()), neighbors);
+          EXPECT_EQ(dinic_maximum_flow(net), 10.0 * double(neighbors));
+        }
+}
+
+// A network of size zero is empty: a grid without rows or without columns,
+// and one at random without nodes, took 1 from 0, and fell
+TEST_F(NetUtilsTest, ANetworkOfSizeZeroIsEmpty)
+{
+  for (const auto & [rows, cols] : {std::pair(0, 0), std::pair(0, 3), std::pair(3, 0)})
+    for (const bool both : {true, false})
+      EXPECT_EQ(generate_grid_network<TestNet>(rows, cols, 10.0, both).get_num_nodes(), 0u) << rows << " x " << cols;
+  for (const bool connected : {true, false})
+    {
+      NetworkGenParams params;
+      params.num_nodes = 0;
+      params.ensure_connected = connected;
+      EXPECT_EQ(generate_random_network<TestNet>(params).get_num_nodes(), 0u);
+    }
+}
+
+// Three nodes are not connected by one arc: the arcs left to add were a
+// number below 0, and it went on until there was no memory
+TEST_F(NetUtilsTest, TooFewArcsDoNotConnectANetwork)
+{
+  NetworkGenParams params;
+  params.seed = 5;
+  for (params.num_nodes = 1; params.num_nodes <= 5; ++params.num_nodes)
+    for (params.num_arcs = 0; params.num_arcs <= 5; ++params.num_arcs)
+      {
+        SCOPED_TRACE(testing::Message() << params.num_nodes << " nodes, " << params.num_arcs << " arcs");
+        params.ensure_connected = true;
+        if (params.num_arcs + 1 < params.num_nodes)
+          EXPECT_THROW((void) generate_random_network<TestNet>(params), std::domain_error);
+        else
+          EXPECT_NO_THROW((void) generate_random_network<TestNet>(params));
+        params.ensure_connected = false;
+        EXPECT_EQ(generate_random_network<TestNet>(params).get_num_arcs(), params.num_nodes == 1 ? 0 : params.num_arcs);
+      }
+}
+
 
 //==============================================================================
 // Bipartite Network Generator Tests
@@ -186,6 +333,70 @@ TEST_F(NetUtilsTest, GenerateBipartiteNetworkMatching)
 
   // Max matching can be at most min(left, right) = 5
   EXPECT_LE(flow, 5.0);
+}
+
+namespace
+{
+  /// The most edges of a bipartite network without a common node, among
+  /// those of the left nodes from i on, with the right ones that are free
+  size_t most_pairs(const TestNet & net, const Array<TestNet::Node *> & left, const size_t i,
+                    DynSetTree<TestNet::Node *> & taken)
+  {
+    if (i == left.size())
+      return 0;
+    size_t most = most_pairs(net, left, i + 1, taken);
+    for (TestNet::Node_Arc_Iterator it(left(i)); it.has_curr(); it.next_ne())
+      if (auto a = it.get_curr_ne(); a->cap == 1 and net.get_src_node(a) == left(i)
+          and taken.insert(net.get_tgt_node(a)) != nullptr)
+        {
+          most = std::max(most, 1 + most_pairs(net, left, i + 1, taken));
+          taken.remove(net.get_tgt_node(a));
+        }
+    return most;
+  }
+}
+
+// A bipartite network has one source and one sink also if a node has no
+// edges, which was another one, and its flow is the size of a maximum
+// matching
+TEST_F(NetUtilsTest, ABipartiteNetworkHasOneSourceAndOneSink)
+{
+  for (size_t nl = 0; nl <= 4; ++nl)
+    for (size_t nr = 0; nr <= 4; ++nr)
+      for (const double prob : {0.0, 0.3, 1.0})
+        for (unsigned seed = 1; seed <= 10; ++seed)
+          {
+            SCOPED_TRACE(testing::Message() << nl << " + " << nr << ", " << prob << ", seed " << seed);
+            auto net = generate_bipartite_network<TestNet>(nl, nr, prob, seed);
+            ASSERT_EQ(net.get_num_nodes(), 2 + nl + nr);
+            ASSERT_TRUE(net.is_single_source() and net.is_single_sink());
+            Array<TestNet::Node *> left;
+            size_t place = 0;
+            for (Node_Iterator<TestNet> it(net); it.has_curr(); it.next_ne(), ++place)
+              {
+                auto p = it.get_curr_ne();
+                if (place == 0)
+                  EXPECT_EQ(net.get_source(), p);
+                else if (place == 1)
+                  EXPECT_EQ(net.get_sink(), p);
+                else if (place < 2 + nl)
+                  left.append(p);
+              }
+            // Only a node without edges has an arc of capacity 0
+            for (Node_Iterator<TestNet> it(net); it.has_curr(); it.next_ne())
+              if (auto p = it.get_curr_ne(); p != net.get_source() and p != net.get_sink())
+                {
+                  size_t edges = 0, none = 0;
+                  for (TestNet::Node_Arc_Iterator jt(p); jt.has_curr(); jt.next_ne())
+                    if (jt.get_curr_ne()->cap == 0)
+                      ++none;
+                    else if (auto q = jt.get_tgt_node_ne(); q != net.get_source() and q != net.get_sink())
+                      ++edges;
+                  EXPECT_EQ(none, edges == 0 ? 1u : 0u);
+                }
+            DynSetTree<TestNet::Node *> taken;
+            EXPECT_EQ(dinic_maximum_flow(net), double(most_pairs(net, left, 0, taken)));
+          }
 }
 
 
