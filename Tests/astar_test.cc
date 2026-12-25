@@ -1366,7 +1366,9 @@ TEST(AStarHeuristicsTest, DifferencesOfWideCoordinatesAreBounded)
   EXPECT_EQ(gap(bottom, top), largest);
   EXPECT_EQ(gap(top, bottom), largest);
 
-#ifndef __STRICT_ANSI__ // the build of the library has no extensions
+// The build of the library has no extensions, and neither the mathematics
+// nor the traits of the library of MSVC, which clang-cl uses, take them
+#if not defined(__STRICT_ANSI__) and not defined(_MSC_VER)
   expect_heuristic<Euclidean_Heuristic, Wide, long long>(0, 0, 200000000, 20000, 200000000);
   expect_heuristic<Euclidean_Heuristic, Unsigned_Wide, long long>(0, 0, 3, 4, 5);
   expect_heuristic<Euclidean_Heuristic, Wide, long long>(0, 0, two_64, 4, LLONG_MAX);
