@@ -265,6 +265,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     size_t arcs = 0;   // how many arcs it has, twice a loop
     Flow_Type out_lost{0};  // for a floating flow, what rounding took from out
     Flow_Type in_lost{0};   // and from in
+    Flow_Type unit{1};       // and what the numbers of the node are times
     void *cookie = nullptr;  // what the cookie of the node had
   };
   // What the rounding of a + b, finite, which is s, takes from it; a
@@ -273,33 +274,24 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     {
       return std::abs(a) >= std::abs(b) ? (a - s) + b : (b - s) + a;
     };
-  // With a floating flow, if the numbers add up beyond the type, their sums
-  // are of the numbers times unit, a power of two so small that none goes
-  // beyond it on its way: whether a sum fits is told when it is complete,
+  // With a floating flow, if the numbers of a node add up to more than half
+  // the largest one, so that some sum may not fit in the type, its sums are
+  // of the numbers times unit, a power of two so small that none goes beyond
+  // the type on its way: whether a sum fits is told when it is complete,
   // with what the roundings took. Told at each step, a bound of DBL_MAX and
   // three of 2^969 fitted if the large one came first, and did not if it
   // came last; and a demand and its bounds whose sum rounds to DBL_MAX did
-  // not fit
-  [[maybe_unused]] Flow_Type unit{1};
-  if constexpr (std::is_floating_point_v<Flow_Type>)
-    {
-      Flow_Type all{0};
-      size_t terms = demands.size() + 2;
-      for (const Flow_Type &d : demands)
-        all += std::abs(d);
-      for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne(), terms += 2)
-        all += 2 * it.get_curr().lower;
-      if (not std::isfinite(all))
-        for (; terms > 0; terms /= 2)
-          unit /= 2;
-    }
-  [[maybe_unused]] auto fits_unit = [unit](const auto & sum)
+  // not fit. In the other nodes, unit is 1: a small one makes the least
+  // numbers 0, which beside those sums are far within the rounding, and
+  // elsewhere can be all that a node needs
+  [[maybe_unused]] auto fits_unit = [](const auto & sum, const auto & unit)
     {
       return not std::isfinite(sum) or std::isfinite(sum / unit);
     };
-  // sum += x, if it fits, for an integer flow; for a floating one, what
-  // the rounding of a finite sum takes goes to lost
-  auto add_bound = [&](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x)
+  // sum += x, if it fits, for an integer flow; for a floating one, x times
+  // unit, and what the rounding of a finite sum takes goes to lost
+  auto add_bound = [&](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x,
+                       [[maybe_unused]] const Flow_Type & unit)
     {
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
@@ -321,15 +313,45 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       sums.cookie = NODE_COOKIE(v);
       NODE_COOKIE(v) = &sums;
     }
-  bool bounds_fit = true;
-  for (auto it = original_arcs.get_it(); bounds_fit and it.has_curr(); it.next_ne())
+  // The bounds, in the sums of the nodes that `takes` says; whether they fit
+  auto add_up = [&](auto takes)
     {
-      const Arc_Bounds &b = it.get_curr();
-      Lower_Sums &from = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_src_node(b.arc)));
-      Lower_Sums &to = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_tgt_node(b.arc)));
-      bounds_fit = add_bound(from.out, from.out_lost, b.lower) and add_bound(to.in, to.in_lost, b.lower);
-      ++from.arcs;
-      ++to.arcs;
+      bool fit = true;
+      for (auto it = original_arcs.get_it(); fit and it.has_curr(); it.next_ne())
+        {
+          const Arc_Bounds &b = it.get_curr();
+          Lower_Sums &from = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_src_node(b.arc)));
+          Lower_Sums &to = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_tgt_node(b.arc)));
+          if (takes(from))
+            {
+              fit = add_bound(from.out, from.out_lost, b.lower, from.unit);
+              ++from.arcs;
+            }
+          if (fit and takes(to))
+            {
+              fit = add_bound(to.in, to.in_lost, b.lower, to.unit);
+              ++to.arcs;
+            }
+        }
+      return fit;
+    };
+  bool bounds_fit = add_up([](const Lower_Sums &) { return true; });
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    {
+      constexpr Flow_Type half = std::numeric_limits<Flow_Type>::max() / 2;
+      bool again = false; // whether the sums of some node start again, with its unit
+      size_t i = 0;
+      for (const Flow_Type &d : demands)
+        if (Lower_Sums &sums = lower_sums(i++); not (std::abs(d) + sums.out + sums.in <= half))
+          {
+            again = true;
+            Flow_Type unit{1};
+            for (size_t numbers = sums.arcs + 2; numbers > 0; numbers /= 2)
+              unit /= 2;
+            sums = Lower_Sums{.unit = unit, .cookie = sums.cookie};
+          }
+      if (again)
+        add_up([](const Lower_Sums &sums) { return sums.unit != Flow_Type{1}; });
     }
   {
     size_t i = 0;
@@ -338,8 +360,8 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
         const Lower_Sums &sums = lower_sums(i++);
         NODE_COOKIE(v) = sums.cookie;
         if constexpr (std::is_floating_point_v<Flow_Type>)
-          bounds_fit = bounds_fit and fits_unit(sums.out + sums.out_lost)
-                       and fits_unit(sums.in + sums.in_lost);
+          bounds_fit = bounds_fit and fits_unit(sums.out + sums.out_lost, sums.unit)
+                       and fits_unit(sums.in + sums.in_lost, sums.unit);
       }
   }
   ah_range_error_if(not bounds_fit)
@@ -356,7 +378,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
           // d + (out - in), and then what the roundings took, all of them
-          const Flow_Type x = d * unit;
+          const Flow_Type x = d * sums.unit;
           const Flow_Type lower = sums.out - sums.in;
           const Flow_Type t = x + lower;
           d = t;
@@ -366,8 +388,8 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
           if (const Flow_Type scale = std::abs(x) + sums.out + sums.in; std::isfinite(scale)
               and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(sums.arcs + 3) * scale)
             d = Flow_Type{0};
-          fits = fits_unit(d);
-          d /= unit;
+          fits = fits_unit(d, sums.unit);
+          d /= sums.unit;
         }
       else
         fits = sums.out >= sums.in

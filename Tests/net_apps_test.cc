@@ -1438,25 +1438,55 @@ TEST_F(CirculationTest, AnInfiniteSupplyAloneIsNoCirculation)
 }
 
 // The least numbers of the type, below the normal ones, circulate as any
-// other: only sums beyond the type are of numbers made smaller
+// other, as demands and as lower bounds, also beside nodes whose bounds add
+// up beyond the type: only the sums of these are of numbers made smaller
 TEST_F(CirculationTest, TheLeastNumbersCirculate)
 {
   using Net = Plain_Net<double>;
-  constexpr double least = std::numeric_limits<double>::denorm_min();
-  auto zero = [] (Net::Arc *) { return 0.0; };
+  constexpr double least = std::numeric_limits<double>::denorm_min(), most = std::numeric_limits<double>::max();
   for (const bool linked : {true, false})
-    {
-      Net net;
-      auto u = net.insert_node(), v = net.insert_node(), w = net.insert_node();
-      Net::Arc * to_v = linked ? net.insert_arc(u, v, 1.0) : nullptr;
-      net.insert_arc(u, w, 1.0);
-      const auto r = solve_circulation(net, [&] (Net::Node * p) { return p == u ? -9 * least : p == v ? least : 8 * least; }, zero);
-      EXPECT_EQ(r.feasible, linked);
-      if (linked)
-        {
-          EXPECT_EQ(r.flow.find(to_v), least);
-        }
-    }
+    for (const bool beside : {false, true})
+      {
+        SCOPED_TRACE(testing::Message() << linked << beside);
+        // Two nodes with an arc full of flow from each one to the other
+        auto two_full_arcs = [&] (Net & net)
+          {
+            if (not beside)
+              return;
+            auto p = net.insert_node(), q = net.insert_node();
+            net.insert_arc(p, q, most);
+            net.insert_arc(q, p, most);
+          };
+
+        Net net;
+        auto u = net.insert_node(), v = net.insert_node(), w = net.insert_node();
+        two_full_arcs(net);
+        Net::Arc * to_v = linked ? net.insert_arc(u, v, 1.0) : nullptr;
+        net.insert_arc(u, w, 1.0);
+        const auto r = solve_circulation(net, [&] (Net::Node * p)
+                                         { return p == u ? -9 * least : p == v ? least : p == w ? 8 * least : 0; },
+                                         [&] (Net::Arc * a) { return a->cap == most ? most : 0; });
+        EXPECT_EQ(r.feasible, linked);
+        if (linked)
+          {
+            EXPECT_EQ(r.flow.find(to_v), least);
+          }
+
+        // The flow of a lower bound needs a way back
+        Net bounded;
+        u = bounded.insert_node(), v = bounded.insert_node();
+        two_full_arcs(bounded);
+        Net::Arc * to = bounded.insert_arc(u, v, 1.0);
+        Net::Arc * back = linked ? bounded.insert_arc(v, u, 1.0) : nullptr;
+        const auto b = solve_circulation(bounded, [] (Net::Node *) { return 0.0; },
+                                         [&] (Net::Arc * a) { return a->cap == most ? most : a == to ? least : 0; });
+        EXPECT_EQ(b.feasible, linked);
+        if (linked)
+          {
+            EXPECT_EQ(b.flow.find(to), least);
+            EXPECT_EQ(b.flow.find(back), least);
+          }
+      }
 }
 
 // What some nodes need, in all, and what others give are not the same if
