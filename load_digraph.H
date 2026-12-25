@@ -280,13 +280,17 @@ inline const std::string & node_field(const Info_Nodo & info, const size_t i)
 /** @brief Write the id of a node in DOT.
 
     It goes as it is if it has only letters, digits and `_`, is a number or
-    has no digit first, and is no keyword of DOT; else, between quotes,
-    where a quote goes after a backslash. Without the quotes, `part-2` was
-    two nodes, `part` and `-2`, and `Node` gave attributes to every node.
+    has no digit first, and is no keyword of DOT; else, between quotes.
+    Without them, `part-2` was two nodes, `part` and `-2`, and `Node` gave
+    attributes to every node.
 
-    DOT keeps every other backslash of an id between quotes. One before a
-    quote or at the end, which would take it, goes twice, and so it is in
-    the file.
+    Between the quotes, a quote goes after a backslash, and a backslash goes
+    twice. DOT takes the one before a quote out, and keeps every other one,
+    so that the node has two for each one of the id, and two ids are always
+    two nodes: DOT has no way to write an id that ends with one backslash.
+
+    @note Graphviz takes out an end of line that goes before a quote or a
+    backslash, or at the end of the id.
 
     @param[in] output The stream.
     @param[in] id The id.
@@ -316,17 +320,13 @@ inline std::ostream & write_dot_id(std::ostream & output, const std::string_view
   if (bare)
     return output << id;
 
-  bool escapes = false; // whether the last backslash takes the next character
   output << '"';
   for (const char c : id)
     {
-      if (c == '"')
-        output << (escapes ? "\\\\" : "\\");
+      if (c == '"' or c == '\\')
+        output << '\\';
       output << c;
-      escapes = c == '\\' and not escapes;
     }
-  if (escapes)
-    output << '\\';
   return output << '"';
 }
 

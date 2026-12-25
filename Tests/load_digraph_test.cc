@@ -254,8 +254,8 @@ TEST(GenerateDotFile, QuotesAnIdOnlyIfDotNeedsIt)
     {{"A", "A"}, {"part_2", "part_2"}, {"_", "_"}, {"12", "12"}, {"nodes", "nodes"}, {"Z9", "Z9"},
      {"part-2", "\"part-2\""}, {"-2", "\"-2\""}, {"12a", "\"12a\""}, {"a b", "\"a b\""}, {"", "\"\""},
      {"node", "\"node\""}, {"Node", "\"Node\""}, {"SUBGRAPH", "\"SUBGRAPH\""}, {"strict", "\"strict\""},
-     {"The \"Start\"", "\"The \\\"Start\\\"\""}, {"a\\b", "\"a\\b\""}, {"a\\", "\"a\\\\\""},
-     {"a\\\\", "\"a\\\\\""}, {"a\\\"", "\"a\\\\\\\"\""}, {"\xc3\xb1", "\"\xc3\xb1\""}};
+     {"The \"Start\"", "\"The \\\"Start\\\"\""}, {"a\\b", "\"a\\\\b\""}, {"a\\", "\"a\\\\\""},
+     {"a\\\\", "\"a\\\\\\\\\""}, {"a\\\"", "\"a\\\\\\\"\""}, {"\xc3\xb1", "\"\xc3\xb1\""}};
   for (const auto & [id, written] : ids)
     {
       std::ostringstream out;
@@ -273,6 +273,51 @@ TEST(GenerateDotFile, QuotesAnIdOnlyIfDotNeedsIt)
   for (const char * line : {"\"part-2\" [ label=\"part-2\" ]\n", "A -> \"part-2\"\n", "\"part-2\" -> B\n",
                             "{ rank = same; \n\"part-2\" }\n"})
     EXPECT_NE(dot.find(line), std::string::npos) << line << dot;
+}
+
+namespace
+{
+  /// The id that Graphviz reads from one that is written in DOT: between
+  /// quotes, a backslash takes the next character, and stays unless that is a
+  /// quote. An empty text and false if the quotes are wrong
+  std::pair<std::string, bool> id_that_graphviz_reads(const std::string & written)
+  {
+    if (written.empty() or written[0] != '"')
+      return {written, not written.empty()};
+    std::string id;
+    for (size_t i = 1; i < written.size(); ++i)
+      if (written[i] == '"')
+        return {id, i + 1 == written.size()};
+      else if (written[i] != '\\')
+        id += written[i];
+      else if (++i < written.size())
+        id += written[i] == '"' ? "\"" : std::string("\\") + written[i];
+    return {"", false};
+  }
+} // namespace
+
+// Two ids are two nodes: every text of up to six characters of a quote, a
+// backslash and a letter. An id with one backslash at the end was the same
+// node as one with two
+TEST(GenerateDotFile, EachIdIsANodeOfItsOwn)
+{
+  DynSetTree<std::string> nodes;
+  size_t ids = 0;
+  size_t texts = 1; // of that length
+  for (size_t length = 0; length <= 6; ++length, texts *= 3)
+    for (size_t k = 0; k < texts; ++k, ++ids)
+      {
+        std::string id;
+        for (size_t i = 0, rest = k; i < length; ++i, rest /= 3)
+          id += "\"\\a"[rest % 3];
+        std::ostringstream out;
+        write_dot_id(out, id);
+        const auto [node, whole] = id_that_graphviz_reads(out.str());
+        ASSERT_TRUE(whole) << id << " is written " << out.str();
+        ASSERT_NE(nodes.insert(node), nullptr) << id << " is the node of another id, " << node;
+      }
+  EXPECT_EQ(ids, 1093u);
+  EXPECT_EQ(nodes.size(), ids);
 }
 
 // A quote in the id or in a field ended the label, and Graphviz rejected
