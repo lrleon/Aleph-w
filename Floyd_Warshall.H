@@ -97,6 +97,7 @@
 
 # include <ah-graph-concepts.H>
 
+# include <cstddef>
 # include <type_traits>
 # include <sstream>
 # include <iostream>
@@ -324,8 +325,8 @@ namespace Aleph
     long index_node(Node *p) const
     {
       ah_invalid_argument_if(p == nullptr) << "Node pointer cannot be null";
-      auto i = binary_search(nodes, p);
-      ah_domain_error_if(i < 0 or i >= static_cast<long>(nodes.size()) or
+      const std::ptrdiff_t i = binary_search(nodes, p);
+      ah_domain_error_if(i < 0 or i >= static_cast<std::ptrdiff_t>(nodes.size()) or
                          nodes(i) != p)
         << "Floyd_All_Shortest_Paths::index_node() node not found";
       // It fits: the two matrices have n x n entries, all in memory.
