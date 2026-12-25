@@ -3,6 +3,11 @@
  * @brief Comprehensive tests for tpl_euclidian_graph.H
  */
 
+#include <algorithm>
+#include <iterator>
+#include <stdexcept>
+#include <utility>
+
 #include <gtest/gtest.h>
 #include <tpl_euclidian_graph.H>
 #include <point.H>
@@ -473,6 +478,152 @@ TEST_F(EuclidianGraphTest, DigraphCopyAndAssignmentWithArcs)
   EXPECT_EQ(dg3.get_num_arcs(), 3u);
   EXPECT_TRUE(each_arc_leaves_its_node(dg3, 1));
   EXPECT_EQ(positions(dg3), positions(dg1));
+}
+
+template <class A, class B>
+constexpr bool can_swap = requires (A &a, B &b) { a.swap(b); };
+
+// A graph swapped with a digraph, which was left saying that it was not
+// directed
+TEST_F(EuclidianGraphTest, AGraphAndADigraphDoNotSwap)
+{
+  static_assert(can_swap<EGraph, EGraph> and can_swap<EDigraph, EDigraph>);
+  static_assert(not can_swap<EGraph, EDigraph> and not can_swap<EDigraph, EGraph>);
+
+  EDigraph a, b;
+  auto p = a.insert_node(Point(1, 2));
+  auto q = a.insert_node(Point(3, 4));
+  a.insert_arc(p, q);
+  a.swap(b);
+  EXPECT_TRUE(a.is_digraph());
+  EXPECT_TRUE(b.is_digraph());
+  EXPECT_EQ(a.get_num_nodes(), 0u);
+  EXPECT_EQ(b.get_num_arcs(), 1u);
+  EXPECT_EQ(b.get_num_arcs(q), 0u); // a directed arc is only in its source
+
+  // With a digraph that is not Euclidean, of the same nodes and arcs
+  List_Digraph<ENode, EArc> lists;
+  b.swap(lists);
+  EXPECT_TRUE(b.is_digraph() and lists.is_digraph());
+  EXPECT_EQ(b.get_num_nodes(), 0u);
+  EXPECT_EQ(lists.get_num_arcs(p), 1u);
+  EXPECT_EQ(lists.get_num_arcs(q), 0u);
+  EXPECT_TRUE(q->get_position() == Point(3, 4));
+  static_assert(not can_swap<EDigraph, List_Graph<ENode, EArc>>);
+}
+
+// =============================================================================
+// Plane
+// =============================================================================
+
+using Plane = Abstract_Euclidian_Plane<EGraph>;
+
+// Whether the extreme points of the plane are those of the given
+// coordinates, in the order west, north, east and south
+static void expect_extremes(const Plane & plane, const Point & west, const Point & north,
+                            const Point & east, const Point & south)
+{
+  EXPECT_TRUE(plane.get_west_point() == west);
+  EXPECT_TRUE(plane.get_north_point() == north);
+  EXPECT_TRUE(plane.get_east_point() == east);
+  EXPECT_TRUE(plane.get_south_point() == south);
+  EXPECT_EQ(plane.get_width(), east.get_x() - west.get_x());
+  EXPECT_EQ(plane.get_height(), north.get_y() - south.get_y());
+}
+
+// In every order of five points: each one but the last is an extreme point
+TEST_F(EuclidianGraphTest, ThePlaneFindsTheExtremePoints)
+{
+  const Point points[] = {Point(-3, 1), Point(1, 7), Point(9, 2), Point(2, -5), Point(1, 1)};
+  int order[] = {0, 1, 2, 3, 4};
+  size_t orders = 0;
+  do
+    {
+      ++orders;
+      EGraph g1;
+      Plane added;
+      for (const int i : order)
+        added.add_point(g1.insert_node(points[i]));
+      expect_extremes(added, points[0], points[1], points[2], points[3]);
+      expect_extremes(Plane(g1), points[0], points[1], points[2], points[3]);
+    }
+  while (std::next_permutation(std::begin(order), std::end(order)));
+  EXPECT_EQ(orders, 120u);
+}
+
+// Of the points of a square two tie on each side: the first one that goes in
+// is the extreme one, in every order
+TEST_F(EuclidianGraphTest, ThePlaneKeepsTheFirstOfTheExtremePointsThatTie)
+{
+  const Point points[] = {Point(0, 0), Point(0, 3), Point(3, 3), Point(3, 0)};
+  int order[] = {0, 1, 2, 3};
+  do
+    {
+      auto first_of = [&] (const int i, const int j)
+        {
+          return points[*std::find_if(std::begin(order), std::end(order), [=] (int k) { return k == i or k == j; })];
+        };
+      EGraph g1;
+      Plane added;
+      for (const int i : order)
+        added.add_point(g1.insert_node(points[i]));
+      expect_extremes(added, first_of(0, 1), first_of(1, 2), first_of(2, 3), first_of(3, 0));
+      expect_extremes(Plane(g1), first_of(0, 1), first_of(1, 2), first_of(2, 3), first_of(3, 0));
+    }
+  while (std::next_permutation(std::begin(order), std::end(order)));
+}
+
+TEST_F(EuclidianGraphTest, APlaneWithoutPoints)
+{
+  EGraph none;
+  for (const Plane & plane : {Plane(), Plane(none)})
+    {
+      EXPECT_THROW((void) plane.get_west_point(), std::logic_error);
+      EXPECT_THROW((void) plane.get_north_point(), std::logic_error);
+      EXPECT_THROW((void) plane.get_east_point(), std::logic_error);
+      EXPECT_THROW((void) plane.get_south_point(), std::logic_error);
+      EXPECT_EQ(plane.get_width(), 0);
+      EXPECT_EQ(plane.get_height(), 0);
+    }
+  EXPECT_THROW((void) Plane().add_point(nullptr), std::domain_error);
+}
+
+// The extreme points of a copy were pointers to those of the plane that was
+// copied, also after its end
+TEST_F(EuclidianGraphTest, ACopyOfAPlaneHasItsOwnPoints)
+{
+  EGraph g1;
+  const Point first(-3, 1), second(9, 7);
+  auto n1 = g1.insert_node(first);
+  auto n2 = g1.insert_node(second);
+
+  Plane plane;
+  Point & west = plane.add_point(n1);
+  plane.add_point(n2);
+  Plane copy(plane), assigned;
+  assigned = plane;
+  EXPECT_NE(&copy.get_west_point(), &plane.get_west_point());
+  EXPECT_NE(&assigned.get_west_point(), &plane.get_west_point());
+
+  // Neither the points that change in the first one nor its end change them
+  west = Point(-100, -100);
+  plane = Plane();
+  expect_extremes(copy, first, second, second, first);
+  expect_extremes(assigned, first, second, second, first);
+
+  // A move leaves both planes right, whatever each one had
+  const Point third(20, 20), fourth(10, 10), fifth(15, 15);
+  Plane other;
+  other.add_point(g1.insert_node(third));
+  other.add_point(g1.insert_node(fourth));
+  other = std::move(copy);
+  expect_extremes(other, first, second, second, first);
+  const Plane before(copy);
+  copy.add_point(g1.insert_node(fifth));
+  EXPECT_TRUE(copy.get_east_point() == fifth);
+  EXPECT_TRUE(copy.get_west_point() == before.get_west_point());
+  const Plane moved(std::move(assigned));
+  expect_extremes(moved, first, second, second, first);
 }
 
 // =============================================================================

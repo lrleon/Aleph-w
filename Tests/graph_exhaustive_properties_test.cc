@@ -45,6 +45,7 @@
  */
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -389,4 +390,98 @@ TYPED_TEST(ExhaustiveProperties, HamiltonConditionsAreThoseOfTheirTheorems)
   ore_multi.expect();
   dirac_multi.expect();
   sound.expect();
+}
+
+namespace
+{
+  /// The rows and columns of adj of the nodes that the mask shows, in
+  /// their order: the simple graph of the nodes that it shows
+  template <class Adj>
+  Adj induced(const Adj & adj, unsigned long shown)
+  {
+    Adj sub;
+    for (size_t x = 0; x < adj.size(); ++x)
+      if (((shown >> x) & 1UL) != 0)
+        {
+          sub.emplace_back();
+          for (size_t y = 0; y < adj.size(); ++y)
+            if (((shown >> y) & 1UL) != 0)
+              sub.back().push_back(adj[x][y]);
+        }
+    return sub;
+  }
+
+  /// Shows the nodes of a mask of their numbers
+  template <class GT>
+  struct Node_Mask
+  {
+    unsigned long shown = 0;
+
+    bool operator () (typename GT::Node * p) const noexcept
+    {
+      return ((shown >> p->get_info()) & 1UL) != 0;
+    }
+  };
+} // namespace
+
+// Every test graph with every set of shown nodes, and every set of hidden
+// arcs on those of three nodes and three arcs or less: Ore's and Dirac's
+// conditions, the degree that Dirac's needs and the node of least degree
+// are those of the subgraph of the shown nodes and of the shown arcs between
+// them, whose nodes n counts (T09)
+TYPED_TEST(ExhaustiveProperties, HamiltonConditionsTakeTheSubgraphOfTheShownNodes)
+{
+  using GT = TypeParam;
+  using Nodes = Node_Mask<GT>;
+  using Filter = Hide_Mask<GT>;
+  const bool digraph = GT().is_digraph();
+  Check ore_check("Test_Hamiltonian_Sufficiency, with a filter of the nodes");
+  Check dirac_check("Test_Dirac_Condition, with a filter of the nodes");
+  Check least("min_required_degree() and find_min_degree_vertex(), with a filter of the nodes");
+
+  for_each_test_graph(digraph, digraph ? 3 : 4, [&] (const Spec & s)
+    {
+      Built<GT> b(s);
+      for (unsigned long shown = 0; shown < (1UL << s.n); ++shown)
+        for (unsigned long hidden = 0; hidden < (1UL << s.num_arcs()); ++hidden)
+          {
+            if (hidden != 0 and (s.num_arcs() > 3 or s.n > 3))
+              break;
+            const auto sub = induced(simple_adjacency(s, digraph, hidden), shown);
+            const std::string at = "nodes " + std::to_string(shown) + ", hidden arcs "
+                                   + std::to_string(hidden) + ": ";
+
+            ore_check.run();
+            const bool got_ore = Test_Hamiltonian_Sufficiency<GT, Nodes, Filter>
+              (Nodes{shown}, Filter{hidden})(b.g);
+            if (got_ore != ore(sub, digraph))
+              ore_check.fail(s, at + (got_ore ? "holds" : "does not hold"));
+
+            dirac_check.run();
+            Test_Dirac_Condition<GT, Nodes, Filter> dirac_test(Nodes{shown}, Filter{hidden});
+            const bool got_dirac = dirac_test(b.g);
+            if (got_dirac != dirac(sub, digraph))
+              dirac_check.fail(s, at + (got_dirac ? "holds" : "does not hold"));
+
+            least.run();
+            const size_t k = sub.size();
+            size_t want = std::numeric_limits<size_t>::max();
+            for (int x = 0; x < int(k); ++x)
+              {
+                size_t d = size_t(simple_degree(sub, x));
+                if (digraph)
+                  d = std::min(d, size_t(simple_degree(sub, x, false)));
+                want = std::min(want, d);
+              }
+            const auto [degree, node] = dirac_test.find_min_degree_vertex(b.g);
+            if (dirac_test.min_required_degree(b.g) != (k + 1) / 2 or degree != want
+                or (k == 0) != (node == nullptr)
+                or (node != nullptr and ((shown >> num(node)) & 1UL) == 0))
+              least.fail(s, at + "a wrong degree or node");
+          }
+    });
+
+  ore_check.expect();
+  dirac_check.expect();
+  least.expect();
 }

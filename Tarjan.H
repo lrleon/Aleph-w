@@ -327,8 +327,9 @@ private:
       which v was visited. The order of the visits is that of a recursion.
 
       @param root The node from which to search, not visited yet.
-      @param on_loop Called with v for an arc from v to v; if it returns
-      true, the search stops. go_on_with_loops if no loop stops it.
+      @param on_loop Called with v and the arc for an arc from v to v that
+      the filter shows; if it returns true, the search stops.
+      go_on_with_loops if no loop stops it.
       @param finish Called with v when the search leaves v; if it returns
       true, the search stops.
       @return true if on_loop() or finish() stopped the search.
@@ -354,7 +355,7 @@ private:
         if constexpr (loops)
           if (w == here->v)
             {
-              if (on_loop(w))
+              if (on_loop(w, dfs_curr(here->it)))
                 return true;
               here->next_arc();
               continue;
@@ -385,7 +386,7 @@ private:
                 f.next_arc(); // past the arc to that node, or past a loop
                 w = next_target<loops>(f);
                 if constexpr (loops)
-                  if (w == f.v and on_loop(w))
+                  if (w == f.v and on_loop(w, dfs_curr(f.it)))
                     return true;
               }
             while (loops and w == f.v);
@@ -547,7 +548,8 @@ private:
    */
   bool has_cycle(typename GT::Node *root)
   {
-    return search(root, [](typename GT::Node *) { return true; }, // a loop
+    return search(root, // a loop is a cycle
+                  [](typename GT::Node *, typename GT::Arc *) { return true; },
                   [this](typename GT::Node *v)
                   {
                     if (low<GT>(v) != df<GT>(v))  // not the first node of its block
@@ -568,29 +570,53 @@ private:
   /** @brief Build a cycle path from a strongly connected block.
    *
    *  Takes a mapped strongly connected subgraph and constructs the
-   *  cycle path in path_ptr using the node mapping table.
+   *  cycle path in path_ptr using the node mapping table. The block
+   *  holds only the arcs that the filter shows, so it is searched
+   *  without the filter, which may tell the arcs of the graph by their
+   *  addresses, and through Out_Iterator, since Itor may serve only
+   *  SA; the path goes back to the graph by its nodes, through the
+   *  arcs that the filter shows.
    *
    *  @param block The strongly connected subgraph (mapped from original).
    *  @param table Bidirectional mapping between original and block nodes.
    */
   void build_path(const GT &block, DynMapAvlTree<typename GT::Node *, typename GT::Node *> &table)
   {
-    // Search for a cycle in the block
+    // A path from the target of an arc back to its source, which the arc
+    // closes into a cycle
     auto a = block.get_first_arc();
     auto start = block.get_tgt_node(a);
     auto end = block.get_src_node(a);
     assert(start != end);
 
-    auto aux_path = Directed_Find_Path<GT, Itor, SA>(block, sa_).dfs(start, end);
-    assert(not aux_path.is_empty());  // since it's connected it must be found
+    auto aux_path =
+      Directed_Find_Path<GT, Out_Iterator, Dft_Show_Arc<GT>>(block).dfs(start, end);
+    assert(not aux_path.is_empty());  // since it is connected it must be found
 
     // aux_path is about the mapped block. We need to translate it back
     // to the original graph using the mapping table.
     path_ptr_->empty();
     for (typename Path<GT>::Iterator i(aux_path); i.has_curr(); i.next_ne())
-      path_ptr_->append_directed(table.find(i.get_current_node_ne()));
+      append_through_shown_arc(table.find(i.get_current_node_ne()));
+    append_through_shown_arc(path_ptr_->get_first_node());
+  }
 
-    path_ptr_->append_directed(path_ptr_->get_first_node());
+  // Appends p to path_ptr_ through the first arc from its last node to p
+  // that the filter shows: by p alone, the path would take the first arc,
+  // which the filter may hide. There is one, since the block of the path
+  // has an arc between the copies of the two nodes
+  void append_through_shown_arc(typename GT::Node *p)
+  {
+    if (path_ptr_->is_empty())
+      {
+        path_ptr_->init(p);
+        return;
+      }
+
+    Itor<GT, SA> it(path_ptr_->get_last_node(), sa_);
+    while (g_ptr_->get_tgt_node(dfs_curr(it)) != p)
+      it.next_ne();
+    path_ptr_->append_directed(dfs_curr(it));
   }
 
   /** @brief Depth-first search that finds a cycle reachable from root.
@@ -602,7 +628,9 @@ private:
    */
   bool build_cycle(typename GT::Node *root)
   {
-    return search(root, [this](typename GT::Node *v) { return build_loop(v); },
+    return search(root,
+                  [this](typename GT::Node *v, typename GT::Arc *a)
+                  { return build_loop(v, a); },
       [this](typename GT::Node *v)
       {
         if (low<GT>(v) != df<GT>(v))  // not the first visited node of the block?
@@ -615,12 +643,13 @@ private:
       });
   }
 
-  // Puts in path_ptr_ the loop v -> v
-  [[gnu::noinline]] bool build_loop(typename GT::Node *v)
+  // Puts in path_ptr_ the loop a, from v to v: by its arc, and not by its
+  // node, which would take the first loop of v, that the filter may hide
+  [[gnu::noinline]] bool build_loop(typename GT::Node *v, typename GT::Arc *a)
   {
     path_ptr_->empty();
     path_ptr_->init(v);
-    path_ptr_->append_directed(v);
+    path_ptr_->append_directed(a);
     return true;
   }
 
@@ -985,17 +1014,22 @@ public:
     return false;
   }
 
-  /** Finds and constructs a cycle starting from a specific node, if one exists.
+  /** Finds and constructs a cycle that a specific node reaches, if one exists.
 
       Uses Tarjan's algorithm starting from the specified source node to
-      detect a cycle. If a cycle is found that includes the source node,
-      it is stored in the provided path parameter.
+      detect a cycle among the nodes that it reaches. If one is found,
+      it is stored in the provided path parameter; it may not pass
+      through the source node, even if this one is on a cycle.
 
       @param[in] g The directed graph to search for cycles.
       @param[in] src The source node from which to start the cycle search.
       @param[out] path A Path object where the cycle will be stored if found.
-                       The path will form a cycle containing the source node.
-      @return true if a cycle was found starting from src, false otherwise.
+                       The path will form a cycle (start node == end node)
+                       whose nodes src reaches.
+                       If there is no such cycle, path is emptied.
+      @return true if a cycle was found among the nodes that src reaches,
+              false otherwise.
+      @throw domain_error if src is null; path is then as it was.
       @throw bad_alloc if there is not enough memory.
       @see has_cycle(), compute_cycle(const GT &, Path<GT> &)
    */
@@ -1119,9 +1153,9 @@ public:
   /** Invokes the computation of a cycle in a digraph.
 
       @param[in] g the graph on which to compute its blocks.
-      @param[out] path path that defines the cycle.
+      @param[out] path path that defines the cycle. If the graph has none,
+                       path is emptied.
       @return true if the graph contains a cycle; false otherwise.
-      In the latter case the value of path is indeterminate.
       @throw bad_alloc if there is not enough memory.
   */
   [[nodiscard]] bool operator () (const GT &g, Path<GT> &path) const
@@ -1144,11 +1178,15 @@ public:
     return ret;
   }
 
-  /** Computes and returns a cycle starting from a specific node.
+  /** Computes and returns a cycle that a specific node reaches.
+
+      The cycle may not pass through the node, even if this one is on a
+      cycle.
 
       @param[in] g The graph to search for cycles.
       @param[in] src The source node to start the search from (must not be null).
-      @return A Path containing the cycle if found, empty path otherwise.
+      @return A Path containing a cycle whose nodes src reaches, if
+              there is one; an empty path otherwise.
       @throw domain_error if src is null.
       @throw bad_alloc if there is not enough memory.
    */

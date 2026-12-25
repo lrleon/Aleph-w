@@ -55,6 +55,7 @@
 #include <tpl_graph.H>
 #include <tpl_agraph.H>
 #include <tpl_sgraph.H>
+#include <tpl_net.H>
 
 using namespace std;
 using namespace testing;
@@ -692,6 +693,30 @@ TEST_F(PathTest, PathIterator)
   EXPECT_EQ(node_count, 3);
 }
 
+// On the last node both threw overflow_error, instead of giving no arc
+TEST_F(PathTest, PairsAndTuplesOfEachNode)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+  path.append(arcs[1]);
+
+  Path<Graph>::Iterator it(path);
+  for (size_t i = 0; i < 3; ++i, it.next())
+    {
+      SCOPED_TRACE(testing::Message() << "node " << i);
+      Graph::Arc * const arc = i < 2 ? arcs[i] : nullptr;
+      EXPECT_EQ(it.get_pair(), std::make_pair(nodes[i], arc));
+      EXPECT_EQ(it.get_tuple(), std::make_tuple(nodes[i], arc));
+      EXPECT_EQ(it.get_tuple_ne(), it.get_tuple());
+    }
+  EXPECT_THROW((void) it.get_pair(), std::overflow_error);
+  EXPECT_THROW((void) it.get_tuple(), std::overflow_error);
+
+  const Path<Graph> empty(g);
+  EXPECT_THROW((void) Path<Graph>::Iterator(empty).get_pair(), std::overflow_error);
+  EXPECT_THROW((void) Path<Graph>::Iterator(empty).get_tuple(), std::overflow_error);
+}
+
 TEST_F(PathTest, PathNodesList)
 {
   Path<Graph> path(g, nodes[0]);
@@ -720,6 +745,43 @@ TEST_F(PathTest, PathCopyConstruction)
 
   Path<Graph> copy(path);
   EXPECT_EQ(copy.size(), path.size());
+}
+
+// On a path with nodes it added another one, without an arc to it
+TEST_F(PathTest, InitLeavesThePathWithItsFirstNodeAlone)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+  path.init(nodes[2]);
+  EXPECT_TRUE(path.check());
+  EXPECT_EQ(path.size(), 1u);
+  EXPECT_EQ(path.get_first_node(), nodes[2]);
+  path.append(arcs[2]);
+  EXPECT_TRUE(path.check());
+  EXPECT_EQ(path.get_last_node(), nodes[3]);
+}
+
+// A path without a graph, as an attribute that gets one later, threw
+// domain_error when it was assigned one
+TEST_F(PathTest, AssignmentToAPathWithoutAGraph)
+{
+  Path<Graph> path(g, nodes[0]);
+  path.append(arcs[0]);
+
+  Path<Graph> copy;
+  copy = path;
+  EXPECT_TRUE(copy.inside_graph(g));
+  EXPECT_TRUE(copy == path);
+
+  const Path<Graph> & same = copy;
+  copy = same;
+  EXPECT_TRUE(copy == path);
+
+  const Path<Graph> none;
+  copy = none;
+  EXPECT_TRUE(copy.is_empty());
+  copy = path;
+  EXPECT_TRUE(copy == path);
 }
 
 TEST_F(PathTest, PathMoveConstruction)
@@ -784,6 +846,40 @@ TEST_F(PathTest, IsNotCycle)
   path.append(arcs[1]);
 
   EXPECT_FALSE(path.is_cycle());
+}
+
+// A path built without a graph takes one, empty or from a node, and so does
+// one whose node init() set without a graph, which is emptied; a path with
+// nodes is emptied when it takes another graph. set_graph() threw that the
+// graph had not been specified, so that a path built without a graph could
+// never take one
+TEST_F(PathTest, APathWithoutAGraphTakesOne)
+{
+  Path<Graph> path;
+  EXPECT_NO_THROW(path.set_graph(g));
+  EXPECT_TRUE(path.inside_graph(g));
+  EXPECT_TRUE(path.is_empty());
+
+  Path<Graph> from_a_node;
+  EXPECT_NO_THROW(from_a_node.set_graph(g, nodes[0]));
+  EXPECT_TRUE(from_a_node.inside_graph(g));
+  ASSERT_EQ(from_a_node.size(), 1u);
+  EXPECT_EQ(from_a_node.get_first_node(), nodes[0]);
+  from_a_node.append(arcs[0]);
+  EXPECT_EQ(from_a_node.get_last_node(), nodes[1]);
+
+  Path<Graph> started;
+  started.init(nodes[2]);
+  EXPECT_NO_THROW(started.set_graph(g));
+  EXPECT_TRUE(started.inside_graph(g));
+  EXPECT_TRUE(started.is_empty());
+
+  Graph other;
+  auto p = other.insert_node(7);
+  from_a_node.set_graph(other, p);
+  EXPECT_TRUE(from_a_node.inside_graph(other));
+  ASSERT_EQ(from_a_node.size(), 1u);
+  EXPECT_EQ(from_a_node.get_first_node(), p);
 }
 
 // =============================================================================
@@ -1356,6 +1452,12 @@ namespace
 {
   template <class A, class B>
   constexpr bool can_swap = requires (A & a, B & b) { a.swap(b); };
+
+  template <class A, class B>
+  constexpr bool can_move_to = requires (A & a, B && b) { a = std::move(b); };
+
+  /// A class that is only declared
+  struct Unknown;
 }
 
 // A digraph took the swap of its base graph, which also takes an undirected
@@ -1438,6 +1540,85 @@ TYPED_TEST(DirectedFlag, GoesWithTheArcs)
   EXPECT_EQ(other.get_num_arcs(), 0u);
   EXPECT_EQ(other.get_num_arcs(r), 0u);
   EXPECT_EQ(other.get_num_arcs(s), 0u);
+}
+
+// A graph swapped with a digraph, which was left saying that it was not
+// directed, and its next arcs went in the lists of both ends; and so was one
+// that was moved to a graph. Now the swap does not compile, and the digraph
+// is left empty, and directed
+TYPED_TEST(DirectedFlag, StaysWithTheDigraph)
+{
+  using G = TypeParam;
+  using D = Digraph<G>;
+  struct Derived : D {};
+  static_assert(can_swap<G, G> and can_swap<D, D>);
+  static_assert(not can_swap<G, D> and not can_swap<D, G>);
+  static_assert(not can_swap<G, Derived>);
+
+  // The digraph that is moved is one that the graph can reach
+  struct Hidden : private D {};
+  static_assert(can_move_to<G, G> and can_move_to<G, D> and can_move_to<G, Derived> and can_move_to<G, const D>);
+  static_assert(not can_move_to<G, Hidden> and not can_move_to<G, Unknown> and not can_move_to<G, int>);
+
+  auto fill = [] (D & d)
+    {
+      auto p = d.insert_node(1);
+      auto q = d.insert_node(2);
+      d.insert_arc(p, q, 1);
+      EXPECT_EQ(d.get_num_arcs(p), 1u);
+      EXPECT_EQ(d.get_num_arcs(q), 0u); // a directed arc is only in its source
+    };
+  auto expect_moved = [&fill] (G & g, D & d)
+    {
+      EXPECT_TRUE(g.is_digraph()); // as its arcs are
+      EXPECT_EQ(g.get_num_nodes(), 2u);
+      EXPECT_EQ(g.get_num_arcs(), 1u);
+      EXPECT_TRUE(d.is_digraph());
+      EXPECT_EQ(d.get_num_nodes(), 0u);
+      EXPECT_EQ(d.get_num_arcs(), 0u);
+      fill(d);
+    };
+
+  D d;
+  fill(d);
+  G g(std::move(d));
+  expect_moved(g, d);
+
+  G h;
+  auto loop = h.insert_node(3);
+  h.insert_arc(loop, loop, 1);
+  h = std::move(d);
+  expect_moved(h, d);
+
+  G & same = h;
+  h = std::move(same);
+  EXPECT_EQ(h.get_num_nodes(), 2u);
+  EXPECT_EQ(h.get_num_arcs(), 1u);
+
+  // A digraph that does not change is copied, as before
+  const D fixed(std::move(d));
+  for (const bool directed : {false, true})
+    {
+      G copy;
+      copy.set_digraph(directed);
+      copy.get_cookie() = &copy;
+      copy = std::move(fixed);
+      EXPECT_EQ(copy.is_digraph(), directed); // as it was
+      EXPECT_EQ(copy.get_cookie(), &copy);
+      EXPECT_EQ(copy.get_num_arcs(), 1u);
+      EXPECT_EQ(fixed.get_num_arcs(), 1u);
+    }
+}
+
+// A graph that a class takes as its base does not give it a constructor
+// from a digraph: a network has to count the arcs of its nodes
+TEST(DigraphSwap, ANetworkIsNotBuiltFromADigraph)
+{
+  using Net = Net_Graph<Net_Node<int>, Net_Arc<int, int>>;
+  using Net_Digraph = Digraph<Array_Graph<Net_Node<int>, Net_Arc<int, int>>>;
+  static_assert(not std::is_constructible_v<Net, Net_Digraph>);
+  static_assert(not std::is_assignable_v<Net &, Net_Digraph>);
+  static_assert(std::is_move_constructible_v<Net>);
 }
 
 // =============================================================================

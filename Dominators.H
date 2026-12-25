@@ -747,13 +747,11 @@ namespace Aleph
   template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
   class Lengauer_Tarjan_Post_Dominators
   {
-    SA sa;
-
     using Node = typename GT::Node;
     using Arc = typename GT::Arc;
 
     GT rev;
-    Lengauer_Tarjan_Dominators<GT, SA> dom;
+    Lengauer_Tarjan_Dominators<GT, SA> dom; // and its filter, the only one
 
     GT *gptr = nullptr;
     Node *exit_ptr = nullptr;
@@ -827,10 +825,10 @@ namespace Aleph
      *
      *  @param __sa Arc filter functor. Defaults to Dft_Show_Arc<GT>.
      *  @throw bad_alloc if there is not enough memory for the arrays.
-     *  @throw anything that the copy or the move of the filter throws.
+     *  @throw anything that the move of the filter throws.
      */
     Lengauer_Tarjan_Post_Dominators(SA __sa = SA())
-      : sa(std::move(__sa)), dom(sa)
+      : dom(std::move(__sa))
     { /* empty */
     }
 
@@ -1026,11 +1024,19 @@ namespace Aleph
     /// @name Accessors
     /// @{
 
-    /** @brief Get the arc filter. */
-    [[nodiscard]] SA &get_filter() noexcept { return sa; }
+    /** @brief Get the arc filter: the one that the computations use, so
+     *  that a change of it shows in the next query, which computes the
+     *  post-dominators again.
+     *
+     *  @note Before 7.11.2, the object kept a copy of the filter that
+     *  this gave, and the computations used another one. */
+    [[nodiscard]] SA &get_filter() noexcept { return dom.get_filter(); }
 
-    /** @brief Get the arc filter (const). */
-    [[nodiscard]] const SA &get_filter() const noexcept { return sa; }
+    /** @brief Get the arc filter (const): the one that the computations use. */
+    [[nodiscard]] const SA &get_filter() const noexcept
+    {
+      return dom.get_filter();
+    }
 
     /** @brief Check if a computation has been performed. */
     [[nodiscard]] bool has_computation() const noexcept { return is_computed; }

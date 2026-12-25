@@ -33,7 +33,8 @@
  * @brief An algorithm that only works with the cookies gives them back.
  *
  * The connectivities and the minimum cut of tpl_kgraph.H, Karger_Min_Cut,
- * the two bipartite matchings of tpl_bipartite.H and the canceling of
+ * the two bipartite matchings of tpl_bipartite.H, the test of Euler of
+ * eulerian.H and the canceling of
  * cycles of tpl_netcost.H keep in the cookies of the graph that they are
  * given what they need while they work: the image of each node in a
  * network or in a graph of their own, or the arc that matches it. Some of
@@ -101,6 +102,7 @@
 #include <tpl_kgraph.H>
 #include <Karger.H>
 #include <tpl_bipartite.H>
+#include <eulerian.H>
 #include <tpl_maxflow.H>
 #include <tpl_netcost.H>
 #include <Blossom.H>
@@ -376,6 +378,12 @@ namespace
     add("Karger_Min_Cut::compute_min_cut_size(), with a number of iterations", [sa, iterations] (GT & g)
       {
         return text_of(Karger_Min_Cut<GT, SA>(Karger_Seed, sa).compute_min_cut_size(g, iterations));
+      });
+
+    add("Test_Eulerian::compute()", [sa] (GT & g)
+      {
+        Test_Eulerian<GT, Dft_Show_Node<GT>, SA> test{Dft_Show_Node<GT>(), SA(sa)};
+        return text_of(int(test.compute(g)));
       });
 
     // Whether a matching takes a digraph is not said: that of the flow reads
@@ -664,6 +672,8 @@ namespace
       }
     if (call.find("atching") != std::string::npos)
       return e.matching;
+    if (call.find("Euler") != std::string::npos)
+      return ""; // eulerian_test.cc looks at what it gives
     return call.find("vertex") != std::string::npos ? e.vertex : e.edge;
   }
 }

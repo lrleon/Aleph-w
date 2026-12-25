@@ -92,6 +92,35 @@ namespace graph_filters
     return shown(hidden, i);
   }
 
+  /// Shows every node, or every arc, and counts its copies
+  struct Counts_Its_Copies
+  {
+    static inline size_t copies = 0; ///< how many there have been
+
+    Counts_Its_Copies() = default;
+
+    /// A copy, which counts
+    Counts_Its_Copies(const Counts_Its_Copies &) noexcept { ++copies; }
+
+    /// A move, which does not
+    Counts_Its_Copies(Counts_Its_Copies &&) noexcept {}
+
+    Counts_Its_Copies & operator = (const Counts_Its_Copies &) = default;
+
+    /// Shows all
+    template <class Item>
+    bool operator () (Item *) const noexcept { return true; }
+  };
+
+  /// The copies of a Counts_Its_Copies that f() makes
+  template <class F>
+  size_t copies_in(F && f)
+  {
+    const size_t before = Counts_Its_Copies::copies;
+    f();
+    return Counts_Its_Copies::copies - before;
+  }
+
   /// Hides the arcs of a mask; copyable, assignable, noexcept
   template <class GT>
   struct Hide_Mask

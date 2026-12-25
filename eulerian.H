@@ -94,8 +94,12 @@
 # ifndef EULERIAN_H
 # define EULERIAN_H
 
+# include <type_traits>
+
 # include <ah-graph-concepts.H>
 
+# include <cookie_guard.H>
+# include <tpl_array.H>
 # include <tpl_graph.H>
 # include <tpl_graph_utils.H>
 
@@ -134,19 +138,55 @@ namespace eulerian_detail
     return d;
   }
 
-  /** @brief Whether the arcs that sa shows are all in one component.
+  /** @brief Whether the arcs that a filter shows are all in one component.
 
       Their ends join the components, in either direction, which is what
-      an Eulerian walk needs besides the degrees; the nodes without arcs
-      do not count, and a graph without arcs has them all together. The
-      cookies of the nodes hold a union-find, and are left null.
+      an Eulerian walk needs besides the degrees. Only the nodes with
+      arcs count: at first each one is a component, and each arc that
+      joins two of them leaves one less. A graph without arcs has them
+      all together.
+
+      The cookies of the nodes hold a union-find meanwhile, null in the
+      hidden ones, and get back what they had. The filter of the nodes can
+      read the cookie of any of them: it is asked once for each node,
+      before the first cookie changes. The filter of the arcs must not
+      read the cookies of the nodes.
+
+      @param g the graph.
+      @param arcs the filter of the arcs: those between two shown nodes.
+      @param with_arcs how many shown nodes have some of those arcs.
+      @return true if the arcs are all in one component.
+      @throw bad_alloc if there is not enough memory for the hidden nodes
+             and for the cookies that the nodes have. Then, and if a
+             filter throws, the cookies are as they were.
    */
-  template <class GT, class SA>
-  bool arcs_are_together(const GT & g, SA & sa)
+  template <class GT, class SN, class SA>
+  bool arcs_are_together(const GT & g,
+                         graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA> & arcs,
+                         const size_t with_arcs)
   {
     using Node = typename GT::Node;
+
+    if (with_arcs < 2)
+      return true; // no arcs, or the loops of a node
+
+    Array<Node *> hidden;
     for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
-      NODE_COOKIE(it.get_curr()) = it.get_curr();
+      if (Node * p = it.get_curr(); not arcs.shows(p))
+        hidden.append(p);
+
+    // If no node has a cookie, to clear them gives them back
+    const bool any_cookie = has_node_cookie(g);
+    const Cookie_Saver<GT> saved_cookies(g, any_cookie, false);
+    const Cookie_Guard<GT> cleared_cookies(g, not any_cookie, false);
+
+    for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+      {
+        Node * p = it.get_curr();
+        NODE_COOKIE(p) = p;
+      }
+    for (size_t i = 0; i < hidden.size(); ++i)
+      NODE_COOKIE(hidden(i)) = nullptr;
 
     auto root = [] (Node * x) noexcept
       {
@@ -162,26 +202,23 @@ namespace eulerian_detail
         return r;
       };
 
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    size_t components = with_arcs;
+    for (Arc_Iterator<GT, SA> it(g, arcs.sa); components > 1 and it.has_curr(); it.next_ne())
       {
-        Node * a = root(g.get_src_node(it.get_curr_ne()));
-        Node * b = root(g.get_tgt_node(it.get_curr_ne()));
-        if (a != b)
-          NODE_COOKIE(a) = b;
-      }
+        Node * p = g.get_src_node(it.get_curr_ne());
+        Node * q = g.get_tgt_node(it.get_curr_ne());
+        if (NODE_COOKIE(p) == nullptr or NODE_COOKIE(q) == nullptr)
+          continue; // an end is hidden
 
-    bool together = true;
-    Node * component = nullptr;
-    for (Arc_Iterator<GT, SA> it(g, sa); together and it.has_curr(); it.next_ne())
-      {
-        Node * r = root(g.get_src_node(it.get_curr_ne()));
-        if (component == nullptr)
-          component = r;
-        together = r == component;
+        p = root(p);
+        q = root(q);
+        if (p != q)
+          {
+            NODE_COOKIE(p) = q;
+            --components;
+          }
       }
-
-    g.reset_cookie_nodes();
-    return together;
+    return components == 1;
   }
 } // namespace eulerian_detail
 
@@ -203,13 +240,22 @@ namespace eulerian_detail
  * - Eulerian path: At most one vertex with out-in=1, at most one with in-out=1
  *
  * @tparam GT Graph type (List_Graph, Array_Graph, etc.)
- * @tparam SN Node filter for iteration (default: show all nodes)
+ * @tparam SN Node filter: the graph is the subgraph of the nodes that it
+ *         shows and of the arcs between them that SA shows; an arc to a
+ *         hidden node does not count (default: show all nodes)
  * @tparam SA Arc filter for iteration (default: show all arcs)
  *
  * ## Complexity
  *
  * - Time: O(V + E) including connectivity check
  * - Space: O(V) for connectivity check
+ *
+ * @note The filter of the nodes finds in the cookies of the nodes, that of
+ *       the one it is asked about and those of the others, what they have
+ *       on entry, and on exit they have it still. The connectivity check
+ *       keeps its data in those cookies, so that the filter of the arcs
+ *       must not read them; in a digraph, the counters of the nodes hold
+ *       the arcs that enter them, and neither filter must read them.
  *
  * @par Example
  * @code
@@ -242,6 +288,17 @@ class Test_Eulerian
   Kept_Filter<SN> sn;
   Kept_Filter<SA> sa;
 
+  /// The arcs of the walk: those that sa shows between two nodes that
+  /// sn shows, which the classification and the walk take alike
+  using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+
+  /// The arcs of g that the two filters show together, through the filter
+  /// of the nodes and a copy of that of the arcs, as the iterators take it
+  Arcs arcs_of(const GT & g) const noexcept(std::is_nothrow_copy_constructible_v<SA>)
+  {
+    return Arcs{&g, sn.get(), sa.get()};
+  }
+
   /**
    * @brief Analyze Eulerian properties of an undirected graph.
    *
@@ -254,14 +311,20 @@ class Test_Eulerian
   {
     assert(not g.is_digraph());
 
+    Arcs arcs = arcs_of(g);
     size_t odd_degree_count = 0;
+    size_t with_arcs = 0; // the nodes that have some arc
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
-      odd_degree_count += eulerian_detail::degree(g, it.get_curr(), sa.get()) % 2;
+      {
+        const size_t deg = eulerian_detail::degree(g, it.get_curr(), arcs);
+        odd_degree_count += deg % 2;
+        with_arcs += deg > 0 ? 1 : 0;
+      }
 
     if (odd_degree_count != 0 and odd_degree_count != 2)
       return Eulerian_Type::None; // more than 2 odd degrees: not Eulerian
 
-    if (not eulerian_detail::arcs_are_together(g, sa.get()))
+    if (not eulerian_detail::arcs_are_together(g, arcs, with_arcs))
       return Eulerian_Type::None;
 
     return odd_degree_count == 0 ? Eulerian_Type::Cycle : Eulerian_Type::Path;
@@ -280,23 +343,26 @@ class Test_Eulerian
   {
     assert(g.is_digraph());
 
+    Arcs arcs = arcs_of(g);
     g.reset_counter_nodes();
 
     // First pass: count in-degrees using node counters
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       NODE_COUNTER(it.get_tgt_node_ne())++;
 
     // Count imbalanced vertices
     size_t start_vertices = 0;   // out - in == 1
     size_t end_vertices = 0;     // in - out == 1
     size_t imbalanced = 0;       // |in - out| > 1
+    size_t with_arcs = 0;        // in + out > 0
 
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
       {
         typename GT::Node * p = it.get_curr();
-        const long out_deg = long(eulerian_detail::degree(g, p, sa.get()));
+        const long out_deg = long(eulerian_detail::degree(g, p, arcs));
         const long in_deg = NODE_COUNTER(p);
         const long diff = out_deg - in_deg;
+        with_arcs += out_deg > 0 or in_deg > 0 ? 1 : 0;
 
         if (diff == 0)
           continue;  // Balanced vertex
@@ -312,7 +378,7 @@ class Test_Eulerian
     if (imbalanced > 0 or not (cycle or (start_vertices == 1 and end_vertices == 1)))
       return Eulerian_Type::None;
 
-    if (not eulerian_detail::arcs_are_together(g, sa.get()))
+    if (not eulerian_detail::arcs_are_together(g, arcs, with_arcs))
       return Eulerian_Type::None;
 
     return cycle ? Eulerian_Type::Cycle : Eulerian_Type::Path;
@@ -340,6 +406,8 @@ public:
    *
    * @param g The graph to test
    * @return Eulerian_Type classification (Cycle, Path, or None)
+   * @throw bad_alloc if there is not enough memory. Then, and if a filter
+   *        throws, the cookies of the nodes are as they were.
    *
    * @par Example
    * @code
@@ -405,16 +473,17 @@ public:
    */
   bool test_degree_only(GT & g)
   {
+    Arcs arcs = arcs_of(g);
     if (g.is_digraph())
       {
         g.reset_counter_nodes();
-        for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+        for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
           NODE_COUNTER(it.get_tgt_node_ne())++;
 
         for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
           {
             typename GT::Node * p = it.get_curr();
-            if (long(eulerian_detail::degree(g, p, sa.get())) != NODE_COUNTER(p))
+            if (long(eulerian_detail::degree(g, p, arcs)) != NODE_COUNTER(p))
               return false;
           }
         return true;
@@ -422,7 +491,7 @@ public:
     else
       {
         for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
-          if (eulerian_detail::degree(g, it.get_curr(), sa.get()) % 2 == 1)
+          if (eulerian_detail::degree(g, it.get_curr(), arcs) % 2 == 1)
             return false;
         return true;
       }
@@ -440,13 +509,22 @@ public:
  * 3. Splicing in sub-tours from vertices with unused edges
  *
  * @tparam GT Graph type (List_Graph, Array_Graph, etc.)
- * @tparam SN Node filter for iteration (default: show all nodes)
+ * @tparam SN Node filter: the graph is the subgraph of the nodes that it
+ *         shows and of the arcs between them that SA shows; an arc to a
+ *         hidden node does not count (default: show all nodes)
  * @tparam SA Arc filter for iteration (default: show all arcs)
  *
  * ## Complexity
  *
  * - Time: O(E)
  * - Space: O(E) for storing the path
+ *
+ * @note The filter of the nodes finds in the cookies of the nodes, that of
+ *       the one it is asked about and those of the others, what they have
+ *       on entry, and on exit they have it still. The filters must not
+ *       read what the algorithm uses: the filter of the arcs, the cookies
+ *       of the nodes; both, in a digraph, the counters of the nodes; and
+ *       both, the arcs' counters and cookies, which the walk resets.
  *
  * @par Example
  * @code
@@ -478,6 +556,17 @@ class Find_Eulerian_Path
   Kept_Filter<SN> sn;
   Kept_Filter<SA> sa;
 
+  /// The arcs of the walk: those that sa shows between two nodes that
+  /// sn shows, which the classification and the walk take alike
+  using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+
+  /// The arcs of g that the two filters show together, through the filter
+  /// of the nodes and a copy of that of the arcs, as the iterators take it
+  Arcs arcs_of(const GT & g) const noexcept(std::is_nothrow_copy_constructible_v<SA>)
+  {
+    return Arcs{&g, sn.get(), sa.get()};
+  }
+
   /**
    * @brief Find starting vertex for Eulerian path/cycle.
    *
@@ -492,18 +581,19 @@ class Find_Eulerian_Path
   {
     typename GT::Node * start = nullptr;
     typename GT::Node * odd_vertex = nullptr;
+    Arcs arcs = arcs_of(g);
 
     if (g.is_digraph())
       {
         // For digraphs, find vertex with out-degree > in-degree (start of path)
         g.reset_counter_nodes();
-        for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+        for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
           NODE_COUNTER(it.get_tgt_node_ne())++;
 
         for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
           {
             typename GT::Node * p = it.get_curr();
-            const long out_deg = long(eulerian_detail::degree(g, p, sa.get()));
+            const long out_deg = long(eulerian_detail::degree(g, p, arcs));
             if (out_deg > 0)
               {
                 if (start == nullptr)
@@ -519,7 +609,7 @@ class Find_Eulerian_Path
         for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
           {
             typename GT::Node * p = it.get_curr();
-            const size_t deg = eulerian_detail::degree(g, p, sa.get());
+            const size_t deg = eulerian_detail::degree(g, p, arcs);
             if (deg > 0)
               {
                 if (start == nullptr)
@@ -548,6 +638,7 @@ class Find_Eulerian_Path
   {
     // Mark all arcs as unused
     g.reset_arcs();
+    Arcs arcs = arcs_of(g);
 
     DynList<typename GT::Arc*> result;
     DynList<typename GT::Arc*> current_path;
@@ -561,7 +652,7 @@ class Find_Eulerian_Path
 
         // Find an unused edge from curr
         typename GT::Arc * unused_arc = nullptr;
-        for (Node_Arc_Iterator<GT, SA> it(curr, sa); it.has_curr(); it.next_ne())
+        for (Node_Arc_Iterator<GT, Arcs> it(curr, arcs); it.has_curr(); it.next_ne())
           {
             typename GT::Arc * arc = it.get_curr();
             if (not IS_ARC_VISITED(arc, Depth_First))
@@ -607,6 +698,7 @@ class Find_Eulerian_Path
   {
     // Mark all arcs as unused
     g.reset_arcs();
+    Arcs arcs = arcs_of(g);
 
     DynList<typename GT::Arc*> result;
     DynList<typename GT::Arc*> current_path;
@@ -620,7 +712,7 @@ class Find_Eulerian_Path
 
         // Find an unused outgoing edge from curr
         typename GT::Arc * unused_arc = nullptr;
-        for (Node_Arc_Iterator<GT, SA> it(curr, sa); it.has_curr(); it.next_ne())
+        for (Node_Arc_Iterator<GT, Arcs> it(curr, arcs); it.has_curr(); it.next_ne())
           {
             typename GT::Arc * arc = it.get_curr();
             if (not IS_ARC_VISITED(arc, Depth_First))
