@@ -15,6 +15,9 @@
 #include <tpl_maxflow.H>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <random>
 #if defined(_WIN32)
@@ -510,6 +513,136 @@ TEST_F(NetUtilsTest, NetworkToJsonString)
 }
 
 
+namespace
+{
+  /// An amount in cents, which converts to them and is written in units
+  struct Cents
+  {
+    int cents; ///< the amount
+
+    /// The cents
+    operator int() const { return cents; }
+
+    /// Writes the units
+    friend std::ostream & operator << (std::ostream & out, Cents & c) { return out << c.cents / 100.0; }
+  };
+}
+
+namespace
+{
+  /// Numbers with a mark for each thousand, and another one for the fraction
+  class Marked_Numbers : public std::numpunct<char>
+  {
+    char thousand, fraction;
+
+    char do_thousands_sep() const override { return thousand; }
+    char do_decimal_point() const override { return fraction; }
+    std::string do_grouping() const override { return "\3"; }
+
+  public:
+    /// With those marks
+    Marked_Numbers(const char t, const char f) : thousand(t), fraction(f) {}
+  };
+
+  /// The global locale, with those marks, while it lives
+  class Global_Numbers
+  {
+    std::locale before;
+
+  public:
+    /// With those marks
+    Global_Numbers(const char t, const char f)
+      : before(std::locale::global(std::locale(std::locale::classic(), new Marked_Numbers(t, f))))
+    {}
+
+    ~Global_Numbers() { std::locale::global(before); }
+
+    Global_Numbers(const Global_Numbers &) = delete;
+    Global_Numbers & operator = (const Global_Numbers &) = delete;
+  };
+
+  /// All that a file has
+  std::string text_of(const std::filesystem::path & path)
+  {
+    std::ifstream file(path);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  }
+}
+
+// The numbers of a file, and of the labels of its arcs, are those of its
+// format, whatever the global locale of the program: with one that marks
+// the thousands, 1234.5 was 1,234.5, or 1.234,5, and the node 1000, 1,000
+TEST_F(NetUtilsTest, TheFilesDoNotHaveTheNumbersOfTheGlobalLocale)
+{
+  TestNet net;
+  auto first = net.insert_node(), last = first;
+  for (int i = 1; i <= 1001; ++i)
+    {
+      auto p = net.insert_node();
+      net.insert_arc(last, p, 1234.5);
+      last = p;
+    }
+  auto files = [&]
+    {
+      export_network_to_dot(net, dot_file.string());
+      export_network_to_json(net, json_file.string());
+      export_network_to_dimacs(net, dimacs_file.string());
+      return text_of(dot_file) + network_to_dot_string(net) + text_of(json_file)
+             + network_to_json_string(net) + text_of(dimacs_file);
+    };
+  const std::string want = files();
+  EXPECT_NE(want.find("999 -> 1000 [label=\"0/1234.5\""), std::string::npos);
+  for (const auto & [thousand, fraction] : {std::pair(',', '.'), std::pair('.', ',')})
+    {
+      SCOPED_TRACE(testing::Message() << "1" << thousand << "234" << fraction << "5");
+      const Global_Numbers _(thousand, fraction);
+      EXPECT_TRUE(files() == want);
+      EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
+    }
+
+  // One that an older version wrote with those marks still loads there
+  const Global_Numbers _(',', '.');
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 1,234\n";
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
+}
+
+// An infinite capacity was written as inf, which is no JSON
+TEST_F(NetUtilsTest, JsonHasNoInfiniteNumber)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  TestNet net;
+  auto a = net.insert_node(), b = net.insert_node(), c = net.insert_node();
+  net.insert_arc(a, b, inf);
+  net.insert_arc(b, c, 2.5);
+  net.insert_arc(a, c, inf)->flow = inf;
+  net.insert_arc(a, c, 1)->flow = std::numeric_limits<double>::quiet_NaN();
+  export_network_to_json(net, json_file.string());
+  std::ifstream file(json_file);
+  const std::string saved((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+  const std::string json = network_to_json_string(net);
+  EXPECT_EQ(saved, json);
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 1, \"cap\": null, \"flow\": 0}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 1, \"tgt\": 2, \"cap\": 2.5, \"flow\": 0}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 2, \"cap\": null, \"flow\": null}"), std::string::npos) << json;
+  EXPECT_NE(json.find("{\"src\": 0, \"tgt\": 2, \"cap\": 1, \"flow\": null}"), std::string::npos) << json;
+  EXPECT_EQ(json.find("inf"), std::string::npos) << json;
+  EXPECT_EQ(json.find("nan"), std::string::npos) << json;
+
+  // A capacity of a byte is a number, and not a character
+  Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, unsigned char>> bytes;
+  auto u = bytes.insert_node(), v = bytes.insert_node();
+  bytes.insert_arc(u, v, 65, 10);
+  EXPECT_NE(network_to_json_string(bytes).find("\"cap\": 65, \"flow\": 10}"), std::string::npos);
+
+  // and another type is written by its operator <<, which may change it
+  Cents price{1250};
+  std::ostringstream out;
+  net_utils_detail::write_json_number(out, price);
+  EXPECT_EQ(out.str(), "12.5");
+}
+
+
 //==============================================================================
 // DIMACS Export/Import Tests
 //==============================================================================
@@ -592,6 +725,93 @@ TEST_F(NetUtilsTest, DimacsImportRejectsMalformedFiles)
       EXPECT_THROW(import_network_from_dimacs<TestNet>(dimacs_file.string()),
                    std::runtime_error) << text;
     }
+}
+
+
+// A capacity that does not fit in the type of the flow was cut down to its
+// bits: 2^32 + 1 was 1 in an int
+TEST_F(NetUtilsTest, DimacsImportRejectsACapacityThatDoesNotFit)
+{
+  using IntNet = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, int>>;
+  auto load = [this] (const std::string & cap)
+    {
+      std::ofstream(dimacs_file) << "p max 2 1\na 1 2 " << cap << "\n";
+      return import_network_from_dimacs<IntNet>(dimacs_file.string());
+    };
+
+  for (const char * cap : {"0", "7", "2147483647"})
+    EXPECT_EQ(std::to_string(load(cap).get_first_arc()->cap), cap);
+  EXPECT_EQ(load("+7\r").get_first_arc()->cap, 7);
+  for (const char * cap : {"2147483648", "4294967295", "4294967296", "4294967297", "9223372036854775807",
+                           "-2147483649", "9223372036854775808", "2.5", "5x", "x", "+", "-", "+-0", ""})
+    EXPECT_THROW((void) load(cap), std::runtime_error) << cap;
+
+  // In a double, as in the other tests, any capacity of the format fits
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 4294967297\n";
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 4294967297.0);
+  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 x\n";
+  EXPECT_THROW((void) import_network_from_dimacs<TestNet>(dimacs_file.string()), std::runtime_error);
+}
+
+namespace
+{
+  /// Saves in DIMACS an arc of each capacity, with a flow of type F, and
+  /// loads it: those of an unsigned flow from 2^63 on were written as
+  /// negative numbers
+  template <typename F>
+  void dimacs_keeps(const std::filesystem::path & file, std::initializer_list<F> caps)
+  {
+    using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+    for (const F cap : caps)
+      {
+        Net net;
+        auto a = net.insert_node(), b = net.insert_node();
+        net.insert_arc(a, b, cap);
+        export_network_to_dimacs(net, file.string());
+        EXPECT_EQ(import_network_from_dimacs<Net>(file.string()).get_first_arc()->cap, cap);
+      }
+
+    // A negative number is no capacity of an unsigned flow, nor one more
+    // than the largest
+    std::ostringstream most;
+    most << +std::numeric_limits<F>::max();
+    for (const std::string & cap : {std::string("-1"), most.str() + "0"})
+      {
+        std::ofstream(file) << "p max 2 1\na 1 2 " << cap << "\n";
+        EXPECT_THROW((void) import_network_from_dimacs<Net>(file.string()), std::runtime_error) << cap;
+      }
+  }
+}
+
+TEST_F(NetUtilsTest, DimacsKeepsEveryCapacityOfAnUnsignedFlow)
+{
+  constexpr unsigned long long most = std::numeric_limits<unsigned long long>::max();
+  dimacs_keeps<unsigned long long>(dimacs_file, {0, 7, most / 2, most / 2 + 1, most - 1, most});
+  dimacs_keeps<unsigned int>(dimacs_file, {0, 65, 2147483648U, 4294967295U});
+  dimacs_keeps<unsigned char>(dimacs_file, {0, 10, 65, 255});
+  dimacs_keeps<bool>(dimacs_file, {false, true});
+}
+
+// The format has only integers: an infinite capacity was written as another
+// number, which no network took back
+TEST_F(NetUtilsTest, DimacsHasNoInfiniteCapacity)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const double cap : {inf, std::numeric_limits<double>::quiet_NaN(), 0x1p63, 1e300})
+    {
+      std::filesystem::remove(dimacs_file);
+      TestNet net;
+      auto a = net.insert_node(), b = net.insert_node();
+      net.insert_arc(a, b, 1.0)->cap = cap;
+      EXPECT_THROW(export_network_to_dimacs(net, dimacs_file.string()), std::runtime_error) << cap;
+      EXPECT_FALSE(std::filesystem::exists(dimacs_file)) << cap;
+    }
+  const double most = 0x1.fffffffffffffp62; // the largest that fits
+  TestNet net;
+  auto a = net.insert_node(), b = net.insert_node();
+  net.insert_arc(a, b, most);
+  export_network_to_dimacs(net, dimacs_file.string());
+  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, most);
 }
 
 

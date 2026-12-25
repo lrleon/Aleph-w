@@ -582,6 +582,9 @@ inline std::string dot_escape_string(const std::string &s)
   return out.str();
 }
 
+/// The text s in XML: its markup escaped, and each control character that
+/// XML 1.0 does not have, not even escaped, in the place of the replacement
+/// character U+FFFD
 inline std::string xml_escape_string(const std::string &s)
 {
   std::ostringstream out;
@@ -605,11 +608,7 @@ inline std::string xml_escape_string(const std::string &s)
         break;
       default:
         if (c < 0x20 and c != '\n' and c != '\r' and c != '\t')
-          {
-            const char *hex = "0123456789ABCDEF";
-            out << "&#x";
-            out << hex[(c >> 4) & 0xF] << hex[c & 0xF] << ";";
-          }
+          out << "&#xFFFD;";
         else
           out << static_cast<char>(c);
         break;

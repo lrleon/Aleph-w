@@ -146,6 +146,34 @@ namespace Aleph
 
     Arc_Writer & arc_writer;
 
+    // The attributes of the element where the reader is, where it stays
+    static DynArray <Attr> read_attributes(xmlpp::TextReader & reader)
+    {
+      DynArray <Attr> attrs;
+      if (not reader.has_attributes())
+        return attrs;
+
+      reader.move_to_first_attribute();
+      do
+        {
+          Attr & attr = attrs.append();
+          attr.name = reader.get_name();
+          attr.value = reader.get_value();
+        }
+      while (reader.move_to_next_attribute());
+      reader.move_to_element();
+      return attrs;
+    }
+
+    // The place of the attribute of that name, or how many there are
+    static size_t place_of(const DynArray <Attr> & attrs, const char * name)
+    {
+      size_t i = 0;
+      while (i < attrs.size() and attrs.access(i).name != name)
+        ++i;
+      return i;
+    }
+
     GT read_graph(xmlpp::TextReader & reader)
     {
       GT g;
@@ -155,62 +183,44 @@ namespace Aleph
 
       while(reader.read())
         {
+          // An end tag has the name of its element: a node with one was two
+          if (reader.get_node_type() != xmlpp::TextReader::Element)
+            continue;
+
           if (reader.get_name() == node_name)
             {
               typename GT::Node * p = g.insert_node();
               map.insert(num_nodes++, p);
 
-              if (not reader.has_attributes())
-                continue;
-
-              reader.move_to_first_attribute();
-
-              DynArray <Attr> attrs;
-
-              do 
-                {
-                  Attr & attr = attrs.append();
-                  attr.name = reader.get_name();
-                  attr.value = reader.get_value();
-                }
-              while (reader.move_to_next_attribute());
-
-              node_reader(g, p, attrs);
-
-              reader.move_to_element();
-           }
+              if (DynArray <Attr> attrs = read_attributes(reader); attrs.size() > 0)
+                node_reader(g, p, attrs);
+            }
 
           else if (reader.get_name() == arc_name)
             {
-              assert(reader.has_attributes());
-              reader.move_to_first_attribute();
-              size_t src = std::atol(reader.get_value().c_str());
-              bool test = reader.move_to_next_attribute();
-              assert(test);
-              size_t tgt = std::atol(reader.get_value().c_str());
-              test = reader.move_to_next_attribute();
+              const DynArray <Attr> attrs = read_attributes(reader);
+              ah_runtime_error_if(attrs.size() < 2)
+                << "Xml_Graph: an arc has " << attrs.size() << " attributes, and not its two ends";
 
-              typename GT::Arc * a = g.insert_arc(map.find(src), map.find(tgt));
-
-              if (not test)
+              // Its ends are src and tgt, in any order, as write() names
+              // them; without these names, the first two attributes
+              size_t src = place_of(attrs, "src"), tgt = place_of(attrs, "tgt");
+              if (src == attrs.size() or tgt == attrs.size())
                 {
-                  reader.move_to_element();
-                  continue;
+                  src = 0;
+                  tgt = 1;
                 }
 
-              DynArray <Attr> attrs;
+              const size_t src_node = std::atol(attrs.access(src).value.c_str());
+              const size_t tgt_node = std::atol(attrs.access(tgt).value.c_str());
+              typename GT::Arc * a = g.insert_arc(map.find(src_node), map.find(tgt_node));
 
-              do 
-                {
-                  Attr & attr = attrs.append();
-                  attr.name = reader.get_name();
-                  attr.value = reader.get_value();
-                }
-              while (reader.move_to_next_attribute());
-
-              arc_reader(g, a, attrs);
-
-              reader.move_to_element();
+              DynArray <Attr> others;
+              for (size_t i = 0; i < attrs.size(); ++i)
+                if (i != src and i != tgt)
+                  others.append(attrs.access(i));
+              if (others.size() > 0)
+                arc_reader(g, a, others);
             }
         }
       return g;
