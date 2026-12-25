@@ -44,6 +44,7 @@
 # ifndef TPL_AGRAPH_H
 # define TPL_AGRAPH_H
 
+# include <cstddef>
 # include <tpl_dynSetTree.H>
 # include <array_it.H>
 # include <tpl_sgraph.H>
@@ -353,8 +354,8 @@ namespace Aleph
     class Node_Arc_Iterator
     {
       void **arcs = nullptr;
-      long num_arcs = 0;
-      long pos = 0; // the position of the current arc
+      std::ptrdiff_t num_arcs = 0;
+      std::ptrdiff_t pos = 0; // the position of the current arc
       Node *src_node = nullptr;
 
     public:
@@ -371,7 +372,7 @@ namespace Aleph
 
       /// Instantiate an iterator over node src.
       Node_Arc_Iterator(Node *src) noexcept
-        : arcs(src->arc_array), num_arcs(static_cast<long>(src->num_arcs)),
+        : arcs(src->arc_array), num_arcs(static_cast<std::ptrdiff_t>(src->num_arcs)),
           src_node(src)
       {
         // empty
@@ -392,8 +393,14 @@ namespace Aleph
         return has_curr() and pos == num_arcs - 1;
       }
 
-      /// Return the position of the current arc, counted from 0.
-      long get_pos() const noexcept { return pos; }
+      /** Return the position of the current arc, counted from 0.
+
+          The position is a `std::ptrdiff_t`: signed, for the -1 before the
+          first arc, and of 64 bits on every 64-bit system. It was a `long`,
+          which has 32 bits on 64-bit Windows; on Linux and on macOS
+          `std::ptrdiff_t` is `long` itself, so nothing changes there.
+      */
+      std::ptrdiff_t get_pos() const noexcept { return pos; }
 
       /** Return the current arc.
 
@@ -456,7 +463,7 @@ namespace Aleph
 
       /// Put the iterator on position new_pos; the number of arcs is the
       /// position past the last one.
-      void set_pos(const long new_pos) noexcept { pos = new_pos; }
+      void set_pos(const std::ptrdiff_t new_pos) noexcept { pos = new_pos; }
 
       /// Put the iterator past the last arc.
       void end() noexcept { pos = num_arcs; }

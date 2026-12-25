@@ -100,6 +100,7 @@
 
 # include <ah-graph-concepts.H>
 
+# include <cstddef>
 # include <fstream>
 # include <sstream>
 # include <string>
@@ -134,9 +135,16 @@ namespace Aleph {
   }
 
 
+  /** Search a node in an array, from its first entry on.
+
+      @param[in] nodes the array of nodes
+      @param[in] p the node to search
+      @return the position of `p` in the array, as `sequential_search()`
+      gives it
+  */
   template <AlephGraph GT>
-  static int search_node(DynArray<typename GT::Node *> & nodes,
-                         typename GT::Node * p) noexcept
+  static std::ptrdiff_t search_node(DynArray<typename GT::Node *> & nodes,
+                                    typename GT::Node * p) noexcept
   {
     return sequential_search(nodes, p, 0, nodes.size() - 1);
   }

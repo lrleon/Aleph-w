@@ -328,7 +328,8 @@ namespace Aleph
       ah_domain_error_if(i < 0 or i >= static_cast<long>(nodes.size()) or
                          nodes(i) != p)
         << "Floyd_All_Shortest_Paths::index_node() node not found";
-      return i;
+      // It fits: the two matrices have n x n entries, all in memory.
+      return static_cast<long>(i);
     }
 
   public:
