@@ -70,17 +70,18 @@
  *
  *  ## Time Complexity
  *
- *  - **With binary heap**: O(nm + n² log n)
- *  - **With Fibonacci heap**: O(nm + n² log n)
+ *  - **With lists of arcs and a Fibonacci heap**: O(nm + n² log n)
  *  - **Simple implementation**: O(n²m) or O(n³) for dense graphs
  *
- *  This implementation uses a binary heap, achieving O(nm + n² log n).
+ *  This implementation uses a matrix of weights and a binary heap: each
+ *  phase looks at the weight between each two nodes, and it takes
+ *  O(n³ + nm log n).
  *
  *  ## Comparison with Other Algorithms
  *
  *  | Algorithm      | Time Complexity    | Type          | Guarantee      |
  *  |----------------|-------------------|---------------|----------------|
- *  | Stoer-Wagner   | O(nm + n² log n)  | Deterministic | Exact          |
+ *  | Stoer-Wagner   | O(n³ + nm log n)  | Deterministic | Exact          |
  *  | Karger         | O(n⁴ m)           | Randomized    | High prob.     |
  *  | Karger-Stein   | O(n² log³ n)      | Randomized    | High prob.     |
  *  | Max-Flow       | O(n³) or better   | Deterministic | Exact (s-t)    |
@@ -89,8 +90,8 @@
  *
  *  - **Exact answer required**: Deterministic, always finds true min-cut
  *  - **Weighted graphs**: Handles edge weights naturally
- *  - **Sparse graphs**: O(nm) term dominates, very efficient
- *  - **Small to medium graphs**: Practical for n < 10,000
+ *  - **Dense graphs**: the matrix has an entry for each two nodes
+ *  - **Small to medium graphs**: Practical for a few thousand nodes
  *
  *  ## Limitations
  *
@@ -107,11 +108,14 @@
 
 # include <ah-graph-concepts.H>
 
+# include <cmath>
 # include <limits>
 # include <vector>
 # include <queue>
 # include <functional>
+# include <type_traits>
 # include <htlist.H>
+# include <tpl_array.H>
 # include <tpl_sgraph.H>
 # include <tpl_dynArray.H>
 # include <tpl_graph_utils.H>
@@ -119,6 +123,17 @@
 
 namespace Aleph
 {
+  /// What the minimum cut of Stoer and Wagner uses
+  namespace stoer_wagner_detail
+  {
+    /// The type in which weights of type `W` add up: long long for an
+    /// integer type of fewer bits, in which a few weights that fit did
+    /// not, and `W` else.
+    template <class W>
+    using Weight_Sum = std::conditional_t<std::is_integral_v<W> and (sizeof(W) < sizeof(long long)),
+                                          long long, W>;
+  } // namespace stoer_wagner_detail
+
   /**
       Stoer-Wagner deterministic minimum cut algorithm.
 
@@ -151,6 +166,16 @@ namespace Aleph
       - Comparison (<)
       - Assignment (=)
       - Zero initialization
+
+      The weights must not be negative. Those of an integer type of fewer
+      bits than `long long` add up in `long long`, so that arcs of a great
+      weight, which are not to be cut, do not overflow it, and only the
+      weight of the minimum cut has to fit in the type. Those of an integer
+      type of 64 bits must add up within it, all those of the arcs between
+      two nodes that the filter shows. If the weight, or the sum, does not
+      fit, it throws `std::overflow_error`. With a floating type, an arc that
+      is not to be cut has an infinite weight: a great one would hide, as it
+      rounds, those of the others.
 
       ## Example Usage
 
@@ -210,6 +235,9 @@ namespace Aleph
     using Weight = typename Distance::Distance_Type;
 
   private:
+    // The weight of several arcs
+    using Sum = stoer_wagner_detail::Weight_Sum<Weight>;
+
     Distance distance;
     SA sa;
 
@@ -225,7 +253,7 @@ namespace Aleph
     struct PQEntry
     {
       size_t node_id;
-      Weight priority;
+      Sum priority;
 
       bool operator<(const PQEntry& other) const
       {
@@ -234,15 +262,69 @@ namespace Aleph
     };
 
     // Adjacency matrix for weights (dense representation for efficiency)
-    std::vector<std::vector<Weight>> adj;
+    std::vector<std::vector<Sum>> adj;
     std::vector<SWNode> nodes;
     size_t active_count;
+    int scale = 0; // weights of a floating type add up divided by 2^scale
 
-    // Initialize internal structures from graph
-    void init_from_graph(GT& g)
+    // Adds up in the matrix the weights of the arcs. Integers that add up
+    // beyond Sum throw overflow_error, since then a sum of some of them could
+    // overflow it. It returns a scale with which the finite weights of a
+    // floating type do not add up to more than half its greatest number, so
+    // that a sum is infinite only if it has an infinite weight, or 0 if they
+    // do not as they are
+    int add_up_weights(GT& g)
+    {
+      Sum total = Sum(0); // of the finite ones
+      size_t arcs = 0;
+      for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+      {
+        auto a = it.get_curr();
+        size_t src_id = NODE_COUNTER(g.get_src_node(a));
+        size_t tgt_id = NODE_COUNTER(g.get_tgt_node(a));
+        if (src_id == tgt_id)
+          continue; // no cut has a loop
+
+        // In the type of the weights first: the distance may give another
+        // one, that converts to it
+        const Weight weight = distance(a);
+        Sum w = static_cast<Sum>(weight);
+        if constexpr (std::is_integral_v<Sum>)
+        {
+          if (w > Sum(0))
+          {
+            ah_overflow_error_if(total > std::numeric_limits<Sum>::max() - w)
+              << "Stoer_Wagner_Min_Cut: the weights of the arcs add up beyond their type";
+            total += w;
+          }
+        }
+        else if constexpr (std::is_floating_point_v<Sum>)
+        {
+          if (scale > 0)
+            w = std::ldexp(w, -scale);
+          if (std::isfinite(w))
+            total += w;
+          ++arcs;
+        }
+
+        adj[src_id][tgt_id] += w;
+        adj[tgt_id][src_id] += w;  // Undirected
+      }
+
+      int enough = 0;
+      if constexpr (std::is_floating_point_v<Sum>)
+        if (total > std::numeric_limits<Sum>::max() / 2)
+          for (++enough; arcs > 0; arcs /= 2)
+            ++enough;
+      return enough;
+    }
+
+    // Initialize internal structures from graph; returns what
+    // add_up_weights() does
+    int init_from_graph(GT& g)
     {
       const size_t n = g.get_num_nodes();
-      adj.assign(n, std::vector<Weight>(n, Weight(0)));
+      nodes.clear(); // the members that the last call left, too
       nodes.resize(n);
       active_count = n;
 
@@ -259,20 +341,17 @@ namespace Aleph
       }
 
       // Build adjacency matrix
-      for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
-      {
-        auto a = it.get_curr();
-        size_t src_id = NODE_COUNTER(g.get_src_node(a));
-        size_t tgt_id = NODE_COUNTER(g.get_tgt_node(a));
-        Weight w = distance(a);
-
-        adj[src_id][tgt_id] += w;
-        adj[tgt_id][src_id] += w;  // Undirected
-      }
+      adj.assign(n, std::vector<Sum>(n, Sum(0)));
+      return add_up_weights(g);
     }
 
-    // Maximum Adjacency Search: returns (s, t, cut-of-phase weight)
-    std::tuple<size_t, size_t, Weight> minimum_cut_phase()
+    // Maximum Adjacency Search: returns (s, t, cut-of-phase weight). Of
+    // several nodes with an infinite sum, of an infinite weight or of finite
+    // ones beyond the type, any one will do as the next: if some cut between
+    // s and t is finite, the nodes whose order makes that of t the least one
+    // are those on the other side of it than the node before them, and the
+    // sum of each of these is at most that cut
+    std::tuple<size_t, size_t, Sum> minimum_cut_phase()
     {
       const size_t n = nodes.size();
 
@@ -282,10 +361,10 @@ namespace Aleph
         ++start;
 
       if (start >= n)
-        return {0, 0, Weight(0)};
+        return {0, 0, Sum(0)};
 
       // Priority (sum of weights to nodes in A)
-      std::vector<Weight> key(n, Weight(0));
+      std::vector<Sum> key(n, Sum(0));
       std::vector<bool> in_A(n, false);
 
       // Use priority queue (max-heap)
@@ -299,7 +378,7 @@ namespace Aleph
       // Update priorities for neighbors of start
       for (size_t j = 0; j < n; ++j)
       {
-        if (!nodes[j].merged && !in_A[j] && adj[start][j] > Weight(0))
+        if (!nodes[j].merged && !in_A[j] && adj[start][j] > Sum(0))
         {
           key[j] = adj[start][j];
           pq.push({j, key[j]});
@@ -348,7 +427,7 @@ namespace Aleph
         // Update keys for neighbors of next
         for (size_t j = 0; j < n; ++j)
         {
-          if (!nodes[j].merged && !in_A[j] && adj[next][j] > Weight(0))
+          if (!nodes[j].merged && !in_A[j] && adj[next][j] > Sum(0))
           {
             key[j] += adj[next][j];
             pq.push({j, key[j]});
@@ -357,7 +436,7 @@ namespace Aleph
       }
 
       // Cut-of-phase: weight of edges from last to A
-      Weight cut_weight = key[last];
+      Sum cut_weight = key[last];
 
       return {second_last, last, cut_weight};
     }
@@ -384,11 +463,78 @@ namespace Aleph
       // Clear t's edges
       for (size_t j = 0; j < n; ++j)
       {
-        adj[t][j] = Weight(0);
-        adj[j][t] = Weight(0);
+        adj[t][j] = Sum(0);
+        adj[j][t] = Sum(0);
       }
 
       --active_count;
+    }
+
+    // The weight of the least cut of the phases, of two nodes or more. If
+    // side is not null, it gets the nodes that this cut leaves on the side of
+    // the last node of its phase: those merged into it by then
+    Sum least_cut_of_phases(DynList<Node*>* side)
+    {
+      Sum best_cut = Sum(0);
+      for (bool first = true; active_count > 1; first = false)
+      {
+        auto [s, t, cut_weight] = minimum_cut_phase();
+
+        // The first cut is the best one so far whatever its weight, which
+        // may be infinite, or of a type without a greatest number
+        if (first or cut_weight < best_cut)
+        {
+          best_cut = cut_weight;
+          if (side != nullptr)
+            *side = nodes[t].members;
+        }
+
+        merge_nodes(s, t);
+      }
+
+      return best_cut;
+    }
+
+    // The weight of the minimum cut of g, of two nodes or more, divided by
+    // 2^scale, and its side as least_cut_of_phases() gives it
+    Sum least_cut(GT& g, DynList<Node*>* side)
+    {
+      scale = 0;
+      [[maybe_unused]] const int enough = init_from_graph(g);
+      Sum best_cut = least_cut_of_phases(side);
+
+      // A finite cut is less than any sum beyond the type, which is infinite.
+      // Without a finite one, the weights divided by a power of two tell the
+      // cuts that have only such a sum from those with an infinite weight.
+      // Not before: divided, the least weights are 0
+      if constexpr (std::is_floating_point_v<Sum>)
+        if (enough > 0 and std::isinf(best_cut))
+        {
+          scale = enough;
+          init_from_graph(g);
+          best_cut = least_cut_of_phases(side);
+        }
+
+      return best_cut;
+    }
+
+    // The weight of the minimum cut in the type of the weights, or
+    // overflow_error if it does not fit: an infinite one has an arc of
+    // infinite weight, and fits
+    Weight to_weight(Sum cut_weight) const
+    {
+      bool fits = true;
+      if constexpr (not std::is_same_v<Sum, Weight>)
+        fits = cut_weight <= Sum(std::numeric_limits<Weight>::max());
+      else if constexpr (std::is_floating_point_v<Sum>)
+      {
+        const bool finite = std::isfinite(cut_weight);
+        cut_weight = std::ldexp(cut_weight, scale);
+        fits = not finite or std::isfinite(cut_weight);
+      }
+      ah_overflow_error_if(not fits)
+        << "Stoer_Wagner_Min_Cut: the weight of the minimum cut does not fit in the type of the weights";
+      return static_cast<Weight>(cut_weight);
     }
 
   public:
@@ -423,9 +569,18 @@ namespace Aleph
      *  @return Weight of the minimum cut
      *
      *  @throw std::domain_error if graph has fewer than 2 nodes
+     *  @throw std::overflow_error if the weight of the minimum cut does not
+     *         fit in its type, or if the weights, integers of 64 bits, do
+     *         not add up within it. Then the two sides and the cut are
+     *         empty.
      *
-     *  @note Time complexity: O(nm + n² log n) with binary heap
+     *  @note Time complexity: O(n³ + nm log n)
      *  @note Space complexity: O(n²) for adjacency matrix
+     *  @note Before 7.11.2 the weights added up in their type: with arcs of
+     *        weight 1e9 in an `int` the cut could be another one, of weight
+     *        0 or of a negative one. If every cut had an arc of infinite
+     *        weight, that of the minimum one was the greatest finite number,
+     *        and a side was empty.
      */
     Weight operator()(GT& g,
                       DynList<Node*>& vs,
@@ -439,69 +594,28 @@ namespace Aleph
       vt.empty();
       cut.empty();
 
-      init_from_graph(g);
+      DynList<Node*> side;
+      const Weight best_cut = to_weight(least_cut(g, &side));
 
-      Weight best_cut = std::numeric_limits<Weight>::max();
-
-      // Main loop: n-1 phases
-      while (active_count > 1)
-      {
-        auto [s, t, cut_weight] = minimum_cut_phase();
-        (void)s;  // Suppress unused warning
-
-        if (cut_weight < best_cut)
-          best_cut = cut_weight;
-
-        // Merge s and t
-        merge_nodes(s, t);
-      }
-
-      // Reconstruct partitions
-      // The best cut separates nodes[best_t].members from the rest
-      // But nodes have been merged, so we need to track this differently
-
-      // Rebuild: run algorithm again but stop at best cut
-      init_from_graph(g);
-
-      Weight target_cut = best_cut;
-      DynList<Node*> cut_side;
-
-      while (active_count > 1)
-      {
-        auto [s, t, cut_weight] = minimum_cut_phase();
-
-        if (cut_weight == target_cut && cut_side.is_empty())
-        {
-          // This is our target cut - save t's side
-          for (auto p : nodes[t].members)
-            cut_side.append(p);
-        }
-
-        merge_nodes(s, t);
-      }
-
-      // Build partitions
-      for (auto p : cut_side)
-        vt.append(p);
+      // Build partitions; the counter of each node is its place among them
+      Array<bool> in_side(n, false);
+      for (auto p : side)
+        in_side(static_cast<size_t>(NODE_COUNTER(p))) = true;
 
       for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
       {
         auto p = it.get_curr();
-        if (!cut_side.exists([p](Node* q) { return p == q; }))
+        if (not in_side(static_cast<size_t>(NODE_COUNTER(p))))
           vs.append(p);
       }
+      vt.swap(side);
 
       // Find cut arcs
       for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
       {
         auto a = it.get_curr();
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-
-        bool src_in_vs = vs.exists([src](Node* p) { return p == src; });
-        bool tgt_in_vs = vs.exists([tgt](Node* p) { return p == tgt; });
-
-        if (src_in_vs != tgt_in_vs)
+        if (in_side(static_cast<size_t>(NODE_COUNTER(g.get_src_node(a))))
+            != in_side(static_cast<size_t>(NODE_COUNTER(g.get_tgt_node(a)))))
           cut.append(a);
       }
 
@@ -514,7 +628,8 @@ namespace Aleph
      *  this method is slightly more efficient.
      *
      *  @param[in] g Input graph
-     *  @return Weight of the minimum cut
+     *  @return Weight of the minimum cut; 0 if the graph has fewer than 2 nodes
+     *  @throw std::overflow_error as the search of the cut.
      */
     Weight min_cut_weight(GT& g)
     {
@@ -522,18 +637,7 @@ namespace Aleph
       if (n < 2)
         return Weight(0);
 
-      init_from_graph(g);
-
-      Weight best_cut = std::numeric_limits<Weight>::max();
-
-      while (active_count > 1)
-      {
-        auto [s, t, cut_weight] = minimum_cut_phase();
-        best_cut = std::min(best_cut, cut_weight);
-        merge_nodes(s, t);
-      }
-
-      return best_cut;
+      return to_weight(least_cut(g, nullptr));
     }
   };
 
