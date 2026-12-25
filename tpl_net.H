@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <cstdint>
 #include <limits>
 #include <set>
 #include <tuple>
@@ -263,6 +264,145 @@ bool fills_each_arc(typename Net::Node * p, const typename Net::Flow_Type & tol)
       return false;
   return true;
 }
+
+/** @brief Whether the excess of a node is kept exactly for a flow of type
+    `Flow_Type`: an integer of 64 bits or fewer, but `bool`.
+
+    @tparam Flow_Type Type of the flows.
+*/
+template <typename Flow_Type>
+inline constexpr bool exact_excess =
+  std::is_integral_v<Flow_Type> and not std::is_same_v<std::remove_cv_t<Flow_Type>, bool>
+  and std::numeric_limits<Flow_Type>::digits <= 64;
+
+/** @brief The excess of a node, the flow into it less that out of it, for
+    a flow that is neither floating nor an integer of 64 bits or fewer: a
+    number of the type of the flow, with its own arithmetic.
+
+    @tparam Flow_Type Type of the flows.
+*/
+template <typename Flow_Type, bool = exact_excess<Flow_Type>>
+struct Excess
+{
+  Flow_Type units{0};  ///< The excess
+
+  /** @brief Adds a flow.
+      @param[in] flow The flow of an arc into the node. */
+  void add(const Flow_Type & flow)
+  {
+    units += flow;
+  }
+
+  /** @brief Takes a flow.
+      @param[in] flow The flow of an arc out of the node. */
+  void take(const Flow_Type & flow)
+  {
+    units -= flow;
+  }
+
+  /** @brief Whether there is an excess to push.
+      @return true if it is above zero. */
+  [[nodiscard]] bool positive() const
+  {
+    return units > Flow_Type{0};
+  }
+
+  /** @brief What an arc takes of the excess, which is above zero.
+      @param[in] room The flow that the arc still takes.
+      @return The smaller of the excess and `room`. */
+  [[nodiscard]] Flow_Type upto(const Flow_Type & room) const
+  {
+    return std::min(room, units);
+  }
+
+  /** @brief Whether two excesses are the same.
+      @param[in] other The other excess.
+      @return true if they are equal. */
+  [[nodiscard]] bool operator == (const Excess & other) const
+  {
+    return units == other.units;
+  }
+};
+
+/** @brief The excess of a node with an integer flow of 64 bits or fewer,
+    exactly: a signed number of 128 bits in two words, in two's complement.
+
+    The excess of a node of a preflow may be far beyond the type of the
+    flow, as the first push fills every arc out of the source: two arcs of
+    INT_MAX into a node are already beyond `int`. The flows are added and
+    taken as unsigned numbers modulo 2^128, which no sum of fewer than
+    2^63 flows below 2^64 reaches.
+
+    @tparam Flow_Type Type of the flows.
+*/
+template <typename Flow_Type>
+struct Excess<Flow_Type, true>
+{
+  std::uint64_t lo = 0;  ///< The low word
+  std::uint64_t hi = 0;  ///< The high word, with the sign
+
+  /** @brief Adds the size of a flow.
+      @param[in] size The size. */
+  void add_size(std::uint64_t size) noexcept
+  {
+    lo += size;
+    hi += static_cast<std::uint64_t>(lo < size);  // the carry
+  }
+
+  /** @brief Takes the size of a flow.
+      @param[in] size The size. */
+  void take_size(std::uint64_t size) noexcept
+  {
+    hi -= static_cast<std::uint64_t>(lo < size);  // the borrow
+    lo -= size;
+  }
+
+  /** @brief Adds a flow.
+      @param[in] flow The flow of an arc into the node, not below zero. */
+  void add(const Flow_Type & flow) noexcept
+  {
+    add_size(static_cast<std::uint64_t>(flow));
+  }
+
+  /** @brief Takes a flow.
+      @param[in] flow The flow of an arc out of the node, not below zero. */
+  void take(const Flow_Type & flow) noexcept
+  {
+    take_size(static_cast<std::uint64_t>(flow));
+  }
+
+  /** @brief Whether there is an excess to push.
+      @return true if it is above zero. */
+  [[nodiscard]] bool positive() const noexcept
+  {
+    return (hi >> 63) == 0 and (hi | lo) != 0;
+  }
+
+  /** @brief What an arc takes of the excess, which is above zero.
+      @param[in] room The flow that the arc still takes.
+      @return The smaller of the excess and `room`, which fits in the type
+      of the flow though the excess may not. */
+  [[nodiscard]] Flow_Type upto(const Flow_Type & room) const noexcept
+  {
+    return hi != 0 or static_cast<std::uint64_t>(room) < lo ? room : static_cast<Flow_Type>(lo);
+  }
+
+  /** @brief Whether it is above a number of the type of the flow.
+      @param[in] top The number, not below zero.
+      @return true if the excess is above `top`. */
+  [[nodiscard]] bool above(const Flow_Type & top) const noexcept
+  {
+    return (hi >> 63) == 0 and (hi != 0 or lo > static_cast<std::uint64_t>(top));
+  }
+
+  /** @brief Whether two excesses are the same.
+      @param[in] other The other excess.
+      @return true if they are equal. */
+  [[nodiscard]] bool operator == (const Excess & other) const noexcept
+  {
+    return lo == other.lo and hi == other.hi;
+  }
+};
 }  // namespace net_detail
 
 /** @brief Arc of a flow network implemented with adjacency lists.
@@ -590,37 +730,92 @@ struct Net_Graph : public Array_Graph<NodeT, ArcT>
       node_tolerance() of the flows of the node. Flows that are equal
       balance, also infinite ones, as those of a node of a path of arcs
       of infinite capacity; an infinite flow and a finite one do not.
+
+      With an integer flow of 64 bits or fewer, the flows into a node and
+      those out of it add up exactly, also if the sums go beyond the type
+      of the flow, as those of a node with a large flow that goes around a
+      cycle, or those of a source whose flow does not fit in the type.
+
+      @param[in] node A node of the network.
+      @return true if `node` has arcs and keeps its flow; for a source, if
+      nothing enters it, and for a sink, if nothing leaves it.
   */
   bool check_node(Node *node) const noexcept
   {
     if (not is_connected(node))
       return false;
 
-    auto out_flow = get_out_flow(node);
-    auto in_flow = get_in_flow(node);
-
-    // Use tolerance for floating-point comparison. Equal flows balance,
-    // also infinite ones, whose difference, inf - inf, is NaN
-    const auto eps = check_tolerance(in_flow, out_flow);
-    const auto nearly_zero = [eps](auto x)
+    if constexpr (net_detail::exact_excess<Flow_Type>)
       {
-        return std::abs(x) <= eps;
-      };
-    const auto nearly_equal = [eps](auto a, auto b)
+        const net_detail::Excess<Flow_Type> none;
+        net_detail::Excess<Flow_Type> in, out;
+        add_flows(node, in, out);
+
+        if (is_sink(node))
+          return out == none and (in.positive() or in == none);
+
+        if (is_source(node))
+          return in == none and (out.positive() or out == none);
+
+        return in == out;
+      }
+    else
       {
-        return a == b or std::abs(a - b) <= eps;
-      };
+        auto out_flow = get_out_flow(node);
+        auto in_flow = get_in_flow(node);
 
-    if (is_sink(node))
-      return nearly_zero(out_flow) and in_flow >= -eps;
+        // Use tolerance for floating-point comparison. Equal flows balance,
+        // also infinite ones, whose difference, inf - inf, is NaN
+        const auto eps = check_tolerance(in_flow, out_flow);
+        const auto nearly_zero = [eps](auto x)
+          {
+            return std::abs(x) <= eps;
+          };
+        const auto nearly_equal = [eps](auto a, auto b)
+          {
+            return a == b or std::abs(a - b) <= eps;
+          };
 
-    if (is_source(node))
-      return nearly_zero(in_flow) and out_flow >= -eps;
+        if (is_sink(node))
+          return nearly_zero(out_flow) and in_flow >= -eps;
 
-    return nearly_equal(out_flow, in_flow);
+        if (is_source(node))
+          return nearly_zero(in_flow) and out_flow >= -eps;
+
+        return nearly_equal(out_flow, in_flow);
+      }
   }
 
 private:
+  /** @brief Adds up the flows into a node, and those out of it, exactly,
+      for an integer flow of 64 bits or fewer.
+
+      A flow below zero, which no arc of a valid flow has, counts with its
+      sign.
+
+      @param[in] node A node of the network.
+      @param[in,out] in What the flows into the node are added to.
+      @param[in,out] out What the flows out of the node are added to.
+  */
+  void add_flows(Node *node, net_detail::Excess<Flow_Type> &in,
+                 net_detail::Excess<Flow_Type> &out) const noexcept
+  {
+    for (Node_Arc_Iterator<Net_Graph> it(node); it.has_curr(); it.next_ne())
+      {
+        Arc *arc = it.get_curr_ne();
+        const bool below = arc->flow < Flow_Type{0};
+        const auto bits = static_cast<std::uint64_t>(arc->flow);
+        const auto count = [below, size = below ? std::uint64_t{0} - bits : bits](auto &sum)
+          {
+            below ? sum.take_size(size) : sum.add_size(size);
+          };
+        if (this->get_tgt_node(arc) == node)
+          count(in);
+        if (this->get_src_node(arc) == node)  // a loop comes in and goes out
+          count(out);
+      }
+  }
+
   DynSetTree<Node *> src_nodes;
   DynSetTree<Node *> sink_nodes;
 
@@ -1333,6 +1528,11 @@ public:
    * arcs of infinite capacity, balance; an infinite flow and a finite one
    * do not.
    *
+   * An integer flow of 64 bits or fewer is judged exactly at every node
+   * (see check_node()), and so its value may go beyond the type of the
+   * flow: if every node keeps its flow, what leaves the sources enters the
+   * sinks.
+   *
    * @return true if the network is valid; false otherwise.
    */
   bool check_network() const
@@ -1340,7 +1540,9 @@ public:
     if (src_nodes.is_empty() or sink_nodes.is_empty())
       return false;
 
-    const bool flow_balanced = same_totals(total_source_out_flow(), total_sink_in_flow());
+    bool flow_balanced = true;  // with exact sums, if every node keeps its flow
+    if constexpr (not net_detail::exact_excess<Flow_Type>)
+      flow_balanced = same_totals(total_source_out_flow(), total_sink_in_flow());
 
     return this->nodes().all(
              [this](Node *p)
