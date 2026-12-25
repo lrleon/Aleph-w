@@ -97,13 +97,14 @@ namespace hamiltonian_detail
 {
   /** @brief The simple graph that the arcs that a filter shows give.
 
-      For each node, the nodes that its arcs go to, without itself and
-      each once (either way in a graph, out in a digraph), and in a
-      digraph how many nodes come to each one: the degrees of the
-      theorems of Ore and Dirac, which are on simple graphs. Loops and
-      parallel arcs leave no trace.
+      For each node that sn shows, the nodes that it shows that its arcs
+      go to, without itself and each once (either way in a graph, out
+      in a digraph), and in a digraph how many of them come to each
+      one: the degrees of the theorems of Ore and Dirac, which are on
+      simple graphs, in the subgraph of the nodes that sn shows. Loops
+      and parallel arcs leave no trace, nor do the arcs to a hidden node.
    */
-  template <class GT, class SA>
+  template <class GT, class SN, class SA>
   struct Simple_Graph
   {
     using Node = typename GT::Node;
@@ -111,22 +112,27 @@ namespace hamiltonian_detail
     DynMapTree<Node *, DynSetTree<Node *>> out;
     DynMapTree<Node *, size_t> in;
 
-    Simple_Graph(const GT & g, SA & sa)
+    Simple_Graph(const GT & g, SN & sn, SA & sa)
     {
-      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+      for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
         {
           out.insert(it.get_curr(), DynSetTree<Node *>());
           in.insert(it.get_curr(), 0);
         }
-      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+      using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+      const Arcs arcs{&g, sn, sa}; // sn itself, and a copy of sa for each iterator
+      for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
         {
           Node * p = it.get_curr();
           auto & to = out.find(p);
-          for (Node_Arc_Iterator<GT, SA> a(p, sa); a.has_curr(); a.next_ne())
+          for (Node_Arc_Iterator<GT, Arcs> a(p, arcs); a.has_curr(); a.next_ne())
             if (Node * q = a.get_tgt_node_ne(); q != p and to.insert(q) != nullptr)
               ++in.find(q);
         }
     }
+
+    /// The nodes that the filter shows, which the theorems call n
+    size_t num_nodes() const noexcept { return in.size(); }
 
     /// The neighbors of p, or the nodes that it goes to in a digraph
     size_t degree(Node * p) const { return out.find(p).size(); }
@@ -154,7 +160,9 @@ namespace hamiltonian_detail
  * For directed graphs, the condition is extended to in-degree + out-degree.
  *
  * @tparam GT Graph type (List_Graph, Array_Graph, etc.)
- * @tparam SN Node filter for iteration (default: show all nodes)
+ * @tparam SN Node filter: the theorem is applied to the subgraph of the
+ *         nodes that it shows and of the arcs between them that SA
+ *         shows, whose nodes n counts (default: show all nodes)
  * @tparam SA Arc filter for iteration (default: show all arcs)
  *
  * ## Complexity
@@ -200,13 +208,12 @@ class Test_Hamiltonian_Sufficiency
   {
     assert(not g.is_digraph());
 
-    const size_t n = g.get_num_nodes();
+    const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
+    const size_t n = simple.num_nodes();
 
     // Ore's theorem requires n >= 3
     if (n < 3)
       return false;
-
-    const hamiltonian_detail::Simple_Graph<GT, SA> simple(g, sa.get());
 
     // Check all pairs of distinct vertices
     for (Node_Iterator<GT, SN> i(g, sn); i.has_curr(); i.next_ne())
@@ -250,13 +257,12 @@ class Test_Hamiltonian_Sufficiency
   {
     assert(g.is_digraph());
 
-    const size_t n = g.get_num_nodes();
+    const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
+    const size_t n = simple.num_nodes();
 
     // Requires n >= 3
     if (n < 3)
       return false;
-
-    const hamiltonian_detail::Simple_Graph<GT, SA> simple(g, sa.get());
 
     // Check all ordered pairs (src, tgt) where src != tgt
     for (Node_Iterator<GT, SN> i(g, sn); i.has_curr(); i.next_ne())
@@ -331,7 +337,9 @@ public:
  *       A graph satisfying Dirac's condition also satisfies Ore's.
  *
  * @tparam GT Graph type (List_Graph, Array_Graph, etc.)
- * @tparam SN Node filter for iteration (default: show all nodes)
+ * @tparam SN Node filter: the theorem is applied to the subgraph of the
+ *         nodes that it shows and of the arcs between them that SA
+ *         shows, whose nodes n counts (default: show all nodes)
  * @tparam SA Arc filter for iteration (default: show all arcs)
  *
  * @par Example
@@ -372,14 +380,14 @@ class Test_Dirac_Condition
   {
     assert(not g.is_digraph());
 
-    const size_t n = g.get_num_nodes();
+    const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
+    const size_t n = simple.num_nodes();
 
     // Dirac's theorem requires n >= 3
     if (n < 3)
       return false;
 
     const size_t min_degree = (n + 1) / 2;  // Ceiling of n/2
-    const hamiltonian_detail::Simple_Graph<GT, SA> simple(g, sa.get());
 
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
       if (simple.degree(it.get_curr()) < min_degree)
@@ -401,12 +409,12 @@ class Test_Dirac_Condition
   {
     assert(g.is_digraph());
 
-    const size_t n = g.get_num_nodes();
+    const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
+    const size_t n = simple.num_nodes();
     if (n < 3)
       return false;
 
     const size_t min_degree = (n + 1) / 2;
-    const hamiltonian_detail::Simple_Graph<GT, SA> simple(g, sa.get());
 
     // Both must be at least n/2
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
@@ -453,11 +461,15 @@ public:
    * @brief Get the minimum degree required by Dirac's condition.
    *
    * @param g The graph
-   * @return The minimum degree required (⌈n/2⌉)
+   * @return The minimum degree required (⌈n/2⌉), where n is the number
+   *         of nodes that the filter shows
    */
   size_t min_required_degree(GT & g) const
   {
-    return (g.get_num_nodes() + 1) / 2;
+    size_t n = 0;
+    for (Node_Iterator<GT, SN> it(g, sn.get()); it.has_curr(); it.next_ne())
+      ++n;
+    return (n + 1) / 2;
   }
 
   /**
@@ -475,7 +487,7 @@ public:
   {
     size_t min_deg = std::numeric_limits<size_t>::max();
     typename GT::Node * min_node = nullptr;
-    const hamiltonian_detail::Simple_Graph<GT, SA> simple(g, sa.get());
+    const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
 
     for (Node_Iterator<GT, SN> it(g, sn); it.has_curr(); it.next_ne())
       {

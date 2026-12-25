@@ -40,10 +40,12 @@
 #include <cstdlib>
 #include <string>
 #include <random>
+#include <utility>
 
 #include <Dominators.H>
 #include <tpl_dynArray.H>
 #include <tpl_dynMapTree.H>
+#include <tpl_dynSetTree.H>
 #include <tpl_graph.H>
 
 using namespace Aleph;
@@ -980,4 +982,127 @@ TEST(PostDominators, ErrorHandlingNullExit)
   g.insert_arc(nodes[0], nodes[1]);
 
   EXPECT_THROW(compute_post_dominators(g, nullptr), std::domain_error);
+}
+
+
+// ============================================================================
+// The filter that get_filter() gives
+// ============================================================================
+
+namespace
+{
+  // Shows the arcs whose label is at least min
+  struct Label_At_Least
+  {
+    int min = 1;
+
+    bool operator () (DG::Arc * a) const noexcept { return a->get_info() >= min; }
+  };
+
+  // The numbers of the nodes of a frontier of each node, as "node:a,b;"
+  std::string frontiers_text(const DynMapTree<DG::Node *, DynSetTree<DG::Node *>> & df)
+  {
+    DynMapTree<int, std::string> by_number;
+    for (auto it = df.get_it(); it.has_curr(); it.next_ne())
+      {
+        DynSetTree<int> numbers;
+        it.get_curr().second.for_each([&numbers] (DG::Node * q) { numbers.insert(q->get_info()); });
+        std::string text;
+        numbers.for_each([&text] (int x) { text += std::to_string(x) + ","; });
+        by_number.insert(it.get_curr().first->get_info(), text);
+      }
+    std::string s;
+    by_number.for_each([&s] (const std::pair<int, std::string> & p)
+                       { s += std::to_string(p.first) + ":" + p.second + ";"; });
+    return s;
+  }
+
+  // Every answer of the post-dominators pd of g, with exit e, by the numbers
+  // of the nodes
+  template <class PD>
+  std::string post_dominator_answers(PD & pd, DG & g, DynArray<DG::Node *> & n, DG::Node * e)
+  {
+    std::string s = "ipdoms:";
+    idom_map(pd.compute_ipdom(g, e)).for_each([&s] (const std::pair<int, int> & p)
+      { s += std::to_string(p.first) + ">" + std::to_string(p.second) + ","; });
+    s += " ipdom:";
+    for (size_t i = 0; i < n.size(); ++i)
+      {
+        auto p = pd.get_ipdom(g, e, n(i));
+        s += p ? std::to_string(p->get_info()) : std::string("-");
+      }
+    s += " post_dominates:";
+    for (size_t i = 0; i < n.size(); ++i)
+      for (size_t j = 0; j < n.size(); ++j)
+        s += pd.post_dominates(g, e, n(i), n(j)) ? '1' : '0';
+    s += " frontiers:" + frontiers_text(pd.post_dominance_frontiers(g, e));
+    DG tree;
+    pd.build_tree(g, e, tree);
+    return s + " tree:" + std::to_string(tree.get_num_nodes()) + "/" +
+           std::to_string(tree.get_num_arcs());
+  }
+
+  // Every answer of the dominators dom of g, with root r, by the numbers of
+  // the nodes
+  template <class D>
+  std::string dominator_answers(D & dom, DG & g, DynArray<DG::Node *> & n, DG::Node * r)
+  {
+    std::string s = "idoms:";
+    idom_map(dom.compute_idom(g, r)).for_each([&s] (const std::pair<int, int> & p)
+      { s += std::to_string(p.first) + ">" + std::to_string(p.second) + ","; });
+    s += " idom:";
+    for (size_t i = 0; i < n.size(); ++i)
+      {
+        auto p = dom.get_idom(g, r, n(i));
+        s += p ? std::to_string(p->get_info()) : std::string("-");
+      }
+    s += " dominates:";
+    for (size_t i = 0; i < n.size(); ++i)
+      for (size_t j = 0; j < n.size(); ++j)
+        s += dom.dominates(g, r, n(i), n(j)) ? '1' : '0';
+    s += " frontiers:" + frontiers_text(dom.dominance_frontiers(g, r));
+    DG tree;
+    dom.build_tree(g, r, tree);
+    return s + " tree:" + std::to_string(tree.get_num_nodes()) + "/" +
+           std::to_string(tree.get_num_arcs());
+  }
+} // namespace
+
+// get_filter() gives the filter that the computations use: after a change of
+// it, the post-dominators answer each query as a new object with the changed
+// filter does (T03), and so do the dominators, which keep their computation,
+// after invalidate(). Each change of the least label changes the answers
+TEST(Dominators, GetFilterGivesTheFilterThatIsUsed)
+{
+  // Of labels: 0 -> 1 (1), 1 -> 3 (3), 0 -> 2 (2), 2 -> 3 (2) and 1 -> 2 (3)
+  DG g;
+  auto n = make_nodes(g, 4);
+  g.insert_arc(n(0), n(1), 1);
+  g.insert_arc(n(1), n(3), 3);
+  g.insert_arc(n(0), n(2), 2);
+  g.insert_arc(n(2), n(3), 2);
+  g.insert_arc(n(1), n(2), 3);
+
+  Lengauer_Tarjan_Post_Dominators<DG, Label_At_Least> pd;
+  Lengauer_Tarjan_Dominators<DG, Label_At_Least> dom;
+  std::string pd_before, dom_before;
+  for (int min : {1, 2, 3, 1, 3, 2})
+    {
+      pd.get_filter().min = min;
+      dom.get_filter().min = min;
+      dom.invalidate();
+
+      Lengauer_Tarjan_Post_Dominators<DG, Label_At_Least> new_pd(Label_At_Least{min});
+      Lengauer_Tarjan_Dominators<DG, Label_At_Least> new_dom(Label_At_Least{min});
+      const std::string pd_now = post_dominator_answers(pd, g, n, n(3));
+      const std::string dom_now = dominator_answers(dom, g, n, n(0));
+      EXPECT_EQ(pd_now, post_dominator_answers(new_pd, g, n, n(3))) << "min " << min;
+      EXPECT_EQ(dom_now, dominator_answers(new_dom, g, n, n(0))) << "min " << min;
+      EXPECT_NE(pd_now, pd_before) << "min " << min;
+      EXPECT_NE(dom_now, dom_before) << "min " << min;
+      EXPECT_EQ(pd.get_filter().min, min);
+      EXPECT_EQ(std::as_const(pd).get_filter().min, min);
+      pd_before = pd_now;
+      dom_before = dom_now;
+    }
 }

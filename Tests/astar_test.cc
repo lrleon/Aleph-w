@@ -1340,6 +1340,44 @@ TEST(AStarHeuristicsTest, ManhattanOfCoordinatesWhoseSumLeavesTheirType)
   expect_heuristic<Manhattan_Heuristic, float, double>(0, 0, 3, 4, 7);
 }
 
+#ifdef __SIZEOF_INT128__
+// Cut down to 64 bits, the difference of two coordinates of __int128, an
+// integer type with the extensions of GNU, was 0 if they were 2^64 apart
+TEST(AStarHeuristicsTest, DifferencesOfWideCoordinatesAreBounded)
+{
+  __extension__ typedef __int128 Wide;
+  __extension__ typedef unsigned __int128 Unsigned_Wide;
+  constexpr unsigned long long largest = ~0ULL;
+  auto gap = [] (const Wide a, const Wide b) { return astar_detail::coordinate_gap<Wide, Unsigned_Wide>(a, b); };
+  const Wide two_64 = Wide(1) << 64;
+  const Wide top = ((Wide(1) << 126) - 1) * 2 + 1, bottom = -top - 1;
+  for (const Wide at : {Wide(0), Wide(-3), -two_64, two_64 / 2, bottom, top - 2 * two_64})
+    {
+      EXPECT_EQ(gap(at, at), 0u);
+      EXPECT_EQ(gap(at, at + 7), 7u);
+      EXPECT_EQ(gap(at + 7, at), 7u);
+      EXPECT_EQ(gap(at, at + two_64 - 2), largest - 1);
+      for (const Wide beyond : {two_64 - 1, two_64, two_64 + 1})
+        {
+          EXPECT_EQ(gap(at, at + beyond), largest);
+          EXPECT_EQ(gap(at + beyond, at), largest);
+        }
+    }
+  EXPECT_EQ(gap(bottom, top), largest);
+  EXPECT_EQ(gap(top, bottom), largest);
+
+#ifndef __STRICT_ANSI__ // the build of the library has no extensions
+  expect_heuristic<Euclidean_Heuristic, Wide, long long>(0, 0, 200000000, 20000, 200000000);
+  expect_heuristic<Euclidean_Heuristic, Unsigned_Wide, long long>(0, 0, 3, 4, 5);
+  expect_heuristic<Euclidean_Heuristic, Wide, long long>(0, 0, two_64, 4, LLONG_MAX);
+  expect_heuristic<Manhattan_Heuristic, Wide, long long>(0, 0, -3, 4, 7);
+  expect_heuristic<Manhattan_Heuristic, Unsigned_Wide, long long>(3, 0, 0, 4, 7);
+  expect_heuristic<Manhattan_Heuristic, Wide, unsigned long long>(0, 0, two_64, 4, largest);
+  expect_heuristic<Manhattan_Heuristic, Wide, double>(0, 0, two_64, 0, 0x1p64);
+#endif
+}
+#endif
+
 // Two integer coordinates are subtracted exactly: subtracted in double,
 // two of long long near 2^60, where one double is 256 from the next,
 // were 0 or 256 apart instead of 1 or 2; in their type, those of 64 bits

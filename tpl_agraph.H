@@ -676,6 +676,12 @@ namespace Aleph
       arc_set.swap(g.arc_set);
     }
 
+    /** A graph does not swap with a digraph, as a digraph does not with a
+        graph: the digraph would have the arcs of this graph, and its flag,
+        which says that it is not directed. Until 7.11.2 it compiled.
+    */
+    void swap(Digraph<Array_Graph> & g) = delete;
+
     /// @see ALEPH_GRAPH_COPY_MOVE_CTORS
     ALEPH_GRAPH_COPY_MOVE_CTORS(Array_Graph)
 

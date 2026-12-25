@@ -996,17 +996,29 @@ namespace astar_detail
       the next, lost a difference of 1. They come by value, so that a
       `volatile` one can be read.
 
+      The difference of two integers wider than `unsigned long long`, as
+      those of `__int128`, an integer type with the extensions of GNU, may
+      be beyond it: then it is its largest number. Bounded so, along each
+      axis, the distances are still those of a metric, not above the true
+      ones, so that the heuristics are consistent; cut down to 64 bits, two
+      coordinates 2^64 apart were in the same place.
+
+      @tparam C the type of the coordinates
+      @tparam U the unsigned type of its width
       @param[in] a a coordinate
       @param[in] b another one
-      @return the distance between them, which fits in an unsigned type
-              of the width of `C`
+      @return the distance between them, or the largest `unsigned long long`
+              if it is beyond it
   */
-  template <class C>
+  template <class C, class U = std::make_unsigned_t<C>>
   constexpr unsigned long long coordinate_gap(const C a, const C b) noexcept
   {
-    using U = std::make_unsigned_t<C>;
-    return a >= b ? static_cast<U>(static_cast<U>(a) - static_cast<U>(b))
-                  : static_cast<U>(static_cast<U>(b) - static_cast<U>(a));
+    const U gap = a >= b ? static_cast<U>(static_cast<U>(a) - static_cast<U>(b))
+                         : static_cast<U>(static_cast<U>(b) - static_cast<U>(a));
+    if constexpr (sizeof(U) > sizeof(unsigned long long))
+      return gap > static_cast<U>(~0ULL) ? ~0ULL : static_cast<unsigned long long>(gap);
+    else
+      return gap;
   }
 
   /// The largest number whose square fits in `unsigned long long`
@@ -1189,15 +1201,16 @@ namespace astar_detail
  *  Assumes `node->get_info()` returns a struct with `x` and `y` fields.
  *
  *  @note If both coordinates are of integer types, but `bool`, the
- *        difference of two of them is taken exactly. Then, with an
- *        integer `Distance_Type`, the heuristic is the floor of the
- *        distance, exact, or the largest number of the type if the
- *        distance is beyond it: with weights of the arcs at least the
- *        distance in a straight line between their ends, it is
- *        consistent, as A* needs to find the shortest path. With any
- *        other `Distance_Type`, it is the distance in `double`. Before
- *        7.11.2 the differences were squared in the type of the
- *        coordinates: with `int` coordinates in metres 47 km apart, the
+ *        difference of two of them is taken exactly, up to the largest
+ *        `unsigned long long`, which stands for one beyond it, as two
+ *        `__int128` may have. Then, with an integer `Distance_Type`, the
+ *        heuristic is the floor of the distance, exact, or the largest
+ *        number of the type if the distance is beyond it: with weights
+ *        of the arcs at least the distance in a straight line between
+ *        their ends, it is consistent, as A* needs to find the shortest
+ *        path. With any other `Distance_Type`, it is the distance in
+ *        `double`. Before 7.11.2 the differences were squared in the type
+ *        of the coordinates: with `int` ones in metres 47 km apart, the
  *        square overflowed, and A* gave a longer path than Dijkstra; and
  *        the square root, in `double`, was one above the floor for some
  *        distances, as that of (200000000, 20000), which gave 200000001. Coordinates of other types are subtracted and squared
@@ -1252,12 +1265,13 @@ struct Euclidean_Heuristic
  *  and movement is restricted to horizontal/vertical directions.
  *
  *  @note If both coordinates are of integer types, but `bool`, the
- *        difference of two of them is taken exactly, and the two add up
- *        exactly in `unsigned long long`. An integer `Distance_Type`
- *        takes the sum, or its largest number for a distance beyond it;
- *        a floating one takes the sum with one rounding, or, for a sum
- *        beyond `unsigned long long`, the sum of the two differences
- *        rounded apart.
+ *        difference of two of them is taken exactly, up to the largest
+ *        `unsigned long long`, which stands for one beyond it, as two
+ *        `__int128` may have, and the two add up in `unsigned long long`.
+ *        An integer `Distance_Type` takes the sum, or its largest number
+ *        for a distance beyond it; a floating one takes the sum with one
+ *        rounding, or, for a sum beyond `unsigned long long`, the sum of
+ *        the two differences rounded apart.
  *        Any other `Distance_Type` takes the sum as the type in which the
  *        differences of the coordinates add up. Before 7.11.2 they were
  *        subtracted and added up in their type: those of `int`

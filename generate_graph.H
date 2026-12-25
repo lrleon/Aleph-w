@@ -238,7 +238,8 @@ namespace Aleph {
    *  - **Dashed_Node**: (unused) For dashed node borders
    *  - **Dashed_Arc**: (unused) For dashed arc lines
    *  - **SA**: Arc filter class
-   *  - **SN**: Node filter class
+   *  - **SN**: Node filter class, built as `SN()`: the nodes that it hides
+   *    are not written, nor the arcs that lead to them
    *
    *  @param g The graph or digraph to visualize
    *  @param output Output stream for the DOT specification
@@ -246,6 +247,9 @@ namespace Aleph {
    *  @param ranksep Separation between ranks (topological levels)
    *  @param nodesep Separation between nodes in the same rank
    *  @param sa the filter of the arcs, which each iterator copies
+   *
+   *  @note Before 7.11.2, an arc to a node that SN hides was written as
+   *  an arc to a node -1.
    *
    *  @see Filter_Iterator For node/arc filtering
    *  @ingroup Graphs
@@ -289,15 +293,15 @@ namespace Aleph {
            << "ranksep = " << ranksep << std::endl
            << "nodesep = " << nodesep << std::endl << std::endl;
 
-    DynArray<typename GT::Node *> nodes;
+    DynMapTreap<typename GT::Node *, size_t> nodes; // the number of each one
 
     Node_Iterator<GT, SN> it(g);
-    for (int i = 0; it.has_curr(); it.next_ne(), ++i)
+    for (size_t i = 0; it.has_curr(); it.next_ne(), ++i)
       {
         output << i << " [ ";
 
         auto p = it.get_current_node_ne();
-        nodes[i] = p;
+        nodes.insert(p, i);
 
         if (Shade_Node () (p))
           output << "style = bold ";
@@ -311,16 +315,16 @@ namespace Aleph {
 
     output << std::endl;
 
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
+    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
         auto src = g.get_src_node(a);
         auto tgt = g.get_tgt_node(a);
 
-        auto src_idx = search_node <GT> (nodes, src);
-        auto tgt_idx = search_node <GT> (nodes, tgt);
-
-        output << src_idx << arc_str << tgt_idx << " [";
+        output << nodes.find(src) << arc_str << nodes.find(tgt) << " [";
 
         if (Shade_Arc () (a))
           output << "style = bold ";
@@ -359,7 +363,8 @@ namespace Aleph {
    *  @tparam GT Graph type
    *  @tparam Node_Attr Node attribute generator functor
    *  @tparam Arc_Attr Arc attribute generator functor
-   *  @tparam SN Node filter class
+   *  @tparam SN Node filter class, built as `SN()`: the nodes that it
+   *          hides are not written, nor the arcs that lead to them
    *  @tparam SA Arc filter class
    *
    *  @param g Graph to visualize
@@ -420,7 +425,10 @@ namespace Aleph {
 
     const std::string arrow = g.is_digraph() ? "->" : "--";
 
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
+    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
         auto src = g.get_src_node(a);
@@ -446,7 +454,8 @@ namespace Aleph {
    *  @tparam GT Graph type
    *  @tparam Node_Attr Node attribute generator
    *  @tparam Arc_Attr Arc attribute generator
-   *  @tparam SN Node filter
+   *  @tparam SN Node filter, built as `SN()`: the nodes that it hides
+   *          are not written, nor the arcs that lead to them
    *  @tparam SA Arc filter
    *
    *  @param g Graph to visualize
@@ -506,7 +515,10 @@ namespace Aleph {
 
     const std::string arrow = "->";
 
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+    SN sn = SN();
+    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
+    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
         auto src = g.get_src_node(a);
@@ -535,7 +547,9 @@ namespace Aleph {
    *  @tparam GT Graph type (must be a DAG)
    *  @tparam Node_Attr Node attribute generator
    *  @tparam Arc_Attr Arc attribute generator
-   *  @tparam SN Node filter
+   *  @tparam SN Node filter, built as `SN()`: the ranks are those of the
+   *          subgraph of the nodes that it shows; the nodes that it
+   *          hides are not written, nor the arcs that lead to them
    *  @tparam SA Arc filter
    *
    *  @param g Graph to visualize (should be a DAG)
@@ -546,6 +560,12 @@ namespace Aleph {
    *  @param sa the filter of the arcs, which each iterator copies, and the ranks are those
    *         of the arcs that it shows
    *  @return Number of topological ranks
+   *
+   *  @note Before 7.11.2, SN was neither applied nor built: a filter
+   *  without a default constructor compiled, and hid no node.
+   *
+   *  @note The ranks use the counters of the nodes, which the filters
+   *  must not read.
    *
    *  @see Q_Topological_Sort For rank computation
    *  @ingroup Graphs
@@ -576,18 +596,28 @@ namespace Aleph {
         << "// Node list" << std::endl
         << std::endl;
 
+    // The ranks of the subgraph of the nodes that sn shows: a hidden node,
+    // without arcs, is in the first rank, and is not written; that rank has
+    // no other node only if sn shows none, and then there is no rank
+    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
+    SN sn = SN();
+    Arcs arcs{&g, sn, sa};
     DynMapTreap<typename GT::Node*, size_t> nodes_table;
     DynList<DynList<typename GT::Node*>> ranks =
-      Q_Topological_Sort<GT, Out_Iterator, SA>(sa).ranks(g);
+      Q_Topological_Sort<GT, Out_Iterator, Arcs>(arcs).ranks(g);
     size_t rank = 0, i = 0;
-    for (auto rank_it = ranks.get_it(); rank_it.has_curr();
-         rank_it.next_ne(), ++rank)
+    for (auto rank_it = ranks.get_it(); rank_it.has_curr(); rank_it.next_ne())
       {
+        DynList<typename GT::Node*> shown =
+          rank_it.get_curr().filter([&arcs] (typename GT::Node * p) { return arcs.shows(p); });
+        if (shown.is_empty())
+          continue;
+
         out << "subgraph rank_" << rank << std::endl
             << "{" << std::endl
             <<  "label = \"rank " << rank << "\"" << std::endl;
-        for (auto it = rank_it.get_curr().get_it(); it.has_curr();
-             it.next_ne(), ++i)
+        ++rank;
+        for (auto it = shown.get_it(); it.has_curr(); it.next_ne(), ++i)
           {
             auto p = it.get_curr();
             nodes_table.insert(p, i);
@@ -604,7 +634,7 @@ namespace Aleph {
         << std::endl;
 
     const std::string arrow = "->";
-    for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
       {
         auto a = it.get_current_arc_ne();
         auto src = g.get_src_node(a);
@@ -730,7 +760,8 @@ namespace Aleph {
    *    ```cpp
    *    Arc_Attr()(g, arc, out);    // writes to out stream
    *    ```
-   *  - **SN**: Node filter - only filtered nodes are included
+   *  - **SN**: Node filter - only the nodes that it shows are included,
+   *    and the arcs between them; each function builds it as `SN()`
    *  - **SA**: Arc filter - only filtered arcs are included
    *
    *  ## Generated Output
@@ -753,6 +784,9 @@ namespace Aleph {
    *  std::ofstream out("graph.dot");
    *  to_dot(my_graph, out);
    *  ```
+   *
+   *  @note Before 7.11.2, an arc to a node that SN hides made these
+   *  functions throw `std::domain_error`, or write the hidden node.
    *
    *  @see Filter_Iterator For node/arc filtering
    *  @see Dft_Node_Attr Default node attribute generator
@@ -832,7 +866,8 @@ namespace Aleph {
    *  @tparam Dashed_Node (unused) For dashed node styling
    *  @tparam Dashed_Arc (unused) For dashed arc styling
    *  @tparam SA Arc filter
-   *  @tparam SN Node filter
+   *  @tparam SN Node filter, built as `SN()`: the nodes that it hides
+   *          are not written, nor the arcs that lead to them
    *
    *  @see generate_graphviz() The underlying function
    *  @ingroup Graphs
