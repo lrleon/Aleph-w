@@ -99,25 +99,6 @@ static void reset_but_arc_cookies(const GT &g)
                  });
 }
 
-/** Whether some node of a graph has a cookie.
-
-A procedure that works with the cookies of the nodes, and that gives back
-the ones that they had, has nothing to keep if no node has one: to clear
-them at the end gives them back, without the array that a Cookie_Saver
-reserves for them, with an entry for each node.
-
-@param[in] g the graph.
-@return true if the cookie of some node of g is not nullptr.
- */
-template <AlephGraph GT>
-static bool has_node_cookie(const GT &g)
-{
-  for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
-    if (NODE_COOKIE(it.get_curr()) != nullptr)
-      return true;
-  return false;
-}
-
 /** The partition sets of compute_bipartite(), on a graph that is reset.
 
 @param[in] g the bipartite graph, with the counter of each node and of
