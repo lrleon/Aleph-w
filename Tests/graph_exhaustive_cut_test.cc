@@ -481,6 +481,77 @@ namespace
       }
   }
 
+  /// Checks the cuts of s with each of its arcs of the least weight above 0
+  /// of a double, of the greatest finite one or of an infinite one
+  template <class GT>
+  void check_far_weights(Check & c, const Spec & s)
+  {
+    if (s.n < 2)
+      return;
+    constexpr double least = std::numeric_limits<double>::denorm_min();
+    constexpr double top = std::numeric_limits<double>::max();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr double weights[] = {inf, top, least};
+    using Far = std::array<int, 3>; // the arcs of a cut of each of these weights
+
+    Built<GT> b(s);
+    unsigned choices = 1;
+    for (size_t i = 0; i < s.arcs.size(); ++i)
+      choices *= 3;
+    for (unsigned choice = 0; choice < choices; ++choice)
+      {
+        std::vector<double> w; // std-interop: Weight_Of reads one
+        std::vector<int> kind; // std-interop: beside it
+        for (unsigned rest = choice; w.size() < s.arcs.size(); rest /= 3)
+          {
+            kind.push_back(int(rest % 3));
+            w.push_back(weights[rest % 3]);
+          }
+
+        // An arc of a weight is worth more than all those of the next one
+        Far fewest = {std::numeric_limits<int>::max(), 0, 0};
+        for (unsigned long side = 1; side < (1UL << (s.n - 1)); ++side) // that of node 0 has the bit 0
+          {
+            Far here = {};
+            for (size_t i = 0; i < s.arcs.size(); ++i)
+              if (((side << 1) >> s.arcs[i][0] & 1UL) != ((side << 1) >> s.arcs[i][1] & 1UL))
+                ++here[size_t(kind[i])];
+            fewest = std::min(fewest, here);
+          }
+        const bool fits = fewest[0] > 0 or fewest[1] < 2;
+        const double want = fewest[0] > 0 ? inf : fewest[1] > 0 ? top : fewest[2] * least;
+
+        c.run();
+        const std::string which = " with the weights " + std::to_string(choice);
+        Weight_Of<GT, double> d;
+        d.weights = &w;
+        Stoer_Wagner_Min_Cut<GT, Weight_Of<GT, double>> sw(d);
+        DynList<typename GT::Node *> vs, vt;
+        DynList<typename GT::Arc *> cut;
+        try
+          {
+            const double got = sw(b.g, vs, vt, cut);
+            Far in_cut = {};
+            for (auto it = cut.get_it(); it.has_curr(); it.next_ne())
+              ++in_cut[size_t(kind[size_t(num(it.get_curr()))])];
+            // Beside a greater weight, the others are within the rounding
+            const bool same = fewest[0] > 0 ? in_cut[0] > 0
+              : in_cut[0] == 0 and in_cut[1] == fewest[1] and (fewest[1] > 0 or in_cut[2] == fewest[2]);
+            if (not fits)
+              c.fail(s, "a cut whose weight does not fit" + which);
+            else if (got != want or not same or sw.min_cut_weight(b.g) != want)
+              c.fail(s, "a wrong cut" + which);
+            else if (auto e = cut_error<GT>(s, {}, vs, vt, cut, static_cast<long long>(cut.size())); not e.empty())
+              c.fail(s, e + which);
+          }
+        catch (const std::overflow_error &)
+          {
+            if (fits or not vs.is_empty() or not vt.is_empty() or not cut.is_empty())
+              c.fail(s, "it throws" + which);
+          }
+      }
+  }
+
   /// A number of a user, with what Stoer-Wagner asks of a weight, and
   /// without a numeric_limits
   struct Grams
@@ -542,6 +613,19 @@ TYPED_TEST(ExhaustiveCut, StoerWagnerDoesNotCutArcsOfAGreatWeight)
 
   for (const Check * c : {&ints, &unsigneds, &shorts, &longs, &unsigned_longs, &doubles})
     c->expect();
+}
+
+// Weights of both ends of a double in one graph: divided so that the sums of
+// the greatest ones fit, the least ones were 0, and the cut could be another
+// one
+TYPED_TEST(ExhaustiveCut, StoerWagnerTakesTheLeastWeightsBesideTheGreatestOnes)
+{
+  Check c("Stoer_Wagner_Min_Cut with weights far apart");
+  Domain d = domain(4, 4);
+  d.directions = false;
+  d.reversed = false;
+  for_each_spec(d, false, [&] (const Spec & s) { check_far_weights<TypeParam>(c, s); });
+  c.expect();
 }
 
 // The first cut was compared with the greatest number of the type, which is
@@ -677,17 +761,66 @@ TYPED_TEST(ExhaustiveCut, StoerWagnerTellsAnInfiniteWeightFromAnOverflow)
         }
     }
 
-  // The least weights after the greatest ones, with the same object: they
-  // add up as they are
+  // The least weights with an object whose last search divided the greatest
+  // ones, for a cut that does not fit and for an infinite one: they add up as
+  // they are
   constexpr double least = std::numeric_limits<double>::denorm_min();
-  std::vector<double> w = {top, top, 1}; // std-interop: Weight_Of reads one
+  std::vector<double> w; // std-interop: Weight_Of reads one
   Dist d;
   d.weights = &w;
   Stoer_Wagner_Min_Cut<GT, Dist> sw(d);
   Built<GT> path(Spec{3, {{0, 1}, {0, 1}, {1, 2}}, {}});
-  EXPECT_EQ(sw.min_cut_weight(path.g), 1);
-  w = {least, least, 3 * least};
-  EXPECT_EQ(sw.min_cut_weight(path.g), 2 * least);
+  for (const double other : {top, inf})
+    {
+      w = {top, other, inf};
+      if (other == inf)
+        EXPECT_EQ(sw.min_cut_weight(path.g), inf);
+      else
+        EXPECT_THROW((void) sw.min_cut_weight(path.g), std::overflow_error);
+      w = {least, least, 3 * least};
+      EXPECT_EQ(sw.min_cut_weight(path.g), 2 * least);
+    }
+}
+
+// The sum of a cut rounds by the order in which the nodes join a phase. With
+// the weights as they are, infinite sums tie, and every cut may be infinite;
+// divided, they do not, and another order may give a cut that fits: its side is
+// the one that this second search finds, and not that of the first one. Here
+// only the cut of node 3 may fit, and in some orders of the nodes it does
+TYPED_TEST(ExhaustiveCut, StoerWagnerTakesTheSideOfTheSearchThatFindsTheCut)
+{
+  using GT = TypeParam;
+  using Dist = Weight_Of<GT, double>;
+  constexpr double top = std::numeric_limits<double>::max();
+  constexpr double part = 0x1p+969; // top + part + part is top, but part + part + top is infinite
+  const std::vector<double> w = {top, top, top, top / 2, top, top, top, part, part}; // std-interop: Weight_Of reads one
+  Dist d;
+  d.weights = &w;
+  size_t found = 0;
+  std::array<int, 5> name = {0, 1, 2, 3, 4};
+  do
+    {
+      Spec s{5, {{0, 1}, {0, 1}, {0, 2}, {0, 2}, {1, 4}, {1, 4}, {1, 3}, {0, 3}, {2, 3}}, {}};
+      for (auto & a : s.arcs)
+        a = {name[size_t(a[0])], name[size_t(a[1])]};
+      SCOPED_TRACE(s.str());
+      Built<GT> b(s);
+      Stoer_Wagner_Min_Cut<GT, Dist> sw(d);
+      DynList<typename GT::Node *> vs, vt;
+      DynList<typename GT::Arc *> cut;
+      try
+        {
+          EXPECT_EQ(sw(b.g, vs, vt, cut), top);
+          EXPECT_EQ(cut_error<GT>(s, {}, vs, vt, cut, 3), "");
+          ++found;
+        }
+      catch (const std::overflow_error &)
+        {
+          EXPECT_TRUE(vs.is_empty() and vt.is_empty() and cut.is_empty());
+        }
+    }
+  while (std::next_permutation(name.begin(), name.end()));
+  EXPECT_GT(found, 0u);
 }
 
 // A search that an allocation stops leaves nodes merged in its object: the

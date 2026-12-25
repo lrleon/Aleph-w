@@ -269,10 +269,11 @@ namespace Aleph
 
     // Adds up in the matrix the weights of the arcs. Integers that add up
     // beyond Sum throw overflow_error, since then a sum of some of them could
-    // overflow it. If finite weights of a floating type add up to more than
-    // half its greatest number, it chooses a scale with which they do not, and
-    // returns false: so a sum is infinite only if it has an infinite weight
-    bool add_up_weights(GT& g)
+    // overflow it. It returns a scale with which the finite weights of a
+    // floating type do not add up to more than half its greatest number, so
+    // that a sum is infinite only if it has an infinite weight, or 0 if they
+    // do not as they are
+    int add_up_weights(GT& g)
     {
       Sum total = Sum(0); // of the finite ones
       size_t arcs = 0;
@@ -310,18 +311,17 @@ namespace Aleph
         adj[tgt_id][src_id] += w;  // Undirected
       }
 
+      int enough = 0;
       if constexpr (std::is_floating_point_v<Sum>)
         if (total > std::numeric_limits<Sum>::max() / 2)
-        {
-          for (++scale; arcs > 0; arcs /= 2)
-            ++scale;
-          return false;
-        }
-      return true;
+          for (++enough; arcs > 0; arcs /= 2)
+            ++enough;
+      return enough;
     }
 
-    // Initialize internal structures from graph
-    void init_from_graph(GT& g)
+    // Initialize internal structures from graph; returns what
+    // add_up_weights() does
+    int init_from_graph(GT& g)
     {
       const size_t n = g.get_num_nodes();
       nodes.clear(); // the members that the last call left, too
@@ -341,16 +341,16 @@ namespace Aleph
       }
 
       // Build adjacency matrix
-      scale = 0;
-      do
-        adj.assign(n, std::vector<Sum>(n, Sum(0)));
-      while (not add_up_weights(g));
+      adj.assign(n, std::vector<Sum>(n, Sum(0)));
+      return add_up_weights(g);
     }
 
     // Maximum Adjacency Search: returns (s, t, cut-of-phase weight). Of
-    // several nodes with an infinite sum, any one will do as the next: it is
-    // the heaviest one for some great weights in the place of the infinite
-    // ones, and these do not change the weight of a finite cut
+    // several nodes with an infinite sum, of an infinite weight or of finite
+    // ones beyond the type, any one will do as the next: if some cut between
+    // s and t is finite, the nodes whose order makes that of t the least one
+    // are those on the other side of it than the node before them, and the
+    // sum of each of these is at most that cut
     std::tuple<size_t, size_t, Sum> minimum_cut_phase()
     {
       const size_t n = nodes.size();
@@ -470,13 +470,11 @@ namespace Aleph
       --active_count;
     }
 
-    // The weight of the least cut of the phases on g, of two nodes or more.
-    // If side is not null, it gets the nodes that this cut leaves on the side
-    // of the last node of its phase: those merged into it by then
-    Sum least_cut(GT& g, DynList<Node*>* side)
+    // The weight of the least cut of the phases, of two nodes or more. If
+    // side is not null, it gets the nodes that this cut leaves on the side of
+    // the last node of its phase: those merged into it by then
+    Sum least_cut_of_phases(DynList<Node*>* side)
     {
-      init_from_graph(g);
-
       Sum best_cut = Sum(0);
       for (bool first = true; active_count > 1; first = false)
       {
@@ -493,6 +491,29 @@ namespace Aleph
 
         merge_nodes(s, t);
       }
+
+      return best_cut;
+    }
+
+    // The weight of the minimum cut of g, of two nodes or more, divided by
+    // 2^scale, and its side as least_cut_of_phases() gives it
+    Sum least_cut(GT& g, DynList<Node*>* side)
+    {
+      scale = 0;
+      [[maybe_unused]] const int enough = init_from_graph(g);
+      Sum best_cut = least_cut_of_phases(side);
+
+      // A finite cut is less than any sum beyond the type, which is infinite.
+      // Without a finite one, the weights divided by a power of two tell the
+      // cuts that have only such a sum from those with an infinite weight.
+      // Not before: divided, the least weights are 0
+      if constexpr (std::is_floating_point_v<Sum>)
+        if (enough > 0 and std::isinf(best_cut))
+        {
+          scale = enough;
+          init_from_graph(g);
+          best_cut = least_cut_of_phases(side);
+        }
 
       return best_cut;
     }
