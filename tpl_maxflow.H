@@ -1544,11 +1544,9 @@ typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
     };
 
   // --- Saturate all arcs from source ---
-  // But for an arc of infinite capacity, which takes a bound of the maximum
-  // flow (see infinite_arc_preflow()), computed once if one needs it, and
-  // for one above bound with an integer flow. The source keeps no excess
-  [[maybe_unused]] Flow_Type cut{0};
-  [[maybe_unused]] bool with_cut = false;
+  // But for an arc without a bound (see First_Push), and for one above
+  // bound with an integer flow. The source keeps no excess
+  [[maybe_unused]] First_Push<Net> first_push(net);
   for (typename Net::Node_Arc_Iterator it(source); it.has_curr(); it.next_ne())
     if (Arc *arc = it.get_curr_ne(); net.get_src_node(arc) == source)
       {
@@ -1556,17 +1554,7 @@ typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
         if constexpr (exact_excess<Flow_Type>)
           full = bounded_preflow(arc, bound);
         else if constexpr (std::numeric_limits<Flow_Type>::has_infinity)
-          {
-            if (full == std::numeric_limits<Flow_Type>::infinity())
-              {
-                if (not with_cut)
-                  {
-                    cut = infinite_arc_preflow(net);
-                    with_cut = true;
-                  }
-                full = std::max(cut, arc->flow);
-              }
-          }
+          full = first_push(arc);
         [[maybe_unused]] const Flow_Type delta = static_cast<Flow_Type>(full - arc->flow);
         if constexpr (floating)
           {
@@ -1753,7 +1741,8 @@ typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
  *  filled with infinity, the flow came out infinite on networks whose
  *  maximum flow is finite; and a path of arcs of infinite capacity from
  *  the source to the sink makes the maximum flow infinite, which the
- *  function returns.
+ *  function returns. An arc out of the source of a huge finite capacity
+ *  starts with twice that bound, as there too.
  *
  *  With an integer flow of 64 bits or fewer, other than `bool`, the excess
  *  of a node is exact, also if the capacities of the arcs out of the source

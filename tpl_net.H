@@ -3061,6 +3061,134 @@ typename Net::Flow_Type infinite_arc_preflow(const Net &net)
     }
   return std::min(bound, std::numeric_limits<Flow_Type>::max());
 }
+
+/** @brief The flow that the first push of a preflow algorithm leaves in
+    each arc out of the source, for a type of flow with an infinity: its
+    capacity, but for an arc without a bound.
+
+    An arc without a bound is one of infinite capacity or, with a floating
+    flow, one of a capacity above the square root of the largest number of
+    its type, 1.3e154 for `double`, as those of DBL_MAX or of 1e300 stand
+    for. Filled, two of them into a node make its flow infinite, and one
+    takes with it, in the rounding, the flows of an ordinary size. It
+    starts with a bound of the maximum flow, computed once if one needs it.
+
+    @tparam Net Network type.
+*/
+template <class Net>
+class First_Push
+{
+  using Node = typename Net::Node;
+  using Arc = typename Net::Arc;
+  using Flow_Type = typename Net::Flow_Type;
+
+  const Net & net;
+  bool with_cut = false;  // whether the cuts were computed
+  Flow_Type cut{0};       // that of infinite_arc_preflow()
+  Flow_Type huge_cut{0};  // that for the arcs of a huge finite capacity
+
+  /** @brief The capacity above which an arc has no bound.
+      @return The square root of the largest number for a floating flow;
+      for another type, the largest number, so that only an infinite
+      capacity is above it. */
+  static Flow_Type limit() noexcept
+  {
+    if constexpr (std::is_floating_point_v<Flow_Type>)
+      return std::sqrt(std::numeric_limits<Flow_Type>::max());
+    else
+      return std::numeric_limits<Flow_Type>::max();
+  }
+
+  /** @brief Whether an arc without a bound enters the sink, so that the
+      capacities of the arcs into it are no useful bound.
+      @return true if there is one. */
+  [[nodiscard]] bool huge_into_sink() const
+  {
+    for (typename Net::Node_Arc_Iterator it(net.get_sink()); it.has_curr(); it.next_ne())
+      if (it.get_curr_ne()->cap > top)  // all of them enter it
+        return true;
+    return false;
+  }
+
+  /** @brief Whether a path of arcs without a bound goes from the source to
+      the sink. If none does, the nodes that such arcs reach from the
+      source make a cut of ordinary arcs.
+      @return true if there is a path.
+      @throws bad_alloc if there is not enough memory. */
+  [[nodiscard]] bool huge_path() const
+  {
+    Node *source = net.get_source(), *sink = net.get_sink();
+    DynSetTree<Node *> reached;
+    DynListQueue<Node *> queue;
+    reached.insert(source);
+    queue.put(source);
+    while (not queue.is_empty())
+      {
+        Node *p = queue.get();
+        for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+          {
+            Arc *arc = it.get_curr_ne();
+            if (net.get_src_node(arc) != p or not (arc->cap > top))
+              continue;
+            Node *next = net.get_tgt_node(arc);
+            if (next == sink)
+              return true;
+            if (reached.insert(next) != nullptr)
+              queue.put(next);
+          }
+      }
+    return false;
+  }
+
+  /// Computes the cuts, the first time that an arc needs one
+  void find_cuts()
+  {
+    if (with_cut)
+      return;
+    huge_cut = cut = infinite_arc_preflow(net);
+    if constexpr (std::is_floating_point_v<Flow_Type>)
+      if (huge_into_sink() and not huge_path())
+        {
+          Flow_Type ordinary{0};
+          for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+            if (const Flow_Type &cap = it.get_curr_ne()->cap; not (cap > top))
+              ordinary += cap;
+          huge_cut = std::min(cut, ordinary);
+        }
+    with_cut = true;
+  }
+
+public:
+  const Flow_Type top = limit();  ///< An arc of a capacity above it has no bound
+
+  /** @brief The first push of a network of a single source and sink.
+      @param[in] __net The network, which must outlive it. */
+  explicit First_Push(const Net & __net) : net(__net)
+  {
+    // empty
+  }
+
+  /** @brief The flow that the first push leaves in an arc.
+
+      A huge finite arc takes twice the bound, or its capacity if it is
+      below that: with the bound itself, what the node that takes it had
+      left at the end was below the residue of rounding of its flows, so
+      that 2 beside 2^53 did not reach the sink. An infinite one takes the
+      bound.
+
+      @param[in] arc An arc out of the source.
+      @return The flow, never less than that which the arc has.
+      @throws bad_alloc if there is not enough memory. */
+  Flow_Type operator () (const Arc *arc)
+  {
+    if (not (arc->cap > top))
+      return arc->cap;
+    find_cuts();
+    if (arc->cap == std::numeric_limits<Flow_Type>::infinity())
+      return std::max(cut, arc->flow);
+    return std::max(std::min(arc->cap, static_cast<Flow_Type>(huge_cut + huge_cut)), arc->flow);
+  }
+};
 }  // namespace net_detail
 
 /** @brief Generic preflow-push maximum flow (vertex-oriented).
@@ -3094,6 +3222,16 @@ typename Net::Flow_Type infinite_arc_preflow(const Net &net)
  * the source to the sink makes the maximum flow infinite: its arcs take
  * an infinite flow, and the function returns it, as the augmenting paths
  * do.
+ *
+ * With a floating flow, an arc out of the source of a finite capacity
+ * above the square root of the largest number of its type, 1.3e154 for
+ * `double`, is taken as one without a bound too, as those of DBL_MAX
+ * stand for: it starts with twice that bound of the maximum flow, or with
+ * its capacity if it is below that. If an arc without a bound enters the
+ * sink, and no path of them goes to it from the source, the bound is the
+ * sum of the capacities up to that limit, if it is smaller. The sums of
+ * a node still go beyond the type if what the bounds let into it does, as
+ * with two arcs of 1e308 into a node that sends 1e308.
  *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @param[in] q the queue of the active nodes, empty, which the push takes;
@@ -3129,24 +3267,15 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
   using Itor = __Net_Iterator<Net>;
   using Flow_Type = typename Net::Flow_Type;
   constexpr bool floating = std::is_floating_point_v<Flow_Type>;
-  // An arc of infinite capacity out of the source takes a bound of the
-  // maximum flow, computed once if one needs it
-  [[maybe_unused]] Flow_Type bound{0};
-  [[maybe_unused]] bool bounded = false;
+  // It saturates the arcs, but for those without a bound
+  [[maybe_unused]] net_detail::First_Push<Net> first_push(net);
   for (Itor it(source); it.has_curr(); it.next_ne())  // initial preflow
     {
       auto arc = it.get_curr();
-      arc->flow = arc->cap;                               // saturate arc
       if constexpr (std::numeric_limits<Flow_Type>::has_infinity)
-        if (arc->cap == std::numeric_limits<Flow_Type>::infinity())
-          {
-            if (not bounded)
-              {
-                bound = net_detail::infinite_arc_preflow(net);
-                bounded = true;
-              }
-            arc->flow = bound;
-          }
+        arc->flow = first_push(arc);
+      else
+        arc->flow = arc->cap;
       if (auto tgt = net.get_tgt_node(arc); tgt != sink)  // never active
         put_in_active_queue(q, tgt);
     }

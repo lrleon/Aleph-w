@@ -38,7 +38,8 @@
  * small. Each algorithm runs on every small network with capacities beside
  * the limits of each integer type, on named networks and on random ones,
  * against the least cut, enumerated and added up exactly (see
- * wide_sum.H).
+ * wide_sum.H); and with a floating flow, on every small network with huge
+ * arcs and on named ones in every order of their arcs.
  */
 
 #include <gtest/gtest.h>
@@ -62,6 +63,7 @@
 
 using namespace Aleph;
 using wide_sum::Wide_Sum;
+using wide_sum::Zero_Sum;
 
 // A build with the address or thread sanitizer runs the smaller domains
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -644,4 +646,240 @@ TEST(PreflowOfAUserType, HlppTakesAnArcWithoutACheck)
   net.insert_arc(s, a, 5);
   net.insert_arc(a, t, 3);
   EXPECT_EQ(hlpp_maximum_flow(net), 3);
+}
+
+// ---------------------------------------------------------------------
+// Floating flows
+
+namespace
+{
+  const double Huge = Top<double>;                 // that of an arc without a bound
+  const double Inf = std::numeric_limits<double>::infinity();
+  const double Limit = std::sqrt(Top<double>);  // above it, an arc of the source is huge
+
+  /// Whether a path with slack is left from the source to the sink
+  bool slack_left(const Spec<double> &spec, const Built<double> &b)
+  {
+    Array<bool> reached;
+    for (int p = 0; p < spec.n; ++p)
+      reached.append(p == 0);
+    for (int round = 0; round < spec.n; ++round)
+      for (size_t i = 0; i < b.arcs.size(); ++i)
+        {
+          const int u = spec.links(i).u, v = spec.links(i).v;
+          if (reached(u) and b.arcs(i)->flow < b.arcs(i)->cap)
+            reached(v) = true;
+          if (reached(v) and b.arcs(i)->flow > 0)
+            reached(u) = true;
+        }
+    return reached(spec.n - 1);
+  }
+
+  /// What is wrong with the flow of an algorithm on a floating network whose
+  /// maximum flow is best; exact, if every node must keep its flow exactly
+  std::string wrong(const Spec<double> &spec, int algorithm, bool reversed, double best, bool exact)
+  {
+    Built<double> b(spec, reversed);
+    const double value = solve(b.net, algorithm);
+    if (value != best)
+      return "its value is " + std::to_string(value);
+    if (not b.net.check_network())
+      return "check_network() rejects it";
+    for (int p = 1; exact and p < spec.n - 1; ++p)
+      {
+        Zero_Sum excess;
+        for (size_t i = 0; i < b.arcs.size(); ++i)
+          {
+            if (spec.links(i).v == p)
+              excess.add(b.arcs(i)->flow);
+            if (spec.links(i).u == p)
+              excess.add(-b.arcs(i)->flow);
+          }
+        if (not excess.is_zero())
+          return "node " + std::to_string(p) + " does not keep its flow";
+      }
+    if (exact and slack_left(spec, b))
+      return "a path with slack is left";
+    return "";
+  }
+
+  /// Every algorithm on spec, in every order of its arcs, or in 150 of them
+  /// if they are more than 6
+  void expect_maximum_in_every_order(const Spec<double> &spec, double best, bool exact = true)
+  {
+    ASSERT_TRUE(spec.single()) << text(spec);
+    const size_t k = spec.links.size();
+    Array<int> order;
+    for (size_t i = 0; i < k; ++i)
+      order.append(int(i));
+    std::mt19937 random(20261224);
+    size_t orders = 0;
+    for (bool more = true; more; ++orders)
+      {
+        Spec<double> in_order;
+        in_order.n = spec.n;
+        for (size_t i = 0; i < k; ++i)
+          in_order.links.append(spec.links(size_t(order(i))));
+        for (int a = 0; a < Num_Algorithms; ++a)
+          ASSERT_EQ(wrong(in_order, a, false, best, exact), "") << Names[a] << ": " << text(in_order);
+        if (k <= 6)
+          more = std::next_permutation(&order(0), &order(0) + k);
+        else
+          {
+            std::shuffle(&order(0), &order(0) + k, random);
+            more = orders < 149;
+          }
+      }
+  }
+}  // namespace
+
+// Every network of up to 4 nodes and 4 arcs, 5 in Release, with capacities
+// of 0.75, 1.5 and a huge one, also into the sink, whose least cut has no
+// huge arc
+TEST(HugePreflow, EverySmallNetwork)
+{
+  for (const double huge : {Huge, 1e300, std::nextafter(Limit, Inf)})
+    {
+      size_t runs = 0;
+      each_network<double>(Light ? 4 : 5, {0.75, 1.5, huge}, [&](const Spec<double> &spec)
+        {
+          double best = Inf;
+          each_cut(spec, [&](auto in_cut)
+            {
+              double sum = 0;
+              for (size_t i = 0; i < spec.links.size(); ++i)
+                if (in_cut(i))
+                  sum += spec.links(i).cap;
+              best = std::min(best, sum);
+            });
+          if (best > 1e9)
+            return;
+          ++runs;
+          for (const bool reversed : {false, true})
+            for (int a = 0; a < Num_Algorithms; ++a)
+              ASSERT_EQ(wrong(spec, a, reversed, best, true), "")
+                << Names[a] << (reversed ? ", reversed: " : ": ") << text(spec);
+        });
+      EXPECT_GT(runs, 1000u) << huge;
+    }
+}
+
+// The named networks, in every order of their arcs
+TEST(HugePreflow, NamedNetworksInEveryOrder)
+{
+  const double p53 = std::ldexp(1.0, 53);
+  const auto check = [](const Spec<double> &spec, double best, bool exact = true)
+    {
+      ASSERT_NO_FATAL_FAILURE(expect_maximum_in_every_order(spec, best, exact));
+    };
+  // the network of the record of the defect
+  check({3, {{0, 1, Huge}, {0, 1, Huge}, {1, 2, 1}}}, 1);
+  // a cycle of huge arcs, with two of them out of the source, and with one
+  check({4, {{0, 1, Huge}, {0, 2, Huge}, {2, 1, Huge}, {1, 2, Huge}, {1, 3, 0.75}, {2, 3, 1.5}}}, 2.25);
+  check({4, {{0, 1, Huge}, {0, 2, 3}, {1, 2, Huge}, {2, 1, Huge}, {1, 3, 5}, {2, 3, 7}}}, 12);
+  check({5, {{0, 1, 1e300}, {0, 2, 1e300}, {1, 3, 1e300}, {2, 3, 1e300}, {3, 1, 1e300}, {3, 4, 3}, {1, 4, 0.5}}},
+        3.5);
+  // a maximum flow of a quarter of DBL_MAX, which was already there
+  check({4, {{0, 1, Huge, Huge / 4}, {0, 2, Huge}, {1, 3, Huge / 4, Huge / 4}, {1, 2, 0}, {2, 1, Huge}}}, Huge / 4);
+  // small flows beside large ones: with the bound itself, and not twice it,
+  // the small ones did not reach the sink
+  check({6, {{0, 1, Huge}, {0, 2, Huge}, {2, 5, 0}, {1, 5, p53}, {1, 3, 1}, {1, 4, 1}, {3, 5, 1}, {4, 5, 1}}},
+        p53 + 2);
+  check({7, {{0, 1, Huge}, {0, 2, Huge}, {2, 6, 0}, {1, 3, 1e300}, {3, 6, p53}, {3, 4, 1}, {3, 5, 1}, {4, 6, 1},
+             {5, 6, 1}}},
+        p53 + 2);
+  // an infinite arc that leads nowhere beside an ordinary one
+  check({4, {{0, 1, Inf}, {1, 3, 0}, {0, 2, 1e16}, {2, 3, 1e15}, {2, 3, 0.05}}}, 1e15 + 0.05, false);
+  // an arc that takes all of its capacity
+  check({4, {{0, 1, Huge}, {1, 3, Huge}, {0, 2, 2.5}, {2, 3, 2.5}}}, Huge, false);
+}
+
+// A huge arc into the sink, which bounds nothing: the cut is that of the
+// nodes that the huge arcs reach
+TEST(HugePreflow, AHugeArcIntoTheSink)
+{
+  ASSERT_NO_FATAL_FAILURE(
+    expect_maximum_in_every_order({4, {{0, 1, Huge}, {0, 1, Huge}, {1, 2, 0.75}, {2, 3, Huge}}}, 0.75));
+  ASSERT_NO_FATAL_FAILURE(expect_maximum_in_every_order(
+    {5, {{0, 1, Huge}, {0, 2, 1e300}, {1, 2, Huge}, {2, 3, 1.5}, {1, 3, 3}, {3, 4, Huge}}}, 4.5));
+}
+
+// The minimum cut of a small flow beside a large one: the sink stayed on
+// the side of the source with the bound itself
+TEST(HugePreflow, TheMinimumCut)
+{
+  const double p53 = std::ldexp(1.0, 53);
+  const Spec<double> spec{
+    6, {{0, 1, Huge}, {0, 2, Huge}, {2, 5, 0}, {1, 5, p53}, {1, 3, 1}, {1, 4, 1}, {3, 5, 1}, {4, 5, 1}}};
+  const auto run = [&](auto cut_of)
+    {
+      Built<double> b(spec);
+      DynSetTree<Net_Of<double>::Node *> near, far;
+      DynList<Net_Of<double>::Arc *> cut, back;
+      EXPECT_EQ(cut_of(b.net, near, far, cut, back), p53 + 2);
+      EXPECT_TRUE(far.contains(b.nodes(5)));
+      double sum = 0;
+      for (auto it = cut.get_it(); it.has_curr(); it.next_ne())
+        sum += it.get_curr()->cap;
+      EXPECT_EQ(sum, p53 + 2);
+    };
+  run(Min_Cut<Net_Of<double>, Fifo_Preflow_Maximum_Flow>());
+  run(Min_Cut<Net_Of<double>>());
+  run(Min_Cut<Net_Of<double>, HLPP_Maximum_Flow>());
+}
+
+// What the first push leaves in each class of arc
+TEST(FirstPush, EachClassOfArc)
+{
+  Built<double> b(Spec<double>{4, {{0, 1, Limit}, {0, 1, std::nextafter(Limit, Inf)}, {0, 1, Huge}, {0, 1, Inf},
+                                   {0, 1, 1e160, 1e159}, {0, 1, Inf, 50}, {1, 3, 4}, {1, 2, 1}, {2, 3, 6}}});
+  net_detail::First_Push<Net_Of<double>> first_push(b.net);
+  EXPECT_EQ(first_push.top, Limit);
+  EXPECT_EQ(first_push(b.arcs(0)), Limit);  // not above the limit: filled
+  EXPECT_EQ(first_push(b.arcs(1)), 20);     // twice what enters the sink
+  EXPECT_EQ(first_push(b.arcs(2)), 20);
+  EXPECT_EQ(first_push(b.arcs(3)), 10);     // what enters the sink
+  EXPECT_EQ(first_push(b.arcs(4)), 1e159);  // never less than its flow
+  EXPECT_EQ(first_push(b.arcs(5)), 50);
+}
+
+// The cut of the huge arcs when one of them enters the sink
+TEST(FirstPush, TheCutOfTheHugeArcs)
+{
+  using Push = net_detail::First_Push<Net_Of<double>>;
+  // 0 => 1 -> 2 => 3, where => is huge: the ordinary arcs add up to 5
+  Built<double> b(Spec<double>{4, {{0, 1, Huge}, {0, 1, Inf}, {1, 2, 2}, {1, 3, 3}, {2, 3, Huge}}});
+  EXPECT_EQ(Push(b.net)(b.arcs(0)), 10);
+  EXPECT_EQ(Push(b.net)(b.arcs(1)), Huge);  // an infinite one, as before
+  b.arcs(4)->cap = Inf;                     // the finite capacities, a bound of about DBL_MAX, are not used
+  EXPECT_EQ(Push(b.net)(b.arcs(0)), 10);
+  b.arcs(2)->cap = 1e200;                   // a huge path: the arc is filled
+  EXPECT_EQ(Push(b.net)(b.arcs(0)), Huge);
+  b.arcs(4)->cap = 1e200;  // all of it ends at an arc of 1e200: twice what enters the sink
+  EXPECT_EQ(Push(b.net)(b.arcs(0)), 2 * (1e200 + 3));
+  // An arc below twice the bound is filled
+  b.arcs(0)->cap = 1.5e200;
+  EXPECT_EQ(Push(b.net)(b.arcs(0)), 1.5e200);
+}
+
+// The arcs of an ordinary capacity, and the infinite ones, start as before
+TEST(HugePreflow, OrdinaryAndInfiniteArcs)
+{
+  ASSERT_NO_FATAL_FAILURE(
+    expect_maximum_in_every_order({4, {{0, 1, 4}, {0, 2, 5}, {1, 3, 3}, {2, 3, 4}, {1, 2, 2}}}, 7));
+  ASSERT_NO_FATAL_FAILURE(
+    expect_maximum_in_every_order({4, {{0, 1, Inf}, {1, 3, 2.5}, {0, 2, 1.5}, {2, 3, Inf}}}, 4));
+  ASSERT_NO_FATAL_FAILURE(expect_maximum_in_every_order({3, {{0, 1, Inf}, {0, 1, Huge}, {1, 2, 5}}}, 5));
+}
+
+// The same defect with long double
+TEST(HugePreflow, LongDouble)
+{
+  const long double huge = Top<long double>;
+  for (int a = 0; a < Num_Algorithms; ++a)
+    {
+      Built<long double> b(Spec<long double>{3, {{0, 1, huge}, {0, 1, huge}, {1, 2, 1}}});
+      EXPECT_EQ(solve(b.net, a), 1) << Names[a];
+      EXPECT_TRUE(b.net.check_network()) << Names[a];
+    }
 }
