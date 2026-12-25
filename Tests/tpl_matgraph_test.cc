@@ -40,6 +40,7 @@
 #include <tpl_array.H>
 #include <tpl_graph.H>
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -1137,4 +1138,54 @@ TEST_F(MatGraphTestBase, AMatrixIsAssignedOnlyIfItsFilterIs)
     for (long j = 0; j < 4; ++j)
       arcs += std::as_const(copy)(i, j) != -1;
   EXPECT_EQ(arcs, 4); // two arcs, from both ends
+}
+
+// An operation of Ady_Mat that leaves in each entry the info of its arc
+struct Keep_Info
+{
+  using Mat = Ady_Mat<IntGraph, int>;
+
+  void operator()(Mat &, IntGraph::Arc * arc, long, long, int & entry) const
+  {
+    entry = arc->get_info();
+  }
+};
+
+// The index of an entry in the array of the matrix takes 64 bits: the matrix
+// of 46,342 nodes has 2,147,580,964 entries, 97,316 more than a signed number
+// of 32 bits can index, which is what a long holds on 64-bit Windows. Only
+// the entries of the arcs take memory.
+TEST(MatGraphLargeTest, TheLastEntriesAreBeyond32Bits)
+{
+  constexpr long n = 46342;
+  static_assert(std::int64_t{n} * n > std::numeric_limits<std::int32_t>::max());
+
+  IntGraph g;
+  for (long i = 0; i < n; ++i)
+    g.insert_node(static_cast<int>(i));
+
+  // The two last nodes of the matrix, which sorts them by address
+  Map_Matrix_Graph<IntGraph> no_arcs(g);
+  auto * before = no_arcs(n - 2);
+  auto * last = no_arcs(n - 1);
+  auto * arc = g.insert_arc(before, last, 7);
+  auto * loop = g.insert_arc(last, last, 9);
+
+  Map_Matrix_Graph<IntGraph> map(g);
+  EXPECT_EQ(map(last), n - 1);
+  EXPECT_EQ(map(n - 2, n - 1), arc);
+  EXPECT_EQ(map(n - 1, n - 2), arc);
+  EXPECT_EQ(map(n - 1, n - 1), loop);
+  EXPECT_EQ(map(n - 2, n - 2), nullptr);
+
+  Matrix_Graph<IntGraph> copy(g, -1);
+  EXPECT_EQ(copy(n - 2, n - 1), 7);
+  EXPECT_EQ(copy(n - 1, n - 1), 9);
+  EXPECT_EQ(copy(n - 2, n - 2), -1);
+
+  Ady_Mat<IntGraph, int> ady(g, -1);
+  ady.operate_all_arcs_list_graph<Keep_Info>();
+  EXPECT_EQ(ady(n - 2, n - 1), 7);
+  EXPECT_EQ(ady(n - 1, n - 2), 7);
+  EXPECT_EQ(ady(n - 1, n - 1), 9);
 }

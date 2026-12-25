@@ -65,6 +65,7 @@
 #ifndef TPL_MAT_GRAPH_H
 #define TPL_MAT_GRAPH_H
 
+#include <cstddef>
 #include <type_traits>
 #include <utility>
 #include <tpl_graph.H>
@@ -127,21 +128,27 @@ template <typename GT>
 [[nodiscard]] inline long
 node_index(const DynArray<typename GT::Node*>& nodes, long n, typename GT::Node* p)
 {
-  return Aleph::binary_search(nodes, p, 0, n - 1);
+  return static_cast<long>(Aleph::binary_search(nodes, p, 0, n - 1));
 }
 
 /**
  * @brief Convert 2D matrix indices to 1D array index.
+ *
+ * The index of a node fits in a `long`, but not that of an entry on 64-bit
+ * Windows, where a `long` has 32 bits: a matrix of 46,341 nodes has more
+ * than 2^31 entries. So the index of an entry is a `std::ptrdiff_t`, and it
+ * is computed in that type.
+ *
  * @param i Row index
  * @param j Column index
  * @param n Matrix dimension
  * @return Linear index for row-major storage
  * @throw std::out_of_range if indices are out of bounds
  */
-[[nodiscard]] inline long
+[[nodiscard]] inline std::ptrdiff_t
 index_array(long i, long j, long n) noexcept
 {
-  return i + j * n;
+  return i + static_cast<std::ptrdiff_t>(j) * n;
 }
 
 /**
@@ -152,7 +159,7 @@ index_array(long i, long j, long n) noexcept
  * @return Linear index
  * @throw std::out_of_range if i or j >= n
  */
-[[nodiscard]] inline long
+[[nodiscard]] inline std::ptrdiff_t
 checked_index_array(long i, long j, long n)
 {
   ah_out_of_range_error_if(i < 0 or i >= n or j < 0 or j >= n)
@@ -173,7 +180,7 @@ template <typename Entry>
 [[nodiscard]] inline Entry*
 read_matrix(const DynArray<Entry>& mat, long i, long j, long n)
 {
-  const long index = checked_index_array(i, j, n);
+  const std::ptrdiff_t index = checked_index_array(i, j, n);
   if (not mat.exist(index))
     return nullptr;
   return &const_cast<Entry&>(mat.access(index));
@@ -542,7 +549,7 @@ private:
         nodes[i] = other.nodes[i];
         for (size_t j = 0; j < n; ++j)
           {
-            const long idx = matgraph_detail::index_array(i, j, n);
+            const std::ptrdiff_t idx = matgraph_detail::index_array(i, j, n);
             if (other.arcs.exist(idx))
               arcs.touch(idx) = other.arcs.access(idx);
           }
@@ -643,7 +650,7 @@ public:
    */
   [[nodiscard]] const Arc_Type& operator()(long i, long j) const
   {
-    const long idx = matgraph_detail::checked_index_array(i, j, n);
+    const std::ptrdiff_t idx = matgraph_detail::checked_index_array(i, j, n);
     return arcs.exist(idx) ? arcs.access(idx) : Null_Value;
   }
 
@@ -840,7 +847,7 @@ public:
    */
   [[nodiscard]] const Entry_Type& operator()(long i, long j) const
   {
-    const long index = matgraph_detail::checked_index_array(i, j, num_nodes);
+    const std::ptrdiff_t index = matgraph_detail::checked_index_array(i, j, num_nodes);
     return mat.exist(index) ? mat.access(index) : Null_Value;
   }
 
@@ -1345,7 +1352,7 @@ node_index(const DynArray<typename GT::Node*>& nodes, long n, typename GT::Node*
   return matgraph_detail::node_index<GT>(nodes, n, p);
 }
 
-[[nodiscard]] inline long
+[[nodiscard]] inline std::ptrdiff_t
 index_array(long i, long j, long n)
 {
   return matgraph_detail::index_array(i, j, n);
