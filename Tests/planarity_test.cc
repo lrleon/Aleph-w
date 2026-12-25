@@ -1783,6 +1783,37 @@ TEST(PlanarityTest, NonPlanarCertificateExportsToGraphmlAndGexf)
 }
 
 
+// A control character went as a reference to it, as &#x01;, and XML 1.0 has
+// neither: the file was rejected
+TEST(PlanarityTest, NonPlanarCertificateHasNoControlCharacterInXml)
+{
+  auto built = build_ugraph(6, complete_bipartite_edges(3, 3));
+
+  Planarity_Test_Options opts;
+  opts.compute_nonplanar_certificate = true;
+  const auto r = planarity_test(built.g, opts);
+  ASSERT_TRUE(r.has_nonplanar_certificate);
+
+  for (int c = 0; c < 0x20; ++c)
+    {
+      SCOPED_TRACE(testing::Message() << "character " << c);
+      const bool allowed = c == '\t' or c == '\n' or c == '\r';
+      const auto labeler = [c](UGraph::Node *) { return "<a" + std::string(1, static_cast<char>(c)) + "b"; };
+      for (const std::string & text : {nonplanar_certificate_to_graphml(r, labeler), nonplanar_certificate_to_gexf(r, labeler)})
+        {
+          const std::string in_xml = allowed ? std::string(1, static_cast<char>(c)) : "&#xFFFD;";
+          EXPECT_NE(text.find("&lt;a" + in_xml + "b"), std::string::npos);
+          size_t references = 0;
+          for (size_t i = text.find("&#"); i != std::string::npos; i = text.find("&#", i + 1), ++references)
+            EXPECT_EQ(text.substr(i, 8), "&#xFFFD;");
+          EXPECT_EQ(references > 0, not allowed);
+          for (const char x : text)
+            EXPECT_TRUE(static_cast<unsigned char>(x) >= 0x20 or x == '\t' or x == '\n' or x == '\r');
+        }
+    }
+}
+
+
 TEST(PlanarityTest, NonPlanarCertificateExportExchangeFormatsCanDisablePathOverlay)
 {
   auto built = build_ugraph(6, complete_bipartite_edges(3, 3));

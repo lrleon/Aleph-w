@@ -74,6 +74,7 @@
 #include <tpl_netcost.H>
 #include <tpl_dynSetTree.H>
 #include <tpl_dynListQueue.H>
+#include <tpl_array.H>
 
 namespace Aleph {
 
@@ -126,7 +127,8 @@ struct CirculationResult
  *  up apart, each sum with what its rounding takes, so that bounds of
  *  1e9 and 1e-5 subtract as the numbers they are; the demand goes in
  *  before what the roundings took, so that one of -1e9 beside those
- *  bounds keeps the 1e-5 too.
+ *  bounds keeps the 1e-5 too. What the roundings took also tells
+ *  whether a sum fits in the type.
  *
  *  @tparam Net Network type.
  *  @tparam GetDemand Functor returning node demand.
@@ -139,14 +141,15 @@ struct CirculationResult
  *          the circulation, if there is one, else the lower bounds.
  *  @throw std::range_error if the lower bounds of the arcs that leave a
  *         node, or of those that enter it, add up beyond the type, or a
- *         demand adjusted by them does not fit in it (with a floating
- *         flow, finite numbers whose sum is not finite, as two bounds of
- *         0.75 DBL_MAX); or if the network has a signed integer flow and
- *         a demand, or an adjusted one, is the least number of the type,
- *         as INT_MIN, whose negation does not fit; before anything
- *         changes, and whatever the order of the arcs. With a lower bound
- *         out of order there is no circulation, and the demands are not
- *         read. Each lower bound is read once.
+ *         demand adjusted by them does not fit in it, or the total of
+ *         those of the nodes that need flow does not, when the others
+ *         give as much (with a floating flow, finite numbers whose sum is
+ *         not finite, as two bounds of 0.75 DBL_MAX); or if the network
+ *         has a signed integer flow and a demand, or an adjusted one, is
+ *         the least number of the type, as INT_MIN, whose negation does
+ *         not fit; before anything changes, and whatever the order of the
+ *         arcs. With a lower bound out of order there is no circulation,
+ *         and the demands are not read. Each lower bound is read once.
  *  @throw std::bad_alloc if there is not enough memory. Then the network is
  *         as it was, but for its flows, which are 0, unless the removal of
  *         the super nodes, which allocates, fails too.
@@ -177,16 +180,6 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   using Node = typename Net::Node;
   using Arc = typename Net::Arc;
   using Flow_Type = typename Net::Flow_Type;
-
-  // Whether two totals are the same: exactly, or, for a floating flow,
-  // but for rounding
-  auto same = [](const Flow_Type &a, const Flow_Type &b)
-    {
-      if constexpr (std::is_floating_point_v<Flow_Type>)
-        return std::abs(a - b) <= std::max(std::abs(a), std::abs(b)) * 1e-9;
-      else
-        return a == b;
-    };
 
   CirculationResult<Flow_Type> result;
 
@@ -239,7 +232,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // three times for each arc. A floating sum beyond the type is one of
   // finite numbers that is not finite, as of two bounds of 0.75 DBL_MAX;
   // and each one keeps what its rounding takes (the summation of
-  // Neumann), so that the two sides of a node subtract as the numbers
+  // Neumaier), so that the two sides of a node subtract as the numbers
   // they add up: bounds of 1e9 in and out of a node beside one of 1e-5
   // that leaves it gave 1.0013580322265625e-05 as its adjusted demand,
   // and the 1e-5 that another node took did not balance it. The demand
@@ -252,6 +245,19 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
   // nodes, the sums cost the circulation half again of what it did
   if (not bounded)
     return result;
+
+  // The demands, each read once
+  constexpr bool signed_integer = std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>;
+  auto demands = Array<Flow_Type>::create_reserved(original_nodes.size());
+  for (Node *v : original_nodes)
+    {
+      const Flow_Type d = get_demand(v);
+      demands.append(d);
+      if constexpr (signed_integer)
+        ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
+          << "solve_circulation: the demand of a node is the least number of its type";
+    }
+
   struct Lower_Sums
   {
     Flow_Type out{0};  // the bounds of the arcs that leave the node
@@ -259,6 +265,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     size_t arcs = 0;   // how many arcs it has, twice a loop
     Flow_Type out_lost{0};  // for a floating flow, what rounding took from out
     Flow_Type in_lost{0};   // and from in
+    Flow_Type unit{1};       // and what the numbers of the node are times
     void *cookie = nullptr;  // what the cookie of the node had
   };
   // What the rounding of a + b, finite, which is s, takes from it; a
@@ -267,17 +274,31 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     {
       return std::abs(a) >= std::abs(b) ? (a - s) + b : (b - s) + a;
     };
-  // sum += x, if it fits; with a floating flow, what the rounding of a
-  // finite sum takes goes to lost
-  auto add_bound = [&rounding](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x)
+  // With a floating flow, if the numbers of a node add up to more than half
+  // the largest one, so that some sum may not fit in the type, its sums are
+  // of the numbers times unit, a power of two so small that none goes beyond
+  // the type on its way: whether a sum fits is told when it is complete,
+  // with what the roundings took. Told at each step, a bound of DBL_MAX and
+  // three of 2^969 fitted if the large one came first, and did not if it
+  // came last; and a demand and its bounds whose sum rounds to DBL_MAX did
+  // not fit. In the other nodes, unit is 1: a small one makes the least
+  // numbers 0, which beside those sums are far within the rounding, and
+  // elsewhere can be all that a node needs
+  [[maybe_unused]] auto fits_unit = [](const auto & sum, const auto & unit)
+    {
+      return not std::isfinite(sum) or std::isfinite(sum / unit);
+    };
+  // sum += x, if it fits, for an integer flow; for a floating one, x times
+  // unit, and what the rounding of a finite sum takes goes to lost
+  auto add_bound = [&](Flow_Type & sum, [[maybe_unused]] Flow_Type & lost, const Flow_Type & x,
+                       [[maybe_unused]] const Flow_Type & unit)
     {
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
-          const Flow_Type t = sum + x;
-          if (std::isfinite(sum) and std::isfinite(x) and not std::isfinite(t))
-            return false;
+          const Flow_Type y = x * unit;
+          const Flow_Type t = sum + y;
           if (std::isfinite(t))
-            lost += rounding(sum, x, t);
+            lost += rounding(sum, y, t);
           sum = t;
           return true;
         }
@@ -292,51 +313,83 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       sums.cookie = NODE_COOKIE(v);
       NODE_COOKIE(v) = &sums;
     }
-  bool bounds_fit = true;
-  for (auto it = original_arcs.get_it(); bounds_fit and it.has_curr(); it.next_ne())
+  // The bounds, in the sums of the nodes that `takes` says; whether they fit
+  auto add_up = [&](auto takes)
     {
-      const Arc_Bounds &b = it.get_curr();
-      Lower_Sums &from = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_src_node(b.arc)));
-      Lower_Sums &to = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_tgt_node(b.arc)));
-      bounds_fit = add_bound(from.out, from.out_lost, b.lower) and add_bound(to.in, to.in_lost, b.lower);
-      ++from.arcs;
-      ++to.arcs;
+      bool fit = true;
+      for (auto it = original_arcs.get_it(); fit and it.has_curr(); it.next_ne())
+        {
+          const Arc_Bounds &b = it.get_curr();
+          Lower_Sums &from = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_src_node(b.arc)));
+          Lower_Sums &to = *static_cast<Lower_Sums *>(NODE_COOKIE(net.get_tgt_node(b.arc)));
+          if (takes(from))
+            {
+              fit = add_bound(from.out, from.out_lost, b.lower, from.unit);
+              ++from.arcs;
+            }
+          if (fit and takes(to))
+            {
+              fit = add_bound(to.in, to.in_lost, b.lower, to.unit);
+              ++to.arcs;
+            }
+        }
+      return fit;
+    };
+  bool bounds_fit = add_up([](const Lower_Sums &) { return true; });
+  if constexpr (std::is_floating_point_v<Flow_Type>)
+    {
+      constexpr Flow_Type half = std::numeric_limits<Flow_Type>::max() / 2;
+      bool again = false; // whether the sums of some node start again, with its unit
+      size_t i = 0;
+      for (const Flow_Type &d : demands)
+        if (Lower_Sums &sums = lower_sums(i++); not (std::abs(d) + sums.out + sums.in <= half))
+          {
+            again = true;
+            Flow_Type unit{1};
+            for (size_t numbers = sums.arcs + 2; numbers > 0; numbers /= 2)
+              unit /= 2;
+            sums = Lower_Sums{.unit = unit, .cookie = sums.cookie};
+          }
+      if (again)
+        add_up([](const Lower_Sums &sums) { return sums.unit != Flow_Type{1}; });
     }
   {
     size_t i = 0;
     for (Node *v : original_nodes)
-      NODE_COOKIE(v) = lower_sums(i++).cookie;
+      {
+        const Lower_Sums &sums = lower_sums(i++);
+        NODE_COOKIE(v) = sums.cookie;
+        if constexpr (std::is_floating_point_v<Flow_Type>)
+          bounds_fit = bounds_fit and fits_unit(sums.out + sums.out_lost, sums.unit)
+                       and fits_unit(sums.in + sums.in_lost, sums.unit);
+      }
   }
   ah_range_error_if(not bounds_fit)
     << "solve_circulation: the lower bounds of the arcs that leave a node, or of those that "
     << "enter it, add up beyond its type";
-  constexpr bool signed_integer = std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>;
   DynMapTree<Node *, Flow_Type> adjusted;
-  Flow_Type need{0}, give{0};  // what the nodes need, and what they give
+  netcost_detail::Flow_Total<Flow_Type> need, give;  // what the nodes need, and what they give
   size_t node_index = 0;
   for (Node *v : original_nodes)
     {
+      Flow_Type d = demands(node_index);
       const Lower_Sums &sums = lower_sums(node_index++);
-      Flow_Type d = get_demand(v);
-      if constexpr (signed_integer)
-        ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
-          << "solve_circulation: the demand of a node is the least number of its type";
-      [[maybe_unused]] Flow_Type scale{0};
-      if constexpr (std::is_floating_point_v<Flow_Type>)
-        scale = std::abs(d) + sums.out + sums.in;
       bool fits;
       if constexpr (std::is_floating_point_v<Flow_Type>)
         {
-          // d + (out - in), and then what the roundings of the bounds
-          // took: that of the sum with d, exact if they cancel, is else
-          // below half an ulp of it
+          // d + (out - in), and then what the roundings took, all of them
+          const Flow_Type x = d * sums.unit;
           const Flow_Type lower = sums.out - sums.in;
-          const Flow_Type t = d + lower;
-          fits = not (std::isfinite(d) and std::isfinite(lower) and not std::isfinite(t));
+          const Flow_Type t = x + lower;
+          d = t;
           if (std::isfinite(t))
-            d = t + (rounding(sums.out, -sums.in, lower) + (sums.out_lost - sums.in_lost));
-          else
-            d = t;
+            d += rounding(x, lower, t) + rounding(sums.out, -sums.in, lower)
+                 + (sums.out_lost - sums.in_lost);
+          if (const Flow_Type scale = std::abs(x) + sums.out + sums.in; std::isfinite(scale)
+              and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(sums.arcs + 3) * scale)
+            d = Flow_Type{0};
+          fits = fits_unit(d, sums.unit);
+          d /= sums.unit;
         }
       else
         fits = sums.out >= sums.in
@@ -344,29 +397,27 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
           : netcost_detail::sub_fits(d, Flow_Type(sums.in - sums.out), d);
       ah_range_error_if(not fits)
         << "solve_circulation: a demand adjusted by the lower bounds does not fit in its type";
-      if constexpr (std::is_floating_point_v<Flow_Type>)
-        if (std::isfinite(scale)
-            and std::abs(d) <= std::numeric_limits<Flow_Type>::epsilon() * Flow_Type(sums.arcs + 3) * scale)
-          d = Flow_Type{0};
       if constexpr (signed_integer)
         ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
           << "solve_circulation: a demand adjusted by the lower bounds is the least number of its type";
-      adjusted[v] = d;
       if (d > Flow_Type{0})
-        need += d;
+        need.add(d);
       else
-        give -= d;
+        give.add(Flow_Type(-d));
+      adjusted[v] = d;
     }
 
   // No flow fits demands whose total is not 0; without demands left,
   // the lower bounds are the circulation
-  if (not same(need, give))
+  if (not netcost_detail::same_total(need, give))
     return result;
-  if (need == Flow_Type{0})
+  if (need.is_zero())
     {
       result.feasible = true;
       return result;
     }
+  ah_range_error_if(need.carries != 0)
+    << "solve_circulation: the total of what the nodes need does not fit in its type";
 
   // The network as it was, but for its flows, which are 0; the super
   // nodes go, with their arcs, outside a destructor, as a removal
@@ -438,7 +489,9 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
         for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
           {
             const Arc_Bounds &b = it.get_curr();
-            result.flow[b.arc] = b.arc->flow + b.lower;
+            // 0.9 - 0.3 + 0.3 is above 0.9, but for rounding
+            const Flow_Type flow = b.arc->flow + b.lower;
+            result.flow[b.arc] = flow > b.cap ? b.cap : flow;
           }
     }
   catch (...)
@@ -470,7 +523,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
 template <typename Value_Type>
 struct Project
 {
-  size_t id;                          ///< Unique project ID
+  size_t id;                          ///< Unique project ID, any number
   Value_Type profit;                  ///< Profit (positive) or cost (negative)
   std::vector<size_t> prerequisites;  ///< IDs of prerequisite projects
   std::string name;                   ///< Optional name
@@ -488,7 +541,7 @@ template <typename Value_Type>
 struct ProjectSelectionResult
 {
   Value_Type max_profit{0};      ///< Maximum achievable profit
-  std::vector<size_t> selected;  ///< IDs of selected projects
+  std::vector<size_t> selected;  ///< IDs of selected projects, in their order
   Value_Type total_revenue{0};   ///< Sum of positive profits
   Value_Type total_cost{0};      ///< Sum of negative profits (costs)
 };
@@ -505,12 +558,26 @@ struct ProjectSelectionResult
  *  This is the "closure" problem, solved by min-cut:
  *  - Create source connected to all positive-profit projects (capacity = profit)
  *  - Create sink connected from all negative-profit projects (capacity = -profit)
- *  - Create infinite-capacity edges for prerequisites
+ *  - Create edges for prerequisites of infinite capacity, or, in an
+ *    integer type, of the sum of the positive profits, which is that of the
+ *    cut that leaves out every project: the min cut that is taken, the
+ *    nearest one to the source, has none of them
  *  - Max profit = sum of positive profits - min cut
+ *
+ *  The profits of an integer type of fewer bits add up in long long.
  *
  *  @tparam Value_Type Type for profit values.
  *  @param projects Vector of projects.
  *  @return ProjectSelectionResult with optimal selection.
+ *  @throw std::domain_error if two projects have the same id, or if a
+ *         prerequisite is not the id of a project.
+ *  @throw std::overflow_error if, in an integer type, the revenue of the
+ *         selection does not fit in it, or the positive profits add up
+ *         beyond long long, or beyond the type if it is not smaller.
+ *  @note Before 7.11.2 a prerequisite that costs more than half the
+ *        largest number of the type was not always selected with the
+ *        project that asks for it; and the prerequisites and the selected
+ *        projects were places in `projects`, from 0, and not ids.
  *
  *  @par Example
  *  ```cpp
@@ -529,7 +596,8 @@ struct ProjectSelectionResult
 template <typename Value_Type>
 ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Project<Value_Type>> &projects)
 {
-  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, Value_Type>>;
+  using Sum = netcost_detail::Cost_Sum<Value_Type>;  // that of the profits
+  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, Sum>>;
   using Node = typename Net::Node;
 
   ProjectSelectionResult<Value_Type> result;
@@ -537,8 +605,34 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
   if (projects.empty())
     return result;
 
+  DynMapTree<size_t, size_t> places;  // of the projects, by their ids
+  for (size_t i = 0; i < projects.size(); ++i)
+    ah_domain_error_if(places.insert(projects[i].id, i) == nullptr)
+      << "solve_project_selection: there are two projects " << projects[i].id;
+  for (const auto &project : projects)
+    for (const size_t prereq : project.prerequisites)
+      ah_domain_error_if(places.search(prereq) == nullptr)
+        << "solve_project_selection: there is no project " << prereq << ", which "
+        << project.id << " asks for";
+
+  Sum sum_positive{0};
+  for (const auto &project : projects)
+    if (project.profit > 0)
+      {
+        if constexpr (std::is_integral_v<Sum>)
+          ah_overflow_error_if(not netcost_detail::add_fits(sum_positive, Sum(project.profit), sum_positive))
+            << "solve_project_selection: the sum of the profits does not fit in its type";
+        else
+          sum_positive += project.profit;
+      }
+
+  // The arc of a prerequisite. No flow is above sum_positive; if one fills
+  // it, it is the maximum, and it leaves no project within reach
+  Sum uncut = sum_positive;
+  if constexpr (std::numeric_limits<Sum>::has_infinity)
+    uncut = std::numeric_limits<Sum>::infinity();
+
   Net net;
-  const Value_Type INF = std::numeric_limits<Value_Type>::max() / 2;
 
   // Create source and sink
   Node *source = net.insert_node();
@@ -550,34 +644,37 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
     project_nodes[i] = net.insert_node();
 
   // Connect based on profits
-  Value_Type sum_positive{0};
-
   for (size_t i = 0; i < projects.size(); ++i)
     {
-      Value_Type p = projects[i].profit;
+      const Sum p = projects[i].profit;
 
       // Source to all projects (capacity = profit if positive, 0 otherwise)
       // This ensures all project nodes are not sources
-      Value_Type source_cap = (p > 0) ? p : Value_Type{0};
-      net.insert_arc(source, project_nodes[i], source_cap);
-      if (p > 0)
-        sum_positive += p;
+      net.insert_arc(source, project_nodes[i], p > 0 ? p : Sum{0});
 
       // All projects connect to sink (cost projects with capacity = -profit,
-      // others with capacity 0 to ensure proper network structure)
-      Value_Type sink_cap = (p < 0) ? -p : Value_Type{0};
+      // others with capacity 0 to ensure proper network structure). The
+      // opposite of the least integer does not fit, and the largest one is
+      // enough, as no flow is above it. A floating cost stays as it is: cut
+      // down to the sum of the profits, 0.6 beside profits of 0.4 and 0.1 was
+      // paid, but for rounding, and selected
+      Sum sink_cap{0};
+      if (p < 0)
+        {
+          bool fits = true;
+          if constexpr (std::is_integral_v<Sum>)
+            fits = p != std::numeric_limits<Sum>::min();
+          sink_cap = fits ? Sum(-p) : std::numeric_limits<Sum>::max();
+        }
       net.insert_arc(project_nodes[i], sink, sink_cap);
 
-      // Add prerequisite edges (infinite capacity)
+      // Add prerequisite edges
       for (size_t prereq : projects[i].prerequisites)
-        if (prereq < projects.size())
-          net.insert_arc(project_nodes[i], project_nodes[prereq], INF);
+        net.insert_arc(project_nodes[i], project_nodes[places.find(prereq)], uncut);
     }
 
   // Solve min-cut (via max-flow)
-  Value_Type min_cut = dinic_maximum_flow(net);
-
-  result.max_profit = sum_positive - min_cut;
+  const Sum min_cut = dinic_maximum_flow(net);
 
   // Find selected projects (reachable from source in residual graph)
   DynSetTree<Node *> reachable;
@@ -601,13 +698,13 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
             continue;
 
           // Check residual capacity
-          Value_Type residual;
+          Sum residual;
           if (net.get_src_node(arc) == u)
             residual = arc->cap - arc->flow;
           else
             residual = arc->flow;
 
-          if (residual > Value_Type{0})
+          if (residual > Sum{0})
             {
               reachable.insert(v);
               queue.put(v);
@@ -615,17 +712,25 @@ ProjectSelectionResult<Value_Type> solve_project_selection(const std::vector<Pro
         }
     }
 
-  // Projects reachable from source are selected
+  // Projects reachable from source are selected. They cost no more than
+  // their revenue, so that all fits if the revenue does
+  Sum revenue{0}, cost{0};
   for (size_t i = 0; i < projects.size(); ++i)
     if (reachable.contains(project_nodes[i]))
       {
-        result.selected.push_back(i);
-        if (projects[i].profit > 0)
-          result.total_revenue += projects[i].profit;
+        result.selected.push_back(projects[i].id);
+        if (const Sum p = projects[i].profit; p > 0)
+          revenue += p;
         else
-          result.total_cost += -projects[i].profit;
+          cost += -p;
       }
+  if constexpr (std::is_integral_v<Value_Type>)
+    ah_overflow_error_if(revenue > Sum(std::numeric_limits<Value_Type>::max()))
+      << "solve_project_selection: a revenue of " << revenue << " does not fit in its type";
 
+  result.max_profit = Value_Type(sum_positive - min_cut);
+  result.total_revenue = Value_Type(revenue);
+  result.total_cost = Value_Type(cost);
   return result;
 }
 
@@ -984,7 +1089,7 @@ SegmentationResult segment_image(size_t rows, size_t cols,
  */
 struct SurveyQuestion
 {
-  size_t id;
+  size_t id;          ///< For the caller: the survey does not use it
   int min_responses;  ///< Minimum number of responses needed
   int max_responses;  ///< Maximum responses accepted
 };
@@ -994,10 +1099,10 @@ struct SurveyQuestion
  */
 struct SurveyRespondent
 {
-  size_t id;
+  size_t id;                               ///< For the caller: the survey does not use it
   int min_questions;                       ///< Minimum questions to answer
   int max_questions;                       ///< Maximum questions can answer
-  std::vector<size_t> eligible_questions;  ///< Questions this respondent can answer
+  std::vector<size_t> eligible_questions;  ///< Places, from 0, of the questions it can answer
 };
 
 /** @brief Result of survey design.
@@ -1006,7 +1111,7 @@ struct SurveyRespondent
 struct SurveyDesignResult
 {
   bool feasible{false};
-  std::vector<std::pair<size_t, size_t>> assignments;  ///< (respondent, question)
+  std::vector<std::pair<size_t, size_t>> assignments;  ///< Places of (respondent, question)
 };
 
 /** @brief Design survey assignment using network flow.
@@ -1014,11 +1119,12 @@ struct SurveyDesignResult
  *  Assign respondents to questions such that:
  *  - Each question gets [min, max] responses
  *  - Each respondent answers [min, max] questions
- *  - Respondents only answer eligible questions
+ *  - Respondents only answer eligible questions, each one once, also if it
+ *    is several times among those of the respondent
  *
  *  The minimums are the lower bounds of a circulation, which
  *  solve_circulation() finds. There is none if a minimum is negative or
- *  above its maximum.
+ *  above its maximum, nor without questions or without respondents.
  *
  *  @param questions Vector of questions with constraints.
  *  @param respondents Vector of respondents with constraints and eligibility.
@@ -1029,7 +1135,9 @@ struct SurveyDesignResult
 inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &questions,
                                         const std::vector<SurveyRespondent> &respondents)
 {
-  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, int>>;
+  // In long long, the bounds add up without overflowing: with an int, two
+  // respondents without a limit, of INT_MAX, threw
+  using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, long long>>;
   using Node = Net::Node;
   using Arc = Net::Arc;
 
@@ -1050,7 +1158,7 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
   // each respondent, to the questions it may answer, to the sink, and
   // back to the source
   Net net;
-  DynMapTree<Arc *, int> lower;
+  DynMapTree<Arc *, long long> lower;
 
   Node *source = net.insert_node();
   Node *sink = net.insert_node();
@@ -1063,7 +1171,10 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
       lower.insert(a, questions[i].min_responses);
     }
 
-  int most = 0;  // the most answers there may be
+  long long most = 0;  // the most answers there may be
+  // The respondent that each question was last linked to, 0 if none, else
+  // its place plus 1: a question that is twice in its list counts once
+  Array<size_t> linked(questions.size(), 0);
   std::vector<std::vector<std::pair<size_t, Arc *>>> answers(respondents.size());
   for (size_t i = 0; i < respondents.size(); ++i)
     {
@@ -1073,18 +1184,21 @@ inline SurveyDesignResult design_survey(const std::vector<SurveyQuestion> &quest
       most += respondents[i].max_questions;
 
       for (size_t q : respondents[i].eligible_questions)
-        if (q < questions.size())
-          answers[i].push_back({q, net.insert_arc(r, question_nodes[q], 1)});
+        if (q < questions.size() and linked(q) != i + 1)
+          {
+            answers[i].push_back({q, net.insert_arc(r, question_nodes[q], 1)});
+            linked(q) = i + 1;
+          }
     }
 
   net.insert_arc(sink, source, most);
 
   auto circulation = solve_circulation(net,
-                                       [](Node *) { return 0; },
+                                       [](Node *) { return 0LL; },
                                        [&lower](Arc *a)
                                          {
                                            auto p = lower.search(a);
-                                           return p == nullptr ? 0 : p->second;
+                                           return p == nullptr ? 0LL : p->second;
                                          });
 
   result.feasible = circulation.feasible;

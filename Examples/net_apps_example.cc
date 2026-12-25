@@ -309,7 +309,7 @@ void demo_project_selection()
   cout << "\nSelected projects:" << endl;
   for (size_t id : result.selected)
   {
-    const auto& p = projects[id];
+    const auto& p = projects[id];  // the ids here are the places of the projects
     cout << "  [" << id << "] " << p.name 
          << " (" << (p.profit >= 0 ? "+" : "") << "$" << p.profit << ")" << endl;
   }
