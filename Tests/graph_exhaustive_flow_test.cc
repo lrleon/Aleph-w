@@ -3726,7 +3726,7 @@ TEST(ExhaustiveNetApps, ProjectSelectionsMatchTheOracle)
           if constexpr (std::is_integral_v<T>)
             {
               constexpr long long widest = std::numeric_limits<long long>::max();
-              fits = revenue <= long(std::numeric_limits<T>::max() / unit) and all <= long(widest / (long long)(unit));
+              fits = revenue <= (long long)(std::numeric_limits<T>::max() / unit) and all <= widest / (long long)(unit);
             }
 
           check.run();
