@@ -43,6 +43,7 @@
 #include <type_traits>
 
 #include <tpl_dynDlist.H>
+#include <tpl_maxflow.H>
 #include <tpl_net.H>
 
 using namespace Aleph;
@@ -74,6 +75,12 @@ namespace
   {
   };
   TYPED_TEST_SUITE(ExcessTest, Integer_Types);
+
+  template <class F>
+  struct CarryTest : public ::testing::Test
+  {
+  };
+  TYPED_TEST_SUITE(CarryTest, Integer_Types);
 
   template <class F>
   struct CheckNodeTest : public ::testing::Test
@@ -190,6 +197,46 @@ TEST(ExactExcess, TheIntegersOf64BitsOrFewer)
   static_assert(not net_detail::exact_excess<double> and not net_detail::exact_excess<Empty_Class>);
 }
 
+// Every number with up to three wraps, and every step on it that a push
+// makes, against the number itself
+TYPED_TEST(CarryTest, EveryStepBesideTheLimits)
+{
+  using F = TypeParam;
+  const Array<F> flows = corner_flows<F>();
+  const auto number = [](const F &digit, std::uint64_t wraps)
+    {
+      Wide_Sum sum(digit);
+      for (std::uint64_t i = 0; i < wraps; ++i)
+        sum.add(Top<F>).add(1);
+      return sum;
+    };
+  for (std::uint64_t wraps = 0; wraps < 4; ++wraps)
+    for (size_t i = 0; i < flows.size(); ++i)
+      for (size_t j = 0; j < flows.size(); ++j)
+        {
+          const F delta = flows(j);
+          F digit = flows(i);
+          std::uint64_t w = wraps;
+          const Wide_Sum before = number(digit, w);
+
+          net_detail::carry_add(digit, w, delta);
+          ASSERT_GE(digit, F{0});
+          ASSERT_EQ(number(digit, w), Wide_Sum(before).add(delta))
+            << +flows(i) << " with " << wraps << " wraps, plus " << +delta;
+
+          net_detail::carry_take(digit, w, delta);
+          ASSERT_EQ(digit, flows(i)) << +delta;
+          ASSERT_EQ(w, wraps) << +delta;
+
+          if (before < Wide_Sum(delta))
+            continue;
+          net_detail::carry_take(digit, w, delta);
+          ASSERT_GE(digit, F{0});
+          ASSERT_EQ(number(digit, w), Wide_Sum(before).take(delta))
+            << +flows(i) << " with " << wraps << " wraps, less " << +delta;
+        }
+}
+
 // Two flows into a node and two out of it, of every corner: the node keeps
 // its flow if and only if the exact sums are the same
 TYPED_TEST(CheckNodeTest, ItComparesTheExactSums)
@@ -206,6 +253,9 @@ TYPED_TEST(CheckNodeTest, ItComparesTheExactSums)
       Wide_Sum sum;
       sum.add(in1).add(in2).take(out1).take(out2);
       ASSERT_EQ(m.net.check_node(m.a), sum.is_zero()) << code;
+      ASSERT_EQ(net_detail::keeps_a_flow(m.net, m.s, m.t), sum.is_zero()) << code;
+      ASSERT_EQ(net_detail::not_short(m.net, m.a), sum > Wide_Sum{}) << code;
+      ASSERT_EQ(net_detail::node_excess(m.net, m.a).positive(), sum > Wide_Sum{}) << code;
       kept += sum.is_zero();
     }
   EXPECT_GE(kept, 2 * n * n - n);
@@ -219,9 +269,12 @@ TYPED_TEST(CheckNodeTest, AWholeWrapIsNotAFlowThatIsKept)
   const F top = Top<F>;
   Middle<F> m(std::is_signed_v<F> ? Array<F>{top, top, 2} : Array<F>{top, 1}, {0});
   EXPECT_FALSE(m.net.check_node(m.a));
+  EXPECT_FALSE(net_detail::keeps_a_flow(m.net, m.s, m.t));
+  EXPECT_TRUE(net_detail::not_short(m.net, m.a));
 
   Middle<F> back({0}, std::is_signed_v<F> ? Array<F>{top, top, 2} : Array<F>{top, 1});
   EXPECT_FALSE(back.net.check_node(back.a));
+  EXPECT_FALSE(net_detail::not_short(back.net, back.a));
 }
 
 // A flow that goes around a cycle beside another: the sums of the node go
@@ -240,15 +293,18 @@ TYPED_TEST(CheckNodeTest, ALargeCirculationIsAFlowThatIsKept)
   EXPECT_TRUE(net.check_node(a));
   EXPECT_TRUE(net.check_node(b));
   EXPECT_TRUE(net.check_network());
+  EXPECT_TRUE(net_detail::keeps_a_flow(net, s, t));
 
   last->flow = static_cast<F>(top - 1);
   EXPECT_FALSE(net.check_node(a));
   EXPECT_FALSE(net.check_network());
+  EXPECT_FALSE(net_detail::keeps_a_flow(net, s, t));
 
   // An arc beyond its capacity, with every node balanced
   last->flow = top;
   last->cap = 1;
   EXPECT_FALSE(net.check_network());
+  EXPECT_FALSE(net_detail::keeps_a_flow(net, s, t));
 }
 
 // The ends of the network: nothing enters a source nor leaves a sink, and a
@@ -294,6 +350,7 @@ TEST(CheckNodeWithANegativeFlow, ItCountsWithItsSign)
   // And no flow has an arc below zero, though every node keeps its own
   Middle<long long> balanced({-5}, {-5});
   EXPECT_TRUE(balanced.net.check_node(balanced.a));
+  EXPECT_FALSE(net_detail::keeps_a_flow(balanced.net, balanced.s, balanced.t));
 
   // The ends: nothing goes the other way, and the sum is not below zero
   Middle<long long> below({-5}, {-5});
@@ -302,4 +359,58 @@ TEST(CheckNodeWithANegativeFlow, ItCountsWithItsSign)
   Middle<long long> even({-5, 5}, {5, -5});
   EXPECT_TRUE(even.net.check_node(even.s));
   EXPECT_TRUE(even.net.check_node(even.t));
+}
+
+// The value of a flow, summed exactly
+TYPED_TEST(ExcessTest, TheValueOfAFlowFitsOrThrows)
+{
+  using F = TypeParam;
+  const F top = Top<F>;
+  const F half = static_cast<F>(top / 2), rest = static_cast<F>(top - half);
+  Middle<F> all({half, rest}, {top});
+  EXPECT_EQ(net_detail::preflow_value(all.net, all.s), top);
+  Middle<F> one_more({half, rest, 1}, {top, 1});
+  EXPECT_THROW(net_detail::preflow_value(one_more.net, one_more.s), std::overflow_error);
+  Middle<F> twice({top, top}, {top, top});
+  EXPECT_THROW(net_detail::preflow_value(twice.net, twice.s), std::overflow_error);
+}
+
+// The bounds of the first push of HLPP
+TYPED_TEST(ExcessTest, TheBoundOfTheFirstPushOfHlpp)
+{
+  using F = TypeParam;
+  const F top = Top<F>;
+  const F half = static_cast<F>(top / 2), rest = static_cast<F>(top - half);
+
+  EXPECT_EQ(net_detail::sink_capacity(Middle<F>({1}, {half, rest}).net), top);
+  EXPECT_EQ(net_detail::sink_capacity(Middle<F>({1}, {half, static_cast<F>(rest - 1)}).net), top - 1);
+  EXPECT_EQ(net_detail::sink_capacity(Middle<F>({1}, {rest, rest}).net), top);
+  EXPECT_EQ(net_detail::sink_capacity(Middle<F>({1}, {top, top}).net), top);
+  EXPECT_EQ(net_detail::sink_capacity(Middle<F>({1}, {2, 3}).net), F{5});
+
+  Net_Of<F> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto arc = net.insert_arc(s, t, top);
+  EXPECT_EQ(net_detail::bounded_preflow(arc, F{5}), F{5});
+  EXPECT_EQ(net_detail::bounded_preflow(arc, top), top);
+  arc->flow = 7;  // it never goes down
+  EXPECT_EQ(net_detail::bounded_preflow(arc, F{5}), F{7});
+  EXPECT_EQ(net_detail::bounded_preflow(arc, F{9}), F{9});
+  arc->cap = 8;
+  EXPECT_EQ(net_detail::bounded_preflow(arc, F{9}), F{8});
+
+  net.insert_arc(s, t, top);
+  arc->cap = top;
+  EXPECT_FALSE(net_detail::first_push_sum(net, F{9}).above(11));  // 2 and 9
+  EXPECT_TRUE(net_detail::first_push_sum(net, F{9}).above(10));
+  EXPECT_TRUE(net_detail::first_push_sum(net, top).above(top));
+}
+
+// What the user of the public pieces of HLPP sees of their types
+TEST(HlppNodeInfo, ItsTypesAreThoseOfAlways)
+{
+  using Net = Net_Of<int>;
+  static_assert(std::is_same_v<decltype(hlpp_excess<Net>(nullptr)), int &>);
+  static_assert(std::is_same_v<decltype(hlpp_height<Net>(nullptr)), long &>);
+  static_assert(sizeof(HLPP_Node_Info<int>) == 2 * sizeof(long));
 }

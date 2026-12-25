@@ -82,6 +82,7 @@
 #include <ah-graph-concepts.H>
 
 #include <cassert>
+#include <cstdint>
 #include <limits>
 #include <sstream>
 #include <iomanip>
@@ -1205,14 +1206,19 @@ struct Decompose_Flow
 //==============================================================================
 
 /** @brief Node info for HLPP algorithm.
- *  Stores height label and excess flow for O(1) cookie-based access.
+ *
+ *  Stores height label and excess flow for O(1) cookie-based access. The
+ *  cookies of the nodes point to it only while hlpp_maximum_flow() runs,
+ *  which restores them at the end.
+ *
+ *  @tparam Flow_Type Type of the flows.
  *  @ingroup Networks
  */
 template <typename Flow_Type, bool = std::is_floating_point_v<Flow_Type>>
 struct HLPP_Node_Info
 {
-  long height = 0;
-  Flow_Type excess{0};
+  long height = 0;      ///< The height of the node
+  Flow_Type excess{0};  ///< Its excess (see hlpp_excess())
 };
 
 /** @brief Node information of HLPP for a floating flow.
@@ -1233,61 +1239,200 @@ struct HLPP_Node_Info<Flow_Type, true>
   net_detail::Flow_Sum<Flow_Type> out;  ///< The flow out of the node
 };
 
-/// Access the height label stored in the node's cookie.
+/** @brief Access the height label stored in the node's cookie.
+ *
+ *  Only while hlpp_maximum_flow() runs on the network: before and after,
+ *  the cookies are those of the user.
+ *
+ *  @tparam Net Network type.
+ *  @param[in] p A node of the network.
+ *  @return The height of `p`.
+ */
 template <class Net>
 inline long &hlpp_height(typename Net::Node *p) noexcept
 {
   return static_cast<HLPP_Node_Info<typename Net::Flow_Type> *>(NODE_COOKIE(p))->height;
 }
 
-/// Access the excess flow stored in the node's cookie.
+/** @brief Access the excess flow stored in the node's cookie.
+ *
+ *  Only while hlpp_maximum_flow() runs on the network: before and after,
+ *  the cookies are those of the user. With an integer flow whose excesses
+ *  may go beyond its type, as with an unbounded capacity at both ends of
+ *  the network, it is the excess modulo the largest number of the type
+ *  plus one, and the algorithm counts apart how many times it wrapped.
+ *  That of the source is only the flow that came back to it: what the
+ *  first push takes from it is not counted.
+ *
+ *  @tparam Net Network type.
+ *  @param[in] p A node of the network.
+ *  @return The excess of `p`.
+ */
 template <class Net>
 inline typename Net::Flow_Type &hlpp_excess(typename Net::Node *p) noexcept
 {
   return static_cast<HLPP_Node_Info<typename Net::Flow_Type> *>(NODE_COOKIE(p))->excess;
 }
 
-/** @brief Compute maximum flow using Highest-Label Preflow-Push.
- *
- *  This variant of preflow-push always processes the active node with the
- *  highest label (distance from sink). This leads to better practical
- *  performance than generic preflow-push.
- *
- *  ## Complexity
- *  O(V²√E) - often fastest in practice for dense graphs.
- *
- *  With a floating flow, the excess of a node is that of its flows in
- *  and out, which each push updates keeping what their rounding loses,
- *  so that a small flow beside a large one is not lost; an excess up to
- *  a residue of rounding of its own flows, an epsilon of the larger of
- *  its flows in and out by each of its arcs and two more, is not pushed;
- *  and at the end what the nodes keep or lack of it goes back toward the
- *  source, or forward toward the sink, so that every node keeps its flow
- *  within the tolerance of check_node(), as check_network() takes it,
- *  and a network whose maximum flow is 0 gives 0.
- *
- *  An arc of infinite capacity out of the source starts with a bound of
- *  the maximum flow, as in generic_preflow_vertex_push_maximum_flow():
- *  filled with infinity, the flow came out infinite on networks whose
- *  maximum flow is finite; and a path of arcs of infinite capacity from
- *  the source to the sink makes the maximum flow infinite, which the
- *  function returns.
- *
- *  @tparam Net Network type.
- *  @param net Flow network.
- *  @return Maximum flow value.
- *
- *  @ingroup Networks
- */
-template <FlowNetwork Net>
-typename Net::Flow_Type hlpp_maximum_flow(Net &net)
+namespace net_detail
+{
+/** @brief Adds to the number `wraps * (max() + 1) + digit`, of an integer
+    type whose largest number is max().
+
+    @tparam Flow_Type The integer type.
+    @param[in,out] digit The number modulo max() + 1: it stays from 0 to
+    max().
+    @param[in,out] wraps How many times it wrapped.
+    @param[in] delta What to add, not below zero.
+*/
+template <typename Flow_Type>
+inline void carry_add(Flow_Type &digit, std::uint64_t &wraps, const Flow_Type &delta) noexcept
+{
+  constexpr Flow_Type top = std::numeric_limits<Flow_Type>::max();
+  if (const auto room = static_cast<Flow_Type>(top - digit); delta > room)
+    {
+      digit = static_cast<Flow_Type>(delta - room - 1);
+      ++wraps;
+    }
+  else
+    digit = static_cast<Flow_Type>(digit + delta);
+}
+
+/** @brief Takes from the number `wraps * (max() + 1) + digit`, of an
+    integer type whose largest number is max().
+
+    @tparam Flow_Type The integer type.
+    @param[in,out] digit The number modulo max() + 1: it stays from 0 to
+    max().
+    @param[in,out] wraps How many times it wrapped.
+    @param[in] delta What to take, not below zero nor above the number.
+*/
+template <typename Flow_Type>
+inline void carry_take(Flow_Type &digit, std::uint64_t &wraps, const Flow_Type &delta) noexcept
+{
+  constexpr Flow_Type top = std::numeric_limits<Flow_Type>::max();
+  if (digit < delta)
+    {
+      digit = static_cast<Flow_Type>(top - (delta - digit - 1));
+      --wraps;
+    }
+  else
+    digit = static_cast<Flow_Type>(digit - delta);
+}
+
+/** @brief The wraps of the excesses of the nodes of HLPP, if none goes
+    beyond the type of the flow: nothing.
+
+    @tparam Wide Whether an excess may go beyond the type of the flow.
+*/
+template <bool Wide>
+struct Hlpp_Wraps
+{
+  /// Nothing, for any number of nodes
+  explicit Hlpp_Wraps(size_t) noexcept
+  {
+    // empty
+  }
+};
+
+/** @brief The wraps of the excesses of the nodes of HLPP, if one may go
+    beyond the type of the flow: a count for each node.
+*/
+template <>
+struct Hlpp_Wraps<true>
+{
+  Array<std::uint64_t> of;  ///< The count of each node, by its position
+
+  /** @brief A count of zero for each node.
+      @param[in] n The number of nodes.
+      @throws bad_alloc if there is not enough memory. */
+  explicit Hlpp_Wraps(size_t n) : of(n, std::uint64_t{0})
+  {
+    // empty
+  }
+};
+
+/** @brief The capacity of the arcs into the sink of a network with an
+    integer flow, a bound of its maximum flow, or the largest number of
+    the type of the flow if it is beyond it.
+
+    @tparam Net Network type.
+    @param[in] net The network, of a single sink.
+    @return That capacity.
+*/
+template <class Net>
+typename Net::Flow_Type sink_capacity(const Net &net)
+{
+  using Flow_Type = typename Net::Flow_Type;
+  constexpr Flow_Type top = std::numeric_limits<Flow_Type>::max();
+  Flow_Type sum{0};
+  for (typename Net::Node_Arc_Iterator it(net.get_sink()); it.has_curr(); it.next_ne())
+    {
+      const Flow_Type cap = it.get_curr_ne()->cap;  // all of them enter it
+      if (cap > static_cast<Flow_Type>(top - sum))
+        return top;
+      sum = static_cast<Flow_Type>(sum + cap);
+    }
+  return sum;
+}
+
+/** @brief The flow that the first push of HLPP leaves in an arc out of the
+    source, with an integer flow.
+
+    @tparam Arc Type of the arcs.
+    @tparam Flow_Type Type of the flows.
+    @param[in] arc The arc.
+    @param[in] bound A bound of the maximum flow, or the largest number.
+    @return The capacity of `arc`, or `bound` if the capacity is above it;
+    never less than the flow that `arc` has.
+*/
+template <class Arc, typename Flow_Type>
+inline Flow_Type bounded_preflow(const Arc *arc, const Flow_Type &bound) noexcept
+{
+  return arc->cap > bound ? std::max(bound, arc->flow) : arc->cap;
+}
+
+/** @brief What the first push of HLPP adds to the arcs out of the source,
+    with an integer flow, exactly.
+
+    @tparam Net Network type.
+    @param[in] net The network, of a single source.
+    @param[in] bound What bounded_preflow() takes.
+    @return The sum.
+*/
+template <class Net>
+Excess<typename Net::Flow_Type> first_push_sum(const Net &net, const typename Net::Flow_Type &bound)
+{
+  using Flow_Type = typename Net::Flow_Type;
+  Excess<Flow_Type> sum;
+  for (typename Net::Node_Arc_Iterator it(net.get_source()); it.has_curr(); it.next_ne())
+    {
+      auto arc = it.get_curr_ne();  // all of them leave it
+      sum.add(static_cast<Flow_Type>(bounded_preflow(arc, bound) - arc->flow));
+    }
+  return sum;
+}
+
+/** @brief The body of hlpp_maximum_flow().
+
+    @tparam Net Network type.
+    @tparam Wide Whether the excess of a node may go beyond the type of the
+    flow, an integer: its wraps are counted apart then.
+    @param[in,out] net The network, of a single source and sink.
+    @param[in] bound With an integer flow of 64 bits or fewer, what an arc
+    out of the source of a larger capacity takes in the first push: a bound
+    of the maximum flow, or the largest number of the type.
+    @return The value of the maximum flow.
+    @throws bad_alloc if there is not enough memory.
+    @throws overflow_error if the value does not fit in the type of the
+    flow; the arcs keep a maximum flow.
+*/
+template <class Net, bool Wide>
+typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
 {
   using Node = typename Net::Node;
   using Arc = typename Net::Arc;
   using Flow_Type = typename Net::Flow_Type;
-
-  ah_domain_error_if(not (net.is_single_source() and net.is_single_sink()))
-    << "Network must have single source and single sink";
 
   Node *source = net.get_source();
   Node *sink = net.get_sink();
@@ -1299,11 +1444,12 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
   // original cookies before node_info storage is freed.
   auto node_info = Array<HLPP_Node_Info<Flow_Type>>::create(n_nodes);
   Cookie_Saver<Net> cookie_saver(net, true, false);  // save nodes only
+  [[maybe_unused]] Hlpp_Wraps<Wide> wraps(n_nodes);
 
   // A path of arcs of infinite capacity makes the maximum flow infinite
-  // (see net_detail::fill_infinite_path()). Its search writes in the
-  // cookies of the nodes, after cookie_saver has saved them
-  if (net_detail::fill_infinite_path(net))
+  // (see fill_infinite_path()). Its search writes in the cookies of the
+  // nodes, after cookie_saver has saved them
+  if (fill_infinite_path(net))
     return net.flow_value();
 
   {
@@ -1364,34 +1510,72 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
         info(net.get_tgt_node(arc))->in.add(arc->flow);
       }
 
+  // The position of p among the nodes, which that of its information is
+  [[maybe_unused]] auto index_of = [&](Node *p) -> size_t
+    {
+      return static_cast<size_t>(info(p) - &node_info(0));
+    };
+
+  // Whether the excess of p is above r, which fits in the type of the flow
+  auto excess_above = [&](Node *p, const Flow_Type &r) -> bool
+    {
+      if constexpr (Wide)
+        return wraps.of(index_of(p)) != 0 or hlpp_excess<Net>(p) > r;
+      else
+        return hlpp_excess<Net>(p) > r;
+    };
+
+  // The excess of p grows by delta
+  [[maybe_unused]] auto gain = [&](Node *p, const Flow_Type &delta)
+    {
+      if constexpr (Wide)
+        carry_add(hlpp_excess<Net>(p), wraps.of(index_of(p)), delta);
+      else
+        hlpp_excess<Net>(p) += delta;
+    };
+
+  // The excess of p, which is not below delta, goes down by it
+  [[maybe_unused]] auto lose = [&](Node *p, const Flow_Type &delta)
+    {
+      if constexpr (Wide)
+        carry_take(hlpp_excess<Net>(p), wraps.of(index_of(p)), delta);
+      else
+        hlpp_excess<Net>(p) -= delta;
+    };
+
   // --- Saturate all arcs from source ---
-  // An arc of infinite capacity takes a bound of the maximum flow instead
-  // (see net_detail::infinite_arc_preflow()), computed once if one needs it
-  [[maybe_unused]] Flow_Type bound{0};
-  [[maybe_unused]] bool bounded = false;
+  // But for an arc of infinite capacity, which takes a bound of the maximum
+  // flow (see infinite_arc_preflow()), computed once if one needs it, and
+  // for one above bound with an integer flow. The source keeps no excess
+  [[maybe_unused]] Flow_Type cut{0};
+  [[maybe_unused]] bool with_cut = false;
   for (typename Net::Node_Arc_Iterator it(source); it.has_curr(); it.next_ne())
     if (Arc *arc = it.get_curr_ne(); net.get_src_node(arc) == source)
       {
         Flow_Type full = arc->cap;
-        if constexpr (std::numeric_limits<Flow_Type>::has_infinity)
-          if (full == std::numeric_limits<Flow_Type>::infinity())
-            {
-              if (not bounded)
-                {
-                  bound = net_detail::infinite_arc_preflow(net);
-                  bounded = true;
-                }
-              full = std::max(bound, arc->flow);
-            }
-        Flow_Type delta = full - arc->flow;
+        if constexpr (exact_excess<Flow_Type>)
+          full = bounded_preflow(arc, bound);
+        else if constexpr (std::numeric_limits<Flow_Type>::has_infinity)
+          {
+            if (full == std::numeric_limits<Flow_Type>::infinity())
+              {
+                if (not with_cut)
+                  {
+                    cut = infinite_arc_preflow(net);
+                    with_cut = true;
+                  }
+                full = std::max(cut, arc->flow);
+              }
+          }
+        [[maybe_unused]] const Flow_Type delta = static_cast<Flow_Type>(full - arc->flow);
         if constexpr (floating)
           {
             info(source)->out.replace(arc->flow, full);
             info(net.get_tgt_node(arc))->in.replace(arc->flow, full);
           }
         arc->flow = full;
-        hlpp_excess<Net>(net.get_tgt_node(arc)) += delta;
-        hlpp_excess<Net>(source) -= delta;
+        if constexpr (not floating)
+          gain(net.get_tgt_node(arc), delta);
       }
   if constexpr (floating)  // the excesses, from the flows
     for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
@@ -1402,12 +1586,12 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
 
   // With a floating flow, whether p is in a bucket; else whether it has
   // an excess, as a node with one is in a bucket
-  auto in_a_bucket = [](Node *p) -> bool
+  auto in_a_bucket = [&](Node *p) -> bool
     {
       if constexpr (floating)
         return static_cast<HLPP_Node_Info<Flow_Type> *>(NODE_COOKIE(p))->in_bucket;
       else
-        return hlpp_excess<Net>(p) > Flow_Type{0};
+        return excess_above(p, Flow_Type{0});
     };
   auto set_in_a_bucket = [](Node *p, bool in)
     {
@@ -1426,7 +1610,7 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     {
       auto p = it.get_curr_ne();
-      if (p != source and p != sink and hlpp_excess<Net>(p) > Flow_Type{0})
+      if (p != source and p != sink and excess_above(p, Flow_Type{0}))
         {
           long h = hlpp_height<Net>(p);
           buckets(h).append(p);
@@ -1451,14 +1635,13 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
       // rounding of its flows, and is not pushed
       Flow_Type residue{0};
       if constexpr (floating)
-        residue =
-          net_detail::node_residue(info(u)->in.value(), info(u)->out.value(), net.get_num_arcs(u));
+        residue = node_residue(info(u)->in.value(), info(u)->out.value(), net.get_num_arcs(u));
 
       // Push/Relabel
       bool pushed = false;
       long min_height = 2 * n;
 
-      for (typename Net::Node_Arc_Iterator it(u); it.has_curr() and hlpp_excess<Net>(u) > residue;
+      for (typename Net::Node_Arc_Iterator it(u); it.has_curr() and excess_above(u, residue);
            it.next_ne())
         {
           Arc *arc = it.get_curr_ne();
@@ -1467,7 +1650,7 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
           Flow_Type residual;
           const bool is_forward = (net.get_src_node(arc) == u);
           if (is_forward)
-            residual = arc->cap - arc->flow;
+            residual = static_cast<Flow_Type>(arc->cap - arc->flow);
           else
             residual = arc->flow;
 
@@ -1477,14 +1660,15 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
                 {
                   // Push, as much as the arc takes; v becomes active if
                   // it was not
-                  [[maybe_unused]] const Flow_Type delta = std::min(hlpp_excess<Net>(u), residual);
+                  [[maybe_unused]] const Flow_Type delta =
+                    excess_above(u, residual) ? residual : hlpp_excess<Net>(u);
                   if constexpr (floating)
                     {
                       // The flow of the arc keeps u in balance, and the
                       // excesses of u and v follow their flows: a small
                       // push beside a large excess would be lost in it
                       const Flow_Type before = arc->flow;
-                      net_detail::push_excess(arc, is_forward, info(u)->in, info(u)->out);
+                      push_excess(arc, is_forward, info(u)->in, info(u)->out);
                       if (is_forward)
                         info(v)->in.replace(before, arc->flow);
                       else
@@ -1502,11 +1686,11 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
                     hlpp_excess<Net>(v) = info(v)->in.minus(info(v)->out);
                   else
                     {
-                      hlpp_excess<Net>(u) -= delta;
-                      hlpp_excess<Net>(v) += delta;
+                      lose(u, delta);
+                      gain(v, delta);
                     }
 
-                  if (was_inactive and hlpp_excess<Net>(v) > Flow_Type{0})
+                  if (was_inactive and excess_above(v, Flow_Type{0}))
                     {
                       buckets(hlpp_height<Net>(v)).append(v);
                       set_in_a_bucket(v, true);
@@ -1520,7 +1704,7 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
             }
         }
 
-      if (hlpp_excess<Net>(u) > residue)
+      if (excess_above(u, residue))
         {
           if (not pushed)
             {
@@ -1535,9 +1719,86 @@ typename Net::Flow_Type hlpp_maximum_flow(Net &net)
     }
 
   // What a floating flow keeps as residues of rounding goes back
-  net_detail::return_dust(net, source, sink);
+  return_dust(net, source, sink);
 
-  return net.flow_value();  // with the flow that the network had
+  if constexpr (exact_excess<Flow_Type>)
+    assert(source == sink or keeps_a_flow(net, source, sink));
+
+  return preflow_value(net, source);  // with the flow that the network had
+}
+}  // namespace net_detail
+
+
+/** @brief Compute maximum flow using Highest-Label Preflow-Push.
+ *
+ *  This variant of preflow-push always processes the active node with the
+ *  highest label (distance from sink). This leads to better practical
+ *  performance than generic preflow-push.
+ *
+ *  ## Complexity
+ *  O(V²√E) - often fastest in practice for dense graphs.
+ *
+ *  With a floating flow, the excess of a node is that of its flows in
+ *  and out, which each push updates keeping what their rounding loses,
+ *  so that a small flow beside a large one is not lost; an excess up to
+ *  a residue of rounding of its own flows, an epsilon of the larger of
+ *  its flows in and out by each of its arcs and two more, is not pushed;
+ *  and at the end what the nodes keep or lack of it goes back toward the
+ *  source, or forward toward the sink, so that every node keeps its flow
+ *  within the tolerance of check_node(), as check_network() takes it,
+ *  and a network whose maximum flow is 0 gives 0.
+ *
+ *  An arc of infinite capacity out of the source starts with a bound of
+ *  the maximum flow, as in generic_preflow_vertex_push_maximum_flow():
+ *  filled with infinity, the flow came out infinite on networks whose
+ *  maximum flow is finite; and a path of arcs of infinite capacity from
+ *  the source to the sink makes the maximum flow infinite, which the
+ *  function returns.
+ *
+ *  With an integer flow of 64 bits or fewer, other than `bool`, the excess
+ *  of a node is exact, also if the capacities of the arcs out of the source
+ *  add up beyond the type of the flow. If what filling them would add to
+ *  their flow goes beyond it, each of them starts with at most the capacity
+ *  of the arcs into the sink, and only if the excesses may go beyond the
+ *  type even so, each push also counts how many times they wrapped.
+ *
+ *  @tparam Net Network type.
+ *  @param[in,out] net Flow network, of a single source and sink.
+ *  @return Maximum flow value.
+ *  @throws domain_error if the network has not a single source and sink.
+ *  @throws bad_alloc if there is not enough memory.
+ *  @throws overflow_error if the value of the maximum flow does not fit in
+ *          the type of the flow, an integer of 64 bits or fewer; the arcs
+ *          keep a maximum flow.
+ *
+ *  @ingroup Networks
+ */
+template <FlowNetwork Net>
+typename Net::Flow_Type hlpp_maximum_flow(Net &net)
+{
+  using Flow_Type = typename Net::Flow_Type;
+
+  ah_domain_error_if(not (net.is_single_source() and net.is_single_sink()))
+    << "Network must have single source and single sink";
+
+  if constexpr (net_detail::exact_excess<Flow_Type>)
+    {
+      // The excesses of the nodes add up to what the first push gives. If
+      // that may go beyond the type of the flow, each arc out of the source
+      // takes at most the capacity of the arcs into the sink; and if it may
+      // even so, the excesses count their wraps
+      constexpr Flow_Type top = std::numeric_limits<Flow_Type>::max();
+      if (not net_detail::first_push_sum(net, top).above(top))
+        return net_detail::hlpp<Net, false>(net, top);
+
+      const Flow_Type bound = net_detail::sink_capacity(net);
+      if (not net_detail::first_push_sum(net, bound).above(top))
+        return net_detail::hlpp<Net, false>(net, bound);
+
+      return net_detail::hlpp<Net, true>(net, bound);
+    }
+  else
+    return net_detail::hlpp<Net, false>(net, Flow_Type{0});
 }
 
 /** @brief Functor wrapper for HLPP.
@@ -1556,6 +1817,9 @@ struct HLPP_Maximum_Flow
    *  @return Maximum flow value of type typename Net::Flow_Type.
    *  @throws domain_error If network is not single source/sink.
    *  @throws std::bad_alloc If memory allocation fails during algorithm execution.
+   *  @throws overflow_error If the value of the maximum flow does not fit in
+   *          the type of the flow, an integer of 64 bits or fewer; the arcs
+   *          keep a maximum flow.
    *  @note Complexity: O(V²√E) - often fastest in practice for dense graphs.
    *  @note Thread safety: Not thread-safe. Modifies network flow values.
    *  @note Exception safety: Basic guarantee. Network may be partially modified.

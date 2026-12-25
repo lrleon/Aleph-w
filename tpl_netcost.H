@@ -1039,7 +1039,11 @@ namespace Aleph
              fewer bits, the sums of costs are in long long, and a cost of
              INT_MIN does not overflow them; with a long long flow, they
              are long long, and the costs along a path must add up within
-             it, or Bellman_Ford throws overflow_error.
+             it, or Bellman_Ford throws overflow_error. Also if
+             Max_Flow_Algo is a preflow algorithm, as
+             HLPP_Maximum_Flow, and the value of the maximum flow does not
+             fit in an integer type of flow: then the network keeps a
+             maximum flow, whose cost was not reduced.
       @throw domain_error If network is not single source and single sink,
              if the maximum flow is infinite, as through a path from the
              source to the sink of arcs of infinite capacity, which has no
@@ -1190,6 +1194,7 @@ namespace Aleph
         @param[in] it_factor Initial iteration factor (default: 0.4).
         @param[in] step Step increment (default: 10).
         @return Tuple of (cycles cancelled, final iteration factor).
+        @throw overflow_error As max_flow_min_cost_by_cycle_canceling().
     */
     std::tuple<size_t, double> operator ()(Net & net,
                                            const double it_factor = 0.4,
@@ -2811,6 +2816,10 @@ namespace Aleph
              Network_Simplex::run()), which the maximum flows of the
              library do not leave; or if the program is unbounded: a cycle
              of negative cost through arcs without capacity.
+      @throw overflow_error If Max_Flow_Algo is a preflow algorithm, as
+             HLPP_Maximum_Flow, and the value of the maximum flow does not
+             fit in an integer type of flow: the network keeps a maximum
+             flow, whose cost was not reduced.
       @throw runtime_error If the pivots reach their bound before the
              optimum (see Network_Simplex::run()).
 
@@ -2856,6 +2865,7 @@ namespace Aleph
 
         @param[in,out] net Network to process.
         @return Number of simplex pivots performed.
+        @throw overflow_error As max_flow_min_cost_by_network_simplex().
     */
     size_t operator ()(Net & net)
     {

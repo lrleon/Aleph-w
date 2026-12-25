@@ -1684,18 +1684,122 @@ inline Flow_Type node_residue(const Flow_Type &in, const Flow_Type &out, size_t 
     }
 }
 
-// Whether node p of net, which a preflow algorithm has just pushed
-// flow into, does not send more than it receives, beyond the
-// tolerance of check_node(); for an integer flow, whether it has an
-// excess
+/** @brief The excess of a node whose flow is not floating: the flow into
+    it less the flow out of it.
+
+    For an integer of 64 bits or fewer, exactly, in one pass over its
+    arcs; for any other type, as the sums of the network give it.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @param[in] p A node of `net`.
+    @return The excess of `p`.
+*/
+template <class Net>
+Excess<typename Net::Flow_Type> node_excess(const Net &net, typename Net::Node *p)
+{
+  using Flow_Type = typename Net::Flow_Type;
+  Excess<Flow_Type> excess;
+  if constexpr (exact_excess<Flow_Type>)
+    for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+      {
+        auto arc = it.get_curr_ne();
+        if (net.get_tgt_node(arc) == p)
+          excess.add(arc->flow);
+        if (net.get_src_node(arc) == p)  // a loop comes in and goes out
+          excess.take(arc->flow);
+      }
+  else
+    excess.units = net.get_in_flow(p) - net.get_out_flow(p);
+  return excess;
+}
+
+/** @brief Whether a node that a preflow algorithm has just pushed flow into
+    does not send more than it receives.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @param[in] p The node.
+    @return For a floating flow, true if `p` lacks no flow beyond the
+    tolerance of check_node(); for any other, true if it has an excess.
+*/
 template <class Net>
 bool not_short(const Net &net, typename Net::Node *p)
 {
-  const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
   if constexpr (std::is_floating_point_v<typename Net::Flow_Type>)
-    return in - out >= -Net::node_tolerance(in, out);
+    {
+      const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
+      return in - out >= -Net::node_tolerance(in, out);
+    }
   else
-    return in > out;
+    return node_excess(net, p).positive();
+}
+
+/** @brief Whether a network of a single source and a single sink keeps a
+    flow, as check_network() takes it.
+
+    With an integer flow of 64 bits or fewer the sums are exact, also if
+    the value of the flow does not fit in its type.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @param[in] source Its source.
+    @param[in] sink Its sink.
+    @return true if every arc is within its capacity and every node but
+    `source` and `sink` keeps its flow, and so what leaves the first
+    enters the second.
+*/
+template <class Net>
+bool keeps_a_flow(const Net &net, typename Net::Node *source, typename Net::Node *sink)
+{
+  using Flow_Type = typename Net::Flow_Type;
+  if constexpr (exact_excess<Flow_Type>)
+    {
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        if (auto arc = it.get_curr_ne(); arc->flow < Flow_Type{0} or arc->flow > arc->cap)
+          return false;
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        if (auto p = it.get_curr_ne();
+            p != source and p != sink and not (node_excess(net, p) == Excess<Flow_Type>{}))
+          return false;
+      return true;
+    }
+  else
+    {
+      (void) source;
+      (void) sink;
+      return net.check_network();
+    }
+}
+
+/** @brief The value of the flow that a preflow algorithm left in a network
+    of a single source: the flow out of it.
+
+    @tparam Net Network type.
+    @param[in] net The network.
+    @param[in] source Its source.
+    @return The value.
+    @throws overflow_error if it does not fit in the type of the flow, an
+    integer of 64 bits or fewer.
+*/
+template <class Net>
+typename Net::Flow_Type preflow_value(const Net &net, typename Net::Node *source)
+{
+  using Flow_Type = typename Net::Flow_Type;
+  if constexpr (exact_excess<Flow_Type>)
+    {
+      Excess<Flow_Type> out;
+      for (typename Net::Node_Arc_Iterator it(source); it.has_curr(); it.next_ne())
+        out.add(it.get_curr_ne()->flow);  // all of them leave it
+      ah_overflow_error_if(out.above(std::numeric_limits<Flow_Type>::max()))
+        << "The value of the maximum flow does not fit in the type of the flow";
+      return static_cast<Flow_Type>(out.lo);
+    }
+  else
+    {
+      (void) source;
+      return net.flow_value();
+    }
 }
 
 // Subtracts slack from the flow of arc, along an augmenting path. A
@@ -2977,6 +3081,10 @@ typename Net::Flow_Type infinite_arc_preflow(const Net &net)
  * within the tolerance of check_node(), as check_network() takes it,
  * and a network whose maximum flow is 0 gives 0.
  *
+ * With an integer flow of 64 bits or fewer, other than `bool`, the excess
+ * of a node, which may go beyond the type of the flow, as with two arcs of
+ * INT_MAX into it, is exact.
+ *
  * An arc of infinite capacity out of the source starts with a bound of
  * the maximum flow, the capacity of the arcs into the sink, if they are
  * finite, or else the sum of the finite capacities: filled with
@@ -2992,6 +3100,10 @@ typename Net::Flow_Type infinite_arc_preflow(const Net &net)
  *            by default Q_Type(), and with a seed for the random order of
  *            random_preflow_maximum_flow(net, seed).
  * @return Maximized flow value.
+ * @throws domain_error if the network has not a single source and sink.
+ * @throws overflow_error if the value of the maximum flow does not fit in
+ *         the type of the flow, an integer of 64 bits or fewer; the arcs
+ *         keep a maximum flow.
  *
  * @see fifo_preflow_maximum_flow() heap_preflow_maximum_flow() random_preflow_maximum_flow()
  * @ingroup Networks
@@ -3016,6 +3128,7 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
 
   using Itor = __Net_Iterator<Net>;
   using Flow_Type = typename Net::Flow_Type;
+  constexpr bool floating = std::is_floating_point_v<Flow_Type>;
   // An arc of infinite capacity out of the source takes a bound of the
   // maximum flow, computed once if one needs it
   [[maybe_unused]] Flow_Type bound{0};
@@ -3043,23 +3156,29 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
       auto src = get_from_active_queue(q);
       // With a floating flow, the flows of src, which keep what their
       // rounding loses; an excess up to residue is a residue of rounding
-      // of them, and is not pushed
+      // of them, and is not pushed. With any other, the excess that src
+      // has left, exact for an integer
       [[maybe_unused]] net_detail::Flow_Sum<Flow_Type> in, out;
-      Flow_Type excess, residue;
-      if constexpr (std::is_floating_point_v<Flow_Type>)
+      [[maybe_unused]] Flow_Type excess{0}, residue{0};
+      [[maybe_unused]] net_detail::Excess<Flow_Type> left;
+      if constexpr (floating)
         {
           net_detail::node_flows(net, src, in, out);
           excess = in.minus(out);
           residue = net_detail::node_residue(in.value(), out.value(), net.get_num_arcs(src));
         }
       else
+        left = net_detail::node_excess(net, src);
+      const auto active = [&]() -> bool
         {
-          excess = net.get_in_flow(src) - net.get_out_flow(src);
-          residue = Flow_Type{0};
-        }
+          if constexpr (floating)
+            return excess > residue;
+          else
+            return left.positive();
+        };
       long m = Max;
       bool was_eligible_arc = false;
-      for (Itor it(src); it.has_curr() and excess > residue; it.next_ne())
+      for (Itor it(src); it.has_curr() and active(); it.next_ne())
         {
           auto arc = it.get_curr();
           auto tgt = net.get_connected_node(arc, src);
@@ -3070,7 +3189,7 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
             }
 
           was_eligible_arc = true;
-          if constexpr (std::is_floating_point_v<Flow_Type>)
+          if constexpr (floating)
             {
               // The excess follows the flows that src keeps, which the
               // arc changed: a small push beside a large excess would be
@@ -3080,18 +3199,20 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
             }
           else
             {
+              // As much as the arc takes, which fits in the type of the
+              // flow though the excess may not
               Flow_Type flow_to_push;
               if (is_residual<Net>(src, arc))
                 {
-                  flow_to_push = std::min(arc->flow, excess);
+                  flow_to_push = left.upto(arc->flow);
                   arc->flow -= flow_to_push;
                 }
               else
                 {
-                  flow_to_push = std::min(arc->cap - arc->flow, excess);
+                  flow_to_push = left.upto(static_cast<Flow_Type>(arc->cap - arc->flow));
                   arc->flow += flow_to_push;
                 }
-              excess -= flow_to_push;
+              left.take(flow_to_push);
             }
           if (tgt != source and tgt != sink)
             {
@@ -3100,7 +3221,7 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
             }
         }
 
-      if (excess > residue)  // is src still active
+      if (active())  // is src still active
         {
           if (not was_eligible_arc)
             node_height<Net>(src) = m + 1;
@@ -3113,9 +3234,9 @@ typename Net::Flow_Type generic_preflow_vertex_push_maximum_flow(Net &net, Q_Typ
 
   // A network of one node, its source and sink, has no arcs, which
   // check_network() does not take
-  assert(source == sink or net.check_network());
+  assert(source == sink or net_detail::keeps_a_flow(net, source, sink));
 
-  return net.flow_value();
+  return net_detail::preflow_value(net, source);
 }
 
 /// Initialize node heights in a residual network from `sink`.
@@ -3135,6 +3256,9 @@ inline void init_height_in_nodes(Rnet &rnet, typename Rnet::Node *sink)
  *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @return Maximized flow value.
+ * @throws overflow_error if the value of the maximum flow does not fit in
+ *         the type of the flow, an integer of 64 bits or fewer; the arcs
+ *         keep a maximum flow.
  *
  * @ingroup Networks
  */
@@ -3152,7 +3276,12 @@ typename Net::Flow_Type fifo_preflow_maximum_flow(Net &net)
 template <class Net>
 struct Fifo_Preflow_Maximum_Flow
 {
-  /// Invoke fifo_preflow_maximum_flow().
+  /** @brief Invoke fifo_preflow_maximum_flow().
+      @param[in,out] net Flow network (must have a single source and sink).
+      @return Maximized flow value.
+      @throws overflow_error if the value of the maximum flow does not fit in
+      the type of the flow, an integer of 64 bits or fewer; the arcs keep a
+      maximum flow. */
   typename Net::Flow_Type operator () (Net &net) const
   {
     return fifo_preflow_maximum_flow(net);
@@ -3173,6 +3302,9 @@ struct Compare_Height
  *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @return Maximized flow value.
+ * @throws overflow_error if the value of the maximum flow does not fit in
+ *         the type of the flow, an integer of 64 bits or fewer; the arcs
+ *         keep a maximum flow.
  *
  * @ingroup Networks
  */
@@ -3190,7 +3322,12 @@ typename Net::Flow_Type heap_preflow_maximum_flow(Net &net)
 template <class Net>
 struct Heap_Preflow_Maximum_Flow
 {
-  /// Invoke heap_preflow_maximum_flow().
+  /** @brief Invoke heap_preflow_maximum_flow().
+      @param[in,out] net Flow network (must have a single source and sink).
+      @return Maximized flow value.
+      @throws overflow_error if the value of the maximum flow does not fit in
+      the type of the flow, an integer of 64 bits or fewer; the arcs keep a
+      maximum flow. */
   typename Net::Flow_Type operator () (Net &net) const
   {
     return heap_preflow_maximum_flow(net);
@@ -3205,6 +3342,9 @@ struct Heap_Preflow_Maximum_Flow
  *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @return Maximized flow value.
+ * @throws overflow_error if the value of the maximum flow does not fit in
+ *         the type of the flow, an integer of 64 bits or fewer; the arcs
+ *         keep a maximum flow.
  *
  * @ingroup Networks
  */
@@ -3223,6 +3363,9 @@ typename Net::Flow_Type random_preflow_maximum_flow(Net &net)
  * @param[in,out] net Flow network (must have a single source and sink).
  * @param[in] seed the seed of the order of the active nodes.
  * @return Maximized flow value.
+ * @throws overflow_error if the value of the maximum flow does not fit in
+ *         the type of the flow, an integer of 64 bits or fewer; the arcs
+ *         keep a maximum flow.
  *
  * @ingroup Networks
  */
@@ -3242,7 +3385,12 @@ typename Net::Flow_Type random_preflow_maximum_flow(Net &net, const unsigned lon
 template <class Net>
 struct Random_Preflow_Maximum_Flow
 {
-  /// Invoke random_preflow_maximum_flow().
+  /** @brief Invoke random_preflow_maximum_flow().
+      @param[in,out] net Flow network (must have a single source and sink).
+      @return Maximized flow value.
+      @throws overflow_error if the value of the maximum flow does not fit in
+      the type of the flow, an integer of 64 bits or fewer; the arcs keep a
+      maximum flow. */
   typename Net::Flow_Type operator () (Net &net) const
   {
     return random_preflow_maximum_flow(net);
@@ -3257,6 +3405,10 @@ struct Random_Preflow_Maximum_Flow
  * @param[out] cuts Arcs from V_s to V_t (the cut).
  * @param[out] cutt Arcs from V_t to V_s.
  * @return Max flow value (equal to min-cut capacity).
+ * @throws overflow_error with a preflow algorithm, if the value of the
+ *         maximum flow does not fit in the type of the flow, an integer of
+ *         64 bits or fewer; the arcs keep a maximum flow, and the sets and
+ *         the lists nothing new.
  *
  * @ingroup Networks
  */
@@ -3310,7 +3462,14 @@ typename Net::Flow_Type min_cut(Net &net, DynSetTree<typename Net::Node *> &vs,
 template <class Net, template <class> class Maxflow = Heap_Preflow_Maximum_Flow>
 struct Min_Cut
 {
-  /// Invoke min_cut().
+  /** @brief Invoke min_cut().
+      @param[in,out] net Flow network (must have a single source and sink).
+      @param[out] vs Set of nodes in V_s.
+      @param[out] vt Set of nodes in V_t.
+      @param[out] cuts Arcs from V_s to V_t (the cut).
+      @param[out] cutt Arcs from V_t to V_s.
+      @return Max flow value (equal to min-cut capacity).
+      @throws overflow_error as min_cut() does. */
   typename Net::Flow_Type operator () (Net &net, DynSetTree<typename Net::Node *> &vs,
                                        DynSetTree<typename Net::Node *> &vt,
                                        DynList<typename Net::Arc *> &cuts,
