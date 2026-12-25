@@ -339,6 +339,23 @@ TEST(GraphvizLabel, AQuoteOfAnInfoDoesNotEndIt)
   EXPECT_TRUE(name.good());
   graphviz_detail::write_in_label(name, Unwritable());
   EXPECT_TRUE(name.fail());
+
+  // A stream that throws for its state throws, and keeps the state: its
+  // caller found it as if the info had been written
+  for (const auto throws : {ios::failbit, ios::badbit | ios::failbit, ios::badbit})
+    {
+      ostringstream strict;
+      strict.exceptions(throws);
+      const bool fails = (throws & ios::failbit) != 0;
+      if (fails)
+        EXPECT_THROW(graphviz_detail::write_in_label(strict, Unwritable()), ios::failure) << throws;
+      else
+        EXPECT_NO_THROW(graphviz_detail::write_in_label(strict, Unwritable())) << throws;
+      EXPECT_TRUE(strict.fail() and not strict.bad()) << throws;
+      EXPECT_EQ(strict.exceptions(), throws);
+      EXPECT_EQ(strict.str(), "part") << throws;
+    }
+
   ostringstream left;
   graphviz_detail::write_in_label(left, Rounded{2.0 / 3});
   graphviz_detail::write_in_label(left, 1.0 / 3);

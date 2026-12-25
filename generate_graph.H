@@ -656,10 +656,13 @@ namespace Aleph {
 
     /** Write an info between the quotes of a label, as operator << writes
         it, with its quotes escaped as those of a text. The stream gets the
-        format and the state that the operator leaves.
+        format and the state that the operator leaves, and then it throws if
+        it is to throw for that state. If the operator throws by itself, the
+        stream stays as it was.
 
         @param[in] out the stream.
         @param[in] info the info of a node or of an arc.
+        @throw std::ios_base::failure if the stream throws for its state.
     */
     template <class Info>
     void write_in_label(std::ostream & out, Info && info)
@@ -671,11 +674,14 @@ namespace Aleph {
         write_text_in_label(out, info);
       else
         {
+          const std::ios::iostate throws = out.exceptions();
           std::ostringstream text;
           text.copyfmt(out); // a number is written as in the stream
+          text.exceptions(std::ios::goodbit); // the stream is what throws
           text << info;
           write_text_in_label(out, text.str());
           out.copyfmt(text); // as the info left it
+          out.exceptions(throws);
           out.setstate(text.rdstate());
         }
     }
