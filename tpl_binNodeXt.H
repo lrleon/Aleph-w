@@ -1286,13 +1286,11 @@ template <RankedBinNodeLike Node, class Visit>
 
       visit(p);
 
-      if (pos < num_left)
-        link = &LLINK(p);
-      else
-        {
-          pos -= num_left + 1;
-          link = &RLINK(p);
-        }
+      // GCC and Clang make one jump of these two choices. It is faster than
+      // to wait for num_left, which is read from the left child
+      const bool goes_left = pos < num_left;
+      pos -= goes_left ? 0 : num_left + 1;
+      link = goes_left ? &LLINK(p) : &RLINK(p);
     }
 }
 
