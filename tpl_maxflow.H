@@ -1741,8 +1741,9 @@ typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
  *  filled with infinity, the flow came out infinite on networks whose
  *  maximum flow is finite; and a path of arcs of infinite capacity from
  *  the source to the sink makes the maximum flow infinite, which the
- *  function returns. An arc out of the source of a huge finite capacity
- *  starts with twice that bound, as there too.
+ *  function returns. An arc out of the source of a huge finite capacity,
+ *  and the other finite ones beside it, start with twice that bound, as
+ *  there too.
  *
  *  With an integer flow of 64 bits or fewer, other than `bool`, the excess
  *  of a node is exact, also if the capacities of the arcs out of the source

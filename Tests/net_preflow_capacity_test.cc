@@ -788,6 +788,9 @@ TEST(HugePreflow, NamedNetworksInEveryOrder)
   check({7, {{0, 1, Huge}, {0, 2, Huge}, {2, 6, 0}, {1, 3, 1e300}, {3, 6, p53}, {3, 4, 1}, {3, 5, 1}, {4, 6, 1},
              {5, 6, 1}}},
         p53 + 2);
+  // an ordinary arc of 2^53 beside the huge one, into a node with a cycle:
+  // filled, the flow out of the source came out 2
+  check({4, {{0, 1, p53}, {1, 3, 1}, {0, 1, 1e300}, {2, 1, p53}, {1, 2, p53 - 1}}}, 1);
   // an infinite arc that leads nowhere beside an ordinary one
   check({4, {{0, 1, Inf}, {1, 3, 0}, {0, 2, 1e16}, {2, 3, 1e15}, {2, 3, 0.05}}}, 1e15 + 0.05, false);
   // an arc that takes all of its capacity
@@ -835,12 +838,28 @@ TEST(FirstPush, EachClassOfArc)
                                    {0, 1, 1e160, 1e159}, {0, 1, Inf, 50}, {1, 3, 4}, {1, 2, 1}, {2, 3, 6}}});
   net_detail::First_Push<Net_Of<double>> first_push(b.net);
   EXPECT_EQ(first_push.top, Limit);
-  EXPECT_EQ(first_push(b.arcs(0)), Limit);  // not above the limit: filled
+  EXPECT_EQ(first_push(b.arcs(0)), 20);     // not above the limit, but beside one that is
   EXPECT_EQ(first_push(b.arcs(1)), 20);     // twice what enters the sink
   EXPECT_EQ(first_push(b.arcs(2)), 20);
   EXPECT_EQ(first_push(b.arcs(3)), 10);     // what enters the sink
   EXPECT_EQ(first_push(b.arcs(4)), 1e159);  // never less than its flow
   EXPECT_EQ(first_push(b.arcs(5)), 50);
+}
+
+// An arc of an ordinary capacity is filled, but for one beside a huge one,
+// wherever that one is; an infinite one is not one of them
+TEST(FirstPush, AnOrdinaryArcBesideEachClassOfArc)
+{
+  for (const auto &[other, want] : {std::pair<double, double>{7, 1000}, {Limit, 1000}, {Inf, 1000},
+                                    {std::nextafter(Limit, Inf), 20}, {Huge, 20}})
+    for (const bool first : {false, true})
+      {
+        Built<double> b(Spec<double>{4, {{0, 1, first ? other : 1000}, {0, 2, first ? 1000 : other},
+                                         {1, 3, 4}, {2, 3, 6}, {0, 1, 3}}});
+        net_detail::First_Push<Net_Of<double>> first_push(b.net);
+        EXPECT_EQ(first_push(b.arcs(first ? 1 : 0)), want) << other << ", first " << first;
+        EXPECT_EQ(first_push(b.arcs(4)), 3) << other << ", below twice the bound";
+      }
 }
 
 // The cut of the huge arcs when one of them enters the sink

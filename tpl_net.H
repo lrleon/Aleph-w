@@ -3071,7 +3071,9 @@ typename Net::Flow_Type infinite_arc_preflow(const Net &net)
     its type, 1.3e154 for `double`, as those of DBL_MAX or of 1e300 stand
     for. Filled, two of them into a node make its flow infinite, and one
     takes with it, in the rounding, the flows of an ordinary size. It
-    starts with a bound of the maximum flow, computed once if one needs it.
+    starts with a bound of the maximum flow, computed once if one needs it;
+    and beside one of a huge finite capacity, so do the other arcs out of
+    the source.
 
     @tparam Net Network type.
 */
@@ -3085,7 +3087,8 @@ class First_Push
   const Net & net;
   bool with_cut = false;  // whether the cuts were computed
   Flow_Type cut{0};       // that of infinite_arc_preflow()
-  Flow_Type huge_cut{0};  // that for the arcs of a huge finite capacity
+  Flow_Type huge_cut{0};  // that for the arcs of a finite capacity
+  bool huge = false;      // whether an arc out of the source has a huge finite one
 
   /** @brief The capacity above which an arc has no bound.
       @return The square root of the largest number for a floating flow;
@@ -3165,23 +3168,30 @@ public:
       @param[in] __net The network, which must outlive it. */
   explicit First_Push(const Net & __net) : net(__net)
   {
-    // empty
+    if constexpr (std::is_floating_point_v<Flow_Type>)
+      for (typename Net::Node_Arc_Iterator it(net.get_source()); it.has_curr() and not huge; it.next_ne())
+        {
+          const Flow_Type &cap = it.get_curr_ne()->cap;  // all of them leave it
+          huge = cap > top and cap < std::numeric_limits<Flow_Type>::infinity();
+        }
   }
 
   /** @brief The flow that the first push leaves in an arc.
 
-      A huge finite arc takes twice the bound, or its capacity if it is
-      below that: with the bound itself, what the node that takes it had
-      left at the end was below the residue of rounding of its flows, so
-      that 2 beside 2^53 did not reach the sink. An infinite one takes the
-      bound.
+      If an arc out of the source has a huge finite capacity, every finite
+      one takes twice the bound, or its capacity if it is below that. With
+      the bound itself, what the node that takes it had left at the end was
+      below the residue of rounding of its flows, so that 2 beside 2^53 did
+      not reach the sink. And with an ordinary arc filled, as one of 2^53
+      beside a bound of 1, the bound of the other one was lost in it. An
+      infinite arc takes the bound.
 
       @param[in] arc An arc out of the source.
       @return The flow, never less than that which the arc has.
       @throws bad_alloc if there is not enough memory. */
   Flow_Type operator () (const Arc *arc)
   {
-    if (not (arc->cap > top))
+    if (not huge and not (arc->cap > top))
       return arc->cap;
     find_cuts();
     if (arc->cap == std::numeric_limits<Flow_Type>::infinity())
@@ -3227,11 +3237,12 @@ public:
  * above the square root of the largest number of its type, 1.3e154 for
  * `double`, is taken as one without a bound too, as those of DBL_MAX
  * stand for: it starts with twice that bound of the maximum flow, or with
- * its capacity if it is below that. If an arc without a bound enters the
- * sink, and no path of them goes to it from the source, the bound is the
- * sum of the capacities up to that limit, if it is smaller. The sums of
- * a node still go beyond the type if what the bounds let into it does, as
- * with two arcs of 1e308 into a node that sends 1e308.
+ * its capacity if it is below that; beside one of them, so do the other
+ * arcs of a finite capacity. If an arc without a bound enters the sink,
+ * and no path of them goes to it from the source, the bound is the sum of
+ * the capacities up to that limit, if it is smaller. The sums of a node
+ * still go beyond the type if what the bounds let into it does, as with
+ * two arcs of 1e308 into a node that sends 1e308.
  *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @param[in] q the queue of the active nodes, empty, which the push takes;
