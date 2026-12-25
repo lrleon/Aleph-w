@@ -93,7 +93,9 @@ private:
     DynArray<Node *> tgt_rank = rank.access(tgt_idx_rank);
     const size_t & num_nodes_src_rank = src_rank.size();
     const size_t & num_nodes_tgt_rank = tgt_rank.size();
-    // Whether each target had an arc with src, one or the other way
+    // Whether each target had an arc with src, one way or the other, before
+    // this call: the index does not see the arcs that go in here, two of
+    // which can be parallel, as before 7.11.2
     auto all_joined = [&] (Node * src)
       {
         for (size_t i = 0; i < num_nodes_tgt_rank; ++i)
