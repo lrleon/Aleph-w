@@ -140,6 +140,13 @@ namespace Aleph
    *  constructible, since each iterator keeps a copy of it, as each frame of
    *  a search does. `set_cookie()` is not required: no algorithm calls it.
    *
+   *  An algorithm may ask several times about an arc, to several copies of
+   *  the filter, so that it must answer the same always; and it may clear or
+   *  use the marks, the counters and the cookies before it asks, so that the
+   *  filter should tell by the data of the arc (see "What a filter may read"
+   *  in ITERATOR_FILTERS.md). The algorithm of Yen calls it through a
+   *  `const` object: make its call operator `const`.
+   *
    *  @tparam SA filter type.
    *  @tparam GT graph type.
    */
@@ -152,7 +159,9 @@ namespace Aleph
    *
    *  Requires a nested `Distance_Type` and a call on an `Arc *`, through a
    *  non-`const` lvalue, whose result converts to it. That is the only part
-   *  of the `Dft_Dist` interface the algorithms use in general.
+   *  of the `Dft_Dist` interface the algorithms use in general. Kruskal, Prim
+   *  and the k shortest paths call it through a `const` object: make its call
+   *  operator `const`, and a cache that it keeps `mutable`.
    *
    *  @tparam D distance functor type.
    *  @tparam GT graph type.

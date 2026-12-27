@@ -161,7 +161,13 @@ struct Zero_Heuristic
  *
  *  @warning **Inadmissible heuristics**: If the heuristic overestimates
  *           (violates admissibility), A* may return suboptimal paths.
- *           In debug mode, validation checks are performed when possible.
+ *           Nothing checks it, nor in debug mode.
+ *
+ *  @note **Rounding**: with floating weights the sums round, and so does a
+ *        heuristic as a distance between two points. Two paths whose costs
+ *        differ by less than what their sums round are the same for the
+ *        search, which may give either, also with a consistent heuristic.
+ *        Use `double`, or integer weights, if such a difference counts.
  *
  *  @see Dijkstra_Min_Paths Floyd_All_Shortest_Paths Bellman_Ford_Min_Paths
  *

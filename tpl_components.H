@@ -437,14 +437,18 @@ public:
  * // ... populate possibly disconnected graph ...
  * 
  * DynList<decltype(g)> components;
- * Inconnected_Components<decltype(g)> cc;
+ * Unconnected_Components<decltype(g)> cc;
  * cc(g, components);
  * 
  * std::cout << "Graph has " << components.size() << " components\n";
  * @endcode
  *
- * @note The name "Inconnected" is maintained for backward compatibility.
- *       It refers to finding components in a potentially disconnected graph.
+ * @note The lists of the results are not emptied: the components go after
+ *       what they had. Give an empty one for those of this graph alone.
+ *
+ * @note The filter must not read the marks, the counters or the cookies of
+ *       the nodes and of the arcs: all of them are cleared before it is
+ *       asked. See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  * @note Uses the `Build_Subtree` control bit on nodes and arcs.
  *
@@ -482,7 +486,8 @@ public:
    *
    * @tparam List Container template for the output list.
    * @param[in] g Source graph.
-   * @param[out] list Output list of subgraphs, one per component.
+   * @param[out] list Output list of subgraphs, one per component, after what it
+   *             had.
    *
    * @throw std::domain_error If `g` is a digraph.
    * @throw std::bad_alloc If memory allocation fails.
@@ -515,9 +520,11 @@ public:
 
   /** @brief Compute connected components as lists of node pointers.
    *
-   * @tparam List Container template for the output lists.
+   * @tparam List Container template for the output lists; `DynList`, which
+   *         is the one that Build_Subgraph fills.
    * @param[in] g Source graph.
-   * @param[out] list Output list of node lists, one per component.
+   * @param[out] list Output list of node lists, one per component, after what it
+   *             had.
    *
    * @throw std::domain_error If `g` is a digraph.
    * @throw std::bad_alloc If memory allocation fails.
@@ -554,7 +561,8 @@ public:
    * separate mapped subgraph in the output list.
    *
    * @param[in] g Source graph.
-   * @param[out] list Output list of subgraphs, one per component.
+   * @param[out] list Output list of subgraphs, one per component, after what it
+   *             had.
    *             Each subgraph is mapped to `g` via cookies.
    *
    * @throw std::domain_error If `g` is a digraph.
@@ -573,7 +581,8 @@ public:
    * pointers to the original nodes in `g`.
    *
    * @param[in] g Source graph.
-   * @param[out] list Output list of node lists, one per component.
+   * @param[out] list Output list of node lists, one per component, after what it
+   *             had.
    *
    * @throw std::domain_error If `g` is a digraph.
    * @throw std::bad_alloc If memory allocation fails.

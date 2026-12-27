@@ -200,6 +200,9 @@ order of the nodes of g, goes to l.
 @exception domain_error if during computation it is determined that
 the graph is not bipartite.
 @exception bad_alloc if there is not enough memory.
+ @note The filter must not read the marks, the counters or the cookies of
+      the nodes and of the arcs: all of them are cleared before it is asked.
+      See "What a filter may read" in ITERATOR_FILTERS.md.
 @ingroup Graphs
  */
 template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
@@ -275,7 +278,9 @@ node has one, it reserves nothing for them.
 
 The filter finds in the cookie of each arc what the arc has on entry. It
 must not change a cookie, since what it writes is not given back, nor
-depend on the cookie of a node, which the procedure uses.
+depend on the cookie of a node, which the procedure uses, nor on a mark or
+a counter, of a node or of an arc, all of which are cleared before it is
+asked. See "What a filter may read" in ITERATOR_FILTERS.md.
 
 @param[in] g the bipartite graph.
 @param[out] matching list of arcs that form the matching.
@@ -492,6 +497,9 @@ instead of throwing.
 @param[out] r the other partition set (blue nodes).
 @param[in] sa the filter of the arcs, which each iterator copies.
 @return true if the graph is bipartite, false otherwise.
+ @note The filter must not read the marks, the counters or the cookies of
+      the nodes and of the arcs: all of them are cleared before it is asked.
+      See "What a filter may read" in ITERATOR_FILTERS.md.
 @ingroup Graphs
  */
 template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
@@ -640,7 +648,7 @@ static bool hopcroft_karp_dfs(const GT &g, typename GT::Node *u,
 /** Computes a maximum cardinality matching on a bipartite graph
     using the Hopcroft-Karp algorithm.
 
-The Hopcroft-Karp algorithm runs in O(E * sqrt(V)) time, which is
+The Hopcroft-Karp algorithm runs in O(V + E * sqrt(V)) time, which is
 more efficient than the max-flow based approach for sparse bipartite
 graphs.
 
@@ -657,7 +665,9 @@ node has one, it reserves nothing for them.
 
 The filter finds in the cookie of each arc what the arc has on entry. It
 must not change a cookie, since what it writes is not given back, nor
-depend on the cookie of a node, which the procedure uses.
+depend on the cookie of a node, which the procedure uses, nor on a mark or
+a counter, of a node or of an arc, all of which are cleared before it is
+asked. See "What a filter may read" in ITERATOR_FILTERS.md.
 
 @param[in] g the bipartite graph.
 @param[out] matching list of arcs forming the maximum matching.

@@ -139,10 +139,11 @@ namespace Aleph {
  *
  * Usage example:
  * @code
- * List_Digraph<int> g;
+ * using GT = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+ * GT g;
  * // ... build graph ...
  *
- * Tarjan_Connected_Components<List_Digraph<int>> tarjan;
+ * Tarjan_Connected_Components<GT> tarjan;
  *
  * // Get SCCs as node lists
  * auto sccs = tarjan.connected_components(g);
@@ -160,6 +161,13 @@ namespace Aleph {
  *
  * @note The algorithm uses node bits (Aleph::Min, Aleph::Depth_First) and
  *       node counters/cookies for bookkeeping during traversal.
+ * @note The filter must not read the marks, the counters or the cookies of
+ *       the nodes: all of them are cleared before it is asked, and what
+ *       they held is lost. The method that gives the components as graphs
+ *       asks it again while it maps the arcs, whose cookies it must not read
+ *       either. See "What a filter may read" in ITERATOR_FILTERS.md.
+ * @note The methods with an output list do not empty it: what they find goes
+ *       after what it had. Those that return a list start with a new one.
  *
  * @warning This class is NOT thread-safe. Concurrent access to the same
  *          instance or to the same graph from multiple threads will result

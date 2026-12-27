@@ -46,18 +46,20 @@
  *
  *  @par Example
  *  @code
- *  List_Digraph<Node, Arc> g;
+ *  using GT = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+ *  GT g;
  *  // ... build graph ...
- *  List_Digraph<Node, Arc>::Node * start = g.get_first_node();
+ *  GT::Node * start = g.get_first_node();
  *
- *  Bellman_Ford bf(g);
+ *  Bellman_Ford<GT> bf(g);
  *
- *  // Check for negative cycles and compute shortest paths from 'start'
- *  if (bf.has_negative_cycle(start)) {
- *    Path<Graph> cycle = bf.build_negative_cycle();
+ *  // Compute the shortest paths from 'start', unless there is a negative cycle
+ *  if (bf.paint_spanning_tree(start)) {
+ *    Path<GT> cycle = bf.test_negative_cycle(start);
  *    // handle negative cycle
  *  } else {
- *    // bf.is_painted() is true, Spanning_Tree bits are set
+ *    // the Spanning_Tree bits are set, and bf.get_distance(p) gives the
+ *    // distance to a node p that start reaches
  *  }
  *  @endcode
  *
@@ -156,6 +158,12 @@ namespace Aleph {
     4. **Exception safety**: All operations are exception-safe. If an
        exception is thrown, the graph is restored to a consistent state
        (RAII guards ensure cleanup).
+
+    @note The filter must not read the marks, the counters or the cookies of
+          the arcs, all of which are cleared before it is asked, nor the
+          cookies or the marks `Spanning_Tree` and `Depth_First` of the
+          nodes, which the algorithm uses. See "What a filter may read" in
+          ITERATOR_FILTERS.md.
 
     @warning This class is **not thread-safe**. Each instance maintains internal
     state that would be corrupted by concurrent access.

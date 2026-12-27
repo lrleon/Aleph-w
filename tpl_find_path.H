@@ -351,6 +351,14 @@ the class that determines whether or not the arc should be
 shown to the traversal
 .
 
+A path given to be filled must be one of the graph, built as
+`Path<GT> path(g)`: one without a graph, or of another, throws
+`std::invalid_argument`.
+
+ @note The filter must not read the marks, the counters or the cookies of
+      the nodes and of the arcs: all of them are cleared before it is asked.
+      See "What a filter may read" in ITERATOR_FILTERS.md.
+
 @see find_path_depth_first()
 @see dijkstra_min_spanning_tree() dijkstra_min_path()
 @see bellman_ford_min_spanning_tree() q_bellman_ford_min_spanning_tree()
@@ -524,6 +532,10 @@ shown to the traversal
       dfs() and bfs() give the path found, or an empty one. From a node
       to itself, or from a start that meets the criterion, the path is
       the start alone, with no arc, as that of Find_Path_Depth_First.
+
+      @note The filter must not read the marks, the counters or the cookies
+            of the nodes and of the arcs: all of them are cleared before it
+            is asked. See "What a filter may read" in ITERATOR_FILTERS.md.
 
      @ingroup Graphs
    */

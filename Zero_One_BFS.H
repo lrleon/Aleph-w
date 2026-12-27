@@ -118,6 +118,10 @@ namespace Aleph
  *           is thrown if any other weight is encountered.
  *
  *  @note This algorithm works for both directed and undirected graphs.
+ *  @note The filter must not read the cookies or the counters of the nodes,
+ *        nor the `Spanning_Tree` mark of the nodes and of the arcs, which the
+ *        algorithm uses. See "What a filter may read" in
+ *        ITERATOR_FILTERS.md.
  *
  *  @see Dijkstra_Min_Paths For general non-negative weights.
  *  @see Dial_Min_Paths For small integer weights.

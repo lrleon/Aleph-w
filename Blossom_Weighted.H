@@ -172,6 +172,10 @@ long long to_ll_checked(T value)
  *  @exception overflow_error If weights exceed `long long` limits or the number
  *                            of nodes exceeds the internal solver's limit.
  *
+ *  @note The filter must not read the cookies of the nodes, which hold
+ *        their indexes when it is asked; they are given back at the end.
+ *        See "What a filter may read" in ITERATOR_FILTERS.md.
+ *
  *  @ingroup Graphs
  */
 template <AlephGraph GT, class Weight = Dft_Dist<GT>, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
@@ -367,6 +371,10 @@ Blossom_Weighted_Result<long long> compute_maximum_weight_general_matching(
  *  @exception domain_error If `g` is a digraph.
  *  @exception overflow_error If weights exceed `long long` limits or the number
  *                            of nodes exceeds the internal solver's limit.
+ *
+ *  @note The filter must not read the cookies of the nodes, which hold
+ *        their indexes when it is asked; they are given back at the end.
+ *        See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  *  @ingroup Graphs
  */
