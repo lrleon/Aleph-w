@@ -1574,6 +1574,210 @@ TEST(MinCostCornersRounding, TheToleranceOfANodeForgivesTheRoundingOfManyPaths)
   EXPECT_TRUE(r.feasible);
 }
 
+// What a pair lacks, 1 in 1000, is a deficit whatever ships in a part of
+// the network that nothing joins to it: 5e12 there took it as rounding. A
+// lack of the supply, of the demand or of the arc between them is the same
+TEST(MinCostCornersRounding, ADeficitIsNoRoundingOfAPartApart)
+{
+  auto ships = [] (double supply, double need, double cap, double other)
+    {
+      Cost_Net<double> net;
+      auto s = net.insert_node(), t = net.insert_node(), u = net.insert_node(), v = net.insert_node();
+      net.insert_arc(s, t, cap, 1.0);
+      net.insert_arc(u, v, other, 1.0);
+      return solve_transshipment(net, [&] (auto p)
+        {
+          return p == s ? supply : p == t ? -need : p == u ? other : -other;
+        }).feasible;
+    };
+  for (const double other : {1.0, 5e12})
+    {
+      EXPECT_TRUE(ships(1000, 1000, 1000, other)) << other;
+      EXPECT_FALSE(ships(1000, 1000, 999, other)) << other;
+      EXPECT_FALSE(ships(999, 1000, 1000, other)) << other;
+      EXPECT_FALSE(ships(1000, 999, 1000, other)) << other;
+    }
+}
+
+namespace
+{
+  // Without supplies, the arcs of a network with a flow of 1 each on entry:
+  // a cycle of cost negative throws, and leaves them; else nothing ships
+  template <class F>
+  void check_without_supplies()
+  {
+    struct Case
+    {
+      F cap, forth, back; // of the two opposite arcs, their capacity and costs
+      bool ends;          // whether a source and a sink are beside them
+      bool negative;
+    };
+    for (const Case c : {Case{2, -3, 1, false, true}, Case{2, -3, 1, true, true}, Case{2, 1, 1, false, false},
+                         Case{2, -1, 1, false, false}, Case{0, -3, 1, false, false}, Case{2, 1, -1, true, false}})
+      {
+        Cost_Net<F> net;
+        auto p = net.insert_node(), q = net.insert_node();
+        auto a = net.insert_arc(p, q, c.cap, c.forth), b = net.insert_arc(q, p, c.cap, c.back);
+        if (c.ends)
+          {
+            net.insert_arc(net.insert_node(), p, 3, 1);
+            net.insert_arc(q, net.insert_node(), 3, 1);
+          }
+        a->flow = b->flow = c.cap / 2;
+        const size_t nodes = net.get_num_nodes(), arcs = net.get_num_arcs();
+        auto none = [] (auto) { return F(0); };
+        if (c.negative)
+          {
+            EXPECT_THROW((void) solve_transshipment(net, none), std::domain_error);
+          }
+        else
+          {
+            const auto r = solve_transshipment(net, none);
+            EXPECT_TRUE(r.feasible);
+            EXPECT_EQ(r.total_cost, F(0));
+            EXPECT_EQ(r.total_flow, F(0));
+          }
+        EXPECT_EQ(a->flow, c.negative ? c.cap / 2 : F(0));
+        EXPECT_EQ(b->flow, c.negative ? c.cap / 2 : F(0));
+        EXPECT_EQ(net.get_num_nodes(), nodes);
+        EXPECT_EQ(net.get_num_arcs(), arcs);
+      }
+
+    Cost_Net<F> net; // without nodes, and with one alone
+    EXPECT_TRUE(solve_transshipment(net, [] (auto) { return F(0); }).feasible);
+    net.insert_node();
+    EXPECT_TRUE(solve_transshipment(net, [] (auto) { return F(0); }).feasible);
+    EXPECT_EQ(net.get_num_nodes(), 1u);
+  }
+}
+
+// A cycle of negative cost is refused without supplies, as with them: it
+// answered a cost of 0, and the least one is -4 with both arcs of 2 full
+TEST(MinCostCorners, ANegativeCycleIsRefusedWithoutSupplies)
+{
+  check_without_supplies<int>();
+  check_without_supplies<double>();
+}
+
+// Without memory to judge what a node lacks, the flows of the entry stay
+TEST(MinCostCornersRounding, TheJudgmentWithoutMemoryKeepsTheFlows)
+{
+#if ALEPH_ALLOCATION_FAILURE_UNDER_TSAN
+  GTEST_SKIP() << "ThreadSanitizer replaces operator new";
+#else
+  bool threw = true;
+  size_t throws = 0;
+  for (size_t k = 1; threw; ++k)
+    {
+      Cost_Net<double> net;
+      auto s = net.insert_node(), t = net.insert_node();
+      auto a = net.insert_arc(s, t, 999.0, 1.0);
+      a->flow = 7;
+      threw = false;
+      {
+        Fail_At fail(k);
+        try
+          {
+            EXPECT_FALSE(solve_transshipment(net, [&] (auto p) { return p == s ? 1000.0 : -1000.0; }).feasible);
+          }
+        catch (const std::bad_alloc &)
+          {
+            threw = true;
+          }
+      }
+      throws += threw;
+      EXPECT_EQ(a->flow, threw ? 7 : 999) << k;
+      EXPECT_EQ(a->cap, 999) << k;
+      EXPECT_EQ(net.get_num_nodes(), 2u) << k;
+      EXPECT_EQ(net.get_num_arcs(), 1u) << k;
+    }
+  EXPECT_GT(throws, 2u);
+#endif
+}
+
+// A supply that the user adds up from the demands of 200 customers, the
+// same but one of 0.1, rounds far more than one number, 17 epsilons of it
+// here. The one of 0.1 may lack that, wherever it is; but not a hundredth
+// of what it needs
+TEST(MinCostCornersRounding, ASupplyThatTheUserAddsUpShips)
+{
+  constexpr int customers = 200;
+  for (const double cap : {1.0, 0.099})
+    for (int k = 1; k <= 30; ++k)
+      {
+        Cost_Net<double> net;
+        DynMapTree<Cost_Net<double>::Node *, double> demand;
+        auto s = net.insert_node(), center = net.insert_node();
+        demand[center] = 0;
+        double sum = 0;
+        for (int i = 0; i < customers; ++i)
+          {
+            const bool small = i == (k % 2 == 0 ? 0 : customers - 1);
+            const double d = small ? 0.1 : (1e5 * k + k % 9 + 1) / 10;
+            sum += d;
+            auto t = net.insert_node();
+            demand[t] = -d;
+            net.insert_arc(center, t, small ? cap : 2 * d, 1.0);
+          }
+        demand[s] = sum;
+        net.insert_arc(s, center, 2 * sum, 1.0);
+        const auto r = solve_transshipment(net, [&] (auto p) { return demand.find(p); });
+        EXPECT_EQ(r.feasible, cap == 1.0) << k;
+      }
+}
+
+// A transshipment in tenths, with amounts of up to 1e8 beside others of a
+// few units, ships exactly when the one in units of a tenth does. The
+// numbers come from the generator alone, the same in each platform
+TEST(MinCostCornersRounding, AShipmentInTenthsIsThatOfTheExactOne)
+{
+  struct Way { size_t from, to; long long cap, cost; };
+  size_t feasible = 0, infeasible = 0;
+  for (unsigned seed = 0; seed < 400; ++seed)
+    {
+      std::mt19937 rng(seed);
+      const size_t n = 2 + rng() % 7;
+      Array<long long> supply;
+      for (size_t i = 0; i < n; ++i)
+        supply.append(0);
+      Array<Way> ways;
+      for (size_t i = 0, m = rng() % (3*n + 1); i < m; ++i)
+        {
+          const size_t from = rng() % n, to = rng() % n;
+          const long long flow = rng() % 3 == 0 ? 1 + rng() % 1'000'000'000 : rng() % 50;
+          supply(from) += flow;
+          supply(to) -= flow;
+          ways.append(Way{from, to, flow + (rng() % 2 == 0 ? 0 : (long long) (rng() % 5)), (long long) (rng() % 9)});
+        }
+      // Half of them change in a few units, and may not ship any more
+      if (const long long few = 1 + rng() % 3; rng() % 2 == 0)
+        {
+          supply(rng() % n) += few;
+          supply(rng() % n) -= few;
+        }
+      auto ships = [&] (auto unit)
+        {
+          using F = decltype(unit);
+          Cost_Net<F> net;
+          DynMapTree<typename Cost_Net<F>::Node *, F> of;
+          Array<typename Cost_Net<F>::Node *> nodes;
+          for (size_t i = 0; i < n; ++i)
+            {
+              nodes.append(net.insert_node());
+              of[nodes(i)] = F(supply(i)) / unit;
+            }
+          for (size_t i = 0; i < ways.size(); ++i)
+            net.insert_arc(nodes(ways(i).from), nodes(ways(i).to), F(ways(i).cap) / unit, F(ways(i).cost));
+          return solve_transshipment(net, [&] (auto p) { return of.find(p); }).feasible;
+        };
+      const bool want = ships(1LL);
+      ASSERT_EQ(ships(10.0), want) << "seed " << seed;
+      ++(want ? feasible : infeasible);
+    }
+  EXPECT_GT(feasible, 50u);
+  EXPECT_GT(infeasible, 50u);
+}
+
 namespace
 {
   // How many of add_fits(), portable_add_fits(), sub_fits(),

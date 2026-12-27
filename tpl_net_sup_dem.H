@@ -706,8 +706,10 @@ public:
    * fields `out_flow` and `in_flow` of the nodes, which the network does
    * not write, do not count.
    *
-   * @param[out] supply_list Nodes that do not ship all their supply
-   * @param[out] demand_list Nodes that do not receive all their demand
+   * @param[out] supply_list Nodes that do not ship all their supply; what
+   *             it had before goes away
+   * @param[out] demand_list Nodes that do not receive all their demand;
+   *             what it had before goes away
    * @throw std::domain_error if the auxiliary net has not been computed
    * @throw std::bad_alloc if memory allocation fails for the lists
    *
@@ -719,6 +721,8 @@ public:
     ah_domain_error_if(not exist_aux_net())
       << "Auxiliary net has not been computed";
 
+    supply_list.empty();
+    demand_list.empty();
     if (super_source == nullptr or super_sink == nullptr)
       {
         // nothing is shipped: no supply leaves and no demand is met, also

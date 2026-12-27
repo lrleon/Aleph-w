@@ -110,6 +110,7 @@
 # include <chrono>
 # include <cmath>
 # include <algorithm>
+# include <concepts>
 # include <iostream>
 # include <string>
 # include <type_traits>
@@ -123,11 +124,41 @@ namespace Aleph
 
   namespace multicommodity_detail
   {
-    /// The type in which flows are added: `double` for a type less precise
+    /// The type in which flows are added: `double` for a floating type less
+    /// precise, and `long long` for an integer narrower than it, as
+    /// 35000 + 35000 is 4464 in `uint16_t`, and fitted in 60000
     template <typename Flow_Type>
-    using Sum_Type = typename std::conditional_t<std::is_floating_point_v<Flow_Type>,
-                                                 std::common_type<Flow_Type, double>,
-                                                 std::common_type<Flow_Type>>::type;
+    using Sum_Type = typename std::conditional_t<
+      std::is_floating_point_v<Flow_Type>, std::common_type<Flow_Type, double>,
+      std::conditional_t<std::is_integral_v<Flow_Type> and sizeof(Flow_Type) < sizeof(long long),
+                         std::common_type<long long>, std::common_type<Flow_Type>>>::type;
+
+    /** @brief Whether the linear program may use a type for the flows: any
+        but an integer, whose use warns.
+
+        The simplex divides: with integers it loses the fractions of its
+        coefficients, and gives a flow that is not the best one, or none.
+
+        @return true.
+    */
+    constexpr bool program_type_ok(const void *) noexcept
+    {
+      return true;
+    }
+
+    /** @brief Warns of an integer type for the flows of the linear program
+        (see program_type_ok(const void *)).
+
+        @tparam T The integer type.
+        @return true.
+    */
+    template <std::integral T>
+    [[deprecated("the linear program of a multi-commodity flow divides, and with an integer type "
+                 "its flow may not be the best one, or be none: use double")]]
+    constexpr bool program_type_ok(const T *) noexcept
+    {
+      return true;
+    }
 
     /// The type in which sums are compared with their bounds
     template <typename Flow_Type>
@@ -138,7 +169,9 @@ namespace Aleph
      *
      *  What 2^53 and 256 times 1 add in `double` does not depend on their
      *  order: the part of each number that the sum can not hold goes to
-     *  another one (Neumaier's summation).
+     *  another one (Neumaier's summation). An integer sum may go beyond its
+     *  type on its way, and is right if the total fits: it adds as the
+     *  unsigned type does, which goes round.
      *
      *  @tparam Flow_Type Numeric type of the flows.
      */
@@ -153,10 +186,26 @@ namespace Aleph
       /// Add a number
       void add(const Sum number)
       {
-        const Sum next = sum + number;
-        if constexpr (std::is_floating_point_v<Sum>)
-          lost += std::abs(sum) >= std::abs(number) ? (sum - next) + number : (number - next) + sum;
-        sum = next;
+        if constexpr (std::is_integral_v<Sum>)
+          sum = static_cast<Sum>(static_cast<std::make_unsigned_t<Sum>>(sum)
+                                 + static_cast<std::make_unsigned_t<Sum>>(number));
+        else
+          {
+            const Sum next = sum + number;
+            if constexpr (std::is_floating_point_v<Sum>)
+              lost += std::abs(sum) >= std::abs(number) ? (sum - next) + number : (number - next) + sum;
+            sum = next;
+          }
+      }
+
+      /// Subtract a number
+      void subtract(const Sum number)
+      {
+        if constexpr (std::is_integral_v<Sum>)
+          sum = static_cast<Sum>(static_cast<std::make_unsigned_t<Sum>>(sum)
+                                 - static_cast<std::make_unsigned_t<Sum>>(number));
+        else
+          add(-number);
       }
 
       /// The sum; infinite or not a number if it went out of the type
@@ -204,7 +253,7 @@ namespace Aleph
       static constexpr Sum Unit = std::is_floating_point_v<Sum> ? static_cast<Sum>(0x1p-64) : Sum{1};
 
       Flow_Sum<Flow_Type> difference;
-      Flow_Sum<Flow_Type> out;
+      Flow_Sum<Flow_Type> out; // these two tell what rounds: with integers, nothing
       Flow_Sum<Flow_Type> in;
 
     public:
@@ -212,14 +261,16 @@ namespace Aleph
       void leaves(const Sum flow)
       {
         difference.add(flow*Unit);
-        (flow < 0 ? in : out).add(std::abs(static_cast<Real>(flow))*Unit);
+        if constexpr (not std::is_integral_v<Sum>)
+          (flow < 0 ? in : out).add(std::abs(static_cast<Real>(flow))*Unit);
       }
 
       /// A flow enters the node, or leaves it if it is negative
       void enters(const Sum flow)
       {
-        difference.add(-(flow*Unit));
-        (flow < 0 ? out : in).add(std::abs(static_cast<Real>(flow))*Unit);
+        difference.subtract(flow*Unit);
+        if constexpr (not std::is_integral_v<Sum>)
+          (flow < 0 ? out : in).add(std::abs(static_cast<Real>(flow))*Unit);
       }
 
       /** @brief Whether the flow of the commodity is conserved at a node.
@@ -329,7 +380,9 @@ namespace Aleph
     MCF_Arc(Flow_Type cap, Flow_Type cost = 0)
       : capacity(cap), base_cost(cost) {}
 
-    /// Total flow on this arc (sum of all commodities)
+    /// Total flow on this arc (sum of all commodities), in the type of the
+    /// flows, in which it must fit: MCF_Graph::capacities_respected() does
+    /// not need that
     Flow_Type total_flow() const
     {
       multicommodity_detail::Flow_Sum<Flow_Type> sum;
@@ -626,22 +679,23 @@ namespace Aleph
      *  The cost of each flow that is not 0 is added in the order of the
      *  arcs, and of the commodities in each arc, in `double` if the type
      *  of the flows is less precise: `solve_multicommodity_flow()` gives
-     *  this sum as the `total_cost` of its result.
+     *  this sum as the `total_cost` of its result. What each addition
+     *  rounds off is kept, so that 1e16 + 1 - 1e16 is 1 in any order.
      *
      *  @return the sum, in the type of the flows.
      */
     Flow_Type total_cost() const
     {
       using Sum = multicommodity_detail::Sum_Type<Flow_Type>;
-      Sum sum = 0;
+      multicommodity_detail::Flow_Sum<Flow_Type> sum;
       for (typename Base::Arc_Iterator it(*this); it.has_curr(); it.next_ne())
         {
           auto arc = it.get_curr();
           for (size_t k = 0; k < commodities.size(); ++k)
             if (const Flow_Type f = arc->flow(k); f != 0)
-              sum += static_cast<Sum>(f) * arc->cost(k);
+              sum.add(static_cast<Sum>(f) * arc->cost(k));
         }
-      return static_cast<Flow_Type>(sum);
+      return static_cast<Flow_Type>(sum.total());
     }
 
     /** @brief Check if all demands are satisfied.
@@ -698,7 +752,13 @@ namespace Aleph
      *  @return true if the flow of all the commodities through each arc is
      *          not above its capacity, within 1e-6, or 16 epsilons of
      *          `Flow_Type` of the capacity if that is more. That flow is
-     *          the `total_flow()` of the arc, rounded to its type.
+     *          the `total_flow()` of the arc, rounded to its type; with an
+     *          integer type of less than 64 bits, also if it is beyond it.
+     *
+     *  An arc of the user may add a traffic of its own in its
+     *  `total_flow()`, whose sum has to fit in the type that it gives. One
+     *  whose `flow()` does not take a commodity is judged by its
+     *  `total_flow()` only.
      */
     bool capacities_respected() const
     {
@@ -707,6 +767,14 @@ namespace Aleph
           auto arc = it.get_curr();
           if (not multicommodity_detail::fits<Flow_Type>(arc->total_flow(), arc->capacity))
             return false;
+          if constexpr (std::is_integral_v<Flow_Type> and requires { arc->flow(size_t(0)); })
+            { // total_flow() may have gone round its type
+              multicommodity_detail::Flow_Sum<Flow_Type> sum;
+              for (size_t k = 0; k < commodities.size(); ++k)
+                sum.add(arc->flow(k));
+              if (not multicommodity_detail::fits<Flow_Type>(sum.total(), arc->capacity))
+                return false;
+            }
         }
       return true;
     }
@@ -771,6 +839,11 @@ namespace Aleph
    *  of each sink, the arcs of capacity 0, the loops, and the rows of the
    *  arcs of infinite capacity.
    *
+   *  The flows of the network must be of a floating type, as `double`. An
+   *  integer one warns when the class is instantiated: the simplex divides,
+   *  and with `int` a demand of 1 and another one of 2 along two arcs gave
+   *  no flow at all.
+   *
    *  @tparam Net Network type (should be MCF_Graph or compatible).
    *
    *  @see MCF_Graph Simplex
@@ -786,6 +859,9 @@ namespace Aleph
     using Result = MCF_Result<Flow_Type>;
 
   private:
+    // An integer type of flow warns
+    static_assert(multicommodity_detail::program_type_ok(static_cast<const Flow_Type *>(nullptr)));
+
     Net& net;
 
     // An arc of the linear program, with its ends
@@ -925,8 +1001,11 @@ namespace Aleph
                 return false;
               total.add(flow(k*arcs.size() + i));
             }
-          // in the type of total_flow(), to answer as capacities_respected()
-          if (not multicommodity_detail::fits<Flow_Type>(static_cast<Flow_Type>(total.total()),
+          // a floating flow in the type of total_flow(), to answer as
+          // capacities_respected(), which adds the integers wider
+          using Total = std::conditional_t<std::is_integral_v<Flow_Type>,
+                                           multicommodity_detail::Sum_Type<Flow_Type>, Flow_Type>;
+          if (not multicommodity_detail::fits<Flow_Type>(static_cast<Total>(total.total()),
                                                          arcs(i).arc->capacity))
             return false;
         }
@@ -1121,7 +1200,7 @@ namespace Aleph
       Array<Sum> cost_at(net.get_num_arcs()*K, Sum{0}); // that of the arc a, commodity k: a*K + k
       for (size_t k = 0; k < K; ++k)
         {
-          Sum sum = 0;
+          multicommodity_detail::Flow_Sum<Flow_Type> sum;
           size_t i = 0; // next one of arcs
           size_t j = 0; // next one of others
           size_t a = 0; // the arc
@@ -1138,15 +1217,15 @@ namespace Aleph
               if (f == 0)
                 continue;
               const Sum cost = static_cast<Sum>(f) * arc->cost(k);
-              sum += cost;
+              sum.add(cost);
               cost_at(a*K + k) = cost;
             }
-          result.commodity_costs.push_back(static_cast<Flow_Type>(sum));
+          result.commodity_costs.push_back(static_cast<Flow_Type>(sum.total()));
         }
-      Sum total = 0;
+      multicommodity_detail::Flow_Sum<Flow_Type> total;
       for (size_t i = 0; i < cost_at.size(); ++i)
-        total += cost_at(i);
-      result.total_cost = static_cast<Flow_Type>(total);
+        total.add(cost_at(i));
+      result.total_cost = static_cast<Flow_Type>(total.total());
 
       auto end_time = std::chrono::high_resolution_clock::now();
       result.solve_time_ms = std::chrono::duration<double, std::milli>(

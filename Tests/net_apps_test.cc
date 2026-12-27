@@ -13,6 +13,7 @@
 #include <cmath>
 
 #include <gtest/gtest.h>
+#include "allocation_failure.H"
 #include <limits>
 #include <map>
 #include <random>
@@ -1663,4 +1664,589 @@ TEST_F(CirculationTest, TheToleranceOfANodeForgivesTheRoundingOfManyPaths)
       return p == s ? -(1024.0 + small) : p == b ? 1024.0 : p == t ? small : 0.0;
     }, [] (auto *) { return 0.0; });
   EXPECT_TRUE(r.feasible);
+}
+
+namespace
+{
+  // A circulation hidden at random, with its amounts up to `most`, in units
+  // of a tenth: each arc carries a flow that the demands of its ends come
+  // from, within bounds that are often that flow or few units from it.
+  // Then, in five of each eight, something changes that may leave it
+  // without a circulation. The numbers come from the generator alone, the
+  // same in each platform
+  struct Hidden_Circulation
+  {
+    struct Bounds
+    {
+      size_t from = 0, to = 0;
+      long long lower = 0, cap = 0;
+    };
+    const long long most;
+    Array<long long> demand;
+    Array<Bounds> arcs;
+
+    Hidden_Circulation(const unsigned long long seed, const long long most_units, const long long most_nodes)
+      : most(most_units)
+    {
+      std::mt19937_64 rng(seed);
+      auto from_to = [&] (long long a, long long b)
+        {
+          return a + (long long) (rng() % (unsigned long long) (b - a + 1));
+        };
+      const auto n = from_to(2, most_nodes);
+      auto node = [&] { return size_t(from_to(0, n - 1)); };
+      for (long long i = 0; i < n; ++i)
+        demand.append(0);
+      for (long long i = 0, m = from_to(0, 3*n); i < m; ++i)
+        {
+          Bounds a;
+          a.from = node();
+          a.to = from_to(0, 19) == 0 ? a.from : node();  // some loops
+          const long long flow = from_to(0, 2) == 0 ? from_to(1, most) : from_to(0, 50);
+          const long long low = from_to(0, 9), high = from_to(0, 9);
+          a.lower = low < 4 ? flow : low < 7 ? std::max(0LL, flow - from_to(1, 5)) : 0;
+          a.cap = flow + (high < 4 ? 0 : from_to(1, high < 8 ? 5 : most));
+          demand(a.from) -= flow;
+          demand(a.to) += flow;
+          arcs.append(a);
+        }
+      const long long few = from_to(1, 3);
+      switch (from_to(0, 7))
+        {
+        case 3:  // some units of demand go to another node
+          demand(node()) += few;
+          demand(node()) -= few;
+          break;
+        case 4:  // a capacity goes down
+          if (arcs.size() > 0)
+            if (auto & a = arcs(size_t(rng() % arcs.size())); a.cap - few >= a.lower)
+              a.cap -= few;
+          break;
+        case 5:  // a lower bound goes up
+          if (arcs.size() > 0)
+            if (auto & a = arcs(size_t(rng() % arcs.size())); a.lower + few <= a.cap)
+              a.lower += few;
+          break;
+        case 6:  // the demands do not add up to 0
+          demand(node()) += few;
+          break;
+        case 7:  // a great demand goes to another node
+          {
+            const size_t to = node(), from = node();
+            const long long d = from_to(1, most);
+            demand(to) += d;
+            demand(from) -= d;
+            break;
+          }
+        default:
+          break;
+        }
+    }
+
+    // Whether the network circulates with a flow of type F, a unit being
+    // 1/units; and if so, checks that its flow meets the bounds and the
+    // demands, but for what the largest amounts round, 1e-12 of them
+    template <class F, template <class> class Maxflow = Dinic_Maximum_Flow>
+    bool circulates(const F units) const
+    {
+      using Net = Net_Graph<Net_Node<size_t>, Net_Arc<size_t, F>>;
+      Net net;
+      Array<typename Net::Node *> nodes;
+      for (size_t i = 0; i < demand.size(); ++i)
+        nodes.append(net.insert_node(i));
+      Array<typename Net::Arc *> built;
+      for (size_t i = 0; i < arcs.size(); ++i)
+        built.append(net.insert_arc(nodes(arcs(i).from), nodes(arcs(i).to), F(arcs(i).cap) / units, F(0), i));
+      auto demand_of = [&] (typename Net::Node * p) { return F(demand(p->get_info())) / units; };
+      auto lower_of = [&] (typename Net::Arc * a) { return F(arcs(a->get_info()).lower) / units; };
+      const auto r = solve_circulation<Net, decltype(demand_of), decltype(lower_of), Maxflow>(net, demand_of,
+                                                                                              lower_of);
+      if (not r.feasible)
+        return false;
+      const long double few = 1e-12L * (long double) most / units;
+      Array<long double> excess(nodes.size(), 0.0L);
+      for (size_t i = 0; i < arcs.size(); ++i)
+        {
+          const long double flow = r.flow.find(built(i));
+          EXPECT_GE(flow, (long double) arcs(i).lower / units - few);
+          EXPECT_LE(flow, (long double) arcs(i).cap / units + few);
+          excess(arcs(i).to) += flow;
+          excess(arcs(i).from) -= flow;
+        }
+      for (size_t i = 0; i < nodes.size(); ++i)
+        EXPECT_LE(std::abs(excess(i) - (long double) demand(i) / units), few) << i;
+      return true;
+    }
+
+    // The same, by the algorithm of maximum flow that `which` says
+    bool circulates_in_tenths(const size_t which) const
+    {
+      switch (which)
+        {
+        case 0: return circulates<double, Dinic_Maximum_Flow>(10);
+        case 1: return circulates<double, Ford_Fulkerson_Maximum_Flow>(10);
+        case 2: return circulates<double, Edmonds_Karp_Maximum_Flow>(10);
+        case 3: return circulates<double, Fifo_Preflow_Maximum_Flow>(10);
+        case 4: return circulates<double, Heap_Preflow_Maximum_Flow>(10);
+        case 5: return circulates<double, Random_Preflow_Maximum_Flow>(10);
+        case 6: return circulates<double, Capacity_Scaling_Maximum_Flow>(10);
+        default: return circulates<double, HLPP_Maximum_Flow>(10);
+        }
+    }
+  };
+}
+
+// Whatever the size of the amounts, up to 1e8, and the algorithm, a flow
+// in tenths circulates exactly when the one in units of a tenth does. With
+// amounts of 1e8 one in ten did not, though it could: what the bounds of a
+// node round, 1e-8, is not within 1e-9 of the 0.1 that they leave
+TEST_F(CirculationTest, AFlowInTenthsCirculatesWhenTheExactOneDoes)
+{
+  size_t feasible = 0, infeasible = 0;
+  for (const long long most : {100LL, 100'000LL, 10'000'000LL, 1'000'000'000LL})
+    for (unsigned seed = 0; seed < 480; ++seed)
+      {
+        const Hidden_Circulation c(seed, most, 9);
+        const bool want = c.circulates<long long>(1);
+        ASSERT_EQ(c.circulates_in_tenths(seed % 8), want) << "most " << most << " seed " << seed;
+        ++(want ? feasible : infeasible);
+      }
+  EXPECT_GT(feasible, 200u);
+  EXPECT_GT(infeasible, 200u);
+}
+
+// A node that gives 10000001 to one that needs 10000000.5, through an arc
+// of 0.4 to 1 and one of 10000000.1 to 10000001, and to one that needs
+// 0.5, through an arc of 0.4 to 1. The bounds of the first leave it a
+// demand of 0 but for rounding, 3.7e-10, and those of the others a tenth,
+// which differ in that, more than 1e-9 of a tenth: there was no circulation
+TEST_F(CirculationTest, WhatABoundRoundsIsForgivenWhereItFalls)
+{
+  auto solve = [] (auto zero)
+    {
+      using F = decltype(zero);
+      using Net = Net_Graph<Net_Node<F>, Net_Arc<F, F>>;
+      Net net;
+      auto p = net.insert_node(F(-10000001)), q = net.insert_node(F(10000000.5L)), r = net.insert_node(F(0.5));
+      net.insert_arc(p, q, F(1), F(0), F(0.4L));
+      net.insert_arc(p, q, F(10000001), F(0), F(10000000.1L));
+      auto last = net.insert_arc(p, r, F(1), F(0), F(0.4L));
+      const auto c = solve_circulation(net, [] (typename Net::Node * n) { return n->get_info(); },
+                                       [] (typename Net::Arc * a) { return a->get_info(); });
+      EXPECT_TRUE(c.feasible);
+      EXPECT_NEAR(double(c.flow.find(last)), 0.5, 1e-7);
+    };
+  solve(0.0);
+  solve(0.0L);
+}
+
+// A loop gives its node what it takes from it, so that its bound says
+// nothing of what the node needs: of 5e14, it took a demand of 1 for what
+// the bounds round. Nor do the bounds of the loops of a node add up beyond
+// the type
+TEST_F(CirculationTest, ALoopSaysNothingOfTheDemandOfItsNode)
+{
+  using Net = Net_Graph<Net_Node<double>, Net_Arc<double, double>>;
+  for (const double cap : {0.0, 1.0})
+    {
+      Net net;
+      auto p = net.insert_node(-1.0), q = net.insert_node(1.0);
+      net.insert_arc(p, p, 5e14, 0.0, 5e14);
+      net.insert_arc(q, q, 5e14, 0.0, 5e14);
+      auto a = net.insert_arc(p, q, cap, 0.0, 0.0);
+      const auto r = solve_circulation(net, [] (Net::Node * n) { return n->get_info(); },
+                                       [] (Net::Arc * e) { return e->get_info(); });
+      EXPECT_EQ(r.feasible, cap == 1.0);
+      EXPECT_EQ(r.flow.find(a), cap);
+    }
+  auto two_loops = [] (auto bound)
+    {
+      using F = decltype(bound);
+      Plain_Net<F> net;
+      auto p = net.insert_node(), q = net.insert_node();
+      Array<typename Plain_Net<F>::Arc *> loops;
+      loops.append(net.insert_arc(p, p, bound));
+      loops.append(net.insert_arc(p, p, bound));
+      auto a = net.insert_arc(p, q, F(3));
+      const auto r = solve_circulation(net, [&] (auto n) { return n == p ? F(-3) : F(3); },
+                                       [&] (auto e) { return e == a ? F(1) : bound; });
+      EXPECT_TRUE(r.feasible);
+      EXPECT_EQ(r.flow.find(loops(0)), bound);
+      EXPECT_EQ(r.flow.find(loops(1)), bound);
+      EXPECT_EQ(r.flow.find(a), F(3));
+    };
+  two_loops(short(20000));
+  two_loops(1'500'000'000);
+  two_loops(0.75 * std::numeric_limits<double>::max());
+}
+
+// Without a node that needs flow, a node that gives 1 has where to send it
+// neither if bounds of 5e14 round 1 in a part that nothing joins to it: it
+// circulated. The same with one that needs 1 and none that gives
+TEST_F(CirculationTest, ASupplyThatNobodyTakesIsNoRounding)
+{
+  using Net = Net_Graph<Net_Node<double>, Net_Arc<double, double>>;
+  for (const double bound : {5.0, 5e14})
+    for (const double demand : {-1.0, 0.0, 1.0})
+      for (const bool first : {true, false})
+        {
+          Net net;
+          if (first)
+            net.insert_node(demand);
+          auto p = net.insert_node(0.0), q = net.insert_node(0.0);
+          net.insert_arc(p, q, bound, 0.0, bound);
+          net.insert_arc(q, p, bound, 0.0, bound);
+          if (not first)
+            net.insert_node(demand);
+          const auto r = solve_circulation(net, [] (Net::Node * n) { return n->get_info(); },
+                                           [] (Net::Arc * e) { return e->get_info(); });
+          EXPECT_EQ(r.feasible, demand == 0) << bound << ' ' << demand << ' ' << first;
+        }
+}
+
+namespace
+{
+  // Whether a pair circulates, a node that gives `supply` to one that needs
+  // `need` through an arc of capacity `cap`, beside another pair, that
+  // nothing joins to it, that passes `other`
+  template <class F>
+  bool circulates_beside(const F supply, const F need, const F cap, const F other)
+  {
+    using Net = Net_Graph<Net_Node<F>, Net_Arc<Empty_Class, F>>;
+    Net net;
+    net.insert_arc(net.insert_node(-supply), net.insert_node(need), cap);
+    net.insert_arc(net.insert_node(-other), net.insert_node(other), other);
+    return solve_circulation(net, [] (typename Net::Node * n) { return n->get_info(); },
+                             [] (auto *) { return F(0); }).feasible;
+  }
+}
+
+// What a pair lacks, 1 in 1000, is a deficit whatever flows in a part of
+// the network that nothing joins to it: 5e12 there took it as rounding. A
+// lack of the supply, of the demand or of the arc between them is the same
+TEST_F(CirculationTest, ADeficitIsNoRoundingOfAPartApart)
+{
+  for (const double other : {1.0, 5e12})
+    {
+      EXPECT_TRUE(circulates_beside(1000.0, 1000.0, 1000.0, other)) << other;
+      EXPECT_FALSE(circulates_beside(1000.0, 1000.0, 999.0, other)) << other;
+      EXPECT_FALSE(circulates_beside(999.0, 1000.0, 1000.0, other)) << other;
+      EXPECT_FALSE(circulates_beside(1000.0, 999.0, 1000.0, other)) << other;
+      EXPECT_FALSE(circulates_beside<long double>(1000, 1000, 999, other)) << other;
+    }
+}
+
+// A supply that the user adds up from the demands of 200 customers rounds
+// far more than one number, 17 epsilons of it here, and always to the same
+// side, as the demands are the same. The one of 0.1 may lack it, 1e-7 of
+// what it needs, whether the supply reaches the customers through a center
+// or not, and whether it is the first or the last. If its arc carries 0.099
+// of its 0.1, it is short
+TEST_F(CirculationTest, ASupplyThatTheUserAddsUpCirculates)
+{
+  using Net = Net_Graph<Net_Node<double>, Net_Arc<Empty_Class, double>>;
+  constexpr int customers = 200;
+  for (const double cap : {1.0, 0.099})
+    for (const bool center : {false, true})
+      for (int k = 1; k <= 60; ++k)
+        {
+          Net net;
+          auto s = net.insert_node(0.0);
+          auto c = center ? net.insert_node(0.0) : s;
+          double sum = 0;
+          for (int i = 0; i < customers; ++i)
+            {
+              const bool small = i == (k % 2 == 0 ? 0 : customers - 1);
+              const double d = small ? 0.1 : (1e5 * k + k % 9 + 1) / 10;
+              sum += d;
+              net.insert_arc(c, net.insert_node(d), small ? cap : 2 * d);
+            }
+          if (center)
+            net.insert_arc(s, c, 2 * sum);
+          const auto r = solve_circulation(net, [&] (Net::Node * n) { return n == s ? -sum : n->get_info(); },
+                                           [] (auto *) { return 0.0; });
+          EXPECT_EQ(r.feasible, cap == 1.0) << "center " << center << ", k " << k;
+        }
+}
+
+namespace
+{
+  // A network as solve_circulation() leaves it after its maximum flow, to
+  // ask net_detail::lacks_only_rounding(). The super-source gives to r,
+  // which has `left` left and one full arc to b, of what b and s get; b
+  // passes to s what it gets. With `mirror`, each arc and each demand goes
+  // the other way, and b and s are nodes that give
+  struct Cut_Of_Two_Nodes
+  {
+    using Net = Plain_Net<double>;
+    Net net;
+    Array<net_detail::Demand_Node<Net>> nodes;  // r, b and s
+    Net::Node *source, *sink;
+    const bool mirror;
+
+    Net::Arc * arc(Net::Node * from, Net::Node * to, const double cap, const double flow)
+    {
+      auto a = mirror ? net.insert_arc(to, from, cap) : net.insert_arc(from, to, cap);
+      a->flow = flow;
+      return a;
+    }
+
+    // b needs `b_needs` and gets `b_gets`; s needs `s_needs` and gets `s_gets`
+    Cut_Of_Two_Nodes(const bool mirrored, const double b_needs, const double b_gets, const double s_needs,
+                     const double s_gets, const bool joined = true, const double left = 10)
+      : mirror(mirrored)
+    {
+      auto r = net.insert_node(), b = net.insert_node(), s = net.insert_node();
+      source = net.insert_node();
+      sink = net.insert_node();
+      auto first = mirror ? sink : source, last = mirror ? source : sink;
+      const double sent = b_gets + s_gets, sign = mirror ? -1 : 1;
+      // what r lacks is judged on its own side: it is all rounding if it is left
+      nodes.append({r, -sign * (sent + left), left > 1 ? 1e6 : 0, arc(first, r, sent + left, sent)});
+      nodes.append({b, sign * b_needs, 0, arc(b, last, b_needs, b_gets)});
+      nodes.append({s, sign * s_needs, 0, arc(s, last, s_needs, s_gets)});
+      arc(r, b, joined ? sent : b_gets, joined ? sent : b_gets);
+      arc(joined ? b : r, s, s_gets, s_gets);
+    }
+
+    bool lacks_only_rounding() { return net_detail::lacks_only_rounding(net, source, sink, nodes); }
+  };
+}
+
+// What b and s lack is judged by the numbers of their cut: what they need
+// and the capacity of the arc that enters them
+TEST_F(CirculationTest, ThePieceThatTheCutLeavesIsJudgedByItsNumbers)
+{
+  for (const bool mirror : {false, true})
+    {
+      SCOPED_TRACE(mirror);
+      auto judge = [&] (double b_needs, double b_gets, double s_needs, double s_gets, double b_rounding = 0)
+        {
+          Cut_Of_Two_Nodes c(mirror, b_needs, b_gets, s_needs, s_gets);
+          c.nodes(1).rounding = b_rounding;
+          return c.lacks_only_rounding();
+        };
+      // They lack 0.125 of 1e15, which rounds 0.222 at the arc alone; and
+      // of 1e14, which rounds 0.022, unless b adds what is left
+      EXPECT_TRUE(judge(1e15, 1e15 - 0.0625, 0.125, 0.0625));
+      EXPECT_FALSE(judge(1e14, 1e14 - 0.0625, 0.125, 0.0625));
+      EXPECT_FALSE(judge(1e14, 1e14 - 0.0625, 0.125, 0.0625, 0.1));
+      EXPECT_TRUE(judge(1e14, 1e14 - 0.0625, 0.125, 0.0625, 0.11));
+      // Nothing gets to s: it is short, though 1e15 rounds more than that
+      EXPECT_FALSE(judge(1e15, 1e15, 0.125, 0.0));
+      // Up to a thousandth of what s needs, 1000 epsilons of 1e12, 0.222,
+      // are forgiven, and no more; nor of 1e11, 0.022
+      EXPECT_TRUE(judge(1e12, 1e12, 125.0, 124.875));
+      EXPECT_FALSE(judge(1e12, 1e12, 124.0, 123.875));
+      EXPECT_FALSE(judge(1e11, 1e11, 125.0, 124.875));
+      // Without an arc between b and s, what b rounds says nothing of s
+      Cut_Of_Two_Nodes apart(mirror, 1e15, 1e15, 0.125, 0.0625, false);
+      EXPECT_FALSE(apart.lacks_only_rounding());
+      // What nothing bounds is no rounding
+      EXPECT_FALSE(judge(1e15, 1e15 - 0.0625, 0.125, 0.0625, std::numeric_limits<double>::infinity()));
+    }
+}
+
+// What r has left and still reaches s is shipped before s is judged,
+// through an arc with capacity left, or back along one with flow. If it
+// is not enough, s is short
+TEST_F(CirculationTest, WhatStillFitsIsShippedBeforeTheJudgment)
+{
+  for (const bool mirror : {false, true})
+    for (const double cap : {0.25, 0.5, 1.0})
+      {
+        SCOPED_TRACE(testing::Message() << "mirror " << mirror << ", cap " << cap);
+        const double fits = std::min(cap, 0.5);
+        {
+          Cut_Of_Two_Nodes c(mirror, 4.0, 4.0, 1.0, 0.5);
+          auto ahead = c.arc(c.nodes(0).node, c.nodes(2).node, cap, 0.0);
+          EXPECT_EQ(c.lacks_only_rounding(), cap >= 0.5);
+          EXPECT_EQ(ahead->flow, fits);
+          EXPECT_EQ(c.nodes(0).arc->flow, 4.5 + fits);
+          EXPECT_EQ(c.nodes(1).arc->flow, 4.0);
+          EXPECT_EQ(c.nodes(2).arc->flow, 0.5 + fits);
+        }
+        {
+          // r reaches b, and b takes less from s
+          Cut_Of_Two_Nodes c(mirror, 4.0, 4.0, 1.0, 0.5);
+          auto ahead = c.arc(c.nodes(0).node, c.nodes(1).node, 2.0, 1.0);
+          auto back = c.arc(c.nodes(2).node, c.nodes(1).node, 2.0, cap);
+          EXPECT_EQ(c.lacks_only_rounding(), cap >= 0.5);
+          EXPECT_EQ(ahead->flow, 1.0 + fits);
+          EXPECT_EQ(back->flow, cap - fits);
+          EXPECT_EQ(c.nodes(0).arc->flow, 4.5 + fits);
+          EXPECT_EQ(c.nodes(2).arc->flow, 0.5 + fits);
+        }
+        {
+          // r has no more than 0.25 left, and with 0.25 more s is short
+          Cut_Of_Two_Nodes c(mirror, 4.0, 4.0, 1.0, 0.5, true, 0.25);
+          auto ahead = c.arc(c.nodes(0).node, c.nodes(2).node, 2 * cap, 0.0);
+          EXPECT_FALSE(c.lacks_only_rounding());
+          EXPECT_EQ(ahead->flow, 0.25);
+          EXPECT_EQ(c.nodes(0).arc->flow, 4.75);
+        }
+      }
+}
+
+// What a piece lacks adds up without rounding: beside 2^23, whose ulp is u,
+// 400 demands of 0.75 u add 300 u, and one after another they added 400;
+// and 400 of 0.25 u add 100 u, and they added nothing. The arc that enters
+// the piece rounds 1 u
+TEST_F(CirculationTest, FourHundredCrumbsAddUpInAPiece)
+{
+  constexpr double u = 0x1p-29, large = 0x1p23;
+  struct Case
+  {
+    double crumb, lack;
+    bool rounding;
+  };
+  for (const Case c : {Case{0.75, 1, true}, Case{0.75, 10, false}, Case{0.25, 1, true}, Case{0.25, 10, false}})
+    {
+      using Net = Plain_Net<double>;
+      Net net;
+      auto source = net.insert_node(), sink = net.insert_node(), r = net.insert_node(), hub = net.insert_node();
+      Array<net_detail::Demand_Node<Net>> nodes;
+      auto customer = [&] (const double needs, const double gets)
+        {
+          auto p = net.insert_node();
+          net.insert_arc(hub, p, needs, gets);
+          nodes.append({p, needs, 0, net.insert_arc(p, sink, needs, gets)});
+          return p;
+        };
+      customer(1024 * u, 1022 * u); // more than a thousandth of it does not arrive
+      customer(large, large);
+      for (int i = 0; i < 400; ++i)
+        customer(c.crumb * u, c.crumb * u);
+      auto last = customer(u, u);
+      const double enters = large + (1025 + 400 * c.crumb - c.lack) * u;
+      net.insert_arc(last, hub, 2 * large, 0);
+      net.insert_arc(r, last, enters, enters);
+      nodes.append({r, -2 * large, 4 * large, net.insert_arc(source, r, 2 * large, enters)}); // its side is all rounding
+      nodes.append({hub, 0, 0});
+      EXPECT_EQ(net_detail::lacks_only_rounding(net, source, sink, nodes), c.rounding) << c.crumb << ' ' << c.lack;
+    }
+}
+
+// Each side has its pieces: q, which takes the 0.5 that g sends to it, is in
+// that of t, by an empty arc of t, and then in that of g. Without q, g would
+// lack 1 instead of the 0.5 that its rounding allows
+TEST_F(CirculationTest, ANodeIsInAPieceOfEachSide)
+{
+  for (const bool mirror : {false, true})
+    {
+      using Net = Plain_Net<double>;
+      Net net;
+      auto first = net.insert_node(), last = net.insert_node();
+      auto g = net.insert_node(), q = net.insert_node(), t = net.insert_node();
+      auto arc = [&] (Net::Node * from, Net::Node * to, const double cap, const double flow)
+        { return mirror ? net.insert_arc(to, from, cap, flow) : net.insert_arc(from, to, cap, flow); };
+      const double sign = mirror ? -1 : 1;
+      arc(g, t, 999.5, 999.5);
+      arc(g, q, 0.5, 0.5);
+      arc(t, q, 1, 0);
+      Array<net_detail::Demand_Node<Net>> nodes;
+      nodes.append({g, -sign * 1000.5, 0.0007, arc(first, g, 1000.5, 1000)});
+      nodes.append({q, sign * 0.5, 0, arc(q, last, 0.5, 0.5)});
+      nodes.append({t, sign * 1000, 0.0007, arc(t, last, 1000, 999.5)});
+      EXPECT_TRUE(net_detail::lacks_only_rounding(net, mirror ? last : first, mirror ? first : last, nodes)) << mirror;
+      nodes(0).rounding = nodes(2).rounding = 0.0004;
+      EXPECT_FALSE(net_detail::lacks_only_rounding(net, mirror ? last : first, mirror ? first : last, nodes)) << mirror;
+    }
+}
+
+// What the bounds of a node leave, 2e-6 beside 1e9, is taken for a residue,
+// and w, which needed it, lacks 2e-6 of 1.02e-4: the residue counts in what
+// v rounds. Multiplied by 2^993, the bounds of v add up above half the
+// range, and everything is as it was
+TEST_F(CirculationTest, AResidueOfTheBoundsCountsAsRounding)
+{
+  for (const double unit : {1.0, 0x1p993})
+    {
+      using Net = Plain_Net<double>;
+      const double bound = 1e9 * unit;
+      Net net;
+      DynMapTree<Net::Node *, double> demand;
+      auto node = [&] (const double d) { auto p = net.insert_node(); demand[p] = d; return p; };
+      auto x = node(-bound), v = node(-2e-6 * unit), y = node(bound);
+      auto w = node(1.02e-4 * unit), g = node(-1e-4 * unit);
+      net.insert_arc(x, v, bound);
+      net.insert_arc(v, y, bound);
+      auto open = net.insert_arc(v, w, unit), other = net.insert_arc(g, w, unit);
+      auto result = solve_circulation(net, [&] (auto p) { return demand.find(p); },
+                                      [&] (auto a) { return a == open or a == other ? 0.0 : bound; });
+      EXPECT_TRUE(result.feasible) << unit;
+    }
+}
+
+// Beside a bound of 5e10, a cent that no node gives is no rounding of the
+// totals
+TEST_F(CirculationTest, ACentThatNoNodeGivesIsNotRounding)
+{
+  for (const double cent : {0.0, 0.01})
+    {
+      using Net = Plain_Net<double>;
+      Net net;
+      auto a = net.insert_node(), b = net.insert_node();
+      net.insert_arc(a, b, 1e11);
+      auto result = solve_circulation(net, [&] (auto p) { return p == a ? -(5e10 + 100) : 5e10 + 100 + cent; },
+                                      [] (auto) { return 5e10; });
+      EXPECT_EQ(result.feasible, cent == 0) << cent;
+    }
+}
+
+// The cookies of the nodes, those of the super nodes among them, get back
+// what they had
+TEST_F(CirculationTest, TheJudgeGivesTheCookiesBack)
+{
+  for (const double s_gets : {0.0625, 0.0})
+    {
+      Cut_Of_Two_Nodes c(false, 1e15, 1e15 - 0.0625, 0.125, s_gets);
+      Array<Plain_Net<double>::Node *> all;
+      for (Node_Iterator<Plain_Net<double>> it(c.net); it.has_curr(); it.next_ne())
+        all.append(it.get_curr());
+      int marks[5];
+      ASSERT_EQ(all.size(), 5u);
+      for (size_t i = 0; i < 5; ++i)
+        NODE_COOKIE(all(i)) = &marks[i];
+      EXPECT_EQ(c.lacks_only_rounding(), s_gets > 0);
+      for (size_t i = 0; i < 5; ++i)
+        EXPECT_EQ(NODE_COOKIE(all(i)), &marks[i]) << i;
+    }
+}
+
+// Without memory to judge what a node lacks, the network stays as it was,
+// but for its flows, which are 0
+TEST_F(CirculationTest, TheJudgmentWithoutMemoryKeepsTheNetwork)
+{
+#if ALEPH_ALLOCATION_FAILURE_UNDER_TSAN
+  GTEST_SKIP() << "ThreadSanitizer replaces operator new";
+#else
+  bool threw = true;
+  size_t throws = 0;
+  for (size_t k = 1; threw; ++k)
+    {
+      Plain_Net<double> net;
+      auto p = net.insert_node(), q = net.insert_node();
+      auto a = net.insert_arc(p, q, 999.0);
+      threw = false;
+      {
+        Fail_At fail(k);
+        try
+          {
+            EXPECT_FALSE(solve_circulation(net, [&] (auto n) { return n == p ? -1000.0 : 1000.0; },
+                                           [] (auto) { return 0.0; }).feasible);
+          }
+        catch (const std::bad_alloc &)
+          {
+            threw = true;
+          }
+      }
+      throws += threw;
+      EXPECT_EQ(a->flow, 0) << k;
+      EXPECT_EQ(a->cap, 999) << k;
+      EXPECT_EQ(net.get_num_nodes(), 2u) << k;
+      EXPECT_EQ(net.get_num_arcs(), 1u) << k;
+    }
+  EXPECT_GT(throws, 2u);
+#endif
 }

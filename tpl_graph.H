@@ -3730,6 +3730,11 @@ namespace Aleph
         all its arc and nodes are removed and freed. Then `gsrc` is
         copied to `gtgt`- The resulting `gtgt` is isomorphic to `gsrc`.
 
+        An arc is copied whole, as with the capacity and the flow of a
+        network. Of a node, its info is, and what copy_own_data() takes if
+        its class has that function, as Net_Cap_Node, whose capacity is
+        apart from the info.
+
         Eventually, the copy can be mapped through the cookies. For
         that, a forth bool parameter is specified-
 
@@ -5019,6 +5024,8 @@ namespace Aleph
             typename GT::Node *src_node = it.get_current_node_ne();
             std::unique_ptr<typename GT::Node>
                 tgt_node(new typename GT::Node(src_node->get_info()));
+            if constexpr (requires { tgt_node->copy_own_data(*src_node); })
+              tgt_node->copy_own_data(*src_node);
             map.insert(src_node, tgt_node.get());
 
             typename GT::Node *tgt = tgt_node.release();

@@ -945,9 +945,17 @@ struct TransshipmentResult
  *     node without arcs in that supplies nothing
  *  3. Solving min-cost max-flow
  *  4. Checking that each supply is shipped and each demand received:
- *     that the flow fills each arc of the super nodes, but for rounding
- *     (see net_detail::fills()). The total alone took, with a floating
- *     flow, a demand far smaller than the others that nothing reached
+ *     that the flow fills each arc of the super nodes, but for rounding.
+ *     The total alone took, with a floating flow, a demand far smaller
+ *     than the others that nothing reached
+ *
+ *  With a floating flow, a node may lack 1e-9 of its supply or demand. If
+ *  it lacks more, that is rounding if it is within an epsilon of the
+ *  supplies, the demands and the capacities that make the cut which stops
+ *  the flow, or within 1000 of them if the node lacks a thousandth of what
+ *  it supplies or needs at most, as when the user adds up a supply from
+ *  hundreds of demands (see net_detail::lacks_only_rounding()). What ships
+ *  in the rest of the network does not count.
  *
  *  @tparam Net Network type with cost.
  *  @tparam GetDemand Functor to get node demand.
@@ -960,12 +968,11 @@ struct TransshipmentResult
  *  above it, as INT_MIN + 1, is a demand), or if the supplies add up
  *  beyond the type, and the demands to the same; before anything changes.
  *  @throws std::bad_alloc if there is not enough memory,
- *  std::domain_error if the network has a cycle of negative cost, or
- *  std::overflow_error if the cost of the flow, or a sum of costs within,
- *  does not fit, as successive_shortest_paths(). Then the arcs have the
- *  flows that they had
- *  on entry, and the super nodes are removed, unless their removal, which
- *  allocates, fails too.
+ *  std::domain_error if the network has a cycle of negative cost, also
+ *  without supplies, or std::overflow_error if the cost of the flow, or a
+ *  sum of costs within, does not fit, as successive_shortest_paths(). Then
+ *  the arcs have the flows that they had on entry, and the super nodes are
+ *  removed, unless their removal, which allocates, fails too.
  *
  *  @note The network topology (nodes and arcs) is preserved: temporary
  *  super-source/super-sink nodes are removed before returning. However,
@@ -1017,14 +1024,17 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
   // anything changes, as its negation, the capacity of its arc to the
   // super sink, overflowed
   netcost_detail::Flow_Total<Flow_Type> total_supply, total_demand;
-  auto demands = Array<std::pair<Node *, Flow_Type>>::create_reserved(net.get_num_nodes());
+  auto demands = Array<net_detail::Demand_Node<Net>>::create_reserved(net.get_num_nodes());
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
     {
       const Flow_Type d = get_demand(it.get_curr_ne());
       if constexpr (std::is_integral_v<Flow_Type> and std::is_signed_v<Flow_Type>)
         ah_range_error_if(d == std::numeric_limits<Flow_Type>::min())
           << "solve_transshipment: the demand of a node is the least number of its type";
-      demands.append(std::make_pair(it.get_curr_ne(), d));
+      // A supply is what the node gives, a demand below 0 for the network
+      auto & p = demands.append(net_detail::Demand_Node<Net>{it.get_curr_ne(), Flow_Type(-d)});
+      if constexpr (std::is_floating_point_v<Flow_Type>)
+        p.rounding = std::numeric_limits<Flow_Type>::epsilon() * std::abs(d);
       if (d > 0)
         total_supply.add(d);
       else
@@ -1047,13 +1057,6 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
   if (not balanced)
     {
       result.feasible = false;
-      return result;
-    }
-
-  // Zero total flow: trivially feasible with no flow needed.
-  if (total_supply.is_zero())
-    {
-      result.feasible = true;
       return result;
     }
 
@@ -1082,16 +1085,14 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
 
       // Connect super-source to supply nodes, with the demands read
       for (size_t i = 0; i < demands.size(); ++i)
-        {
-          const auto & [p, d] = demands(i);
-          if (d > 0)
-            net.insert_arc(super_source, p, d, Flow_Type{0});  // zero cost
-          else if (d < 0)
-            net.insert_arc(p, super_sink, -d, Flow_Type{0});  // zero cost
-        }
+        if (auto & p = demands(i); p.demand < Flow_Type{0})
+          p.arc = net.insert_arc(super_source, p.node, -p.demand, Flow_Type{0});  // zero cost
+        else if (p.demand > Flow_Type{0})
+          p.arc = net.insert_arc(p.node, super_sink, p.demand, Flow_Type{0});  // zero cost
 
       // The other sources and sinks, through arcs of capacity 0, so that
-      // the network has one source and one sink
+      // the network has one source and one sink. A super node without arcs
+      // is one of them, and gets an arc from the other one
       DynList<Node *> sources, sinks;
       for (auto it = net.get_src_nodes().get_it(); it.has_curr(); it.next_ne())
         if (it.get_curr() != super_source)
@@ -1104,7 +1105,8 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
         net.insert_arc(it.get_curr(), super_sink, Flow_Type{0}, Flow_Type{0});
 
-      // Solve min-cost max-flow
+      // Solve min-cost max-flow, also without supplies: nothing is shipped,
+      // but a cycle of negative cost is refused
       auto [flow, cost] = successive_shortest_paths(net);
 
       result.total_flow = flow;
@@ -1113,9 +1115,10 @@ TransshipmentResult<typename Net::Flow_Type> solve_transshipment(Net &net, GetDe
       // Each node ships all its supply and receives all its demand, but
       // for rounding: the total, within 1e-9 of it, took a demand of 1
       // that nothing reached beside one of 1e10
-      const Flow_Type tol = net_detail::rounding_tolerance(net);
-      result.feasible = net_detail::fills_each_arc<Net>(super_source, tol)
-                        and net_detail::fills_each_arc<Net>(super_sink, tol);
+      result.feasible = net_detail::meets_each_demand(demands);
+      if constexpr (std::is_floating_point_v<Flow_Type>)
+        result.feasible = result.feasible
+                          or net_detail::lacks_only_rounding(net, super_source, super_sink, demands);
 
       // A removal that fails leaves the network with the flows of the
       // entry, as any other failure

@@ -113,6 +113,40 @@ struct NetworkGenParams
   unsigned seed = 0;               ///< Random seed (0 = use time)
 };
 
+namespace net_utils_detail
+{
+/** @brief A random number of a type, between the bounds of a distribution.
+
+    An integer is the one below the number drawn, or, if it falls below the
+    interval, the first one of it: between 1.2 and 2.1, always 2 (it was 1).
+    An interval without integers, as that between 1.2 and 1.8, gives the
+    first one above it.
+
+    An integer beyond its type is an error, as its conversion is not
+    defined; but for `bool`, which is true for any number but 0.
+
+    @tparam T Type of the number.
+    @param[in,out] dist The distribution.
+    @param[in,out] gen The generator of random numbers.
+    @return The number.
+    @throw std::domain_error if T is an integer and the number is beyond it.
+*/
+template <typename T>
+T draw(std::uniform_real_distribution<double> &dist, std::mt19937 &gen)
+{
+  double x = dist(gen);
+  if constexpr (std::numeric_limits<T>::is_integer)
+    x = std::max(std::floor(x), std::ceil(dist.a()));
+  if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+    { // the greatest one, as 2^63 - 1, may not be a double; the next one is
+      using Limits = std::numeric_limits<T>;
+      ah_domain_error_unless(x >= static_cast<double>(Limits::min()) and x < std::ldexp(1.0, Limits::digits))
+        << "generate_random_network: a capacity or a cost of " << x << " does not fit in its type";
+    }
+  return static_cast<T>(x);
+}
+} // namespace net_utils_detail
+
 /** @brief Generate a random flow network.
  *
  *  Creates a network with random topology and capacities. Guarantees that
@@ -125,14 +159,23 @@ struct NetworkGenParams
  *  make_super_source() and make_super_sink() join them. A network of one
  *  node has no arcs.
  *
+ *  If the arcs of the network have a cost, as those of Net_Cost_Graph, each
+ *  one takes a random cost between the bounds of params. With an integer
+ *  type, the capacities and the costs are integers of their intervals; if
+ *  an interval has none, as that between 1.2 and 1.8, all are the first one
+ *  above it, 2.
+ *
  *  @tparam Net Network type.
  *  @param params Generation parameters.
  *  @return Generated network, empty if it has no nodes.
  *  @throw std::domain_error if ensure_connected is true and the arcs are
- *         fewer than those that connect the nodes, one less than them.
+ *         fewer than those that connect the nodes, one less than them, or
+ *         if a capacity or a cost does not fit in its integer type.
  *  @note Before 7.11.2 a random arc could enter the source or leave the
  *        sink, and then the network had none: such an arc goes now the
- *        other way, and the rest of the network of a seed is the same.
+ *        other way, and the rest of the network of a seed is the same. The
+ *        costs were all 0, and an integer capacity could fall below the
+ *        minimum, if it was not an integer.
  *
  *  @par Example
  *  ```cpp
@@ -170,6 +213,29 @@ Net generate_random_network(const NetworkGenParams& params)
                                                    params.max_capacity);
   std::uniform_int_distribution<size_t> node_dist(0, params.num_nodes - 1);
 
+  // Insert an arc with a random capacity and, if its type has one, a
+  // random cost. The costs come from a generator of their own, so that the
+  // capacities and the ends of the arcs of a seed do not depend on them
+  std::seed_seq cost_seed{seed, 1u};
+  std::mt19937 cost_gen(cost_seed);
+  auto insert_random_arc = [&](Node *p, Node *q)
+    {
+      const Flow_Type cap = net_utils_detail::draw<Flow_Type>(cap_dist, gen);
+      typename Net::Arc *arc = nullptr;
+      if constexpr (requires { net.insert_arc(p, q, cap); })
+        arc = net.insert_arc(p, q, cap);
+      else // as a network with costs, which takes the capacity and the cost
+        {
+          arc = net.insert_arc(p, q);
+          net.set_cap(arc, cap);
+        }
+      if constexpr (requires { arc->cost; })
+        {
+          std::uniform_real_distribution<double> cost_dist(params.min_cost, params.max_cost);
+          arc->cost = net_utils_detail::draw<std::remove_cvref_t<decltype(arc->cost)>>(cost_dist, cost_gen);
+        }
+    };
+
   // Create nodes
   std::vector<Node*> nodes(params.num_nodes);
   for (size_t i = 0; i < params.num_nodes; ++i)
@@ -186,10 +252,7 @@ Net generate_random_network(const NetworkGenParams& params)
   if (params.ensure_connected)
     {
       for (size_t i = 0; i < params.num_nodes - 1; ++i)
-        {
-          Flow_Type cap = static_cast<Flow_Type>(cap_dist(gen));
-          net.insert_arc(nodes[i], nodes[i + 1], cap);
-        }
+        insert_random_arc(nodes[i], nodes[i + 1]);
     }
 
   // Add random arcs
@@ -212,8 +275,7 @@ Net generate_random_network(const NetworkGenParams& params)
       if (tgt == 0 or src == params.num_nodes - 1)
         std::swap(src, tgt);
 
-      Flow_Type cap = static_cast<Flow_Type>(cap_dist(gen));
-      net.insert_arc(nodes[src], nodes[tgt], cap);
+      insert_random_arc(nodes[src], nodes[tgt]);
     }
 
   return net;

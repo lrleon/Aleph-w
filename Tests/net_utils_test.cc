@@ -13,11 +13,14 @@
 #include <gtest/gtest.h>
 #include <net_utils.H>
 #include <tpl_maxflow.H>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <random>
 #if defined(_WIN32)
@@ -883,4 +886,169 @@ int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+namespace
+{
+  // The arcs of a random network: their ends, by the order of the nodes
+  template <class Net>
+  DynArray<std::pair<size_t, size_t>> ends_of(const Net & net)
+  {
+    DynMapTree<typename Net::Node *, size_t> place;
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      place.insert(it.get_curr_ne(), place.size());
+    DynArray<std::pair<size_t, size_t>> ends;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      ends.append({place.find(net.get_src_node(it.get_curr_ne())), place.find(net.get_tgt_node(it.get_curr_ne()))});
+    return ends;
+  }
+
+  // Checks the costs of a random network of a type, between two bounds, and
+  // that its arcs and capacities are those of the network without costs
+  template <class Net>
+  void check_random_costs(const double least, const double most)
+  {
+    using Flow = typename Net::Flow_Type;
+    NetworkGenParams params;
+    params.num_nodes = 6;
+    params.num_arcs = 40;
+    params.min_cost = least;
+    params.max_cost = most;
+    params.seed = 11;
+    auto net = generate_random_network<Net>(params);
+    auto plain = generate_random_network<Net_Graph<Net_Node<>, Net_Arc<Empty_Class, Flow>>>(params);
+    ASSERT_EQ(net.get_num_arcs(), 40u);
+    const auto ends = ends_of(net), plain_ends = ends_of(plain);
+    ASSERT_EQ(ends.size(), plain_ends.size());
+    for (size_t i = 0; i < ends.size(); ++i)
+      EXPECT_EQ(ends.access(i), plain_ends.access(i)) << i;
+
+    auto jt = plain.get_arc_it();
+    DynSetTree<Flow> costs;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne(), jt.next_ne())
+      {
+        auto a = it.get_curr_ne();
+        EXPECT_EQ(a->cap, jt.get_curr_ne()->cap);
+        EXPECT_EQ(a->flow, 0);
+        EXPECT_GE(static_cast<double>(a->cost), least);
+        EXPECT_LE(static_cast<double>(a->cost), most);
+        costs.insert(a->cost);
+      }
+    EXPECT_GT(costs.size(), std::floor(most) > std::ceil(least) ? 1u : 0u);
+
+    auto again = generate_random_network<Net>(params); // the same seed, the same costs
+    auto kt = again.get_arc_it();
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne(), kt.next_ne())
+      EXPECT_EQ(it.get_curr_ne()->cost, kt.get_curr_ne()->cost);
+  }
+}
+
+// The arcs with a cost take one of the interval, in a network of the
+// library with costs, which did not compile, and in one of arcs with a
+// cost, where all were 0
+TEST_F(NetUtilsTest, ARandomNetworkHasRandomCosts)
+{
+  using Bounds = std::pair<double, double>;
+  for (const auto & [least, most] : {Bounds{7, 9}, Bounds{-2.5, 3.5}, Bounds{-2.5, -1.5}, Bounds{0, 0}})
+    {
+      SCOPED_TRACE(testing::Message() << least << " to " << most);
+      check_random_costs<Net_Cost_Graph<>>(least, most);
+      check_random_costs<Net_Cost_Graph<Net_Node<>, Net_Cost_Arc<Empty_Class, int>>>(least, most);
+      check_random_costs<Net_Graph<Net_Node<>, Net_Cost_Arc<>>>(least, most);
+      check_random_costs<Net_Graph<Net_Node<>, Net_Cost_Arc<Empty_Class, long long>>>(least, most);
+    }
+}
+
+// Each integer capacity is of the interval, whose least number may not be
+// an integer: between 1.2 and 2.1 they were 1. Without integers between
+// 1.2 and 1.8, it is the next one
+TEST_F(NetUtilsTest, AnIntegerCapacityIsNotBelowTheLeastOne)
+{
+  using Net = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, int>>;
+  struct Case
+  {
+    double least, most;
+    int first, last;
+  };
+  for (const Case c : {Case{1.2, 2.1, 2, 2}, Case{1.5, 3.5, 2, 3}, Case{1.2, 1.8, 2, 2}, Case{0.5, 1.5, 1, 1},
+                       Case{3, 3, 3, 3}, Case{1, 4, 1, 3}, Case{0, 2.5, 0, 2}})
+    {
+      SCOPED_TRACE(testing::Message() << c.least << " to " << c.most);
+      auto net = generate_random_network<Net>(5, 200, c.least, c.most, 3);
+      int first = std::numeric_limits<int>::max(), last = -1;
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          first = std::min(first, it.get_curr_ne()->cap);
+          last = std::max(last, it.get_curr_ne()->cap);
+        }
+      EXPECT_EQ(first, c.first);
+      EXPECT_EQ(last, c.last);
+    }
+}
+
+// A capacity or a cost beyond its integer type is an error: the conversion
+// of 2^31 to an int of 32 bits is not defined. The last ones that fit do
+TEST_F(NetUtilsTest, ANumberBeyondItsTypeIsNotDrawn)
+{
+  using Whole = Net_Cost_Graph<Net_Node<>, Net_Cost_Arc<Empty_Class, std::int32_t>>;
+  using Wide = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, std::int64_t>>;
+  using Natural = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, std::uint32_t>>;
+  using Open = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, bool>>;
+  auto draw = [] <class Net> (const Net *, const double least, const double most, const bool cost = false)
+    {
+      NetworkGenParams params;
+      params.num_nodes = 2;
+      params.num_arcs = 1;
+      params.seed = 3;
+      (cost ? params.min_cost : params.min_capacity) = least;
+      (cost ? params.max_cost : params.max_capacity) = most;
+      const auto net = generate_random_network<Net>(params);
+      if constexpr (requires { net.get_first_arc()->cost; })
+        if (cost)
+          return static_cast<long long>(net.get_first_arc()->cost);
+      return static_cast<long long>(net.get_first_arc()->cap);
+    };
+  const Whole * whole = nullptr;
+  const Wide * wide = nullptr;
+  const Natural * natural = nullptr;
+  const Open * open = nullptr;
+  for (const bool cost : {false, true})
+    {
+      EXPECT_EQ(draw(whole, 2147483646.5, 2147483647.75, cost), 2147483647);
+      EXPECT_THROW(draw(whole, 2147483647.25, 2147483647.75, cost), std::domain_error);
+      EXPECT_THROW(draw(whole, 1e10, 2e10, cost), std::domain_error);
+    }
+  EXPECT_EQ(draw(whole, -2147483648.5, -2147483647.5, true), -2147483648LL);
+  EXPECT_THROW(draw(whole, -2147483650.5, -2147483649.5, true), std::domain_error);
+  EXPECT_EQ(draw(natural, 4294967295.0, 4294967295.5), 4294967295LL);
+  EXPECT_THROW(draw(natural, 4294967296.0, 4294967296.0), std::domain_error);
+  EXPECT_EQ(draw(wide, 9223372036854774784.0, 9223372036854774784.0), 9223372036854774784LL);
+  EXPECT_THROW(draw(wide, 9223372036854775808.0, 9223372036854775808.0), std::domain_error);
+  EXPECT_EQ(draw(open, 0, 0), 0);
+  EXPECT_EQ(draw(open, 1, 100), 1); // any number but 0 is true
+}
+
+// A network of the user, whose only insert_arc() takes the capacity and
+// hides the others, had its random networks, and still has them
+struct Net_With_One_Insertion : Net_Graph<>
+{
+  Arc *insert_arc(Node *from, Node *to, const Flow_Type &cap)
+  {
+    ++insertions;
+    return Net_Graph<>::insert_arc(from, to, cap);
+  }
+
+  size_t insertions = 0;
+};
+
+TEST_F(NetUtilsTest, ARandomNetworkOfTheUserInsertsItsArcs)
+{
+  auto net = generate_random_network<Net_With_One_Insertion>(5, 20, 2.0, 3.0, 7);
+  EXPECT_EQ(net.get_num_arcs(), 20u);
+  EXPECT_EQ(net.insertions, 20u);
+  for (Arc_Iterator<Net_With_One_Insertion> it(net); it.has_curr(); it.next_ne())
+    {
+      EXPECT_GE(it.get_curr_ne()->cap, 2.0);
+      EXPECT_LE(it.get_curr_ne()->cap, 3.0);
+    }
 }

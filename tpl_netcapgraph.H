@@ -155,11 +155,22 @@ public:
    */
   Net_Cap_Node(const Net_Cap_Node* node) 
     : Base(node->get_info()),
-      max_cap(node->max_cap),
-      in_flow(node->in_flow),
-      out_flow(node->out_flow)
+      max_cap(node->max_cap)
   {
     // empty
+  }
+
+  /** @brief Take the capacity and the flows of another node.
+   *
+   * copy_graph() calls it, as the info of a node does not have them.
+   *
+   * @param node Node to take them from.
+   */
+  void copy_own_data(const Net_Cap_Node& node)
+  {
+    max_cap = node.max_cap;
+    in_flow = node.in_flow;
+    out_flow = node.out_flow;
   }
 
   /** @brief Copy constructor.
@@ -501,17 +512,7 @@ public:
   Net_Cap_Graph(const Net_Cap_Graph& other)
     : Net_Class(other), aux_net(nullptr)
   {
-    // The copy of the network builds the nodes from their infos, in the
-    // order of other; aux_net is not copied, and must be recomputed
-    Node_Iterator<Net_Cap_Graph> it(*this);
-    for (Node_Iterator<Net_Cap_Graph> jt(other); jt.has_curr(); it.next_ne(), jt.next_ne())
-      {
-        Node* p = it.get_curr();
-        const Node* q = jt.get_curr();
-        p->max_cap = q->max_cap;
-        p->in_flow = q->in_flow;
-        p->out_flow = q->out_flow;
-      }
+    // aux_net is not copied, and must be recomputed
   }
 
   /** @brief Move constructor.
