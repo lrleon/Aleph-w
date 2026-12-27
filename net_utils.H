@@ -88,6 +88,7 @@
 #include <iomanip>
 #include <locale>
 #include <type_traits>
+#include <utility>
 #include <tpl_net.H>
 #include <tpl_netcost.H>
 #include <tpl_dynMapTree.H>
@@ -948,6 +949,8 @@ std::string network_to_json_string(const Net& net)
  *  ```
  *
  *  The capacities are integers: a floating one goes without its fraction.
+ *  The source and the sink go if there is a single one of each kind and it
+ *  has arcs: a node without them is both.
  *
  *  @throw std::runtime_error if a floating capacity is infinite, NaN or
  *         does not fit in a long long; then no file is written. Before
@@ -983,10 +986,11 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
       out << "c Network exported from Aleph-w\n";
       out << "p max " << net.vsize() << " " << net.esize() << "\n";
 
-      // Source and sink
-      if (net.is_single_source())
+      // Source and sink. A node without arcs is both, which no line can say:
+      // the import takes it as such without one
+      if (net.is_single_source() and not net.is_sink(net.get_source()))
         out << "n " << node_ids[net.get_source()] << " s\n";
-      if (net.is_single_sink())
+      if (net.is_single_sink() and not net.is_source(net.get_sink()))
         out << "n " << node_ids[net.get_sink()] << " t\n";
 
       // Arcs
@@ -1035,9 +1039,9 @@ namespace net_utils_detail
       @tparam Flow_Type The type of the flow.
       @param[in,out] fields The rest of the line of the arc.
       @param[out] cap The capacity.
-      @return Whether there is one, and the type has it exactly: a double
-              has no 2^53 + 1, nor an int 2^31. A floating type takes them
-              below 2^63.
+      @return Whether there is one, it is not negative, and the type has it
+              exactly: a double has no 2^53 + 1, nor an int 2^31. A floating
+              type takes them below 2^63.
   */
   template <typename Flow_Type>
   bool read_dimacs_capacity(std::istream & fields, Flow_Type & cap)
@@ -1045,7 +1049,7 @@ namespace net_utils_detail
     // An unsigned flow of 64 bits has more than long long
     using Read = std::conditional_t<std::is_unsigned_v<Flow_Type>, unsigned long long, long long>;
     Read number = 0;
-    if (not read_dimacs_number(fields, number))
+    if (not read_dimacs_number(fields, number) or std::cmp_less(number, 0))
       return false;
 
     cap = static_cast<Flow_Type>(number);
@@ -1120,10 +1124,10 @@ namespace net_utils_detail
  *         line whose fields cannot be read, or with more fields, no
  *         problem line, a second one, or one of a problem that is not
  *         `max`, a node or arc line before the problem line, a node number
- *         outside [1, n], other than m arcs, a capacity that is no integer
- *         or that the type of the flow does not have exactly, one from 2^63
- *         on in a floating type, a source or a sink that the network cannot
- *         take as such, or a node that is both.
+ *         outside [1, n], other than m arcs, a capacity that is no integer,
+ *         that is negative or that the type of the flow does not have
+ *         exactly, one from 2^63 on in a floating type, a source or a sink
+ *         that the network cannot take as such, or a node that is both.
  *
  *  @note Before 7.11.2 a file that was cut, or of a problem `min`, gave the
  *        network of what was read, the source and the sink of the file were
@@ -1221,7 +1225,7 @@ Net import_network_from_dimacs(const std::string& filename)
               ah_runtime_error_if(not net_utils_detail::read_dimacs_capacity(iss, cap)
                                   or not net_utils_detail::is_end_of_line(iss))
                 << filename << ":" << line_number
-                << ": the capacity is no integer that the type of the flow has: " << line;
+                << ": the capacity is no integer from 0 on that the type of the flow has: " << line;
               net.insert_arc(node_of(src), node_of(tgt), cap);
             }
         }

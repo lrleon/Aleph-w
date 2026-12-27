@@ -1151,13 +1151,99 @@ TEST_F(NetUtilsTest, DimacsHasTheCapacityThatItSays)
   EXPECT_EQ(as_float("9223372036854775807"), -1.0F);
 }
 
+// A maximum flow has no negative capacity, whatever the type, and the error
+// says the line of the file
+TEST_F(NetUtilsTest, DimacsHasNoNegativeCapacity)
+{
+  auto error_of = [this] <class F> (F, const std::string & cap) -> std::string
+    {
+      using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+      std::ofstream(dimacs_file) << "p max 2 1\na 1 2 " + cap + "\n";
+      try
+        {
+          return "loaded " + std::to_string(import_network_from_dimacs<Net>(dimacs_file.string()).get_first_arc()->cap);
+        }
+      catch (const std::runtime_error & e)
+        {
+          return e.what();
+        }
+    };
+
+  for (const char * cap : {"-1", "-2147483648", "-9223372036854775808"})
+    for (const std::string & error : {error_of(0, cap), error_of(0LL, cap), error_of(0.0, cap), error_of(0U, cap)})
+      EXPECT_NE(error.find(dimacs_file.string() + ":2: "), std::string::npos) << cap << ": " << error;
+  EXPECT_EQ(error_of(0, "-0"), "loaded 0");
+}
+
+// A node without arcs is a source and a sink. If it was the only one of each,
+// the file gave it as both, which the import rejects. Here is each digraph of
+// up to three nodes, with loops
+TEST_F(NetUtilsTest, DimacsLoadsWhatItSaves)
+{
+  size_t num_alone = 0;
+  for (size_t n = 0; n <= 3; ++n)
+    for (size_t arcs = 0; arcs < size_t(1) << n * n; ++arcs)
+      {
+        TestNet net;
+        Array<TestNet::Node *> nodes;
+        std::ostringstream want;
+        for (size_t i = 0; i < n; ++i)
+          nodes.append(net.insert_node());
+        want << n;
+        for (size_t i = 0; i < n * n; ++i)
+          if (arcs >> i & 1)
+            {
+              net.insert_arc(nodes(i / n), nodes(i % n), i + 1.0);
+              want << ' ' << i + 1;
+            }
+
+        // The only node without arcs into it, or out of them, has a line if
+        // it has arcs
+        std::string lines;
+        for (const char kind : {'s', 't'})
+          {
+            size_t num = 0, one = 0, num_arcs = 0;
+            for (size_t i = 0; i < n; ++i)
+              {
+                size_t in = 0, out = 0;
+                for (size_t k = 0; k < n; ++k)
+                  {
+                    out += arcs >> (i * n + k) & 1;
+                    in += arcs >> (k * n + i) & 1;
+                  }
+                if ((kind == 's' ? in : out) == 0)
+                  {
+                    ++num;
+                    one = i + 1;
+                    num_arcs = in + out;
+                  }
+              }
+            if (num == 1 and num_arcs > 0)
+              lines += "n " + std::to_string(one) + ' ' + kind + '\n';
+            num_alone += num == 1 and num_arcs == 0;
+          }
+
+        export_network_to_dimacs(net, dimacs_file.string());
+        std::ostringstream text;
+        text << std::ifstream(dimacs_file).rdbuf();
+        std::string saved, line;
+        for (std::istringstream in(text.str()); std::getline(in, line);)
+          if (line[0] == 'n')
+            saved += line + '\n';
+        EXPECT_EQ(saved, lines) << text.str();
+        EXPECT_EQ(what_loads(dimacs_file, text.str()), want.str()) << text.str();
+      }
+  EXPECT_GT(num_alone, 2U) << "by itself, and beside a cycle";
+}
+
 // The exports returned as if they had saved the network. A directory cannot
-// be opened to write, nor can a file of a directory that is not there
+// be opened to write, nor can a file whose directory is none
 TEST_F(NetUtilsTest, AnExportThatDoesNotSaveThrows)
 {
   auto net = generate_grid_network<TestNet>(2, 2, 10.0, false);
-  const auto directory = std::filesystem::temp_directory_path();
-  for (const std::filesystem::path & place : {directory, directory / "aleph_net_utils_not_there" / "file"})
+  // Nothing can be inside a file that is there
+  std::ofstream(dimacs_file) << "a file\n";
+  for (const std::filesystem::path & place : {std::filesystem::temp_directory_path(), dimacs_file / "file"})
     {
       EXPECT_THROW(export_network_to_dot(net, place.string()), std::runtime_error) << place;
       EXPECT_THROW(export_network_to_json(net, place.string()), std::runtime_error) << place;
