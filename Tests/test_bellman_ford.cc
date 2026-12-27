@@ -1657,6 +1657,225 @@ TEST(BellmanFordTest, ASignedToleranceDoesNotOverflow)
     }
 }
 
+// ========== Cycles that the rounding makes ==========
+
+namespace
+{
+  // s goes to a at a cost of `first`; a and b go to each other at `there` and
+  // `back`; and a goes to c. With 0.1, 0.4 and -0.4, whose cycle costs 0,
+  // 0.1 + 0.4 - 0.4 is below 0.1, and a and b are the parents of each other
+  struct Round_Trip
+  {
+    DGT g;
+    DGT::Node * s = g.insert_node(0), * a = g.insert_node(1), * b = g.insert_node(2), * c = g.insert_node(3);
+
+    Round_Trip(const double there, const double back, const double first = 0.1)
+    {
+      g.insert_arc(s, a, first);
+      g.insert_arc(a, b, there);
+      g.insert_arc(b, a, back);
+      g.insert_arc(a, c, 1);
+    }
+  };
+}
+
+// The parents that make a cycle lead to no path: the search of one does not
+// end without a limit
+TEST(BellmanFordRounding, ACycleOfParentsGivesAnError)
+{
+  for (const bool faster : {false, true})
+    {
+      Round_Trip t(0.4, -0.4);
+      Bellman_Ford<DGT> bf(t.g);
+      ASSERT_FALSE(faster ? bf.faster_paint_spanning_tree(t.s) : bf.paint_spanning_tree(t.s));
+      Path<DGT> path(t.g);
+      for (auto p : {t.a, t.b, t.c})
+        {
+          EXPECT_THROW((void) bf.get_distance(p), std::domain_error) << faster << ' ' << p->get_info();
+          EXPECT_THROW((void) bf.get_min_path(p, path), std::domain_error) << faster << ' ' << p->get_info();
+        }
+      EXPECT_EQ(bf.get_distance(t.s), 0);
+
+      Round_Trip exact(0.5, -0.5, 0.25); // which does not round
+      Bellman_Ford<DGT> other(exact.g);
+      ASSERT_FALSE(faster ? other.faster_paint_spanning_tree(exact.s) : other.paint_spanning_tree(exact.s));
+      EXPECT_EQ(other.get_distance(exact.b), 0.75);
+      Path<DGT> way(exact.g);
+      EXPECT_EQ(other.get_min_path(exact.b, way), 0.75);
+      EXPECT_EQ(way.size(), 3u);
+    }
+}
+
+// A path through all the nodes is within the limit
+TEST(BellmanFordRounding, APathThroughAllTheNodesHasNoCycle)
+{
+  for (int n = 1; n < 6; ++n)
+    {
+      DGT g;
+      auto first = g.insert_node(0), last = first;
+      for (int i = 1; i < n; ++i)
+        {
+          auto p = g.insert_node(i);
+          g.insert_arc(last, p, 1);
+          last = p;
+        }
+      Bellman_Ford<DGT> bf(g);
+      ASSERT_FALSE(bf.paint_spanning_tree(first));
+      Path<DGT> path(g);
+      EXPECT_EQ(bf.get_distance(last), n - 1);
+      EXPECT_EQ(bf.get_min_path(last, path), n - 1);
+      EXPECT_EQ(path.size(), static_cast<size_t>(n));
+    }
+}
+
+// The early search looks among the parents for a cycle, and gave that of
+// cost 0 as negative. With a negative one elsewhere, it gives that one
+TEST(BellmanFordRounding, TheEarlySearchGivesNoCycleOfCostZero)
+{
+  for (const double back : {-0.4, -0.5})
+    for (const bool other : {false, true})
+      {
+        Round_Trip t(0.4, back);
+        if (other)
+          {
+            auto d = t.g.insert_node(4), e = t.g.insert_node(5);
+            t.g.insert_arc(t.s, d, 3);
+            t.g.insert_arc(d, e, 1);
+            t.g.insert_arc(e, d, -2);
+          }
+        for (const double factor : {0.1, 0.5, 1.0, 2.0})
+          for (const bool from_s : {true, false})
+            {
+              Bellman_Ford<DGT> bf(t.g);
+              const auto cycle = std::get<0>(from_s ? bf.search_negative_cycle(t.s, factor, 1)
+                                                    : bf.search_negative_cycle(factor, 1));
+              EXPECT_EQ(cycle.is_empty(), back == -0.4 and not other) << back << ' ' << other << ' ' << factor;
+              double cost = 0;
+              cycle.for_each_arc([&cost] (auto arc) { cost += arc->get_info(); });
+              EXPECT_EQ(cost < 0, not cycle.is_empty()) << back << ' ' << other << ' ' << factor;
+            }
+      }
+}
+
+// The rounded sum of the weights of a cycle depends on the order of its arcs:
+// -1 - 0.4 + 0.4 + 1 is above 0, and 1 + 0.4 - 0.4 - 1, below. Each cycle of
+// four tenths, or fewer, in each order, with an entry that makes it round
+TEST(BellmanFordRounding, TheEarlySearchAddsUpACycleInAnyOrder)
+{
+  size_t rounded = 0;
+  for (const int x : {1, 3, 4, 7, 10})
+    for (const int y : {2, 4, 6, 10})
+      for (const int entry : {-7, -2, 0, 1, 3})
+        {
+          int w[] = {x, y, -x, -y};
+          for (int order = 0; order < 24; ++order)
+            {
+              // The order-th permutation of w
+              int cost[4], left[4] = {w[0], w[1], w[2], w[3]};
+              for (int i = 0, code = order; i < 4; ++i)
+                {
+                  const int k = code % (4 - i);
+                  code /= 4 - i;
+                  cost[i] = left[k];
+                  left[k] = left[3 - i];
+                }
+              for (const bool negative : {false, true})
+                {
+                  DGT g;
+                  auto s = g.insert_node(9);
+                  DGT::Node * p[4];
+                  for (int i = 0; i < 4; ++i)
+                    p[i] = g.insert_node(i);
+                  double sum = 0;
+                  for (int i = 0; i < 4; ++i)
+                    {
+                      const double c = (cost[i] - (negative and i == 0 ? 1 : 0)) / 10.0;
+                      g.insert_arc(p[i], p[(i + 1) % 4], c);
+                      sum += c;
+                    }
+                  rounded += not negative and sum != 0;
+                  g.insert_arc(s, p[0], entry / 10.0);
+                  Bellman_Ford<DGT> bf(g);
+                  // Beyond n + 1 rounds it is the last check, which needs a
+                  // tolerance not to take the rounding for a cycle
+                  const auto [cycle, rounds] = bf.search_negative_cycle(s, 0.1, 1);
+                  EXPECT_TRUE(cycle.is_empty() != negative or (not negative and rounds > g.vsize() + 1))
+                    << cost[0] << ' ' << cost[1] << ' ' << cost[2] << ' ' << cost[3] << " from " << entry;
+                }
+            }
+        }
+  EXPECT_GT(rounded, 0u);
+}
+
+// Around -0.1 - 0.1 + 0.2, which is 0, from -0.9, the rounding goes down once
+// and again, and the last pass takes that for a cycle. It gives it, as it says that there is one;
+// but if there is also a negative one, it gives this, whatever the pass
+// relaxed last
+TEST(BellmanFordRounding, TheWitnessIsANegativeCycleIfThereIsOne)
+{
+  for (const bool negative : {false, true})
+    for (const bool negative_last : {false, true})
+      {
+        SCOPED_TRACE(std::to_string(negative) + std::to_string(negative_last));
+        DGT g;
+        auto s = g.insert_node(9);
+        auto insert_rounded = [&]
+          {
+            DGT::Node * p[] = {g.insert_node(0), g.insert_node(1), g.insert_node(2)};
+            g.insert_arc(s, p[0], -0.9);
+            g.insert_arc(p[0], p[1], -0.1);
+            g.insert_arc(p[1], p[2], -0.1);
+            g.insert_arc(p[2], p[0], 0.2);
+          };
+        auto insert_negative = [&]
+          {
+            DGT::Node * p[] = {g.insert_node(3), g.insert_node(4)};
+            g.insert_arc(s, p[0], 0.0);
+            g.insert_arc(p[0], p[1], 1);
+            g.insert_arc(p[1], p[0], -2);
+          };
+        if (not negative_last and negative)
+          insert_negative();
+        insert_rounded();
+        if (negative_last and negative)
+          insert_negative();
+
+        auto check = [negative] (const Path<DGT> & cycle)
+          {
+            ASSERT_FALSE(cycle.is_empty());
+            double sum = 0;
+            cycle.for_each_arc([&sum] (auto a) { sum += a->get_info(); });
+            EXPECT_NEAR(sum, negative ? -1 : 0, 1e-9);
+          };
+        Path<DGT> cycle(g);
+        EXPECT_TRUE(Bellman_Ford<DGT>(g).test_negative_cycle(s, cycle));
+        check(cycle);
+        check(std::get<0>(Bellman_Ford<DGT>(g).search_negative_cycle(s, 100, 1)));
+      }
+}
+
+// clear() takes the marks away from every arc, also from one that the filter
+// does not show any more
+TEST(BellmanFordRounding, ClearTakesAwayTheMarkOfAnArcThatTheFilterHidesNow)
+{
+  struct Cheap
+  {
+    bool operator()(DGT::Arc * a) const noexcept { return a->get_info() < 8; }
+  };
+  DGT g;
+  auto s = g.insert_node(0), t = g.insert_node(1);
+  g.insert_arc(s, t, 7);
+  auto arc = g.insert_arc(s, t, 2);
+  Bellman_Ford<DGT, Dft_Dist<DGT>, Arc_Iterator, Out_Iterator, Cheap> bf(g);
+  static_assert(noexcept(bf.clear()));
+  ASSERT_FALSE(bf.paint_spanning_tree(s));
+  ASSERT_TRUE(IS_ARC_VISITED(arc, Spanning_Tree));
+  arc->get_info() = 9;
+  bf.clear();
+  g.for_each_arc([] (auto a) { EXPECT_FALSE(IS_ARC_VISITED(a, Spanning_Tree)); });
+  g.for_each_node([] (auto p) { EXPECT_FALSE(IS_NODE_VISITED(p, Spanning_Tree)); });
+}
+
 // ========== GoogleTest main ==========
 int main(int argc, char **argv)
 {

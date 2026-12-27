@@ -2575,6 +2575,9 @@ namespace Aleph {
       @return The total cost of the path.
       @throw std::invalid_argument If `s` or `end` is null.
       @throw std::domain_error If the cookies do not lead from `end` to `s`.
+             They may go round a cycle: with floating weights, the rounding
+             of a cycle of cost zero, as that of 0.4 and -0.4, may take it
+             below zero, and Bellman-Ford then gives parents that make it.
       @throw std::bad_alloc If there is not enough memory.
   */
   template <AlephGraph GT, ArcDistance<GT> Distance = Dft_Dist<GT>>
@@ -2599,9 +2602,13 @@ namespace Aleph {
     // Build path from end to start following cookies, collecting arcs
     DynList<std::pair<typename GT::Node*, typename GT::Arc*>> node_arc_list;
 
+    const size_t n = path.get_graph().get_num_nodes();
+    size_t steps = 0;
     auto curr = end;
     while (curr != s)
       {
+        ah_domain_error_if(++steps == n) // a path has at most n - 1 arcs
+          << "get_min_path(): the cookies make a cycle";
         auto prev = static_cast<typename GT::Node *>(NODE_COOKIE(curr));
         ah_domain_error_if(prev == nullptr)
           << "get_min_path(): broken cookie chain (nullptr)";
