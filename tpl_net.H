@@ -1631,10 +1631,12 @@ public:
       }
   }
 
-  /// Copy-construct a network. Throws bad_alloc on allocation failure.
+  /// Copy-construct a network, with its `Infinity`, the most that
+  /// increase_flow() sends along a path. Throws bad_alloc on allocation
+  /// failure.
   Net_Graph(const Net_Graph &net)
     : Array_Graph<NodeT, ArcT>::Array_Graph(),
-      Infinity(std::numeric_limits<typename Arc::Flow_Type>::max()),
+      Infinity(net.Infinity),
       with_super_source(net.with_super_source), with_super_sink(net.with_super_sink)
   {
     copy_graph(*this, net, false);  // copy without mapping
@@ -2929,7 +2931,9 @@ struct PP_Res_Node : public Net_Node<Empty_Class>
 /** Arc of the residual network of the preflow-push algorithms. Each arc of
     the network has two: its image, whose `img` points to it, and the
     reverse one, the residual, whose `img` is null; `dup` points from each
-    to the other. */
+    to the other. The copy of an arc, as those of the copy of a residual
+    network, has no `dup`: it would point into the first network, whose
+    flows change apart, or which goes away. */
 template <class Net>
 struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
 {
@@ -2946,6 +2950,23 @@ struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
 
   /// Move constructor from arc info
   __Res_Arc(Empty_Class &&info) : Base(std::move(info)) {}
+
+  /** Copy an arc, but for its `dup`, which is null.
+      @param[in] arc the arc to copy. */
+  __Res_Arc(const __Res_Arc &arc) : Base(arc), img(arc.img) {}
+
+  /** Copy an arc, but for its `dup`, which becomes null.
+      @param[in] arc the arc to copy.
+      @return this arc. */
+  __Res_Arc &operator = (const __Res_Arc &arc)
+  {
+    if (this == &arc)
+      return *this;
+    Base::operator = (arc);
+    img = arc.img;
+    dup = nullptr;
+    return *this;
+  }
 
   /// Return true if this is a residual arc.
   bool is_residual() const
@@ -2991,8 +3012,10 @@ inline void create_residual_arc(const Net &net, PP_Res_Net<Net> &rnet, typename 
 /** Residual arc filter: keep arcs with residual capacity. What the
     reverse arc of an arc has left is the flow of that arc, which its
     `dup` has: its own flow, cap - flow, does not give it back for an
-    infinite capacity, as inf - 1 is inf. An arc of a network of a user
-    without `dup`, or whose is_residual() is not a condition, is taken by its own capacity and flow. */
+    infinite capacity, as inf - 1 is inf. An arc of the copy of a residual
+    network, which has a null `dup`, or one of a network of a user without
+    `dup`, or whose is_residual() is not a condition, is taken by its own
+    capacity and flow. */
 template <class Rnet>
 struct Res_F
 {
@@ -3002,8 +3025,9 @@ struct Res_F
   bool operator () (typename Rnet::Arc *a) const
   {
     if constexpr (requires { { a->is_residual() } -> std::convertible_to<bool>;
+                             { a->dup != nullptr } -> std::convertible_to<bool>;
                              { a->dup->flow > 0 } -> std::convertible_to<bool>; })
-      if (a->is_residual())
+      if (a->is_residual() and a->dup != nullptr)
         return a->dup->flow > 0;
     return a->cap > a->flow;
   }
@@ -3191,18 +3215,20 @@ struct Edmonds_Karp_Maximum_Flow
   }
 };
 
-/// Return true if `p` has excess flow in `net`.
+/// Return true if `p` has excess flow in `net`: if it receives more than
+/// it sends.
 template <class Net>
 static inline bool is_node_active(const Net &net, typename Net::Node *p)
 {
-  return net.get_in_flow(p) != net.get_out_flow(p);
+  return net.get_in_flow(p) > net.get_out_flow(p);
 }
 
-/// Return true if residual node `p` has excess flow.
+/// Return true if residual node `p` has excess flow: if it receives more
+/// than it sends.
 template <class Rnet>
 static inline bool is_node_active(typename Rnet::Node *p)
 {
-  return p->in_flow != p->out_flow;
+  return p->in_flow > p->out_flow;
 }
 
 /// Access the height label stored in NODE_COUNTER.

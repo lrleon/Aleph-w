@@ -1702,3 +1702,149 @@ TYPED_TEST(FlowCorners, TheDecompositionOfAFlowThatStops)
   ASSERT_EQ(pieces.cycles.size(), 1u);
   EXPECT_EQ(pieces.cycles.get_first().flow, TypeParam(1));
 }
+
+// The copy of a residual network goes on when the flows of the first one
+// change, or when it goes away: its reverse arcs read the flow of the other
+// network
+TYPED_TEST(FlowCorners, TheCopyOfAResidualNetworkStandsAlone)
+{
+  using Net = Net_Of<TypeParam>;
+  using Rnet = PP_Res_Net<Net>;
+  for (const int flow : {0, 2, 5})
+    {
+      Net net;
+      auto s = net.insert_node(), t = net.insert_node();
+      auto image = net.insert_arc(s, t, 5, flow);
+      Rnet copy, assigned;
+      {
+        auto made = preflow_create_residual_net(net);
+        Rnet & rnet = std::get<0>(made);
+        auto a = rnet.get_first_arc();
+        auto same = a; // an arc keeps its pair if it is assigned to itself
+        *a = *same;
+        ASSERT_NE(a->dup, nullptr);
+        EXPECT_EQ(typename Rnet::Arc(*a).dup, nullptr);
+        copy_graph(copy, rnet, false);
+        assigned = rnet;
+        for (typename Rnet::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+          it.get_curr_ne()->flow = it.get_curr_ne()->is_residual() ? 5 : 0;
+      }
+      for (Rnet * r : {&copy, &assigned})
+        {
+          size_t seen = 0;
+          for (typename Rnet::Arc_Iterator it(*r); it.has_curr(); it.next_ne(), ++seen)
+            {
+              auto a = it.get_curr_ne();
+              EXPECT_EQ(a->dup, nullptr);
+              EXPECT_TRUE(a->is_residual() or a->img == image);
+              EXPECT_EQ(Res_F<Rnet>()(a), a->is_residual() ? flow > 0 : flow < 5) << flow;
+            }
+          EXPECT_EQ(seen, 2u);
+        }
+      const typename Rnet::Arc one(*copy.get_first_arc());
+      EXPECT_EQ(one.dup, nullptr);
+      EXPECT_EQ(one.img, copy.get_first_arc()->img);
+      EXPECT_EQ(one.cap, TypeParam(5));
+    }
+}
+
+// The copy of a network keeps the most that a path may take
+TYPED_TEST(FlowCorners, TheCopyKeepsTheBoundOfAPath)
+{
+  using Net = Net_Of<TypeParam>;
+  Net net;
+  auto s = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 10, 0);
+  EXPECT_EQ(Net(net).Infinity, std::numeric_limits<TypeParam>::max());
+  net.Infinity = 2;
+  Net copy(net), assigned;
+  assigned = net;
+  for (Net * p : {&net, &copy, &assigned})
+    {
+      Path<Net> path(*p, p->get_source());
+      path.append(p->get_first_arc());
+      EXPECT_EQ(increase_flow(*p, path), TypeParam(2));
+      EXPECT_EQ(p->get_first_arc()->flow, TypeParam(2));
+    }
+}
+
+// The copy of a network whose nodes have a limit keeps it, with the flows
+// through each node, by copy_graph() too; the one of Copy_Graph, which
+// leaves the flows of the arcs out, leaves those of the nodes at 0
+TYPED_TEST(FlowCorners, TheCopiesOfTheLimitsOfTheNodes)
+{
+  using Net = Cap_Net_Of<TypeParam>;
+  Net net;
+  typename Net::Node * p[3];
+  for (int i = 0; i < 3; ++i)
+    {
+      p[i] = net.insert_node();
+      p[i]->max_cap = i == 1 ? 3 : 9;
+      p[i]->in_flow = i;
+      p[i]->out_flow = i + 1;
+    }
+  net.insert_arc(p[0], p[1], 9, 1);
+  net.insert_arc(p[1], p[2], 9, 1);
+
+  auto check = [&net] (Net & copy, const bool flows)
+    {
+      ASSERT_EQ(copy.get_num_nodes(), 3u);
+      ASSERT_EQ(copy.get_num_arcs(), 2u);
+      Node_Iterator<Net> it(copy);
+      for (Node_Iterator<Net> jt(net); jt.has_curr(); it.next_ne(), jt.next_ne())
+        {
+          auto q = it.get_curr_ne();
+          auto r = jt.get_curr_ne();
+          EXPECT_EQ(q->max_cap, r->max_cap);
+          EXPECT_EQ(q->in_flow, flows ? r->in_flow : TypeParam(0));
+          EXPECT_EQ(q->out_flow, flows ? r->out_flow : TypeParam(0));
+        }
+    };
+  for (const bool mapped : {false, true})
+    {
+      Net copy;
+      copy_graph(copy, net, mapped);
+      check(copy, true);
+      if (mapped)
+        {
+          EXPECT_EQ(mapped_node<Net>(p[1])->max_cap, TypeParam(3));
+        }
+      for (Arc_Iterator<Net> it(copy); it.has_curr(); it.next_ne())
+        it.get_curr_ne()->flow = 0;
+      EXPECT_EQ(dinic_maximum_flow(*copy.compute_aux_net()), TypeParam(3));
+    }
+  Net copy(net), assigned;
+  assigned = net;
+  check(copy, true);
+  check(assigned, true);
+
+  Net shown;
+  Copy_Graph<Net>()(shown, net, false);
+  check(shown, false);
+
+  const typename Net::Node one(p[1]);
+  EXPECT_EQ(one.max_cap, TypeParam(3));
+  EXPECT_EQ(one.in_flow, TypeParam(0));
+  EXPECT_EQ(one.out_flow, TypeParam(0));
+}
+
+// A node is active if it receives more than it sends, not if it sends more
+TYPED_TEST(FlowCorners, ANodeThatLacksFlowIsNotActive)
+{
+  using Net = Net_Of<TypeParam>;
+  using Rnet = PP_Res_Net<Net>;
+  for (const int in : {0, 1, 2})
+    for (const int out : {0, 1, 2})
+      {
+        Net net;
+        auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, m, 2, in);
+        net.insert_arc(m, t, 2, out);
+        EXPECT_EQ(is_node_active<Net>(net, m), in > out) << in << ' ' << out;
+
+        typename Rnet::Node r;
+        r.in_flow = in;
+        r.out_flow = out;
+        EXPECT_EQ(is_node_active<Rnet>(&r), in > out) << in << ' ' << out;
+      }
+}
