@@ -45,6 +45,7 @@
 #include <string>
 #include <io_graph.H>
 #include <tpl_graph.H>
+#include "marked_numbers.H"
 #if defined(_WIN32)
 #  include <process.h>
 #else
@@ -1031,5 +1032,340 @@ TEST_F(IOGraphTest, ATextThatIsCutLoadsWholeOrNotAtAll)
           EXPECT_EQ(graph.get_num_nodes(), 1U);
           EXPECT_EQ(graph.get_num_arcs(), 0U);
         }
+    }
+}
+
+namespace
+{
+  using marked_numbers::locale_with;
+
+  /// Saves an arc of info x between two nodes of info x, and loads them.
+  /// The three infos that were loaded, or none if the load throws
+  template <typename T>
+  Array<T> saved_and_loaded(const T & x, const std::locale & to_write, const std::locale & to_read)
+  {
+    using G = List_Graph<Graph_Node<T>, Graph_Arc<T>>;
+    G g, loaded;
+    auto a = g.insert_node(x), b = g.insert_node(x);
+    g.insert_arc(a, b, x);
+    std::stringstream text;
+    text.imbue(to_write);
+    IO_Graph<G>(g).save_in_text_mode(text);
+    EXPECT_TRUE(text.getloc() == to_write);
+
+    text.imbue(to_read);
+    Array<T> infos;
+    try
+      {
+        IO_Graph<G>(loaded).load_in_text_mode(text);
+        loaded.for_each_node([&infos] (auto p) { infos.append(p->get_info()); });
+        loaded.for_each_arc([&infos] (auto q) { infos.append(q->get_info()); });
+      }
+    catch (const std::runtime_error &)
+      {
+        EXPECT_EQ(loaded.get_num_nodes(), 0U);
+      }
+    EXPECT_TRUE(text.getloc() == to_read);
+    return infos;
+  }
+
+  /// Checks that a text has each number, whatever the locales of who writes
+  /// it and of who reads it
+  template <typename T>
+  void expect_text_keeps(std::initializer_list<T> numbers)
+  {
+    for (const auto & to_write : {std::locale::classic(), locale_with('.', ','), locale_with(',', '.')})
+      for (const auto & to_read : {std::locale::classic(), locale_with('.', ','), locale_with(',', '.')})
+        for (const T & x : numbers)
+          {
+            const Array<T> infos = saved_and_loaded(x, to_write, to_read);
+            ASSERT_EQ(infos.size(), 3U) << x;
+            for (size_t i = 0; i < 3; ++i)
+              EXPECT_EQ(infos(i), x);
+          }
+  }
+
+  /// What a graph of integers has after it loads a text, or "error"
+  std::string loaded_from(const std::string & text)
+  {
+    using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+    G g;
+    std::istringstream in(text);
+    try
+      {
+        IO_Graph<G>(g).load_in_text_mode(in);
+      }
+    catch (const std::runtime_error &)
+      {
+        EXPECT_EQ(g.get_num_nodes(), 0U);
+        return "error";
+      }
+    std::string infos;
+    g.for_each_node([&infos] (auto p) { infos += std::to_string(p->get_info()) + ' '; });
+    g.for_each_arc([&infos] (auto a) { infos += "arc " + std::to_string(a->get_info()) + ' '; });
+    return infos;
+  }
+}
+
+// A floating info had six digits, so that 1.000001 was 1; and the numbers
+// followed the locale of the stream, whose 1.234,5 was a 1.234 elsewhere
+TEST(TextOfNumbers, IsReadBackAsItWasInAnyRegion)
+{
+  expect_text_keeps<double>({0, 0.1, -1.0 / 3, 1.000001, 1234.5, 1234567, 1.23456789,
+                             std::numeric_limits<double>::max(), std::numeric_limits<double>::min()});
+  expect_text_keeps<float>({0.1F, 1234567, std::numeric_limits<float>::max()});
+  expect_text_keeps<long double>({0.1L, 1.0L / 3, 1234567.5L});
+  expect_text_keeps<int>({0, -7, 1234567, std::numeric_limits<int>::max()});
+  expect_text_keeps<std::string>({"one", "1234,5"});
+}
+
+// More than a thousand nodes, whose counts and indices have marks too
+TEST(TextOfNumbers, HasNoMarksInCountsNorIndices)
+{
+  using G = List_Digraph<Graph_Node<int>, Graph_Arc<double>>;
+  G g, loaded;
+  auto first = g.insert_node(0), last = first;
+  for (int i = 1; i <= 1001; ++i)
+    last = g.insert_node(i);
+  g.insert_arc(first, last, 1234.5);
+  std::ostringstream plain, marked;
+  marked.imbue(locale_with(',', '.'));
+  IO_Graph<G>(g).save_in_text_mode(plain);
+  IO_Graph<G>(g).save_in_text_mode(marked);
+  EXPECT_EQ(plain.str(), marked.str());
+  std::istringstream in(marked.str());
+  in.imbue(locale_with('.', ','));
+  IO_Graph<G>(loaded).load_in_text_mode(in);
+  EXPECT_EQ(loaded.get_num_nodes(), 1002U);
+  EXPECT_EQ(loaded.get_first_arc()->get_info(), 1234.5);
+}
+
+// The format that the user gives to the stream is there at the end, and a
+// functor of the user writes with it, but in the classic locale
+TEST(TextOfNumbers, LeavesTheFormatOfTheStream)
+{
+  using G = List_Graph<Graph_Node<double>, Graph_Arc<double>>;
+  G g;
+  auto a = g.insert_node(1234.5), b = g.insert_node(0.1);
+  g.insert_arc(a, b, 1234.0625);
+
+  struct Store_Arc
+  {
+    void operator () (std::ofstream &, G &, G::Arc *) {}
+    void operator () (std::ostream & out, G &, G::Arc * arc) { out << arc->get_info() << std::endl; }
+  };
+  std::ostringstream out;
+  out.imbue(locale_with('.', ','));
+  out << std::fixed;
+  out.precision(2);
+  IO_Graph<G, Dft_Load_Node<G>, Dft_Store_Node<G>, Dft_Load_Arc<G>, Store_Arc>(g).save_in_text_mode(out);
+  EXPECT_EQ(out.str(), "2\n1\n1234.5\n0.10000000000000001\n0 1 1234.06\n");
+  out.str("");
+  out << 1234.5;
+  EXPECT_EQ(out.str(), "1.234,50");
+  EXPECT_EQ(out.exceptions(), std::ios::goodbit);
+}
+
+// A stream that throws when it fails, in another region: the exception of the
+// stream goes out, and not the program
+TEST(TextOfNumbers, AStreamThatThrowsWithMarksThrows)
+{
+  using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  G g, loaded;
+  for (int i = 0; i < 9; ++i)
+    g.insert_node(i);
+  Limited_Place place(5);
+  std::ostream out(&place);
+  out.imbue(locale_with('.', ','));
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  EXPECT_THROW(IO_Graph<G>(g).save_in_text_mode(out), std::runtime_error);
+  EXPECT_TRUE(out.getloc() != std::locale::classic());
+
+  std::istringstream in("2 0 7 8x");
+  in.imbue(locale_with('.', ','));
+  in.exceptions(std::ios::badbit | std::ios::failbit);
+  EXPECT_THROW(IO_Graph<G>(loaded).load_in_text_mode(in), std::runtime_error);
+  EXPECT_EQ(loaded.get_num_nodes(), 0U);
+  EXPECT_TRUE(in.getloc() != std::locale::classic());
+}
+
+// Its format stays too, wherever the place ends: before a number, in it or
+// after it. The one of the numbers stayed in the stream
+TEST(TextOfNumbers, AStreamThatThrowsKeepsItsFormat)
+{
+  using G = List_Graph<Graph_Node<double>, Graph_Arc<double>>;
+  G g;
+  auto a = g.insert_node(0.1), b = g.insert_node(1234.5);
+  g.insert_arc(a, b, 1.0 / 3);
+  std::ostringstream whole;
+  IO_Graph<G>(g).save_in_text_mode(whole);
+
+  for (size_t n = 0; n < whole.str().size(); ++n)
+    {
+      Limited_Place place(n);
+      std::ostream out(&place);
+      out << std::fixed;
+      out.precision(2);
+      const auto flags = out.flags();
+      out.exceptions(std::ios::badbit | std::ios::failbit);
+      EXPECT_THROW(IO_Graph<G>(g).save_in_text_mode(out), std::ios_base::failure) << n;
+      EXPECT_EQ(out.precision(), 2) << n;
+      EXPECT_EQ(out.flags(), flags) << n;
+    }
+}
+
+// One that comes with its error throws before it changes, and keeps the
+// locale: its own was lost
+TEST(TextOfNumbers, AStreamThatHadFailedKeepsItsLocale)
+{
+  using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  G g, loaded;
+  g.insert_node(7);
+  std::stringstream stream("1 0 7");
+  const auto locale = locale_with('.', ',');
+  stream.imbue(locale);
+  stream.exceptions(std::ios::failbit);
+  EXPECT_THROW(stream.setstate(std::ios::failbit), std::ios_base::failure);
+
+  EXPECT_THROW(IO_Graph<G>(g).save_in_text_mode(stream), std::ios_base::failure);
+  EXPECT_TRUE(stream.getloc() == locale) << "save";
+  EXPECT_THROW(IO_Graph<G>(loaded).load_in_text_mode(stream), std::ios_base::failure);
+  EXPECT_TRUE(stream.getloc() == locale) << "load";
+  EXPECT_EQ(stream.exceptions(), std::ios::failbit);
+  EXPECT_EQ(stream.rdstate(), std::ios::failbit);
+
+  // Without its error, it works
+  stream.clear();
+  IO_Graph<G>(loaded).load_in_text_mode(stream);
+  EXPECT_EQ(loaded.get_num_nodes(), 1U);
+  EXPECT_TRUE(stream.getloc() == locale);
+}
+
+// What followed a number was ignored, or it was the next one: 8x was 8, 12.5
+// an arc of 12, and 0x arcs, none
+TEST(TextOfNumbers, EndsInABlank)
+{
+  EXPECT_EQ(loaded_from("2 1\n7\n8\n0 1 12\n"), "7 8 arc 12 ");
+  EXPECT_EQ(loaded_from("2 1\r\n7\r\n8\r\n0 1 12\r\n"), "7 8 arc 12 ");
+  EXPECT_EQ(loaded_from("2 1 7 8 0 1 12"), "7 8 arc 12 ");
+  EXPECT_EQ(loaded_from("0 0"), "");
+  for (const char * bad : {"2 0\n7\n8x\n", "2 0\n7x\n8\n", "2 0\n7\n8.5\n", "2 1\n7\n8\n0 1 12.5\n", "1 0x\n7\n",
+                           "1 0,5\n7\n", "2 1\n7\n8\n0 1.5\n", "2 1\n7\n8\n0 1x 5\n", "2 1\n7\n8\n0x 1 5\n",
+                           "1,000 0\n7\n", "1+0\n7\n", "2 1\n7\n8\n0+1 52\n"})
+    EXPECT_EQ(loaded_from(bad), "error") << bad;
+
+  // The info of the arc is a text, which would take what follows the target
+  using S = List_Graph<Graph_Node<int>, Graph_Arc<std::string>>;
+  S whole, cut;
+  std::istringstream good("2 1\n7\n8\n0 1 abc\n"), bad("2 1\n7\n8\n0 1abc\n");
+  IO_Graph<S>(whole).load_in_text_mode(good);
+  EXPECT_EQ(whole.get_first_arc()->get_info(), "abc");
+  EXPECT_THROW(IO_Graph<S>(cut).load_in_text_mode(bad), std::runtime_error);
+
+  // One graph after another in the same stream
+  using G = List_Graph<Graph_Node<double>, Graph_Arc<double>>;
+  G g, one, two;
+  g.insert_node(0.1);
+  std::stringstream text;
+  IO_Graph<G>(g).save_in_text_mode(text);
+  IO_Graph<G>(g).save_in_text_mode(text);
+  IO_Graph<G>(one).load_in_text_mode(text);
+  IO_Graph<G>(two).load_in_text_mode(text);
+  EXPECT_EQ(one.get_first_node()->get_info(), 0.1);
+  EXPECT_EQ(two.get_first_node()->get_info(), 0.1);
+}
+
+namespace
+{
+  /// Shows the first two that it is asked for, and no other
+  struct First_Two
+  {
+    static inline size_t asked = 0;
+    size_t shown = 0;
+
+    template <class T>
+    bool operator () (T *) { ++asked; return shown++ < 2; }
+  };
+}
+
+// A filter whose answers change, as one that takes a sample, was asked once
+// to count and again to write: the file did not have the nodes, or the arcs,
+// that it said
+TEST(FiltersOfASave, AreAskedOnceForEachNodeAndArc)
+{
+  using G = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+  G g;
+  auto a = g.insert_node(7), b = g.insert_node(8), c = g.insert_node(9);
+  g.insert_arc(a, b, 10);
+  g.insert_arc(b, a, 11);
+  g.insert_arc(a, a, 12);
+  g.insert_arc(b, c, 13);
+
+  auto expect_a_sample = [] (auto load, const size_t arcs)
+    {
+      G h;
+      ASSERT_NO_THROW(load(IO_Graph<G>(h)));
+      EXPECT_EQ(h.get_num_nodes(), 2u);
+      EXPECT_EQ(h.get_num_arcs(), arcs);
+      int sum = 0;
+      h.for_each_node([&sum] (auto p) { sum += p->get_info(); });
+      EXPECT_EQ(sum, 15);
+    };
+
+  using Dft = Dft_Show_Arc<G>;
+  const std::string file = (std::filesystem::temp_directory_path()
+                            / ("aleph_sample_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed())
+                               + "_" + std::to_string(reinterpret_cast<uintptr_t>(&g)) + ".bin")).string();
+  auto check = [&] <class AF> (AF, const size_t questions, const size_t arcs)
+    {
+      using IO = IO_Graph<G, Dft_Load_Node<G>, Dft_Store_Node<G>, Dft_Load_Arc<G>, Dft_Store_Arc<G>, First_Two, AF>;
+      First_Two::asked = 0;
+      std::stringstream text;
+      IO(g).save_in_text_mode(text);
+      EXPECT_EQ(First_Two::asked, questions);
+      expect_a_sample([&text] (IO_Graph<G> io) { io.load_in_text_mode(text); }, arcs);
+
+      First_Two::asked = 0;
+      {
+        std::ofstream out(file, std::ios::binary);
+        IO(g).save(out);
+      }
+      EXPECT_EQ(First_Two::asked, questions);
+      expect_a_sample([&file] (IO_Graph<G> io)
+                      {
+                        std::ifstream in(file, std::ios::binary);
+                        io.load(in);
+                      }, arcs);
+    };
+  check(Dft(), 3, 3);
+  check(First_Two(), 3 + 4, 2);
+  std::filesystem::remove(file);
+}
+
+// The first node may be read by lines: that of the counts, with the end of
+// line of Windows, left its last character for it, which got an empty name
+TEST(TextOfNumbers, TheCountsTakeTheirWholeLine)
+{
+  using G = List_Graph<Graph_Node<std::string>, Graph_Arc<int>>;
+  struct Line
+  {
+    void operator () (std::istream & in, G &, G::Node * p)
+    {
+      std::getline(in, p->get_info());
+      if (not p->get_info().empty() and p->get_info().back() == '\r')
+        p->get_info().pop_back();
+    }
+    void operator () (std::ifstream &, G &, G::Node *) { /* not in binary */ }
+  };
+  for (const char * text : {"2 0\nof two words\nb\n", "2 0\r\nof two words\r\nb\r\n", "2\r\n0\r\nof two words\r\nb"})
+    {
+      G g;
+      std::istringstream in(text);
+      IO_Graph<G, Line>(g).load_in_text_mode(in);
+      ASSERT_EQ(g.get_num_nodes(), 2u) << text;
+      DynList<std::string> names;
+      g.for_each_node([&names] (auto p) { names.append(p->get_info()); });
+      EXPECT_TRUE(names.exists([] (const auto & s) { return s == "of two words"; })) << text;
+      EXPECT_TRUE(names.exists([] (const auto & s) { return s == "b"; })) << text;
     }
 }

@@ -78,6 +78,8 @@
 #define NET_UTILS_H
 
 #include <cctype>
+#include <charconv>
+#include <limits>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -86,10 +88,13 @@
 #include <iomanip>
 #include <locale>
 #include <type_traits>
+#include <utility>
 #include <tpl_net.H>
 #include <tpl_netcost.H>
 #include <tpl_dynMapTree.H>
 #include <tpl_array.H>
+#include <tpl_dynSetTree.H>
+#include <generate_graph.H>
 
 namespace Aleph
 {
@@ -564,7 +569,7 @@ struct DotExportOptions
 {
   bool show_flow = true;           ///< Show flow values on arcs
   bool show_capacity = true;       ///< Show capacity values on arcs
-  bool show_cost = false;          ///< Show cost values (for cost networks)
+  bool show_cost = false;          ///< Show cost values (for cost networks; the others have none)
   bool highlight_saturated = true; ///< Highlight saturated arcs
   bool highlight_empty = false;    ///< Highlight empty arcs
   bool use_colors = true;          ///< Use colors for flow visualization
@@ -575,6 +580,151 @@ struct DotExportOptions
   std::string empty_color = "gray";
 };
 
+namespace net_utils_detail
+{
+  /** @brief Writes a file with a function, and checks that all of it went out.
+
+      @param[in] filename The name of the file.
+      @param[in] write Writes to the stream that it takes.
+      @throw std::runtime_error if the file cannot be opened or written.
+  */
+  template <class Write>
+  void write_file(const std::string & filename, Write write)
+  {
+    std::ofstream out(filename);
+    ah_runtime_error_if(not out) << "Cannot open file to write: " << filename;
+    write(out);
+    out.close(); // a full disk may be seen only here
+    ah_runtime_error_if(not out) << "Cannot write the whole file: " << filename;
+  }
+
+  /** @brief Writes a name or a color in DOT, between quotes if DOT needs
+      them. One that comes with its quotes stays as it is.
+
+      @param[in,out] out The stream.
+      @param[in] text The name or the color.
+      @return The stream.
+  */
+  inline std::ostream & write_dot_text(std::ostream & out, const std::string & text)
+  {
+    if (text.size() > 1 and text.front() == '"' and text.back() == '"')
+      return out << text;
+
+    return write_dot_id(out, text);
+  }
+
+  /** @brief Writes a flow, a capacity or a cost in a label. One of a char is
+      a number too.
+
+      @param[in,out] out The stream.
+      @param[in] x The number.
+  */
+  template <typename T>
+  void write_dot_number(std::ostream & out, T && x)
+  {
+    using Number = std::remove_cvref_t<T>;
+    if constexpr (std::is_integral_v<Number> and sizeof(Number) == 1)
+      out << int(x);
+    else
+      out << x;
+  }
+
+  /** @brief Writes a network in DOT.
+
+      @param[in,out] out The stream, which gets the classic locale.
+      @param[in] net The network.
+      @param[in] options What to show, and how.
+  */
+  template <class Net>
+  void write_dot(std::ostream & out, const Net & net, const DotExportOptions & options)
+  {
+    using Node = typename Net::Node;
+
+    out.imbue(std::locale::classic());  // not the numbers of the global locale
+
+    // Build node ID map
+    DynMapTree<Node*, size_t> node_ids;
+    size_t id = 0;
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      node_ids[it.get_curr()] = id++;
+
+    out << "digraph ";
+    if (not options.graph_name.empty())
+      write_dot_text(out, options.graph_name) << ' ';
+    out << "{\n";
+    out << "  rankdir=LR;\n";
+    out << "  node [shape=circle];\n";
+
+    // Export nodes
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      {
+        Node* p = it.get_curr();
+        out << "  " << node_ids[p];
+
+        std::string color;
+        if (net.is_single_source() and p == net.get_source())
+          color = options.source_color;
+        else if (net.is_single_sink() and p == net.get_sink())
+          color = options.sink_color;
+
+        if (not color.empty() and options.use_colors)
+          write_dot_text(out << " [style=filled, fillcolor=", color) << "]";
+
+        out << ";\n";
+      }
+
+    // Export arcs
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      {
+        auto arc = it.get_curr();
+        Node* src = net.get_src_node(arc);
+        Node* tgt = net.get_tgt_node(arc);
+
+        out << "  " << node_ids[src] << " -> " << node_ids[tgt];
+
+        // Build label
+        std::ostringstream label;
+        label.imbue(out.getloc());
+        if (options.show_flow)
+          write_dot_number(label, arc->flow);
+        if (options.show_flow and options.show_capacity)
+          label << "/";
+        if (options.show_capacity)
+          write_dot_number(label, arc->cap);
+        if constexpr (requires { arc->cost; })
+          if (options.show_cost)
+            {
+              if (options.show_flow or options.show_capacity)
+                label << " ";
+              write_dot_number(label << "cost=", arc->cost);
+            }
+
+        // Build style
+        std::string color;
+        if (options.use_colors)
+          {
+            if (options.highlight_saturated and arc->flow == arc->cap)
+              color = options.saturated_color;
+            else if (options.highlight_empty and arc->flow == 0)
+              color = options.empty_color;
+          }
+
+        out << " [";
+        if (not label.str().empty())
+          out << "label=\"" << label.str() << '"';
+        if (not color.empty())
+          {
+            if (not label.str().empty())
+              out << ", ";
+            write_dot_text(out << "color=", color);
+          }
+        out << "];\n";
+      }
+
+    out << "}\n";
+  }
+} // namespace net_utils_detail
+
 /** @brief Export network to DOT format for GraphViz visualization.
  *
  *  Creates a DOT file that can be rendered with GraphViz tools (dot, neato, etc.)
@@ -584,6 +734,14 @@ struct DotExportOptions
  *  @param net Network to export.
  *  @param filename Output filename (should end with .dot).
  *  @param options Export options.
+ *
+ *  @throw std::runtime_error if the file cannot be opened or written.
+ *         Before 7.11.2 nothing said that the network was not saved.
+ *
+ *  @note The name of the graph and the colors go between quotes if DOT
+ *        needs them, as `Red de Cali` or `#ff0000`, unless they have them
+ *        already. The cost of an arc, with `show_cost`, goes after the
+ *        flow and the capacity, as in `5/8 cost=17`.
  *
  *  @par Example
  *  ```cpp
@@ -599,88 +757,8 @@ template <class Net>
 void export_network_to_dot(const Net& net, const std::string& filename,
                            const DotExportOptions& options = DotExportOptions())
 {
-  using Node = typename Net::Node;
-
-  std::ofstream out(filename);
-  if (not out)
-    return;
-  out.imbue(std::locale::classic());  // not the numbers of the global locale
-
-  // Build node ID map
-  DynMapTree<Node*, size_t> node_ids;
-  size_t id = 0;
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    node_ids[it.get_curr()] = id++;
-
-  out << "digraph " << options.graph_name << " {\n";
-  out << "  rankdir=LR;\n";
-  out << "  node [shape=circle];\n";
-
-  // Export nodes
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      Node* p = it.get_curr();
-      out << "  " << node_ids[p];
-
-      std::string color;
-      if (net.is_single_source() and p == net.get_source())
-        color = options.source_color;
-      else if (net.is_single_sink() and p == net.get_sink())
-        color = options.sink_color;
-
-      if (not color.empty() and options.use_colors)
-        out << " [style=filled, fillcolor=" << color << "]";
-
-      out << ";\n";
-    }
-
-  // Export arcs
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      auto arc = it.get_curr();
-      Node* src = net.get_src_node(arc);
-      Node* tgt = net.get_tgt_node(arc);
-
-      out << "  " << node_ids[src] << " -> " << node_ids[tgt];
-
-      // Build label
-      std::ostringstream label;
-      label.imbue(out.getloc());
-      if (options.show_flow or options.show_capacity)
-        {
-          label << "\"";
-          if (options.show_flow)
-            label << arc->flow;
-          if (options.show_flow and options.show_capacity)
-            label << "/";
-          if (options.show_capacity)
-            label << arc->cap;
-          label << "\"";
-        }
-
-      // Build style
-      std::string color;
-      if (options.use_colors)
-        {
-          if (options.highlight_saturated and arc->flow == arc->cap)
-            color = options.saturated_color;
-          else if (options.highlight_empty and arc->flow == 0)
-            color = options.empty_color;
-        }
-
-      out << " [";
-      if (not label.str().empty())
-        out << "label=" << label.str();
-      if (not color.empty())
-        {
-          if (not label.str().empty())
-            out << ", ";
-          out << "color=" << color;
-        }
-      out << "];\n";
-    }
-
-  out << "}\n";
+  net_utils_detail::write_file(filename, [&] (std::ostream & out)
+    { net_utils_detail::write_dot(out, net, options); });
 }
 
 /** @brief Generate DOT string for network (instead of file).
@@ -696,85 +774,8 @@ template <class Net>
 std::string network_to_dot_string(const Net& net,
                                    const DotExportOptions& options = DotExportOptions())
 {
-  using Node = typename Net::Node;
-
   std::ostringstream out;
-  out.imbue(std::locale::classic());  // not the numbers of the global locale
-
-  // Build node ID map
-  DynMapTree<Node*, size_t> node_ids;
-  size_t id = 0;
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    node_ids[it.get_curr()] = id++;
-
-  out << "digraph " << options.graph_name << " {\n";
-  out << "  rankdir=LR;\n";
-  out << "  node [shape=circle];\n";
-
-  // Export nodes
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      Node* p = it.get_curr();
-      out << "  " << node_ids[p];
-
-      std::string color;
-      if (net.is_single_source() and p == net.get_source())
-        color = options.source_color;
-      else if (net.is_single_sink() and p == net.get_sink())
-        color = options.sink_color;
-
-      if (not color.empty() and options.use_colors)
-        out << " [style=filled, fillcolor=" << color << "]";
-
-      out << ";\n";
-    }
-
-  // Export arcs
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      auto arc = it.get_curr();
-      Node* src = net.get_src_node(arc);
-      Node* tgt = net.get_tgt_node(arc);
-
-      out << "  " << node_ids[src] << " -> " << node_ids[tgt];
-
-      std::ostringstream label;
-      label.imbue(out.getloc());
-      if (options.show_flow or options.show_capacity)
-        {
-          label << "\"";
-          if (options.show_flow)
-            label << arc->flow;
-          if (options.show_flow and options.show_capacity)
-            label << "/";
-          if (options.show_capacity)
-            label << arc->cap;
-          label << "\"";
-        }
-
-      std::string color;
-      if (options.use_colors)
-        {
-          if (options.highlight_saturated and arc->flow == arc->cap)
-            color = options.saturated_color;
-          else if (options.highlight_empty and arc->flow == 0)
-            color = options.empty_color;
-        }
-
-      out << " [";
-      if (not label.str().empty())
-        out << "label=" << label.str();
-      if (not color.empty())
-        {
-          if (not label.str().empty())
-            out << ", ";
-          out << "color=" << color;
-        }
-      out << "];\n";
-    }
-
-  out << "}\n";
-
+  net_utils_detail::write_dot(out, net, options);
   return out.str();
 }
 
@@ -786,28 +787,85 @@ std::string network_to_dot_string(const Net& net,
 namespace net_utils_detail
 {
   /// Writes a capacity or a flow in JSON, whose numbers are finite: null
-  /// stands for an infinite one, and for NaN. One of a char is a number too
+  /// stands for an infinite one, and for NaN. One of a char is a number too,
+  /// and a floating one has the digits that it needs to be read back as it was
   template <typename T>
   void write_json_number(std::ostream & out, T && x)
   {
     using Number = std::remove_cvref_t<T>;
     if constexpr (std::is_floating_point_v<Number>)
-      if (not std::isfinite(x))
-        {
-          out << "null";
-          return;
-        }
+      {
+        if (not std::isfinite(x))
+          {
+            out << "null";
+            return;
+          }
+        out.precision(std::numeric_limits<Number>::max_digits10);
+      }
     if constexpr (std::is_integral_v<Number> and sizeof(Number) == 1)
       out << int(x);
     else
       out << x;
+  }
+
+  /** @brief Writes a network in JSON.
+
+      @param[in,out] out The stream, which gets the classic locale.
+      @param[in] net The network.
+  */
+  template <class Net>
+  void write_json(std::ostream & out, const Net & net)
+  {
+    using Node = typename Net::Node;
+
+    out.imbue(std::locale::classic());  // not the numbers of the global locale
+
+    // Build node ID map
+    DynMapTree<Node*, size_t> node_ids;
+    size_t id = 0;
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      node_ids[it.get_curr()] = id++;
+
+    out << "{\n";
+
+    // Nodes
+    out << "  \"num_nodes\": " << net.vsize() << ",\n";
+    out << "  \"num_arcs\": " << net.esize() << ",\n";
+
+    // Source and sink
+    if (net.is_single_source())
+      out << "  \"source\": " << node_ids[net.get_source()] << ",\n";
+    if (net.is_single_sink())
+      out << "  \"sink\": " << node_ids[net.get_sink()] << ",\n";
+
+    // Arcs
+    out << "  \"arcs\": [\n";
+    bool first = true;
+    for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      {
+        if (not first)
+          out << ",\n";
+        first = false;
+
+        auto arc = it.get_curr();
+        out << "    {"
+            << "\"src\": " << node_ids[net.get_src_node(arc)] << ", "
+            << "\"tgt\": " << node_ids[net.get_tgt_node(arc)] << ", "
+            << "\"cap\": ";
+        write_json_number(out, arc->cap);
+        out << ", \"flow\": ";
+        write_json_number(out, arc->flow);
+        out << "}";
+      }
+    out << "\n  ]\n";
+    out << "}\n";
   }
 } // namespace net_utils_detail
 
 /** @brief Export network to JSON format.
  *
  *  Creates a JSON file with network structure including:
- *  - Node list with IDs
+ *  - Number of nodes, whose IDs go from 0 on, and of arcs
  *  - Arc list with source, target, capacity, flow
  *  - Source and sink information
  *
@@ -818,7 +876,8 @@ namespace net_utils_detail
  *  @par JSON Format
  *  ```json
  *  {
- *    "nodes": [0, 1, 2, ...],
+ *    "num_nodes": 4,
+ *    "num_arcs": 5,
  *    "source": 0,
  *    "sink": 3,
  *    "arcs": [
@@ -831,57 +890,22 @@ namespace net_utils_detail
  *  An infinite capacity or flow is `null`, since JSON has no infinite
  *  number. Before 7.11.2 it was `inf`, which no reader of JSON takes.
  *
+ *  A floating capacity or flow has the digits that it needs to be read
+ *  back as it was. Before 7.11.2 it had six, and 1234567 was 1234570.
+ *
+ *  `source` is there only if the network has a single source, and `sink`,
+ *  a single sink.
+ *
+ *  @throw std::runtime_error if the file cannot be opened or written.
+ *         Before 7.11.2 nothing said that the network was not saved.
+ *
  *  @ingroup Networks
  */
 template <class Net>
 void export_network_to_json(const Net& net, const std::string& filename)
 {
-  using Node = typename Net::Node;
-
-  std::ofstream out(filename);
-  if (not out)
-    return;
-  out.imbue(std::locale::classic());  // not the numbers of the global locale
-
-  // Build node ID map
-  DynMapTree<Node*, size_t> node_ids;
-  size_t id = 0;
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    node_ids[it.get_curr()] = id++;
-
-  out << "{\n";
-
-  // Nodes
-  out << "  \"num_nodes\": " << net.vsize() << ",\n";
-  out << "  \"num_arcs\": " << net.esize() << ",\n";
-
-  // Source and sink
-  if (net.is_single_source())
-    out << "  \"source\": " << node_ids[net.get_source()] << ",\n";
-  if (net.is_single_sink())
-    out << "  \"sink\": " << node_ids[net.get_sink()] << ",\n";
-
-  // Arcs
-  out << "  \"arcs\": [\n";
-  bool first = true;
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      if (not first)
-        out << ",\n";
-      first = false;
-
-      auto arc = it.get_curr();
-      out << "    {"
-          << "\"src\": " << node_ids[net.get_src_node(arc)] << ", "
-          << "\"tgt\": " << node_ids[net.get_tgt_node(arc)] << ", "
-          << "\"cap\": ";
-      net_utils_detail::write_json_number(out, arc->cap);
-      out << ", \"flow\": ";
-      net_utils_detail::write_json_number(out, arc->flow);
-      out << "}";
-    }
-  out << "\n  ]\n";
-  out << "}\n";
+  net_utils_detail::write_file(filename, [&] (std::ostream & out)
+    { net_utils_detail::write_json(out, net); });
 }
 
 /** @brief Export network to JSON string.
@@ -895,47 +919,8 @@ void export_network_to_json(const Net& net, const std::string& filename)
 template <class Net>
 std::string network_to_json_string(const Net& net)
 {
-  using Node = typename Net::Node;
-
   std::ostringstream out;
-  out.imbue(std::locale::classic());  // not the numbers of the global locale
-
-  // Build node ID map
-  DynMapTree<Node*, size_t> node_ids;
-  size_t id = 0;
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    node_ids[it.get_curr()] = id++;
-
-  out << "{\n";
-  out << "  \"num_nodes\": " << net.vsize() << ",\n";
-  out << "  \"num_arcs\": " << net.esize() << ",\n";
-
-  if (net.is_single_source())
-    out << "  \"source\": " << node_ids[net.get_source()] << ",\n";
-  if (net.is_single_sink())
-    out << "  \"sink\": " << node_ids[net.get_sink()] << ",\n";
-
-  out << "  \"arcs\": [\n";
-  bool first = true;
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    {
-      if (not first)
-        out << ",\n";
-      first = false;
-
-      auto arc = it.get_curr();
-      out << "    {"
-          << "\"src\": " << node_ids[net.get_src_node(arc)] << ", "
-          << "\"tgt\": " << node_ids[net.get_tgt_node(arc)] << ", "
-          << "\"cap\": ";
-      net_utils_detail::write_json_number(out, arc->cap);
-      out << ", \"flow\": ";
-      net_utils_detail::write_json_number(out, arc->flow);
-      out << "}";
-    }
-  out << "\n  ]\n";
-  out << "}\n";
-
+  net_utils_detail::write_json(out, net);
   return out.str();
 }
 
@@ -964,10 +949,13 @@ std::string network_to_json_string(const Net& net)
  *  ```
  *
  *  The capacities are integers: a floating one goes without its fraction.
+ *  The source and the sink go if there is a single one of each kind and it
+ *  has arcs: a node without them is both.
  *
  *  @throw std::runtime_error if a floating capacity is infinite, NaN or
  *         does not fit in a long long; then no file is written. Before
- *         7.11.2 another number was.
+ *         7.11.2 another number was. Also if the file cannot be opened or
+ *         written, of which nothing told before.
  *  @note Before 7.11.2 a capacity from 2^63 on of an unsigned flow was
  *        written as a negative number.
  *
@@ -984,53 +972,168 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
       ah_runtime_error_if(not (std::abs(it.get_curr_ne()->cap) < 0x1p63))
         << filename << ": DIMACS has no number for a capacity of " << it.get_curr_ne()->cap;
 
-  std::ofstream out(filename);
-  if (not out)
-    return;
-  out.imbue(std::locale::classic());  // not the numbers of the global locale
-
-  // Build node ID map (1-based for DIMACS)
-  DynMapTree<Node*, size_t> node_ids;
-  size_t id = 1;  // DIMACS is 1-indexed
-  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-    node_ids[it.get_curr()] = id++;
-
-  // Header
-  out << "c Network exported from Aleph-w\n";
-  out << "p max " << net.vsize() << " " << net.esize() << "\n";
-
-  // Source and sink
-  if (net.is_single_source())
-    out << "n " << node_ids[net.get_source()] << " s\n";
-  if (net.is_single_sink())
-    out << "n " << node_ids[net.get_sink()] << " t\n";
-
-  // Arcs
-  for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+  net_utils_detail::write_file(filename, [&] (std::ostream & out)
     {
-      auto arc = it.get_curr();
-      out << "a " << node_ids[net.get_src_node(arc)] << " "
-          << node_ids[net.get_tgt_node(arc)] << " ";
-      // one of an unsigned type may be above those of long long
-      if constexpr (std::is_integral_v<Flow_Type> and sizeof(Flow_Type) <= sizeof(long long))
-        out << +arc->cap << "\n";
-      else
-        out << static_cast<long long>(arc->cap) << "\n";
-    }
+      out.imbue(std::locale::classic());  // not the numbers of the global locale
+
+      // Build node ID map (1-based for DIMACS)
+      DynMapTree<Node*, size_t> node_ids;
+      size_t id = 1;  // DIMACS is 1-indexed
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        node_ids[it.get_curr()] = id++;
+
+      // Header
+      out << "c Network exported from Aleph-w\n";
+      out << "p max " << net.vsize() << " " << net.esize() << "\n";
+
+      // Source and sink. A node without arcs is both, which no line can say:
+      // the import takes it as such without one
+      if (net.is_single_source() and not net.is_sink(net.get_source()))
+        out << "n " << node_ids[net.get_source()] << " s\n";
+      if (net.is_single_sink() and not net.is_source(net.get_sink()))
+        out << "n " << node_ids[net.get_sink()] << " t\n";
+
+      // Arcs
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          auto arc = it.get_curr();
+          out << "a " << node_ids[net.get_src_node(arc)] << " "
+              << node_ids[net.get_tgt_node(arc)] << " ";
+          // one of an unsigned type may be above those of long long
+          if constexpr (std::is_integral_v<Flow_Type> and sizeof(Flow_Type) <= sizeof(long long))
+            out << +arc->cap << "\n";
+          else
+            out << static_cast<long long>(arc->cap) << "\n";
+        }
+    });
 }
 
+namespace net_utils_detail
+{
+  /** @brief Reads a number of a line of a DIMACS file: a whole field, between
+      blanks, and an integer that its type has. `2+7`, `5x` and, for an
+      unsigned type, `-3`, are none.
+
+      @tparam Number An integer type.
+      @param[in,out] fields The rest of the line.
+      @param[out] number The number.
+      @return Whether there is one.
+  */
+  template <typename Number>
+  bool read_dimacs_number(std::istream & fields, Number & number)
+  {
+    std::string text;
+    if (not (fields >> text))
+      return false;
+
+    // from_chars() takes no `+`
+    const char * const begin = text.data() + (text.size() > 1 and text[0] == '+' and text[1] != '-');
+    const char * const end = text.data() + text.size();
+    const auto read = std::from_chars(begin, end, number);
+    return read.ec == std::errc{} and read.ptr == end;
+  }
+
+  /** @brief The capacity that a DIMACS file gives to an arc, an integer, in
+      the type of the flow.
+
+      @tparam Flow_Type The type of the flow.
+      @param[in,out] fields The rest of the line of the arc.
+      @param[out] cap The capacity.
+      @return Whether there is one, it is not negative, and the type has it
+              exactly: a double has no 2^53 + 1, nor an int 2^31. A floating
+              type takes them below 2^63.
+  */
+  template <typename Flow_Type>
+  bool read_dimacs_capacity(std::istream & fields, Flow_Type & cap)
+  {
+    // An unsigned flow of 64 bits has more than long long
+    using Read = std::conditional_t<std::is_unsigned_v<Flow_Type>, unsigned long long, long long>;
+    Read number = 0;
+    if (not read_dimacs_number(fields, number) or std::cmp_less(number, 0))
+      return false;
+
+    cap = static_cast<Flow_Type>(number);
+    if constexpr (std::is_floating_point_v<Flow_Type>)
+      // 2^63 - 1 can become 2^63, which is not a long long any more
+      return cap < Flow_Type(0x1p63) and static_cast<Read>(cap) == number;
+    else if constexpr (std::is_integral_v<Flow_Type>)
+      return static_cast<Read>(cap) == number;
+    else
+      return true;
+  }
+
+  /** @brief Whether nothing but blanks is left in a line.
+
+      @param[in,out] fields The rest of the line.
+  */
+  inline bool is_end_of_line(std::istream & fields)
+  {
+    return fields.eof() or (fields >> std::ws).eof();
+  }
+
+  /** @brief Checks that a network has the sources, or the sinks, that its
+      file gives, if it gives any.
+
+      A network takes as sources the nodes without arcs into them, and as
+      sinks those without arcs out of them: it has no way to take others. A
+      node without arcs is both, and carries no flow: it does not count.
+
+      @param[in] net The network.
+      @param[in] nodes Its nodes: that numbered i is nodes(i - 1).
+      @param[in] given The nodes that the file gives.
+      @param[in] sources Whether they are the sources, and not the sinks.
+      @param[in] filename The name of the file, for the message.
+      @throw std::runtime_error if they are not those of the network.
+  */
+  template <class Net>
+  void check_dimacs_terminals(const Net & net, const Array<typename Net::Node *> & nodes,
+                              const DynSetTree<typename Net::Node *> & given,
+                              const bool sources, const std::string & filename)
+  {
+    if (given.is_empty())
+      return;
+
+    const char * what = sources ? "source" : "sink";
+    for (size_t i = 0; i < nodes.size(); ++i)
+      {
+        const bool is_source = net.is_source(nodes(i)), is_sink = net.is_sink(nodes(i));
+        if (is_source and is_sink)
+          continue; // it has no arcs
+
+        const bool is_one = sources ? is_source : is_sink;
+        ah_runtime_error_if(is_one != given.contains(nodes(i)))
+          << filename << ": node " << i + 1 << (is_one ? " is not given as a " : " is given as a ")
+          << what << ", but by its arcs the network " << (is_one ? "takes it as one" : "cannot take it as one");
+      }
+  }
+} // namespace net_utils_detail
+
 /** @brief Import network from DIMACS max-flow format.
+ *
+ *  The sources of a network are its nodes without arcs into them, and its
+ *  sinks, those without arcs out of them. If the file gives a source with
+ *  arcs into it, or leaves out another node that would be a source, the
+ *  maximum flow of the network would not be that of the file, which is
+ *  rejected; so with the sink. A file that gives none loads.
  *
  *  @tparam Net Network type.
  *  @param filename Input filename.
  *  @return Imported network.
  *
- *  @throw std::runtime_error If file cannot be opened or parsed: a line
- *         whose fields cannot be read, a second problem line, a node or
- *         arc line before the problem line, a node number outside
- *         [1, n], or a capacity that does not fit in the type of the
- *         flow, which before 7.11.2 was cut down to its bits, or, with a
- *         fraction in an integer flow, to its integer part.
+ *  @throw std::runtime_error If file cannot be opened, read or parsed: a
+ *         line whose fields cannot be read, or with more fields, no
+ *         problem line, a second one, or one of a problem that is not
+ *         `max`, a node or arc line before the problem line, a node number
+ *         outside [1, n], other than m arcs, a capacity that is no integer,
+ *         that is negative or that the type of the flow does not have
+ *         exactly, one from 2^63 on in a floating type, a source or a sink
+ *         that the network cannot take as such, or a node that is both.
+ *
+ *  @note Before 7.11.2 a file that was cut, or of a problem `min`, gave the
+ *        network of what was read, the source and the sink of the file were
+ *        ignored, a capacity that did not fit in the type of the flow was
+ *        cut down to its bits, `2.5` was 2, and the numbers followed the
+ *        global locale.
  *
  *  @ingroup Networks
  */
@@ -1048,7 +1151,9 @@ Net import_network_from_dimacs(const std::string& filename)
   // range indexed past the nodes
   Net net;
   Array<Node *> nodes;
+  DynSetTree<Node *> sources, sinks; // those that the file gives
   bool has_problem = false;
+  size_t num_arcs = 0;
   size_t line_number = 0;
   auto node_of = [&](const size_t id)
   {
@@ -1059,22 +1164,33 @@ Net import_network_from_dimacs(const std::string& filename)
   };
 
   std::string line;
+  std::istringstream iss;
   while (std::getline(in, line))
     {
       ++line_number;
-      std::istringstream iss(line);
-      char type = 0;
-      if (not (iss >> type) or type == 'c')  // a blank line or a comment
+      iss.clear();
+      iss.str(line);
+      std::string first;
+      if (not (iss >> first) or first[0] == 'c')  // a blank line or a comment
         continue;
+
+      const char type = first[0];
+      ah_runtime_error_if(first.size() > 1 and (type == 'p' or type == 'n' or type == 'a'))
+        << filename << ":" << line_number << ": no kind of line is '" << first << "'";
 
       if (type == 'p')
         {
           std::string problem;
-          size_t n = 0, m = 0;
+          size_t n = 0;
           ah_runtime_error_if(has_problem)
             << filename << ":" << line_number << ": a second problem line";
-          ah_runtime_error_if(not (iss >> problem >> n >> m))
+          ah_runtime_error_if(not (iss >> problem)
+                              or not net_utils_detail::read_dimacs_number(iss, n)
+                              or not net_utils_detail::read_dimacs_number(iss, num_arcs)
+                              or not net_utils_detail::is_end_of_line(iss))
             << filename << ":" << line_number << ": malformed problem line";
+          ah_runtime_error_if(problem != "max")
+            << filename << ":" << line_number << ": the problem is '" << problem << "', not 'max'";
           nodes.reserve(n);
           for (size_t i = 0; i < n; ++i)
             nodes.append(net.insert_node());
@@ -1088,33 +1204,39 @@ Net import_network_from_dimacs(const std::string& filename)
           if (type == 'n')
             {
               size_t id = 0;
-              char designator = 0;
-              ah_runtime_error_if(not (iss >> id >> designator)
-                                  or (designator != 's' and designator != 't'))
+              std::string designator;
+              ah_runtime_error_if(not net_utils_detail::read_dimacs_number(iss, id)
+                                  or not (iss >> designator)
+                                  or (designator != "s" and designator != "t")
+                                  or not net_utils_detail::is_end_of_line(iss))
                 << filename << ":" << line_number << ": malformed node line";
-              (void) node_of(id);  // Net_Graph finds the source and the sink by topology
+              const bool is_source = designator == "s";
+              ah_runtime_error_if((is_source ? sinks : sources).contains(node_of(id)))
+                << filename << ":" << line_number << ": node " << id << " is given as a source and as a sink";
+              (is_source ? sources : sinks).insert(node_of(id));
             }
           else
             {
               size_t src = 0, tgt = 0;
-              // An unsigned flow of 64 bits has more than long long, and it
-              // would read a negative number as a large one
-              using Read = std::conditional_t<std::is_unsigned_v<Flow_Type>, unsigned long long, long long>;
-              Read cap = 0;
-              iss >> src >> tgt >> std::ws;
-              const bool negative = iss.peek() == '-';
-              ah_runtime_error_if(not (iss >> cap))
+              ah_runtime_error_if(not net_utils_detail::read_dimacs_number(iss, src)
+                                  or not net_utils_detail::read_dimacs_number(iss, tgt))
                 << filename << ":" << line_number << ": malformed arc line";
-              if constexpr (std::is_integral_v<Flow_Type>)
-                ah_runtime_error_if((std::is_unsigned_v<Flow_Type> and negative)
-                                    or not (iss.eof() or std::isspace(iss.peek()))
-                                    or static_cast<Read>(static_cast<Flow_Type>(cap)) != cap)
-                  << filename << ":" << line_number
-                  << ": the capacity does not fit in the type of the flow: " << line;
-              net.insert_arc(node_of(src), node_of(tgt), static_cast<Flow_Type>(cap));
+              Flow_Type cap = static_cast<Flow_Type>(0);
+              ah_runtime_error_if(not net_utils_detail::read_dimacs_capacity(iss, cap)
+                                  or not net_utils_detail::is_end_of_line(iss))
+                << filename << ":" << line_number
+                << ": the capacity is no integer from 0 on that the type of the flow has: " << line;
+              net.insert_arc(node_of(src), node_of(tgt), cap);
             }
         }
     }
+
+  ah_runtime_error_if(in.bad()) << "Cannot read the whole file: " << filename;
+  ah_runtime_error_if(not has_problem) << filename << ": there is no problem line";
+  ah_runtime_error_if(net.esize() != num_arcs)
+    << filename << ": it has " << net.esize() << " arcs, and its problem line says " << num_arcs;
+  net_utils_detail::check_dimacs_terminals(net, nodes, sources, true, filename);
+  net_utils_detail::check_dimacs_terminals(net, nodes, sinks, false, filename);
 
   return net;
 }

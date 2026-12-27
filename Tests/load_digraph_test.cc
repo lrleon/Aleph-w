@@ -41,6 +41,7 @@
 #include <utility>
 
 #include "load_digraph.H"
+#include "marked_numbers.H"
 
 using namespace Aleph;
 
@@ -635,4 +636,56 @@ TEST(LoadDigraph, LargeGraph)
   generate_dot_file(g, out);
   const auto dot = out.str();
   EXPECT_EQ(dot.find("WARNING: Cycle"), std::string::npos);
+}
+
+// With the lines of Windows, the last field of each one had its carriage
+// return: the arc led to a node `B\r`, and not to `B`
+// The size of the letters is a number of DOT, and not one of a region
+TEST(LoadDigraph, TheSizeOfTheLettersIsTheSameInAnyRegion)
+{
+  FlagReset _;
+  font_size = 1234;
+  Digrafo g;
+  std::ostringstream out;
+  out.imbue(marked_numbers::locale_with('.', ','));
+  generate_dot_file(g, out);
+  EXPECT_NE(out.str().find("fontsize = 1234\n"), std::string::npos) << out.str();
+}
+
+TEST(LoadDigraph, TheLinesOfWindowsAreThoseOfUnix)
+{
+  FlagReset _;
+  auto load = [] (const std::string & nodes, const std::string & arcs)
+    {
+      Digrafo g;
+      std::istringstream nodes_input(nodes), arcs_input(arcs);
+      load_digraph(g, nodes_input, arcs_input);
+      std::string s;
+      for (Node_Iterator<Digrafo> it(g); it.has_curr(); it.next_ne())
+        {
+          s += it.get_curr()->get_info().first;
+          for (auto f = it.get_curr()->get_info().second.get_it(); f.has_curr(); f.next_ne())
+            s += '|' + f.get_curr();
+          s += '\n';
+        }
+      for (Arc_Iterator<Digrafo> it(g); it.has_curr(); it.next_ne())
+        s += g.get_src_node(it.get_curr())->get_info().first + "->"
+             + g.get_tgt_node(it.get_curr())->get_info().first + '\n';
+      return s;
+    };
+  auto windows = [] (const std::string & text)
+    {
+      std::string s;
+      for (const char c : text)
+        s += c == '\n' ? "\r\n" : std::string(1, c);
+      return s;
+    };
+
+  // The row of C has six fields and an empty one
+  const std::string nodes = "header\nA|1|2|3|4|5|6\nB|1|2|3|4|5|7\nC|1|2|3|4|5|\n\n";
+  const std::string arcs = "A B\nB,A\n\nA D\n";
+  const std::string want = "A|A|1|2|3|4|5|6\nB|B|1|2|3|4|5|7\nD\nA->B\nB->A\nA->D\n";
+  EXPECT_EQ(load(nodes, arcs), want);
+  EXPECT_EQ(load(windows(nodes), windows(arcs)), want);
+  EXPECT_EQ(load(windows(nodes), "A B\r\nB,A\r\nA D\r"), want) << "without its last end of line";
 }

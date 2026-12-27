@@ -97,7 +97,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -454,6 +456,7 @@ struct Dft_Certificate_Node_Label
   std::string operator()(typename GT::Node *node) const
   {
     std::ostringstream out;
+    out.imbue(std::locale::classic());  // the same in any region
     out << node;
     return out.str();
   }
@@ -591,14 +594,53 @@ inline std::string dot_escape_string(const std::string &s)
   return out.str();
 }
 
-/// The text s in XML: its markup escaped, and each control character that
-/// XML 1.0 does not have, not even escaped, in the place of the replacement
-/// character U+FFFD
+/** @brief The bytes of the character of XML 1.0, not of ASCII, that starts
+    at a place of a text in UTF-8.
+
+    @param[in] s The text.
+    @param[in] i The place.
+    @return How many bytes it has, from 2 to 4, or 0 if there is none: the
+            bytes are no UTF-8.
+*/
+inline size_t xml_character_size(const std::string &s, const size_t i)
+{
+  auto byte = [&s, i](const size_t k) -> uint32_t
+  {
+    return i + k < s.size() ? static_cast<unsigned char>(s[i + k]) : 0;
+  };
+
+  // The first byte says how many there are, and has the highest bits
+  const uint32_t first = byte(0);
+  const size_t n = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : 2;
+  if (first < 0xC0 or first > 0xF7)
+    return 0;
+
+  uint32_t code = first & (0xFF >> (n + 1));
+  for (size_t k = 1; k < n; ++k)
+    {
+      if ((byte(k) & 0xC0) != 0x80)
+        return 0;
+      code = code << 6 | (byte(k) & 0x3F);
+    }
+
+  // The least one of its size, for one has a single form, and those that are
+  // no characters: the surrogates of UTF-16, and beyond the last one
+  constexpr uint32_t least[] = {0x80, 0x800, 0x10000};
+  if (code < least[n - 2] or (code >= 0xD800 and code < 0xE000) or code > 0x10FFFF)
+    return 0;
+  return n;
+}
+
+/// The text s in XML: its markup escaped, and also its ends of line and
+/// tabulators, which a reader of XML changes for a space, or for another end
+/// of line. What XML 1.0 does not have, not even escaped, goes as the
+/// replacement character U+FFFD: a control character, U+FFFE, U+FFFF, and
+/// each byte that is no UTF-8
 inline std::string xml_escape_string(const std::string &s)
 {
   std::ostringstream out;
-  for (const char i : s)
-    switch (const auto c = static_cast<unsigned char>(i))
+  for (size_t i = 0; i < s.size(); ++i)
+    switch (const auto c = static_cast<unsigned char>(s[i]))
       {
       case '&':
         out << "&amp;";
@@ -615,11 +657,28 @@ inline std::string xml_escape_string(const std::string &s)
       case '\'':
         out << "&apos;";
         break;
+      case '\n':
+        out << "&#xA;";
+        break;
+      case '\r':
+        out << "&#xD;";
+        break;
+      case '\t':
+        out << "&#x9;";
+        break;
       default:
-        if (c < 0x20 and c != '\n' and c != '\r' and c != '\t')
-          out << "&#xFFFD;";
+        if (c >= 0x20 and c < 0x80)
+          out << s[i];
+        else if (const size_t n = c < 0x80 ? 0 : xml_character_size(s, i); n != 0)
+          {
+            if (s.compare(i, n, "\xEF\xBF\xBE") == 0 or s.compare(i, n, "\xEF\xBF\xBF") == 0)
+              out << "&#xFFFD;";  // U+FFFE and U+FFFF
+            else
+              out.write(s.data() + i, static_cast<std::streamsize>(n));
+            i += n - 1;
+          }
         else
-          out << static_cast<char>(c);
+          out << "&#xFFFD;";
         break;
       }
   return out.str();
@@ -629,6 +688,7 @@ template <class PtrT>
 std::string pointer_to_string(const PtrT ptr)
 {
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // the same in any region
   out << ptr;
   return out.str();
 }
@@ -3727,6 +3787,7 @@ std::string nonplanar_certificate_to_json(
   planarity_detail::collect_certificate_nodes(result, nodes, node_to_id);
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
   auto newline = [&](const size_t indent)
   {
     if (not options.pretty_json)
@@ -3886,6 +3947,7 @@ std::string nonplanar_certificate_to_dot(
     }
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
   out << "graph NonPlanarCertificate {\n";
   out << "  graph [labelloc=\"t\", label=\""
       << planarity_detail::dot_escape_string(Aleph::to_string(result.certificate_type)) << "\"];\n";
@@ -4121,6 +4183,7 @@ std::string nonplanar_certificate_to_graphml(
   };
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
   out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
   out << "<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n";
   out << "  <key id=\"k_node_label\" for=\"node\" attr.name=\"label\" attr.type=\"string\"/>\n";
@@ -4224,6 +4287,7 @@ std::string nonplanar_certificate_to_gexf(
   };
 
   std::ostringstream out;
+  out.imbue(std::locale::classic());  // not the numbers of the global locale
   out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
   out << "<gexf xmlns=\"http://www.gexf.net/1.2draft\" version=\"1.2\">\n";
   out << "  <meta lastmodifieddate=\"2026-02-22\">\n";

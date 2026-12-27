@@ -175,6 +175,26 @@ inline Digrafo::Node * search_node(Digrafo & g, const std::string & s)
   return g.insert_node(Info_Nodo(s, empty_fields));
 }
 
+namespace load_digraph_detail
+{
+  /** @brief Read a line, without its end, be it that of Unix or that of
+      Windows, whose carriage return is not of the last field.
+
+      @param[in,out] input The stream.
+      @param[out] line The line.
+      @return Whether there was one.
+  */
+  inline bool read_line(std::istream & input, std::string & line)
+  {
+    if (not std::getline(input, line))
+      return false;
+
+    if (not line.empty() and line.back() == '\r')
+      line.pop_back();
+    return true;
+  }
+} // namespace load_digraph_detail
+
 /// Minimum expected columns for a node record.
 constexpr size_t MIN_NODE_FIELDS = 7;
 
@@ -194,6 +214,12 @@ constexpr size_t MIN_NODE_FIELDS = 7;
     - Lines with fewer than 2 IDs are skipped
     - If a referenced node doesn't exist, it's created with empty fields
 
+    The lines can end as in Unix or as in Windows.
+
+    @note Before 7.11.2, the carriage return of a line of Windows was part
+    of its last field: an arc led to a node of its own, `B\r`, and not to
+    `B`.
+
     @param g The digraph to populate.
     @param nodes_input Input stream for node data.
     @param arcs_input Input stream for arc data.
@@ -207,9 +233,9 @@ inline void load_digraph(Digrafo & g,
   std::string line;
 
   // Skip header line if present
-  std::getline(nodes_input, line);
+  load_digraph_detail::read_line(nodes_input, line);
 
-  while (std::getline(nodes_input, line))
+  while (load_digraph_detail::read_line(nodes_input, line))
     {
       DynDlist<std::string> fields;
       split(line, "|", fields);
@@ -218,7 +244,7 @@ inline void load_digraph(Digrafo & g,
       g.insert_node(Info_Nodo(fields[0], fields));
     }
 
-  while (std::getline(arcs_input, line))
+  while (load_digraph_detail::read_line(arcs_input, line))
     {
       DynDlist<std::string> nums;
       split(line, " ,", nums);
@@ -277,59 +303,6 @@ inline const std::string & node_field(const Info_Nodo & info, const size_t i)
   return i < info.second.size() ? info.second[i] : none;
 }
 
-/** @brief Write the id of a node in DOT.
-
-    It goes as it is if it has only letters, digits and `_`, is a number or
-    has no digit first, and is no keyword of DOT; else, between quotes.
-    Without them, `part-2` was two nodes, `part` and `-2`, and `Node` gave
-    attributes to every node.
-
-    Between the quotes, a quote goes after a backslash, and a backslash goes
-    twice. DOT takes the one before a quote out, and keeps every other one,
-    so that the node has two for each one of the id, and two ids are always
-    two nodes: DOT has no way to write an id that ends with one backslash.
-
-    @note Graphviz takes out an end of line that goes before a quote or a
-    backslash, or at the end of the id.
-
-    @param[in] output The stream.
-    @param[in] id The id.
-    @return The stream.
-
-    @ingroup Graphs
-*/
-inline std::ostream & write_dot_id(std::ostream & output, const std::string_view id)
-{
-  size_t digits = 0, others = 0; // the letters and _, and what needs the quotes
-  for (const char c : id)
-    if (c >= '0' and c <= '9')
-      ++digits;
-    else if (not (c == '_' or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')))
-      ++others;
-
-  bool bare = others == 0 and not id.empty()
-              and (digits == id.size() or not (id[0] >= '0' and id[0] <= '9'));
-  for (const std::string_view keyword : {"node", "edge", "graph", "digraph", "subgraph", "strict"})
-    if (id.size() == keyword.size())
-      {
-        size_t i = 0;
-        while (i < id.size() and (id[i] | 0x20) == keyword[i]) // in any case
-          ++i;
-        bare = bare and i < id.size();
-      }
-  if (bare)
-    return output << id;
-
-  output << '"';
-  for (const char c : id)
-    {
-      if (c == '"' or c == '\\')
-        output << '\\';
-      output << c;
-    }
-  return output << '"';
-}
-
 /** @brief Generate a DOT representation of the digraph.
 
     Creates a DOT file suitable for rendering with Graphviz. The output
@@ -355,7 +328,7 @@ inline std::ostream & write_dot_id(std::ostream & output, const std::string_view
 inline void generate_dot_file(Digrafo & g, std::ostream & output)
 {
   output << "digraph G {\n"
-         << "fontsize = " << font_size << "\n";
+         << "fontsize = " << std::to_string(font_size) << "\n";
 
   for (Node_Iterator<Digrafo> it(g); it.has_curr(); it.next_ne())
     {

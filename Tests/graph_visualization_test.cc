@@ -60,6 +60,7 @@
 #include <tpl_dynMapTree.H>
 
 #include "graph_harness.H"
+#include "marked_numbers.H"
 
 using namespace std;
 using namespace testing;
@@ -1553,9 +1554,10 @@ namespace
     return s;
   }
 
-  /// A path a, b, c of shown arcs, a hidden arc from a to c and an arc to a
-  /// node of a negative label: every writer of SN and SA writes the two
-  /// arcs of the path, and the ranks are three
+  /// A path a, b, c of shown arcs, a hidden arc from a to c, another one
+  /// from c to a, which would close a cycle, and an arc to a node of a
+  /// negative label: every writer of SN and SA writes the two arcs of the
+  /// path, and the ranks are three
   template <class SN, class SA>
   void expect_the_path_of_three_nodes()
   {
@@ -1566,6 +1568,7 @@ namespace
     g.insert_arc(a, b, 1);
     g.insert_arc(b, c, 1);
     g.insert_arc(a, c, 0);
+    g.insert_arc(c, a, 0);
     g.insert_arc(c, h, 1);
 
     EXPECT_EQ(text_of(arrows_of_each_writer<SN, SA, true>(g, SA())), "2 2 2 2");
@@ -1646,4 +1649,212 @@ TEST(GraphvizUserFilters, FiltersOfTheArcsByReferenceOrWithoutAddress)
             "1 1 1");
   EXPECT_EQ(text_of(arrows_of_each_writer<Dft_Show_Node<GT>, Positive_Arcs_Without_Address, false>(g, Positive_Arcs_Without_Address())),
             "1 1 1");
+}
+
+namespace
+{
+  /// Shows the first three nodes that it is asked for, as a sample does, and
+  /// counts the questions
+  struct First_Three
+  {
+    static inline size_t asked = 0;
+    size_t shown = 0;
+
+    bool operator () (Labeled_Digraph::Node *) { ++asked; return shown++ < 3; }
+  };
+
+  /// What each writer writes of a digraph with a filter of the nodes
+  template <class SN>
+  DynList<string> texts_of_each_writer(Labeled_Digraph & g)
+  {
+    using GT = Labeled_Digraph;
+    To_Graphviz<GT, Dft_Node_Attr<GT>, Dft_Arc_Attr<GT>, SN> to;
+    Generate_Graphviz<GT, Number_Of_Node<GT>, Number_Of_Arc<GT>, Dummy_Attr<GT>, Dummy_Attr<GT>,
+                      Dummy_Attr<GT>, Dummy_Attr<GT>, Dft_Show_Arc<GT>, SN> generate;
+    return {written([&] (ostream & out) { to(g, out); }),
+            written([&] (ostream & out) { to.digraph(g, out); }),
+            written([&] (ostream & out) { to.ranks(g, out); }),
+            written([&] (ostream & out) { generate(g, out); })};
+  }
+
+  /// How many times a text has another one
+  size_t times_in(const string & text, const string & what)
+  {
+    size_t n = 0;
+    for (size_t i = text.find(what); i != string::npos; i = text.find(what, i + 1))
+      ++n;
+    return n;
+  }
+} // namespace
+
+// A filter of the nodes whose answers change, as one that takes a sample:
+// it was asked again at each arc, and the arcs of the nodes shown were gone.
+// In the ranks, so were the nodes
+TEST(GraphvizNodeFilter, IsAskedOnceForEachNode)
+{
+  Labeled_Digraph g;
+  DynArray<Labeled_Digraph::Node *> p;
+  for (int i = 0; i < 5; ++i)
+    p[i] = g.insert_node(i);
+  g.insert_arc(p[0], p[1], 10);
+  g.insert_arc(p[1], p[2], 11);
+  g.insert_arc(p[0], p[2], 12);
+  g.insert_arc(p[2], p[3], 13);
+  g.insert_arc(p[3], p[4], 14);
+
+  First_Three::asked = 0;
+  for (const string & text : texts_of_each_writer<First_Three>(g))
+    {
+      SCOPED_TRACE(text);
+      EXPECT_EQ(times_in(text, "->"), 3u);
+      for (const char * label : {"label = \"0\"", "label = \"1\"", "label = \"2\"", "\"10\"", "\"11\"", "\"12\""})
+        EXPECT_EQ(times_in(text, label), 1u) << label;
+      for (const char * label : {"\"3\"", "\"4\"", "\"13\"", "\"14\""})
+        EXPECT_EQ(times_in(text, label), 0u) << label;
+    }
+  EXPECT_EQ(First_Three::asked, 4u * 5u);
+
+  // A star, whose center was asked for at each of its arcs
+  for (int i = 5; i < 100; ++i)
+    g.insert_arc(p[0], g.insert_node(i), i);
+  First_Three::asked = 0;
+  (void) texts_of_each_writer<First_Three>(g);
+  EXPECT_EQ(First_Three::asked, 4u * 100u);
+}
+
+// A number of DOT has no exponent: 1e-05 made a node, e, and another, -05
+TEST(GraphvizNumbers, OneWithAnExponentGoesBetweenQuotes)
+{
+  using GT = Labeled_Digraph;
+  GT g;
+  g.insert_node(0);
+  auto text_of = [&g] (const double ranksep, const double nodesep)
+    {
+      return written([&] (ostream & out)
+                     { generate_graphviz<GT, Number_Of_Node<GT>, Number_Of_Arc<GT>, Dummy_Attr<GT>, Dummy_Attr<GT>,
+                                         Dummy_Attr<GT>, Dummy_Attr<GT>, Dft_Show_Arc<GT>, Dft_Show_Node<GT>>
+                         (g, out, "LR", ranksep, nodesep); });
+    };
+  EXPECT_EQ(times_in(text_of(1e-5, 2e-7), "ranksep = \"1e-05\"\nnodesep = \"2e-07\"\n"), 1u);
+  EXPECT_EQ(times_in(text_of(0.25, 1e6), "ranksep = 0.25\nnodesep = \"1e+06\"\n"), 1u);
+}
+
+// The ranks of a digraph with a cycle are not of all its nodes: it throws,
+// but not if the cycle is hidden
+TEST(GraphvizNodeFilter, RanksOfACycleThrowIfItIsShown)
+{
+  Labeled_Digraph g;
+  DynArray<Labeled_Digraph::Node *> p;
+  for (int i = 0; i < 5; ++i)
+    p[i] = g.insert_node(i);
+  g.insert_arc(p[0], p[1], 1);
+  g.insert_arc(p[3], p[4], 1);
+  g.insert_arc(p[4], p[3], 1);
+  ostringstream out;
+  To_Graphviz<Labeled_Digraph> all;
+  EXPECT_THROW(all.ranks(g, out), std::domain_error);
+  To_Graphviz<Labeled_Digraph, Dft_Node_Attr<Labeled_Digraph>, Dft_Arc_Attr<Labeled_Digraph>, First_Three> some;
+  EXPECT_NO_THROW(some.ranks(g, out));
+}
+
+// The numbers of the format followed the locale of the stream: DOT reads
+// 0->1,000 as two arcs, and does not read 0,4. A number in a label is text,
+// and it does follow it
+TEST(GraphvizNumbers, AreThoseOfTheFormatInAnyRegion)
+{
+  using GT = List_Digraph<Graph_Node<int>, Graph_Arc<double>>;
+  GT g;
+  auto first = g.insert_node(0), last = first;
+  for (int i = 1; i <= 1000; ++i)
+    last = g.insert_node(i);
+  g.insert_arc(first, last, 2.5);
+
+  To_Graphviz<GT> to;
+  struct No_Text
+  {
+    string operator () (GT::Node *) const { return ""; }
+    string operator () (GT::Arc *) const { return ""; }
+  };
+  Generate_Graphviz<GT, No_Text, No_Text> generate;
+  using Command = No_Text;
+  auto text_in = [&] (const std::locale & region, auto write)
+    {
+      ostringstream out;
+      out.imbue(region);
+      write(out);
+      return out.str();
+    };
+  const auto plain = std::locale::classic(), marked = marked_numbers::locale_with('.', ',');
+
+  for (const string & text : {text_in(marked, [&] (ostream & out) { to(g, out); }),
+                              text_in(marked, [&] (ostream & out) { to.digraph(g, out); }),
+                              text_in(marked, [&] (ostream & out) { to.ranks(g, out); })})
+    {
+      EXPECT_EQ(times_in(text, "0->1000 [label = \"2,5\"]\n"), 1u);
+      EXPECT_EQ(times_in(text, "\n1000 [ label = \"1.000\"]\n"), 1u);
+    }
+
+  auto generated = [&] (ostream & out) { generate(g, out); };
+  const string text = text_in(marked, generated);
+  EXPECT_EQ(text, text_in(plain, generated));
+  EXPECT_EQ(times_in(text, "ranksep = 0.4\nnodesep = 0.4\n"), 1u);
+
+  auto cross = [&] (ostream & out) { generate_cross_graph<GT, No_Text, No_Text, Command, Command>(g, 1000, 1234.5, 0.5, out); };
+  EXPECT_EQ(text_in(marked, cross), text_in(plain, cross));
+  EXPECT_EQ(text_in(plain, cross).find("cross-net-digraph 1001 1000 1234.5 0.5\n"), 0u);
+
+  struct Some_Text
+  {
+    string operator () (GT::Node *) const { return "x"; }
+  };
+  auto net = [&] (ostream & out) { generate_net_graph<GT, Some_Text, No_Text, Command, Command>(g, 1000, 1234.5, 0.5, out); };
+  EXPECT_EQ(text_in(marked, net), text_in(plain, net));
+  EXPECT_EQ(text_in(plain, net).find("net-digraph 1001 1000 1234.5 0.5\n"), 0u);
+  EXPECT_EQ(times_in(text_in(plain, net), "\nNODE-TEXT 1000 \"x\" 0 0\n"), 1u);
+
+  // The rank and the Dewey number of more than a thousand
+  GT chain;
+  last = chain.insert_node(0);
+  auto * root = new Tree_Node<int>(0);
+  for (int i = 1; i <= 1001; ++i)
+    {
+      auto p = chain.insert_node(i);
+      chain.insert_arc(last, p, 0.5);
+      last = p;
+      root->insert_rightmost_child(new Tree_Node<int>(i));
+    }
+  static_cast<Tree_Node<int> *>(root->get_right_child())->insert_leftmost_child(new Tree_Node<int>(-1));
+  EXPECT_EQ(times_in(text_in(marked, [&] (ostream & out) { to.ranks(chain, out); }),
+                     "subgraph rank_1001\n{\nlabel = \"rank 1001\"\n1001 [ "), 1u);
+  EXPECT_EQ(times_in(text_in(marked, [&] (ostream & out) { generate_tree<Tree_Node<int>>(root, out); }),
+                     "Node 0.1000 \"-1\""), 1u); // the child has the number of its parent
+  destroy_tree(root);
+}
+
+namespace
+{
+  /// The text that a node or an arc has
+  struct Its_Text
+  {
+    /// It
+    template <class P> string operator () (P * p) const { return p->get_info(); }
+  };
+}
+
+// Generate_Graphviz wrote the text of the user between quotes as it is: a
+// quote ended the label
+TEST(GraphvizLabel, AQuoteOfAWriterDoesNotEndIt)
+{
+  using GT = List_Digraph<Graph_Node<string>, Graph_Arc<string>>;
+  GT g;
+  auto a = g.insert_node("El \"sur\""), b = g.insert_node("two\\nlines \\\"escaped\\\"");
+  g.insert_arc(a, b, "c\"d");
+  g.insert_arc(b, a, "back\\");
+  ostringstream out;
+  Generate_Graphviz<GT, Its_Text, Its_Text>()(g, out);
+  const string text = out.str();
+  EXPECT_EQ(times_in(text, "0 [ label = \"El \\\"sur\\\"\"]\n"), 1u) << text;
+  EXPECT_EQ(times_in(text, "1 [ label = \"two\\nlines \\\"escaped\\\"\"]\n"), 1u) << text;
+  EXPECT_EQ(times_in(text, "0 -> 1 [label = \"c\\\"d\"]\n"), 1u) << text;
+  EXPECT_EQ(times_in(text, "1 -> 0 [label = \"back\\\\\"]\n"), 1u) << text;
 }

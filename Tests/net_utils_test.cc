@@ -29,6 +29,8 @@
 #  include <unistd.h>
 #endif
 
+#include "marked_numbers.H"
+
 using namespace Aleph;
 
 // Network type for tests
@@ -533,36 +535,7 @@ namespace
 
 namespace
 {
-  /// Numbers with a mark for each thousand, and another one for the fraction
-  class Marked_Numbers : public std::numpunct<char>
-  {
-    char thousand, fraction;
-
-    char do_thousands_sep() const override { return thousand; }
-    char do_decimal_point() const override { return fraction; }
-    std::string do_grouping() const override { return "\3"; }
-
-  public:
-    /// With those marks
-    Marked_Numbers(const char t, const char f) : thousand(t), fraction(f) {}
-  };
-
-  /// The global locale, with those marks, while it lives
-  class Global_Numbers
-  {
-    std::locale before;
-
-  public:
-    /// With those marks
-    Global_Numbers(const char t, const char f)
-      : before(std::locale::global(std::locale(std::locale::classic(), new Marked_Numbers(t, f))))
-    {}
-
-    ~Global_Numbers() { std::locale::global(before); }
-
-    Global_Numbers(const Global_Numbers &) = delete;
-    Global_Numbers & operator = (const Global_Numbers &) = delete;
-  };
+  using marked_numbers::Global_Numbers;
 
   /// All that a file has
   std::string text_of(const std::filesystem::path & path)
@@ -603,10 +576,14 @@ TEST_F(NetUtilsTest, TheFilesDoNotHaveTheNumbersOfTheGlobalLocale)
       EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
     }
 
-  // One that an older version wrote with those marks still loads there
-  const Global_Numbers _(',', '.');
-  std::ofstream(dimacs_file) << "p max 2 1\na 1 2 1,234\n";
-  EXPECT_EQ(import_network_from_dimacs<TestNet>(dimacs_file.string()).get_first_arc()->cap, 1234);
+  // One with those marks, as an older version wrote there, is no DIMACS: it
+  // was read there, and elsewhere its 1,234 was a 1
+  for (const auto & [thousand, fraction] : {std::pair(',', '.'), std::pair('.', ',')})
+    {
+      const Global_Numbers _(thousand, fraction);
+      std::ofstream(dimacs_file) << "p max 2 1\na 1 2 1" << thousand << "234\n";
+      EXPECT_THROW((void) import_network_from_dimacs<TestNet>(dimacs_file.string()), std::runtime_error);
+    }
 }
 
 // An infinite capacity was written as inf, which is no JSON
@@ -1051,4 +1028,315 @@ TEST_F(NetUtilsTest, ARandomNetworkOfTheUserInsertsItsArcs)
       EXPECT_GE(it.get_curr_ne()->cap, 2.0);
       EXPECT_LE(it.get_curr_ne()->cap, 3.0);
     }
+}
+
+namespace
+{
+  /// The network that a text in DIMACS gives, or the message of the error
+  template <class Net = TestNet>
+  std::string what_loads(const std::filesystem::path & file, const std::string & text)
+  {
+    std::ofstream(file, std::ios::binary) << text;
+    try
+      {
+        const Net net = import_network_from_dimacs<Net>(file.string());
+        std::ostringstream out;
+        out.precision(std::numeric_limits<double>::max_digits10);
+        out << net.vsize();
+        for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+          out << ' ' << +it.get_curr_ne()->cap;
+        return out.str();
+      }
+    catch (const std::runtime_error &)
+      {
+        return "error";
+      }
+  }
+}
+
+// A file that was cut, that is of another problem, or that cannot be read
+// gave the network of what there was. Cut at any place, but its last end of
+// line, it is rejected now
+TEST_F(NetUtilsTest, DimacsIsWholeOrIsRejected)
+{
+  const std::string text = "c a network\np max 3 2\nn 1 s\nn 3 t\na 1 2 57\na 2 3 4\n";
+  EXPECT_EQ(what_loads(dimacs_file, text), "3 57 4");
+  EXPECT_EQ(what_loads(dimacs_file, text.substr(0, text.size() - 1)), "3 57 4");
+  for (size_t n = 0; n + 1 < text.size(); ++n)
+    EXPECT_EQ(what_loads(dimacs_file, text.substr(0, n)), "error") << text.substr(0, n);
+
+  EXPECT_EQ(what_loads(dimacs_file, text + "a 1 3 4\n"), "error") << "an arc more";
+  for (const char * bad : {"", "c only a comment\n", "p min 2 1\na 1 2 5\n", "p min 2 1\na 1 2 0 8 3\n",
+                           "p max 2 1 7\na 1 2 5\n", "p max 2 1x\na 1 2 5\n", "p max 2 1\nn 1 s t\na 1 2 5\n",
+                           "p max 2 1\nn 1 sx\na 1 2 5\n", "p max 2 1\na 1 2 5 8\n",
+                           // Fields that touch, and numbers that wrapped around
+                           "p max 2+1\na 1 2 5\n", "pmax 2 1\na 1 2 5\n", "p max 2 1\nn1 s\na 1 2 5\n",
+                           "p max 2 1\nn 1s\na 1 2 5\n", "p max 2 1\na1 2 5\n", "p max 3 1\na1 2 3 5\n",
+                           "p max 2 1\nn1 1 s\na 1 2 5\n", "p max 2 1\na 1 2+5\n",
+                           "p max 2 1\na 1+2 5\n", "p max -18446744073709551614 1\na 1 2 5\n",
+                           "p max 2 1\na 1 -18446744073709551614 5\n", "p max 2 1\nn -18446744073709551614 t\na 1 2 5\n",
+                           "p max 2 1x\na 1 2 5\n", "p max 2 -18446744073709551615\na 1 2 5\n"})
+    EXPECT_EQ(what_loads(dimacs_file, bad), "error") << bad;
+
+  for (const char * good : {"p max 0 0\n", "p max 0 0", "p  max\t0  0 \r\n"})
+    EXPECT_EQ(what_loads(dimacs_file, good), "0") << good;
+  EXPECT_EQ(what_loads(dimacs_file, "p max 2 1\r\nn 1 s\r\nn 2 t\r\na 1 2 5\r\n"), "2 5");
+
+  // A directory opens in some systems, and then its read fails
+  EXPECT_THROW((void) import_network_from_dimacs<TestNet>(std::filesystem::temp_directory_path().string()),
+               std::runtime_error);
+}
+
+// The network takes its sources and its sinks from its arcs: a file that gives
+// others was the network of another problem. In the first one, the maximum
+// flow from 2 to 3 is 9, and that of the network was 2
+TEST_F(NetUtilsTest, DimacsHasTheTerminalsOfItsNetwork)
+{
+  const std::string chain = "a 1 2 2\na 2 3 9\na 3 4 2\n";
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 2 s\nn 3 t\n" + chain), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 3 t\n" + chain), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 2 s\nn 4 t\n" + chain), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 4 s\nn 1 t\n" + chain), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 1 t\n" + chain), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 4 t\n" + chain), "4 2 9 2");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\n" + chain + "n 4 t\nn 1 s\n"), "4 2 9 2") << "at the end";
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\n" + chain), "4 2 9 2") << "without a sink";
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 4 t\n" + chain), "4 2 9 2") << "without a source";
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\n" + chain), "4 2 9 2") << "without them";
+  EXPECT_EQ(what_loads(dimacs_file, "p max 5 3\n" + chain + "n 5 s\nn 1 s\nn 4 t\n"), "5 2 9 2") << "one without arcs";
+  for (const char * both : {"n 1 s\nn 5 s\nn 4 t\nn 5 t\n", "n 1 s\nn 5 t\nn 4 t\nn 5 s\n"})
+    EXPECT_EQ(what_loads(dimacs_file, "p max 5 3\n" + chain + both), "error") << "one node for both";
+
+  // The source has an arc into it; or another node would be one more source,
+  // or one more sink
+  EXPECT_EQ(what_loads(dimacs_file, "p max 3 3\nn 1 s\nn 3 t\na 1 2 7\na 2 3 6\na 2 1 1\n"), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 3 t\na 1 2 7\na 2 3 6\na 4 2 1\n"), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 3 t\na 1 2 7\na 2 3 6\na 2 4 1\n"), "error");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 3\nn 1 s\nn 4 s\nn 3 t\na 1 2 7\na 2 3 6\na 4 2 1\n"), "4 7 6 1");
+
+  // A node without arcs carries no flow
+  EXPECT_EQ(what_loads(dimacs_file, "p max 4 2\nn 1 s\nn 3 t\na 1 2 7\na 2 3 6\n"), "4 7 6");
+  EXPECT_EQ(what_loads(dimacs_file, "p max 2 0\nn 1 s\nn 2 t\n"), "2");
+}
+
+// What the format has are integers, and the type of the flow must have each
+// one: 2.5 was 2, 1e3 was 1, and 2^53 + 1 was 2^53
+TEST_F(NetUtilsTest, DimacsHasTheCapacityThatItSays)
+{
+  auto load = [this] <class F> (F, const std::string & cap)
+    {
+      using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+      return what_loads<Net>(dimacs_file, "p max 2 1\na 1 2 " + cap + "\n");
+    };
+
+  for (const char * cap : {"2.5", "2.0", "5x", "1e3", "x", "-", "", "1,234", "1.234", "9223372036854775808",
+                           "9007199254740993", "9223372036854775807", "-9007199254740993"})
+    EXPECT_EQ(load(0.0, cap), "error") << cap;
+  EXPECT_EQ(load(0.0, "16777217"), "2 16777217");
+  EXPECT_EQ(load(0.0, "9007199254740992"), "2 9007199254740992");
+  EXPECT_EQ(load(0.0, "9223372036854774784"), "2 9.2233720368547748e+18") << "the last double below 2^63";
+  EXPECT_EQ(load(0LL, "9223372036854775807"), "2 9223372036854775807");
+  EXPECT_EQ(load(0ULL, "18446744073709551615"), "2 18446744073709551615");
+  EXPECT_EQ(load(0ULL, "-1"), "error");
+
+  // A float has no 2^24 + 1
+  auto as_float = [] (const char * cap)
+    {
+      std::istringstream in(cap);
+      float x = 0;
+      return net_utils_detail::read_dimacs_capacity(in, x) ? x : -1.0F;
+    };
+  EXPECT_EQ(as_float("16777216"), 16777216.0F);
+  EXPECT_EQ(as_float("16777217"), -1.0F);
+  EXPECT_EQ(as_float("9223372036854775807"), -1.0F);
+}
+
+// A maximum flow has no negative capacity, whatever the type, and the error
+// says the line of the file
+TEST_F(NetUtilsTest, DimacsHasNoNegativeCapacity)
+{
+  auto error_of = [this] <class F> (F, const std::string & cap) -> std::string
+    {
+      using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+      std::ofstream(dimacs_file) << "p max 2 1\na 1 2 " + cap + "\n";
+      try
+        {
+          return "loaded " + std::to_string(import_network_from_dimacs<Net>(dimacs_file.string()).get_first_arc()->cap);
+        }
+      catch (const std::runtime_error & e)
+        {
+          return e.what();
+        }
+    };
+
+  for (const char * cap : {"-1", "-2147483648", "-9223372036854775808"})
+    for (const std::string & error : {error_of(0, cap), error_of(0LL, cap), error_of(0.0, cap), error_of(0U, cap)})
+      EXPECT_NE(error.find(dimacs_file.string() + ":2: "), std::string::npos) << cap << ": " << error;
+  EXPECT_EQ(error_of(0, "-0"), "loaded 0");
+}
+
+// A node without arcs is a source and a sink. If it was the only one of each,
+// the file gave it as both, which the import rejects. Here is each digraph of
+// up to three nodes, with loops
+TEST_F(NetUtilsTest, DimacsLoadsWhatItSaves)
+{
+  size_t num_alone = 0;
+  for (size_t n = 0; n <= 3; ++n)
+    for (size_t arcs = 0; arcs < size_t(1) << n * n; ++arcs)
+      {
+        TestNet net;
+        Array<TestNet::Node *> nodes;
+        std::ostringstream want;
+        for (size_t i = 0; i < n; ++i)
+          nodes.append(net.insert_node());
+        want << n;
+        for (size_t i = 0; i < n * n; ++i)
+          if (arcs >> i & 1)
+            {
+              net.insert_arc(nodes(i / n), nodes(i % n), i + 1.0);
+              want << ' ' << i + 1;
+            }
+
+        // The only node without arcs into it, or out of them, has a line if
+        // it has arcs
+        std::string lines;
+        for (const char kind : {'s', 't'})
+          {
+            size_t num = 0, one = 0, num_arcs = 0;
+            for (size_t i = 0; i < n; ++i)
+              {
+                size_t in = 0, out = 0;
+                for (size_t k = 0; k < n; ++k)
+                  {
+                    out += arcs >> (i * n + k) & 1;
+                    in += arcs >> (k * n + i) & 1;
+                  }
+                if ((kind == 's' ? in : out) == 0)
+                  {
+                    ++num;
+                    one = i + 1;
+                    num_arcs = in + out;
+                  }
+              }
+            if (num == 1 and num_arcs > 0)
+              lines += "n " + std::to_string(one) + ' ' + kind + '\n';
+            num_alone += num == 1 and num_arcs == 0;
+          }
+
+        export_network_to_dimacs(net, dimacs_file.string());
+        std::ostringstream text;
+        text << std::ifstream(dimacs_file).rdbuf();
+        std::string saved, line;
+        for (std::istringstream in(text.str()); std::getline(in, line);)
+          if (line[0] == 'n')
+            saved += line + '\n';
+        EXPECT_EQ(saved, lines) << text.str();
+        EXPECT_EQ(what_loads(dimacs_file, text.str()), want.str()) << text.str();
+      }
+  EXPECT_GT(num_alone, 2U) << "by itself, and beside a cycle";
+}
+
+// The exports returned as if they had saved the network. A directory cannot
+// be opened to write, nor can a file whose directory is none
+TEST_F(NetUtilsTest, AnExportThatDoesNotSaveThrows)
+{
+  auto net = generate_grid_network<TestNet>(2, 2, 10.0, false);
+  // Nothing can be inside a file that is there
+  std::ofstream(dimacs_file) << "a file\n";
+  for (const std::filesystem::path & place : {std::filesystem::temp_directory_path(), dimacs_file / "file"})
+    {
+      EXPECT_THROW(export_network_to_dot(net, place.string()), std::runtime_error) << place;
+      EXPECT_THROW(export_network_to_json(net, place.string()), std::runtime_error) << place;
+      EXPECT_THROW(export_network_to_dimacs(net, place.string()), std::runtime_error) << place;
+    }
+
+  // A device that is always full takes the characters, and fails at the end
+  if (not std::filesystem::exists("/dev/full"))
+    return;
+  EXPECT_THROW(export_network_to_dot(net, "/dev/full"), std::runtime_error);
+  EXPECT_THROW(export_network_to_json(net, "/dev/full"), std::runtime_error);
+  EXPECT_THROW(export_network_to_dimacs(net, "/dev/full"), std::runtime_error);
+}
+
+namespace
+{
+  /// Whether JSON has the capacity and the flow of an arc, digit by digit
+  template <typename F>
+  void expect_json_keeps(std::initializer_list<F> numbers)
+  {
+    using Net = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+    for (const F x : numbers)
+      {
+        Net net;
+        auto a = net.insert_node(), b = net.insert_node();
+        net.insert_arc(a, b, x)->flow = x;
+        const std::string json = network_to_json_string(net);
+        for (const std::string key : {"\"cap\": ", "\"flow\": "})
+          {
+            std::istringstream in(json.substr(json.find(key) + key.size()));
+            in.imbue(std::locale::classic());
+            F got = 0;
+            in >> got;
+            EXPECT_EQ(got, x) << json;
+          }
+      }
+  }
+}
+
+// Six digits made a full arc of one with a unit left: 1234567 and 1234566
+// were both 1234570
+TEST_F(NetUtilsTest, JsonHasTheDigitsOfAFloatingFlow)
+{
+  expect_json_keeps<double>({1234567, 1234566, 1.23456789, 0.1, 1.0 / 3, 9007199254740991.0,
+                             std::numeric_limits<double>::max(), std::numeric_limits<double>::min()});
+  expect_json_keeps<int>({0, 1234567, std::numeric_limits<int>::max()});
+}
+
+// A flow of a byte was a character, a zero among them; a name with blanks and
+// a color with # went without quotes; and the cost was not there
+TEST_F(NetUtilsTest, DotHasNumbersNamesAndCosts)
+{
+  Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, unsigned char>> bytes;
+  auto p = bytes.insert_node(), q = bytes.insert_node();
+  bytes.insert_arc(p, q, 65);
+  EXPECT_NE(network_to_dot_string(bytes).find("0 -> 1 [label=\"0/65\"]"), std::string::npos);
+
+  Net_Cost_Graph<> net;
+  auto a = net.insert_node(), b = net.insert_node();
+  net.insert_arc(a, b, 8, 17)->flow = 8;
+  auto arc = [&net] (const bool flow, const bool cap, const bool cost)
+    {
+      DotExportOptions options;
+      options.show_flow = flow;
+      options.show_capacity = cap;
+      options.show_cost = cost;
+      options.use_colors = false;
+      const std::string dot = network_to_dot_string(net, options);
+      const size_t from = dot.find("0 -> 1 ");
+      return dot.substr(from + 7, dot.find(';', from) - from - 7);
+    };
+  EXPECT_EQ(arc(true, true, false), "[label=\"8/8\"]");
+  EXPECT_EQ(arc(true, true, true), "[label=\"8/8 cost=17\"]");
+  EXPECT_EQ(arc(true, false, true), "[label=\"8 cost=17\"]");
+  EXPECT_EQ(arc(false, true, true), "[label=\"8 cost=17\"]");
+  EXPECT_EQ(arc(false, false, true), "[label=\"cost=17\"]");
+  EXPECT_EQ(arc(false, false, false), "[]");
+
+  DotExportOptions options;
+  options.show_cost = true;
+  options.graph_name = "Red de Cali";
+  options.source_color = "#ff0000";
+  options.sink_color = "\"#00ff00\"";
+  options.saturated_color = "0.5 1 1";
+  EXPECT_EQ(network_to_dot_string(net, options),
+            "digraph \"Red de Cali\" {\n  rankdir=LR;\n  node [shape=circle];\n"
+            "  0 [style=filled, fillcolor=\"#ff0000\"];\n  1 [style=filled, fillcolor=\"#00ff00\"];\n"
+            "  0 -> 1 [label=\"8/8 cost=17\", color=\"0.5 1 1\"];\n}\n");
+  export_network_to_dot(net, dot_file.string(), options);
+  EXPECT_EQ(text_of(dot_file), network_to_dot_string(net, options));
+
+  // A name that needs no quotes has none, and a graph can have no name
+  EXPECT_EQ(network_to_dot_string(net).find("digraph Network {\n"), 0u);
+  options.graph_name = "";
+  EXPECT_EQ(network_to_dot_string(net, options).find("digraph {\n"), 0u);
 }

@@ -118,7 +118,7 @@ namespace Aleph
         output << "Node ";
         for (size_t i = 0; i < level; ++i)
           {
-            output << deway[i];
+            output << std::to_string(deway[i]); // the same in any region
 
             if (i < level - 1)
               output << ".";

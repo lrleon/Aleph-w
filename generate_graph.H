@@ -101,6 +101,7 @@
 # include <ah-graph-concepts.H>
 
 # include <fstream>
+# include <locale>
 # include <sstream>
 # include <string>
 # include <string_view>
@@ -141,6 +142,157 @@ namespace Aleph {
     return sequential_search(nodes, p, 0, nodes.size() - 1);
   }
 
+
+  /// What the writers of Graphviz use
+  namespace graphviz_detail
+  {
+    /** A number in the format, whose punctuation is that of C: a stream of
+        another region wrote 0.4 as `0,4`, and the node 1000 as `1.000`,
+        which DOT reads as two.
+
+        @param[in] x the number.
+        @return its text.
+    */
+    inline std::string number_text(const double x)
+    {
+      std::ostringstream text;
+      text.imbue(std::locale::classic());
+      text << x;
+      return text.str();
+    }
+
+    /** The value of a numeric attribute of DOT. The numbers of DOT have no
+        exponent, `1e-05` is a node and a number, but a text between quotes
+        may have one.
+
+        @param[in] x the number.
+        @return its text, between quotes if it needs them.
+    */
+    inline std::string number_attribute(const double x)
+    {
+      const std::string text = number_text(x);
+      return text.find('e') == std::string::npos ? text : '"' + text + '"';
+    }
+
+    /** The arcs that a filter shows between the nodes that a table has: an
+        arc filter for the algorithms on the subgraph of those nodes. It
+        asks nothing to the filter of the nodes, whose answers, once for
+        each node, made the table.
+
+        It keeps the addresses of the graph and of the table, and a copy of
+        the filter of the arcs.
+
+        @tparam GT Type of the graph.
+        @tparam SA Type of the filter of the arcs.
+    */
+    template <class GT, class SA>
+    struct Arcs_Between_Written
+    {
+      const GT * g; ///< The graph of the arcs
+      const DynMapTreap<typename GT::Node *, size_t> * nodes; ///< The nodes that are written
+      SA sa; ///< The filter of the arcs
+
+      /// Whether the table has every node, and there is nothing to search
+      bool all = nodes->size() == g->get_num_nodes();
+
+      /// Whether `sa` shows `a` and the table has its two ends
+      bool operator () (typename GT::Arc * a)
+      {
+        return static_cast<bool>(sa(static_cast<typename GT::Arc *>(a)))
+               and (all or (nodes->search(g->get_src_node(a)) != nullptr
+                            and nodes->search(g->get_tgt_node(a)) != nullptr));
+      }
+    };
+
+    /** Write the arcs that a filter shows between the nodes written.
+
+        @param[in] g the graph.
+        @param[in] out the stream.
+        @param[in] nodes the number of each node that is written.
+        @param[in] arrow what goes between the two numbers of an arc.
+        @param[in] sa the filter of the arcs, which the iterator copies.
+        @param[in] write_attrs writes the attributes of an arc.
+    */
+    template <class GT, class SA, class Write_Attrs>
+    void write_arcs(const GT & g, std::ostream & out,
+                    const DynMapTreap<typename GT::Node *, size_t> & nodes,
+                    const char * arrow, SA & sa, Write_Attrs write_attrs)
+    {
+      for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
+        {
+          auto a = it.get_current_arc_ne();
+          const auto src = nodes.search(g.get_src_node(a));
+          const auto tgt = nodes.search(g.get_tgt_node(a));
+          if (src == nullptr or tgt == nullptr)
+            continue; // it leads to a node that is not written
+
+          out << std::to_string(src->second) << arrow << std::to_string(tgt->second) << " [";
+          write_attrs(a);
+          out << "]" << std::endl;
+        }
+    }
+
+    /** Write a text between the quotes of a label.
+
+        A quote would end the label, so that one goes after a backslash, but
+        one that is after an escaping backslash already: a text can have the
+        escapes of DOT, as `\n`, and they stay as they are. A backslash at
+        the end, which would escape the quote that ends the label, goes
+        twice.
+
+        @param[in] out the stream.
+        @param[in] text the text.
+    */
+    inline void write_text_in_label(std::ostream & out, const std::string_view text)
+    {
+      bool escaped = false; // whether a backslash escapes the next character
+      size_t from = 0;      // the first character that is not written yet
+      for (size_t i = 0; i < text.size(); ++i)
+        {
+          if (text[i] == '"' and not escaped)
+            {
+              out << text.substr(from, i - from) << '\\';
+              from = i;
+            }
+          escaped = text[i] == '\\' and not escaped;
+        }
+      out << text.substr(from);
+      if (escaped)
+        out << '\\';
+    }
+
+    /** Write an info between the quotes of a label, as operator << writes
+        it, with its quotes escaped as those of a text. The stream gets the
+        format and the state that the operator leaves, and then it throws if
+        it is to throw for that state. If the operator throws by itself, the
+        stream stays as it was.
+
+        @param[in] out the stream.
+        @param[in] info the info of a node or of an arc.
+        @throw std::ios_base::failure if the stream throws for its state.
+    */
+    template <class Info>
+    void write_in_label(std::ostream & out, Info && info)
+    {
+      using T = std::remove_cvref_t<Info>;
+      if constexpr (std::is_arithmetic_v<T> and sizeof(T) > 1)
+        out << info;
+      else if constexpr (std::is_same_v<T, std::string> or std::is_same_v<T, std::string_view>)
+        write_text_in_label(out, info);
+      else
+        {
+          const std::ios::iostate throws = out.exceptions();
+          std::ostringstream text;
+          text.copyfmt(out); // a number is written as in the stream
+          text.exceptions(std::ios::goodbit); // the stream is what throws
+          text << info;
+          write_text_in_label(out, text.str());
+          out.copyfmt(text); // as the info left it
+          out.exceptions(throws);
+          out.setstate(text.rdstate());
+        }
+    }
+  } // namespace graphviz_detail
 
 /** @brief Generate a graphpic specification for graph visualization.
    *
@@ -184,14 +336,14 @@ namespace Aleph {
         nodes[i] = p;
 
         if (Shade_Node() (p).size() != 0)
-          output << Shade_Node() (p) << " " << i << std::endl;
+          output << Shade_Node() (p) << " " << std::to_string(i) << std::endl;
 
         const std::string text_node = Write_Node () (p);
 
         if (text_node.size() == 0)
           continue;
 
-        output << "NODE-TEXT " << i << " \"" << text_node << "\" 0 0" << std::endl;
+        output << "NODE-TEXT " << std::to_string(i) << " \"" << text_node << "\" 0 0" << std::endl;
       }
 
     for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
@@ -200,12 +352,12 @@ namespace Aleph {
         auto src = g.get_src_node(a);
         auto tgt = g.get_tgt_node(a);
 
-        const auto src_idx = search_node <GT> (nodes, src);
-        const auto tgt_idx = search_node <GT> (nodes, tgt);
+        const std::string src_idx = std::to_string(search_node <GT> (nodes, src));
+        const std::string tgt_idx = std::to_string(search_node <GT> (nodes, tgt));
 
         if (is_there_a_double_arc <GT, SA> (&g, src, tgt, sa))
           output << "CURVE-ARC " << src_idx << " " << tgt_idx << " "
-                 << xdist/5 << " L" << std::endl;
+                 << graphviz_detail::number_text(xdist/5) << " L" << std::endl;
         else
           output << "ARC " << src_idx << " " << tgt_idx << std::endl;
 
@@ -221,6 +373,59 @@ namespace Aleph {
         output << "ARC-TEXT " <<  src_idx << " " << tgt_idx << " \""
                << text_arc << "\" 0 0 " << std::endl;
       }
+  }
+
+  /** @brief Write the id of a node in DOT.
+
+      It goes as it is if it has only letters, digits and `_`, is a number or
+      has no digit first, and is no keyword of DOT; else, between quotes.
+      Without them, `part-2` was two nodes, `part` and `-2`, and `Node` gave
+      attributes to every node.
+
+      Between the quotes, a quote goes after a backslash, and a backslash goes
+      twice. DOT takes the one before a quote out, and keeps every other one,
+      so that the node has two for each one of the id, and two ids are always
+      two nodes: DOT has no way to write an id that ends with one backslash.
+
+      @note Graphviz takes out an end of line that goes before a quote or a
+      backslash, or at the end of the id.
+
+      @param[in] output The stream.
+      @param[in] id The id.
+      @return The stream.
+
+      @ingroup Graphs
+  */
+  inline std::ostream & write_dot_id(std::ostream & output, const std::string_view id)
+  {
+    size_t digits = 0, others = 0; // the letters and _, and what needs the quotes
+    for (const char c : id)
+      if (c >= '0' and c <= '9')
+        ++digits;
+      else if (not (c == '_' or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')))
+        ++others;
+
+    bool bare = others == 0 and not id.empty()
+                and (digits == id.size() or not (id[0] >= '0' and id[0] <= '9'));
+    for (const std::string_view keyword : {"node", "edge", "graph", "digraph", "subgraph", "strict"})
+      if (id.size() == keyword.size())
+        {
+          size_t i = 0;
+          while (i < id.size() and (id[i] | 0x20) == keyword[i]) // in any case
+            ++i;
+          bare = bare and i < id.size();
+        }
+    if (bare)
+      return output << id;
+
+    output << '"';
+    for (const char c : id)
+      {
+        if (c == '"' or c == '\\')
+          output << '\\';
+        output << c;
+      }
+    return output << '"';
   }
 
 /** @brief Generate a Graphviz DOT specification for graph visualization.
@@ -248,8 +453,14 @@ namespace Aleph {
    *  @param nodesep Separation between nodes in the same rank
    *  @param sa the filter of the arcs, which each iterator copies
    *
+   *  The text that Write_Node or Write_Arc gives goes between quotes, with
+   *  its own escaped if they are not already. The numbers of the format
+   *  do not follow the locale of the stream.
+   *
+   *  @note SN is asked once for each node.
+   *
    *  @note Before 7.11.2, an arc to a node that SN hides was written as
-   *  an arc to a node -1.
+   *  an arc to a node -1, and a quote in a text ended its label.
    *
    *  @see Filter_Iterator For node/arc filtering
    *  @ingroup Graphs
@@ -290,15 +501,15 @@ namespace Aleph {
            << "rankdir = " << rankdir << std::endl
            << "style = none" << std::endl
            << "truecolor=false" << std::endl
-           << "ranksep = " << ranksep << std::endl
-           << "nodesep = " << nodesep << std::endl << std::endl;
+           << "ranksep = " << graphviz_detail::number_attribute(ranksep) << std::endl
+           << "nodesep = " << graphviz_detail::number_attribute(nodesep) << std::endl << std::endl;
 
     DynMapTreap<typename GT::Node *, size_t> nodes; // the number of each one
 
     Node_Iterator<GT, SN> it(g);
     for (size_t i = 0; it.has_curr(); it.next_ne(), ++i)
       {
-        output << i << " [ ";
+        output << std::to_string(i) << " [ ";
 
         auto p = it.get_current_node_ne();
         nodes.insert(p, i);
@@ -309,32 +520,30 @@ namespace Aleph {
         const std::string text_node = Write_Node () (p);
 
         if (text_node.size() != 0)
-          output << "label = \"" << text_node << "\"";
+          {
+            output << "label = \"";
+            graphviz_detail::write_text_in_label(output, text_node);
+            output << '"';
+          }
         output << "]" << std::endl;
       }
 
     output << std::endl;
 
-    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    SN sn = SN();
-    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
-    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
+    auto write_attrs = [&output] (typename GT::Arc * a)
       {
-        auto a = it.get_current_arc_ne();
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-
-        output << nodes.find(src) << arc_str << nodes.find(tgt) << " [";
-
         if (Shade_Arc () (a))
           output << "style = bold ";
 
         const std::string text_arc = Write_Arc() (a);
+        if (text_arc.size() == 0)
+          return;
 
-        if (text_arc.size() != 0)
-          output << "label = \"" << text_arc << "\"";
-        output <<"]" << std::endl;
-      }
+        output << "label = \"";
+        graphviz_detail::write_text_in_label(output, text_arc);
+        output << '"';
+      };
+    graphviz_detail::write_arcs<GT, SA>(g, output, nodes, arc_str.c_str(), sa, write_attrs);
 
     output << "}" << std::endl;
   }
@@ -402,16 +611,16 @@ namespace Aleph {
         << "// Node list" << std::endl
         << std::endl;
 
-    DynMapTreap<typename GT::Node *, int> nodes_table;
+    DynMapTreap<typename GT::Node *, size_t> nodes_table;
 
     Node_Iterator<GT, SN> it(g);
-    for (int i = 0; it.has_curr(); it.next_ne(), ++i)
+    for (size_t i = 0; it.has_curr(); it.next_ne(), ++i)
       {
         auto p = it.get_current_node_ne();
 
         nodes_table.insert(p, i);
 
-        out << i << " [ ";
+        out << std::to_string(i) << " [ ";
 
         node_attr (g, p, out);
 
@@ -423,24 +632,9 @@ namespace Aleph {
         << "// Arc list" << std::endl
         << std::endl;
 
-    const std::string arrow = g.is_digraph() ? "->" : "--";
-
-    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    SN sn = SN();
-    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
-    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
-      {
-        auto a = it.get_current_arc_ne();
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-
-        const auto src_idx = nodes_table.find(src);
-        const auto tgt_idx = nodes_table.find(tgt);
-
-        out << src_idx << arrow << tgt_idx << " [";
-        arc_attr (g, a, out) ;
-        out << "]" << std::endl;
-      }
+    const char * arrow = g.is_digraph() ? "->" : "--";
+    graphviz_detail::write_arcs<GT, SA>(g, out, nodes_table, arrow, sa,
+                                        [&] (typename GT::Arc * a) { arc_attr(g, a, out); });
 
     out << "}" << std::endl;
   }
@@ -493,15 +687,15 @@ namespace Aleph {
         << "// Node list" << std::endl
         << std::endl;
 
-    DynMapTreap<typename GT::Node *, int> nodes_table;
+    DynMapTreap<typename GT::Node *, size_t> nodes_table;
 
     Node_Iterator<GT, SN> it(g);
-    for (int i = 0; it.has_curr(); it.next_ne(), ++i)
+    for (size_t i = 0; it.has_curr(); it.next_ne(), ++i)
       {
         auto p = it.get_current_node_ne();
         nodes_table.insert(p, i);
 
-        out << i << " [ ";
+        out << std::to_string(i) << " [ ";
 
         node_attr (g, p, out);
 
@@ -513,24 +707,8 @@ namespace Aleph {
         << "// Arc list" << std::endl
         << std::endl;
 
-    const std::string arrow = "->";
-
-    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    SN sn = SN();
-    const Arcs arcs{&g, sn, sa}; // those between two shown nodes
-    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
-      {
-        auto a = it.get_current_arc_ne();
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-
-        const auto src_idx = nodes_table.find(src);
-        const auto tgt_idx = nodes_table.find(tgt);
-
-        out << src_idx << arrow << tgt_idx << " [";
-        arc_attr (g, a, out) ;
-        out << "]" << std::endl;
-      }
+    graphviz_detail::write_arcs<GT, SA>(g, out, nodes_table, "->", sa,
+                                        [&] (typename GT::Arc * a) { arc_attr(g, a, out); });
 
     out << "}" << std::endl;
   }
@@ -560,6 +738,9 @@ namespace Aleph {
    *  @param sa the filter of the arcs, which each iterator copies, and the ranks are those
    *         of the arcs that it shows
    *  @return Number of topological ranks
+   *
+   *  @throw std::domain_error if there is a cycle among the nodes and the
+   *         arcs that are shown.
    *
    *  @note Before 7.11.2, SN was neither applied nor built: a filter
    *  without a default constructor compiled, and hid no node.
@@ -596,32 +777,34 @@ namespace Aleph {
         << "// Node list" << std::endl
         << std::endl;
 
-    // The ranks of the subgraph of the nodes that sn shows: a hidden node,
-    // without arcs, is in the first rank, and is not written; that rank has
-    // no other node only if sn shows none, and then there is no rank
-    using Arcs = graph_filter_detail::Arcs_Of_Shown_Nodes<GT, SN, SA>;
-    SN sn = SN();
-    Arcs arcs{&g, sn, sa};
-    DynMapTreap<typename GT::Node*, size_t> nodes_table;
+    // The nodes that SN shows, asked once for each one, and the ranks of
+    // the subgraph of them: a hidden node, without arcs, is in the first
+    // rank, and is not written; that rank has no other node only if SN
+    // shows none, and then there is no rank
+    DynMapTreap<typename GT::Node *, size_t> nodes_table;
+    for (Node_Iterator<GT, SN> it(g); it.has_curr(); it.next_ne())
+      nodes_table.insert(it.get_current_node_ne(), 0);
+
+    using Arcs = graphviz_detail::Arcs_Between_Written<GT, SA>;
     DynList<DynList<typename GT::Node*>> ranks =
-      Q_Topological_Sort<GT, Out_Iterator, Arcs>(arcs).ranks(g);
+      Q_Topological_Sort<GT, Out_Iterator, Arcs>(Arcs{&g, &nodes_table, sa}).ranks(g);
     size_t rank = 0, i = 0;
     for (auto rank_it = ranks.get_it(); rank_it.has_curr(); rank_it.next_ne())
       {
         DynList<typename GT::Node*> shown =
-          rank_it.get_curr().filter([&arcs] (typename GT::Node * p) { return arcs.shows(p); });
+          rank_it.get_curr().filter([&nodes_table] (typename GT::Node * p) { return nodes_table.contains(p); });
         if (shown.is_empty())
           continue;
 
-        out << "subgraph rank_" << rank << std::endl
+        const std::string rank_text = std::to_string(rank++);
+        out << "subgraph rank_" << rank_text << std::endl
             << "{" << std::endl
-            <<  "label = \"rank " << rank << "\"" << std::endl;
-        ++rank;
+            <<  "label = \"rank " << rank_text << "\"" << std::endl;
         for (auto it = shown.get_it(); it.has_curr(); it.next_ne(), ++i)
           {
             auto p = it.get_curr();
-            nodes_table.insert(p, i);
-            out << i << " [ ";
+            nodes_table.find(p) = i;
+            out << std::to_string(i) << " [ ";
             node_attr(g, p, out);
             out << "]" << std::endl;
           }
@@ -633,89 +816,15 @@ namespace Aleph {
         << "// Arc list" << std::endl
         << std::endl;
 
-    const std::string arrow = "->";
-    for (Arc_Iterator<GT, Arcs> it(g, arcs); it.has_curr(); it.next_ne())
-      {
-        auto a = it.get_current_arc_ne();
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
+    ah_domain_error_if(i != nodes_table.size())
+      << "rank_graphviz(): the digraph has a cycle, whose nodes have no rank";
 
-        const auto src_idx = nodes_table.find(src);
-        const auto tgt_idx = nodes_table.find(tgt);
-
-        out << src_idx << arrow << tgt_idx << " [";
-        arc_attr (g, a, out) ;
-        out << "]" << std::endl;
-      }
+    graphviz_detail::write_arcs<GT, SA>(g, out, nodes_table, "->", sa,
+                                        [&] (typename GT::Arc * a) { arc_attr(g, a, out); });
     out << "}" << std::endl;
 
     return rank;
   }
-
-  /// What the writers of Graphviz use
-  namespace graphviz_detail
-  {
-    /** Write a text between the quotes of a label.
-
-        A quote would end the label, so that one goes after a backslash, but
-        one that is after an escaping backslash already: a text can have the
-        escapes of DOT, as `\n`, and they stay as they are. A backslash at
-        the end, which would escape the quote that ends the label, goes
-        twice.
-
-        @param[in] out the stream.
-        @param[in] text the text.
-    */
-    inline void write_text_in_label(std::ostream & out, const std::string_view text)
-    {
-      bool escaped = false; // whether a backslash escapes the next character
-      size_t from = 0;      // the first character that is not written yet
-      for (size_t i = 0; i < text.size(); ++i)
-        {
-          if (text[i] == '"' and not escaped)
-            {
-              out << text.substr(from, i - from) << '\\';
-              from = i;
-            }
-          escaped = text[i] == '\\' and not escaped;
-        }
-      out << text.substr(from);
-      if (escaped)
-        out << '\\';
-    }
-
-    /** Write an info between the quotes of a label, as operator << writes
-        it, with its quotes escaped as those of a text. The stream gets the
-        format and the state that the operator leaves, and then it throws if
-        it is to throw for that state. If the operator throws by itself, the
-        stream stays as it was.
-
-        @param[in] out the stream.
-        @param[in] info the info of a node or of an arc.
-        @throw std::ios_base::failure if the stream throws for its state.
-    */
-    template <class Info>
-    void write_in_label(std::ostream & out, Info && info)
-    {
-      using T = std::remove_cvref_t<Info>;
-      if constexpr (std::is_arithmetic_v<T> and sizeof(T) > 1)
-        out << info;
-      else if constexpr (std::is_same_v<T, std::string> or std::is_same_v<T, std::string_view>)
-        write_text_in_label(out, info);
-      else
-        {
-          const std::ios::iostate throws = out.exceptions();
-          std::ostringstream text;
-          text.copyfmt(out); // a number is written as in the stream
-          text.exceptions(std::ios::goodbit); // the stream is what throws
-          text << info;
-          write_text_in_label(out, text.str());
-          out.copyfmt(text); // as the info left it
-          out.exceptions(throws);
-          out.setstate(text.rdstate());
-        }
-    }
-  } // namespace graphviz_detail
 
   /// Writes the info of a node as its label, with its quotes escaped if
   /// they are not already
@@ -943,8 +1052,8 @@ namespace Aleph {
     else 
       out << "cross-net-graph "; 
 
-    out << g.get_num_nodes() << " " << nodes_by_level << " " 
-        << xdist << " " << ydist << std::endl 
+    out << std::to_string(g.get_num_nodes()) << " " << std::to_string(nodes_by_level) << " "
+        << graphviz_detail::number_text(xdist) << " " << graphviz_detail::number_text(ydist) << std::endl
         << std::endl;
   
     generate_graphpic<GT, Write_Node, Write_Arc, Shade_Node, Shade_Arc, SA>
@@ -1001,8 +1110,8 @@ namespace Aleph {
     else 
       out << "net-graph "; 
 
-    out << g.get_num_nodes() << " " << nodes_by_level << " " 
-        << xdist << " " << ydist << std::endl 
+    out << std::to_string(g.get_num_nodes()) << " " << std::to_string(nodes_by_level) << " "
+        << graphviz_detail::number_text(xdist) << " " << graphviz_detail::number_text(ydist) << std::endl
         << std::endl;
   
     generate_graphpic<GT, Write_Node, Write_Arc, Shade_Node, Shade_Arc, SA>

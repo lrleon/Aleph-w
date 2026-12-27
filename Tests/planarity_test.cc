@@ -54,6 +54,7 @@
 # include <vector>
 
 # include <Planarity_Test.H>
+# include "marked_numbers.H"
 # include <ah-errors.H>
 # include <tpl_agraph.H>
 # include <tpl_graph.H>
@@ -1797,18 +1798,18 @@ TEST(PlanarityTest, NonPlanarCertificateHasNoControlCharacterInXml)
   for (int c = 0; c < 0x20; ++c)
     {
       SCOPED_TRACE(testing::Message() << "character " << c);
-      const bool allowed = c == '\t' or c == '\n' or c == '\r';
       const auto labeler = [c](UGraph::Node *) { return "<a" + std::string(1, static_cast<char>(c)) + "b"; };
       for (const std::string & text : {nonplanar_certificate_to_graphml(r, labeler), nonplanar_certificate_to_gexf(r, labeler)})
         {
-          const std::string in_xml = allowed ? std::string(1, static_cast<char>(c)) : "&#xFFFD;";
+          // One that XML has goes as a reference: a reader would change it
+          const std::string in_xml = c == '\t' ? "&#x9;" : c == '\n' ? "&#xA;" : c == '\r' ? "&#xD;" : "&#xFFFD;";
           EXPECT_NE(text.find("&lt;a" + in_xml + "b"), std::string::npos);
           size_t references = 0;
           for (size_t i = text.find("&#"); i != std::string::npos; i = text.find("&#", i + 1), ++references)
-            EXPECT_EQ(text.substr(i, 8), "&#xFFFD;");
-          EXPECT_EQ(references > 0, not allowed);
+            EXPECT_EQ(text.substr(i, in_xml.size()), in_xml);
+          EXPECT_EQ(references, 6u);
           for (const char x : text)
-            EXPECT_TRUE(static_cast<unsigned char>(x) >= 0x20 or x == '\t' or x == '\n' or x == '\r');
+            EXPECT_TRUE(static_cast<unsigned char>(x) >= 0x20 or x == '\n');
         }
     }
 }
@@ -2883,5 +2884,103 @@ TEST(PlanarDrawing, ComponentsWithoutAGapAreNotValidated)
           EXPECT_TRUE(d.drawing_available) << triangles << ' ' << gap;
           EXPECT_EQ(d.drawing_validated_no_crossings, triangles == 1 or gap > 0) << triangles << ' ' << gap;
         }
+    }
+}
+
+// Each character of XML 1.0 goes as it is, and U+FFFD stands for U+FFFE, for
+// U+FFFF, and for each byte that is of no character: those of a surrogate, of a
+// longer form than the needed one, or of a text that is not in UTF-8
+TEST(XmlEscape, WritesOnlyTheCharactersOfXml)
+{
+  using Aleph::planarity_detail::xml_escape_string;
+  const std::string bad = "&#xFFFD;";
+  auto utf8 = [](const uint32_t c, const size_t n)
+  {
+    // c in n bytes, needed or not
+    std::string s;
+    for (size_t i = n; i-- > 1;)
+      s = static_cast<char>(0x80 | ((c >> 6 * (n - 1 - i)) & 0x3F)) + s;
+    const uint32_t mark = n == 2 ? 0xC0 : n == 3 ? 0xE0 : 0xF0;
+    return static_cast<char>(mark | (c >> 6 * (n - 1))) + s;
+  };
+  auto times = [&bad](const size_t n)
+  {
+    std::string s;
+    for (size_t i = 0; i < n; ++i)
+      s += bad;
+    return s;
+  };
+
+  // Every character of up to 21 bits, in each size that has room for it
+  for (uint32_t c = 0x80; c < 0x200000; c += c < 0x11000 ? 1 : 97)
+    for (size_t n = 2; n <= 4; ++n)
+      {
+        if (c >= (n == 2 ? 0x800U : n == 3 ? 0x10000U : 0x200000U))
+          continue;
+        const size_t needed = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        const bool good = n == needed and not (c >= 0xD800 and c <= 0xDFFF) and c <= 0x10FFFF;
+        const std::string s = utf8(c, n);
+        const std::string as = not good ? times(n) : c == 0xFFFE or c == 0xFFFF ? bad : s;
+        ASSERT_EQ(xml_escape_string("a" + s + "b"), "a" + as + "b") << c << " in " << n;
+      }
+  EXPECT_EQ(xml_escape_string(utf8(0x10FFFF, 4)), utf8(0x10FFFF, 4));
+  EXPECT_EQ(xml_escape_string(utf8(0x110000, 4)), times(4));
+
+  // A character that is cut, by another one or by the end of the text
+  for (const uint32_t c : {0xE9U, 0x20ACU, 0x1F600U})
+    {
+      const std::string s = utf8(c, c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
+      for (size_t n = 1; n < s.size(); ++n)
+        {
+          EXPECT_EQ(xml_escape_string(s.substr(0, n)), times(n));
+          EXPECT_EQ(xml_escape_string(s.substr(0, n) + "<" + s), times(n) + "&lt;" + s);
+          EXPECT_EQ(xml_escape_string(s.substr(n)), times(s.size() - n));
+        }
+    }
+  for (int c = 0xF8; c <= 0xFF; ++c)
+    {
+      EXPECT_EQ(xml_escape_string(std::string(1, static_cast<char>(c)) + "a"), bad + "a");
+      EXPECT_EQ(xml_escape_string(static_cast<char>(c) + std::string("\x90\x80\x80")), times(4)) << c;
+    }
+
+  EXPECT_EQ(xml_escape_string("a b\tc\nd\re\r\nf"), "a b&#x9;c&#xA;d&#xD;e&#xD;&#xA;f");
+  EXPECT_EQ(xml_escape_string("<\"&'>"), "&lt;&quot;&amp;&apos;&gt;");
+  EXPECT_EQ(xml_escape_string("\x7F"), "\x7F");
+}
+
+// The numbers of the four certificates followed the global locale: the node
+// n1000 was declared as n1,000 or as n1.000, and the edges led to n1000
+TEST(PlanarityTest, NonPlanarCertificateIsTheSameInAnyRegion)
+{
+  auto built = build_ugraph(5, complete_graph_edges(5));
+  Planarity_Test_Options opts;
+  opts.compute_nonplanar_certificate = true;
+  auto r = planarity_test(built.g, opts);
+  ASSERT_TRUE(r.has_nonplanar_certificate);
+
+  // The first edge, 1234 times, and a path of more than a thousand nodes
+  auto & many = r.certificate_obstruction_edges(0).input_arcs;
+  while (many.size() < 1234)
+    many.append(UGraph::Arc_Iterator(built.g).get_curr());
+  auto & path = r.certificate_paths(0);
+  for (int i = 0; i < 1005; ++i)
+    {
+      auto edge = r.certificate_obstruction_edges(1);
+      edge.src = path.nodes.get_last();
+      edge.tgt = built.g.insert_node(i);
+      path.nodes.append(edge.tgt);
+      path.edges.append(edge);
+      r.certificate_obstruction_edges.append(edge);
+    }
+
+  auto texts = [&r] { return nonplanar_certificate_to_json(r) + nonplanar_certificate_to_dot(r)
+                             + nonplanar_certificate_to_graphml(r) + nonplanar_certificate_to_gexf(r); };
+  const std::string want = texts();
+  ASSERT_NE(want.find("n1000"), std::string::npos);
+  ASSERT_NE(want.find("1234"), std::string::npos);
+  for (const auto & [thousand, fraction] : {std::pair('.', ','), std::pair(',', '.')})
+    {
+      const marked_numbers::Global_Numbers _(thousand, fraction);
+      EXPECT_TRUE(texts() == want) << "1" << thousand << "234";
     }
 }
