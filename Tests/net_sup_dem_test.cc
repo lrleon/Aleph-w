@@ -498,6 +498,42 @@ TEST_F(FeasibilityTest, MultipleMixedNonFeasibleNodes)
   EXPECT_EQ(demand_list.size(), 1u);
 }
 
+// The lists are those of the flow that the network has: what they had
+// before, as the answer of another call, goes away, also without a super
+// node. They kept it, and a feasible flow had nodes in them
+TEST_F(FeasibilityTest, TheListsForgetTheLastAnswer)
+{
+  auto* s = net.insert_node(10);
+  auto* d = net.insert_node(-10);
+  s->out_cap = d->in_cap = 100;
+  auto* a = net.insert_arc(s, d, 4);
+
+  DynDlist<SimpleNet::Node*> supply_list, demand_list;
+  for (const int cap : {4, 4, 10})
+    {
+      net.set_cap(a, cap);
+      net.compute_aux_net();
+      (void) edmonds_karp_maximum_flow(net);
+      net.non_feasible_nodes(supply_list, demand_list);
+      EXPECT_EQ(net.is_feasible(), cap == 10);
+      EXPECT_EQ(supply_list.size(), cap == 10 ? 0u : 1u) << cap;
+      EXPECT_EQ(demand_list.size(), cap == 10 ? 0u : 1u) << cap;
+      net.free_aux_net();
+    }
+
+  SimpleNet only_supply;
+  only_supply.insert_node(10)->out_cap = 100;
+  auto* q = only_supply.insert_node(0);
+  only_supply.insert_arc(only_supply.get_first_node(), q, 5);
+  only_supply.compute_aux_net();
+  for (int i = 0; i < 2; ++i)
+    {
+      only_supply.non_feasible_nodes(supply_list, demand_list);
+      EXPECT_EQ(supply_list.size(), 1u) << i;
+      EXPECT_EQ(demand_list.size(), 0u) << i;
+    }
+}
+
 // =============================================================================
 // Capacity Validation Tests
 // =============================================================================
