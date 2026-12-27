@@ -842,7 +842,7 @@ TEST(HamiltonianConditions, TwoNodesNeedNoLookAtTheirArcs)
               g.insert_arc(p, g.get_first_node(), i);
             }
         }
-      EXPECT_FALSE((Test_Dirac_Condition<GT, Dft_Show_Node<GT>, Count>()(g)) and calls == 0u); // three are looked at
+      EXPECT_FALSE((Test_Dirac_Condition<GT, Dft_Show_Node<GT>, Count>()(g))); // three are looked at
       EXPECT_GT(calls, 0u);
     };
   check(List_Graph<Graph_Node<int>, Graph_Arc<int>>());

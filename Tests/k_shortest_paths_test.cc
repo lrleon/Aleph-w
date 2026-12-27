@@ -967,10 +967,37 @@ TEST(KShortestPathsState, ThePaintingOfAnotherAlgorithmStays)
           EXPECT_EQ(ARC_COUNTER(cheap), 6) << yen;
           EXPECT_TRUE(IS_NODE_VISITED(s, Aleph::Cut)) << yen;
           EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Cut)) << yen;
-          EXPECT_THROW((void) (yen ? yen_k_shortest_paths(g, s, t, 1, Dft_Dist<GT>(), [] (auto) -> bool { throw std::runtime_error("the filter"); })
-                                   : eppstein_k_shortest_paths(g, s, t, 1, Dft_Dist<GT>(), [] (auto) -> bool { throw std::runtime_error("the filter"); })),
-                       std::runtime_error);
-          EXPECT_EQ(dijkstra.get_distance(t), 2) << yen;
+
+          // The same if the filter throws in its call number n, for every n
+          // up to the end of the search: the first ones are of the check of
+          // the weights, before any mark
+          size_t n = 0;
+          for (bool thrown = true; thrown; ++n)
+            {
+              thrown = false;
+              size_t calls = 0;
+              auto filter = [&calls, n] (auto) -> bool
+                {
+                  ah_runtime_error_if(calls++ == n) << "the filter";
+                  return true;
+                };
+              try
+                {
+                  (void) (yen ? yen_k_shortest_paths(g, s, t, 2, Dft_Dist<GT>(), filter)
+                              : eppstein_k_shortest_paths(g, s, t, 2, Dft_Dist<GT>(), filter));
+                }
+              catch (const std::runtime_error &)
+                {
+                  thrown = true;
+                }
+              EXPECT_EQ(dijkstra.get_distance(t), 2) << yen << ' ' << n;
+              EXPECT_EQ(NODE_COUNTER(s), 5) << yen << ' ' << n;
+              EXPECT_EQ(ARC_COUNTER(cheap), 6) << yen << ' ' << n;
+              EXPECT_TRUE(IS_NODE_VISITED(s, Aleph::Cut)) << yen << ' ' << n;
+              EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Cut)) << yen << ' ' << n;
+              EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Spanning_Tree)) << yen << ' ' << n;
+            }
+          EXPECT_GT(n, 2 * g.get_num_arcs()) << yen;
         }
     };
   check(Graph());
