@@ -2933,7 +2933,11 @@ struct PP_Res_Node : public Net_Node<Empty_Class>
     reverse one, the residual, whose `img` is null; `dup` points from each
     to the other. The copy of an arc, as those of the copy of a residual
     network, has no `dup`: it would point into the first network, whose
-    flows change apart, or which goes away. */
+    flows change apart, or which goes away. What a reverse arc has left is
+    the flow of its pair, and its copy tells it by its own numbers: if
+    cap - flow does not, as with an infinite capacity, or with one of 1e18
+    and a flow of 1, the copy has what is left as its capacity, and no
+    flow. */
 template <class Net>
 struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
 {
@@ -2951,11 +2955,16 @@ struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
   /// Move constructor from arc info
   __Res_Arc(Empty_Class &&info) : Base(std::move(info)) {}
 
-  /** Copy an arc, but for its `dup`, which is null.
+  /** Copy an arc, but for its `dup`, which is null. A reverse arc whose
+      cap - flow loses what it has left takes that as its capacity.
       @param[in] arc the arc to copy. */
-  __Res_Arc(const __Res_Arc &arc) : Base(arc), img(arc.img) {}
+  __Res_Arc(const __Res_Arc &arc) : Base(arc), img(arc.img)
+  {
+    keep_what_is_left(arc);
+  }
 
-  /** Copy an arc, but for its `dup`, which becomes null.
+  /** Copy an arc, but for its `dup`, which becomes null. A reverse arc
+      whose cap - flow loses what it has left takes that as its capacity.
       @param[in] arc the arc to copy.
       @return this arc. */
   __Res_Arc &operator = (const __Res_Arc &arc)
@@ -2965,6 +2974,7 @@ struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
     Base::operator = (arc);
     img = arc.img;
     dup = nullptr;
+    keep_what_is_left(arc);
     return *this;
   }
 
@@ -2972,6 +2982,21 @@ struct __Res_Arc : public Net_Arc<Empty_Class, typename Net::Flow_Type>
   bool is_residual() const
   {
     return img == nullptr;
+  }
+
+private:
+  /** Makes this copy of a reverse arc, which has no `dup`, tell by its own
+      capacity and flow whether it has something left.
+      @param[in] arc the arc that was copied. */
+  void keep_what_is_left(const __Res_Arc &arc)
+  {
+    if (not arc.is_residual() or arc.dup == nullptr)
+      return;
+    const auto &left = arc.dup->flow;
+    if ((this->cap > this->flow) == (left > 0))
+      return;
+    this->cap = left;
+    this->flow = 0;
   }
 };
 

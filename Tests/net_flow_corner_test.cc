@@ -1748,6 +1748,63 @@ TYPED_TEST(FlowCorners, TheCopyOfAResidualNetworkStandsAlone)
     }
 }
 
+// What a reverse arc has left, the flow of its pair, does not come back
+// from cap - flow if the capacity is infinite, or so large that it rounds
+// the flow away: 1e18 - (1e18 - 1) is 0. Its copy has it left all the same
+TEST(FlowCornersOfDoubles, TheCopyOfAReverseArcKeepsWhatItHasLeft)
+{
+  using Net = Net_Graph<>;
+  using Rnet = PP_Res_Net<Net>;
+  for (const double cap : {5.0, 1e16, 1e18, std::numeric_limits<double>::infinity()})
+    for (const double flow : {0.0, 1.0, 3.0})
+      {
+        SCOPED_TRACE(testing::Message() << flow << " of " << cap);
+        Net net;
+        auto s = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, t, cap, flow);
+        auto made = preflow_create_residual_net(net);
+        const Rnet & rnet = std::get<0>(made);
+        Rnet copy(rnet), assigned, again;
+        assigned = rnet;
+        again = copy; // the copy of a copy
+        for (Rnet * r : {&copy, &assigned, &again})
+          {
+            size_t reverse = 0;
+            for (Rnet::Arc_Iterator it(*r); it.has_curr(); it.next_ne())
+              if (auto a = it.get_curr_ne(); a->is_residual())
+                {
+                  ++reverse;
+                  EXPECT_EQ(Res_F<Rnet>()(a), flow > 0);
+                  EXPECT_EQ(a->cap - a->flow > 0, flow > 0);
+                }
+              else
+                {
+                  EXPECT_EQ(a->cap, cap);
+                  EXPECT_EQ(a->flow, flow);
+                }
+            EXPECT_EQ(reverse, 1u);
+          }
+        for (Rnet::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+          {
+            auto a = it.get_curr_ne();
+            const double other = a->dup->flow;
+            if (not a->is_residual())
+              a->dup->flow = 0; // an arc that is not reverse asks nothing of its pair
+            Rnet::Arc made_from(*a), one;
+            one = *a;
+            a->dup->flow = other;
+            for (Rnet::Arc * c : {&made_from, &one})
+              if (a->is_residual())
+                EXPECT_EQ(Res_F<Rnet>()(c), flow > 0);
+              else
+                {
+                  EXPECT_EQ(c->cap, cap);
+                  EXPECT_EQ(c->flow, flow);
+                }
+          }
+      }
+}
+
 // The copy of a network keeps the most that a path may take
 TYPED_TEST(FlowCorners, TheCopyKeepsTheBoundOfAPath)
 {
