@@ -1754,6 +1754,34 @@ TEST(MulticommodityDemands, TheTotalOfTheArcOfAUserCounts)
     }
 }
 
+namespace
+{
+  // An arc of integers whose flow() hides that of a commodity
+  struct Whole_Channel : public MCF_Arc<Empty_Class, int>
+  {
+    using MCF_Arc<Empty_Class, int>::MCF_Arc;
+    Whole_Channel() = default;
+    int flow() const { return total_flow(); }
+  };
+}
+
+// Without the flow of each commodity, total_flow() tells: it compiled in
+// 7.11.1
+TEST(MulticommodityDemands, AnArcWithoutTheFlowOfACommodityIsJudgedByItsTotal)
+{
+  MCF_Graph<Graph_Anode<Empty_Class>, Whole_Channel> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto a = net.insert_arc(s, t, 10);
+  net.add_commodity(s, t, 6);
+  net.add_commodity(s, t, 5);
+  a->set_flow(0, 6);
+  for (const int flow : {3, 4, 5})
+    {
+      a->set_flow(1, flow);
+      EXPECT_EQ(net.capacities_respected(), flow <= 4) << flow;
+    }
+}
+
 // Costs of 1e16, 1 and -1e16, in every order of the arcs, in two
 // commodities: the total is 1, in the network and in the result. It was 0
 // if the 1 was between the others

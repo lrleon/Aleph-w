@@ -754,6 +754,11 @@ namespace Aleph
      *          `Flow_Type` of the capacity if that is more. That flow is
      *          the `total_flow()` of the arc, rounded to its type; with an
      *          integer type of less than 64 bits, also if it is beyond it.
+     *
+     *  An arc of the user may add a traffic of its own in its
+     *  `total_flow()`, whose sum has to fit in the type that it gives. One
+     *  whose `flow()` does not take a commodity is judged by its
+     *  `total_flow()` only.
      */
     bool capacities_respected() const
     {
@@ -762,7 +767,7 @@ namespace Aleph
           auto arc = it.get_curr();
           if (not multicommodity_detail::fits<Flow_Type>(arc->total_flow(), arc->capacity))
             return false;
-          if constexpr (std::is_integral_v<Flow_Type>)
+          if constexpr (std::is_integral_v<Flow_Type> and requires { arc->flow(size_t(0)); })
             { // total_flow() may have gone round its type
               multicommodity_detail::Flow_Sum<Flow_Type> sum;
               for (size_t k = 0; k < commodities.size(); ++k)
