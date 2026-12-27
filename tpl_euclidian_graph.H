@@ -198,7 +198,8 @@ public:
 
   /** Take in constant time the nodes and the arcs of `g`, which is left
       empty. The nodes are the same, so that what points to them, as the
-      cookies of another graph, still does.
+      cookies of another graph, still does. This graph is as directed as `g`,
+      which may be a digraph seen as its base.
 
       @param[in,out] g the graph.
   */
@@ -261,11 +262,20 @@ public:
   /** Take in constant time the nodes and the arcs of `g`, in exchange for
       those of this graph.
 
+      If only one of the two is directed, as a digraph seen as its base,
+      this graph gets a copy, as directed as this graph is, and `g` stays as
+      it was: in exchange, the digraph would no longer be directed.
+
       @param[in,out] g the graph.
       @return this graph.
+      @throw bad_alloc if it copies and there is not enough memory; both
+             graphs are then as they were.
   */
-  Euclidian_Graph &operator = (Euclidian_Graph &&g) noexcept
+  Euclidian_Graph &operator = (Euclidian_Graph &&g)
   {
+    if (this->is_digraph() != g.is_digraph())
+      return *this = static_cast<const Euclidian_Graph &>(g);
+
     Graph::operator = (static_cast<Graph &&>(g));
     return *this;
   }
@@ -361,8 +371,7 @@ public:
   */
   Euclidian_Digraph &operator = (Euclidian_Digraph &&g) noexcept
   {
-    using Base = Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc>;
-    Base::operator = (static_cast<Base &&>(g));
+    swap(g);
     return *this;
   }
 

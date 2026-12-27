@@ -937,6 +937,59 @@ TEST(MovesOfADigraph, TheSourceStaysDirected)
   expect_moves_that_leave_the_digraph_directed<List_Graph<Graph_Node<int>, Graph_Arc<int>>, List_Digraph<Graph_Node<int>, Graph_Arc<int>>>();
 }
 
+// The arcs that the lists of the nodes have, all together: E in a digraph,
+// and 2E in a graph without loops
+template <class GT>
+size_t ends_of(const GT & g)
+{
+  size_t ends = 0;
+  g.for_each_node([&] (auto p) { ends += g.get_num_arcs(p); });
+  return ends;
+}
+
+// A Euclidean graph and a digraph seen as one do not exchange their
+// contents: each stays as directed as it was, and the source as it was
+TEST(MovesOfEuclideanGraphs, AGraphAndADigraphSeenAsItsBaseCopy)
+{
+  EGraph::Node * p[5];
+  EGraph g;
+  g.insert_arc(g.insert_node(8), g.insert_node(9), 1);
+  EDigraph d;
+  fill(d, p);
+  EGraph & base = d;
+  g = std::move(base);
+  EXPECT_FALSE(g.is_digraph());
+  expect_places(g, "from a digraph");
+  EXPECT_EQ(ends_of(g), 10u);
+  EXPECT_TRUE(d.is_digraph());
+  EXPECT_EQ(d.get_first_node(), p[0]);
+  EXPECT_EQ(ends_of(d), 5u);
+
+  EDigraph e;
+  e.insert_arc(e.insert_node(8), e.insert_node(9), 1);
+  EGraph & base_of_e = e;
+  auto first = g.get_first_node();
+  base_of_e = std::move(g);
+  EXPECT_TRUE(e.is_digraph());
+  expect_places(e, "to a digraph");
+  EXPECT_EQ(ends_of(e), 5u);
+  EXPECT_FALSE(g.is_digraph());
+  EXPECT_EQ(g.get_first_node(), first);
+  EXPECT_EQ(ends_of(g), 10u);
+
+  // An arc that is inserted later goes to the lists of its kind
+  d.insert_arc(p[4], p[0], 1);
+  EXPECT_EQ(ends_of(d), 6u);
+  g.insert_arc(g.get_first_node(), g.insert_node(5), 1);
+  EXPECT_EQ(ends_of(g), 12u);
+
+  // Of the same kind, they do: the nodes are the same
+  base_of_e = std::move(base);
+  EXPECT_EQ(e.get_first_node(), p[0]);
+  EXPECT_TRUE(d.is_digraph() and e.is_digraph());
+  EXPECT_EQ(ends_of(d), 5u);
+}
+
 // A move keeps the nodes, and what points to them: it copied them, so that
 // the map of a digraph that a function returns was lost, and the
 // postdominators had one node. A digraph moved to a graph is copied, as it
@@ -944,7 +997,7 @@ TEST(MovesOfADigraph, TheSourceStaysDirected)
 template <class GT>
 void expect_moves_that_keep_the_nodes()
 {
-  static_assert(std::is_nothrow_move_constructible_v<GT> and std::is_nothrow_move_assignable_v<GT>);
+  static_assert(std::is_nothrow_move_constructible_v<GT>);
   GT g;
   typename GT::Node * p[5];
   fill(g, p);
@@ -968,6 +1021,7 @@ TEST(MovesOfEuclideanGraphs, KeepTheNodes)
 {
   expect_moves_that_keep_the_nodes<EGraph>();
   expect_moves_that_keep_the_nodes<EDigraph>();
+  static_assert(std::is_nothrow_move_assignable_v<EDigraph>);
 
   EDigraph d;
   EDigraph::Node * p[5];
