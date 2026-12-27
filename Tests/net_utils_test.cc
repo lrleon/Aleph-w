@@ -14,11 +14,13 @@
 #include <net_utils.H>
 #include <tpl_maxflow.H>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <random>
 #if defined(_WIN32)
@@ -982,6 +984,48 @@ TEST_F(NetUtilsTest, AnIntegerCapacityIsNotBelowTheLeastOne)
       EXPECT_EQ(first, c.first);
       EXPECT_EQ(last, c.last);
     }
+}
+
+// A capacity or a cost beyond its integer type is an error: the conversion
+// of 2^31 to an int of 32 bits is not defined. The last ones that fit do
+TEST_F(NetUtilsTest, ANumberBeyondItsTypeIsNotDrawn)
+{
+  using Whole = Net_Cost_Graph<Net_Node<>, Net_Cost_Arc<Empty_Class, std::int32_t>>;
+  using Wide = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, std::int64_t>>;
+  using Natural = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, std::uint32_t>>;
+  using Open = Net_Graph<Net_Node<>, Net_Arc<Empty_Class, bool>>;
+  auto draw = [] <class Net> (const Net *, const double least, const double most, const bool cost = false)
+    {
+      NetworkGenParams params;
+      params.num_nodes = 2;
+      params.num_arcs = 1;
+      params.seed = 3;
+      (cost ? params.min_cost : params.min_capacity) = least;
+      (cost ? params.max_cost : params.max_capacity) = most;
+      const auto net = generate_random_network<Net>(params);
+      if constexpr (requires { net.get_first_arc()->cost; })
+        if (cost)
+          return static_cast<long long>(net.get_first_arc()->cost);
+      return static_cast<long long>(net.get_first_arc()->cap);
+    };
+  const Whole * whole = nullptr;
+  const Wide * wide = nullptr;
+  const Natural * natural = nullptr;
+  const Open * open = nullptr;
+  for (const bool cost : {false, true})
+    {
+      EXPECT_EQ(draw(whole, 2147483646.5, 2147483647.75, cost), 2147483647);
+      EXPECT_THROW(draw(whole, 2147483647.25, 2147483647.75, cost), std::domain_error);
+      EXPECT_THROW(draw(whole, 1e10, 2e10, cost), std::domain_error);
+    }
+  EXPECT_EQ(draw(whole, -2147483648.5, -2147483647.5, true), -2147483648LL);
+  EXPECT_THROW(draw(whole, -2147483650.5, -2147483649.5, true), std::domain_error);
+  EXPECT_EQ(draw(natural, 4294967295.0, 4294967295.5), 4294967295LL);
+  EXPECT_THROW(draw(natural, 4294967296.0, 4294967296.0), std::domain_error);
+  EXPECT_EQ(draw(wide, 9223372036854774784.0, 9223372036854774784.0), 9223372036854774784LL);
+  EXPECT_THROW(draw(wide, 9223372036854775808.0, 9223372036854775808.0), std::domain_error);
+  EXPECT_EQ(draw(open, 0, 0), 0);
+  EXPECT_EQ(draw(open, 1, 100), 1); // any number but 0 is true
 }
 
 // A network of the user, whose only insert_arc() takes the capacity and

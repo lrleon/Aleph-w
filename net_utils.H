@@ -122,19 +122,28 @@ namespace net_utils_detail
     An interval without integers, as that between 1.2 and 1.8, gives the
     first one above it.
 
+    An integer beyond its type is an error, as its conversion is not
+    defined; but for `bool`, which is true for any number but 0.
+
     @tparam T Type of the number.
     @param[in,out] dist The distribution.
     @param[in,out] gen The generator of random numbers.
     @return The number.
+    @throw std::domain_error if T is an integer and the number is beyond it.
 */
 template <typename T>
 T draw(std::uniform_real_distribution<double> &dist, std::mt19937 &gen)
 {
-  const double x = dist(gen);
+  double x = dist(gen);
   if constexpr (std::numeric_limits<T>::is_integer)
-    return static_cast<T>(std::max(std::floor(x), std::ceil(dist.a())));
-  else
-    return static_cast<T>(x);
+    x = std::max(std::floor(x), std::ceil(dist.a()));
+  if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+    { // the greatest one, as 2^63 - 1, may not be a double; the next one is
+      using Limits = std::numeric_limits<T>;
+      ah_domain_error_unless(x >= static_cast<double>(Limits::min()) and x < std::ldexp(1.0, Limits::digits))
+        << "generate_random_network: a capacity or a cost of " << x << " does not fit in its type";
+    }
+  return static_cast<T>(x);
 }
 } // namespace net_utils_detail
 
@@ -152,13 +161,16 @@ T draw(std::uniform_real_distribution<double> &dist, std::mt19937 &gen)
  *
  *  If the arcs of the network have a cost, as those of Net_Cost_Graph, each
  *  one takes a random cost between the bounds of params. With an integer
- *  type, the capacities and the costs are integers of their intervals.
+ *  type, the capacities and the costs are integers of their intervals; if
+ *  an interval has none, as that between 1.2 and 1.8, all are the first one
+ *  above it, 2.
  *
  *  @tparam Net Network type.
  *  @param params Generation parameters.
  *  @return Generated network, empty if it has no nodes.
  *  @throw std::domain_error if ensure_connected is true and the arcs are
- *         fewer than those that connect the nodes, one less than them.
+ *         fewer than those that connect the nodes, one less than them, or
+ *         if a capacity or a cost does not fit in its integer type.
  *  @note Before 7.11.2 a random arc could enter the source or leave the
  *        sink, and then the network had none: such an arc goes now the
  *        other way, and the rest of the network of a seed is the same. The
