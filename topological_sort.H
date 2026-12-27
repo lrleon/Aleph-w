@@ -43,8 +43,10 @@
        Repeatedly removes source nodes (in-degree 0) and updates degrees.
        Also provides rank-based ordering for parallel execution.
 
-    Both algorithms assume the input is a DAG. Behavior is undefined
-    if the graph contains cycles.
+    Both algorithms assume the input is a DAG, and none throws if there is a
+    cycle: `Topological_Sort` gives all the nodes, in an order that is not
+    topological, and `Q_Topological_Sort` leaves out the nodes that are in a
+    cycle or after one, so that its list has less nodes than the graph.
 
     @ingroup Graphs
  *  @author Leandro Rabindranath León
@@ -233,6 +235,11 @@ public:
     @tparam GT The directed graph type.
     @tparam Itor Iterator type for traversing outgoing arcs (default: Out_Iterator).
     @tparam SA Arc filter/selector (default: Dft_Show_Arc<GT>).
+
+    @note The filter must not read the counters of the nodes, as those with
+          the component of each one that Tarjan leaves: they are cleared
+          before it is asked, and hold the in-degrees. See "What a filter
+          may read" in ITERATOR_FILTERS.md.
 
     @ingroup Graphs
 */

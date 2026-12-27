@@ -1231,7 +1231,7 @@ public:
       Suppose that we have three nodes `p`, `q` and `r` belonging to
       three different, but from certain way isomorphic, graphs `g1` and
       `g2` of type `GT`, and `g3` of type `GTT`. Note that the types of
-      graph could variate. Thus, this call:
+      graph could vary. Thus, this call:
 
           g1.map_nodes(p, q);
 
@@ -1245,17 +1245,19 @@ public:
 
       This is because `map_nodes()` is a static member.
 
-      Now, suppose that you wish to map the node `r` to `p` and `q`- Ypu
+      Now, suppose that you wish to map the node `r` to `p` and `q`. You
       could do as follows:
 
-          g1.map_nodes<GT, GTT>(p, r);
+          g1.map_nodes(p, r);
 
-      Now the mapping is \f$p \longleftrightarrow q \longleftrightarrow
-      r\f$. Note that in this case, since the graph types are not the
-      same, you must specify them as template parameters. Of course, in
-      this case, for retrieving `r` you must do two cookie's
-      inspections, one first on `p` for retrieving `q`, and a second on
-      `q` for retrieving `r`.
+      The types of the nodes are deduced; if you write them, they are those
+      of the nodes, not those of the graphs, which are the parameters of the
+      function map_nodes() outside the class: `map_nodes<GT, GTT>(p, r)`.
+
+      The last one mapped goes right after `p`: now the cookie of `p` points
+      to `r`, that of `r` to `q`, and that of `q` to `p`. So `r` is retrieved
+      from `p` with one cookie's inspection, and `q` with two, one first on
+      `p` for retrieving `r`, and a second on `r` for retrieving `q`.
 
       In our experiences, this is the fastest way for implementing
       mappings. Apart from the fact that the retrieval is \f$O(1)\f$,
@@ -3500,7 +3502,7 @@ public:
     }
   };
 
-  // /** Iterator on incoming arcs of node */
+  /// Iterator on the arcs that go out of a node
   struct Out_Iterator : Digraph_Iterator<Out_Filt>
   {
     using Digraph_Iterator<Out_Filt>::Digraph_Iterator;
@@ -3532,7 +3534,7 @@ public:
   */
   In_Iterator get_in_it(Node *p) const { return In_Iterator(*const_me(), p); }
 
-  /** Return an output iterator on the incoming nodes to `p`
+  /** Return an output iterator on the arcs that go out of `p`
 
       This method is useful for shorting an output iterator
       initialization. A traditional way for writing an output iterator on
@@ -3782,10 +3784,10 @@ public:
       Note that if you are using a digraph, then it is not use to
       have this method, since the digraph stores the outcoming
       degree. In this case, you could use `get_num_arcs(p)` in order to
-      obtain the same result wihout any computation
+      obtain the same result without any computation
 
-      \param[in] p poinger to the node
-      @return number of incoming arcs to `p`
+      \param[in] p pointer to the node
+      @return number of arcs that go out of `p`
       \see get_num_arcs(Node*)
   */
   size_t out_degree(Node *p) const noexcept
@@ -4400,6 +4402,24 @@ namespace Aleph
     - Move construction (via swap)
     - Copy assignment
     - Move assignment
+
+    A digraph is also an object of its base, and one given as such, by a
+    `BaseGraph &`, is read as a digraph, since it says that it is one. But
+    what is made from that reference is of the type `BaseGraph`:
+
+    - a copy of it, by the constructor, copy_graph(), Copy_Graph or an
+      assignment, is as directed as the graph that receives it was: a new
+      `BaseGraph` is not, and each of its nodes sees also the arcs that
+      arrive. The arcs keep their source and their target. For a digraph,
+      make the copy with the type `Digraph`;
+    - a graph that the move constructor makes from it is directed, and the
+      digraph is left empty, and directed;
+    - a move assignment to a graph, or a swap(), exchanges also the flags:
+      the digraph is then as directed as the graph was. Move it, or swap it,
+      with its own type.
+
+    A node of a digraph sees only the arcs that leave it: see "A graph read as
+    a digraph" in `List_Graph` for when a graph suits better.
 
     @tparam BaseGraph The undirected graph class to wrap (e.g., `List_Graph`,
             `List_SGraph`, `Array_Graph`).

@@ -39,6 +39,11 @@
  *  - Compute vertex 2-coloring
  *  - Detect odd cycles (non-bipartite proof)
  *
+ *  The graph must not be a digraph, not even with all its arcs from one set
+ *  to the other: from its target an arc is not seen, so that a bipartite one
+ *  may be rejected, and compute_maximum_cardinality_bipartite_matching() may
+ *  crash. Use a `List_Graph`.
+ *
  *  ## Complexity: O(V + E)
  *
  *  @ingroup Graphs

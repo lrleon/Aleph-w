@@ -2341,6 +2341,66 @@ int main() {
 }
 ```
 
+<a id="readme-graph-as-digraph"></a>
+#### A Graph Read as a Digraph
+
+An arc of a `List_Graph` also remembers which of its ends was given first: `get_src_node()` and `get_tgt_node()` answer the same as in a `List_Digraph`. The difference is in what a node knows. In a digraph, an arc is only in the list of its source, so that a node does not see the arcs that arrive. In a graph, it is in the lists of both ends, so that **each node sees what arrives and what leaves**.
+
+That makes a plain graph a digraph in which it is cheap to ask "who depends on this?", "who links here?" or "which flights land here?", and to remove a node. The price is memory.
+
+```cpp
+#include <tpl_graph.H>
+#include <tpl_graph_utils.H>
+#include <Dijkstra.H>
+#include <tpl_find_path.H>
+
+using Flights = List_Graph<Graph_Node<std::string>, Graph_Arc<int>>;
+
+int main() {
+    Flights g;                              // not a List_Digraph
+    auto* a = g.insert_node("A");
+    auto* b = g.insert_node("B");
+    auto* c = g.insert_node("C");
+    g.insert_arc(a, b, 1);                  // A → B
+    g.insert_arc(b, c, 1);                  // B → C
+    g.insert_arc(c, a, 5);                  // C → A
+
+    // What arrives at B, without looking at the rest of the graph
+    for (In_Iterator<Flights> it(b); it.has_curr(); it.next_ne())
+        std::cout << g.get_src_node(it.get_curr_ne())->get_info() << " → B\n";
+    std::cout << in_degree<Flights>(b) << " in, " << out_degree<Flights>(b) << " out, "
+              << g.get_num_arcs(b) << " in all\n";              // 1 in, 1 out, 2 in all
+
+    // By the direction of the arcs, C → A costs 5; without Out_Iterator, 2
+    Path<Flights> path(g);
+    std::cout << Dijkstra_Min_Paths<Flights, Dft_Dist<Flights>, Out_Iterator>()
+                   .find_min_path(g, c, a, path) << "\n";       // 5
+
+    return 0;
+}
+```
+
+
+| Question | On a `List_Graph` | On a `List_Digraph` |
+|----------|-------------------|---------------------|
+| How many arcs has `p`? `g.get_num_arcs(p)` | O(1): those that arrive **and** those that leave, a loop once | O(1): only those that leave |
+| How many arrive? `in_degree(g, p)` | O(arcs of `p`) | O(arcs of the graph) |
+| Which ones arrive? `In_Iterator` | O(arcs of `p`) | O(arcs of the graph); for many nodes, build an `In_Arcs_Index` once |
+| How many leave? `out_degree<GT>(p)` | O(arcs of `p`) | O(arcs of `p`) |
+| Remove a node | O(arcs of `p`) | O(arcs of the graph) |
+| Memory of an arc that is not a loop, in 64 bits | 24 bytes more, and what the allocator adds | |
+
+The graph is still a graph that is not directed, `is_digraph()` is `false`, and **an algorithm goes through its arcs in both directions unless it is told otherwise**:
+
+| What the algorithm does with a plain graph | Algorithms |
+|--------------------------------------------|------------|
+| Follows the direction by itself | `Bellman_Ford`, `Directed_Find_Path`, `Tarjan_Connected_Components`, `Compute_Cycle_In_Digraph`, `Topological_Sort`, `Q_Topological_Sort`, `Lengauer_Tarjan_Dominators` |
+| Follows it with `Out_Iterator` as its iterator | `Dijkstra_Min_Paths`, `AStar_Min_Path`, `Dial_Min_Paths`, `Zero_One_BFS`, `IDA_Star`, `Find_Path_Breadth_First`, `Find_Path_Depth_First`, `Graph_Traverse`; `Bidirectional_BFS` with `Out_Iterator` and `In_Iterator` |
+| Goes in both directions: use a `List_Digraph` | `Floyd_All_Shortest_Paths`, `Johnson`, `yen_k_shortest_paths()`, `eppstein_k_shortest_paths()`, the transitive closure, `Test_For_Path`, `Test_For_Cycle`, `Test_Eulerian`, `Find_Eulerian_Path` |
+| Rejects it with `std::domain_error` | `kosaraju_connected_components()`, `karp_minimum_mean_cycle()`, `howard_minimum_mean_cycle()`, `Invert_Digraph`, `Lengauer_Tarjan_Post_Dominators` |
+
+The opposite does not work: a `List_Digraph` given to an algorithm of graphs that are not directed, as the cut nodes or the spanning trees, lacks half of what the algorithm reads. Many of them throw `std::domain_error`.
+
 ---
 
 <a id="readme-algorithms-main"></a>

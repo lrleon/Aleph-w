@@ -429,7 +429,12 @@ public:
   }
 
   /**
-   * @brief Searches for an arc by its source, target, and content.
+   * @brief Searches for an arc by the key of the index.
+   *
+   * The comparator of the class says what the key is. The default one looks
+   * only at the two ends: then `info` is ignored, and the arc found is one
+   * between them whatever its content. To search also by the content, give
+   * the class a comparator that compares it.
    *
    * @param src Source node
    * @param tgt Target node
@@ -478,7 +483,12 @@ public:
   }
 
   /**
-   * @brief Searches for an arc by its source, target, and content (rvalue overload).
+   * @brief Searches for an arc by the key of the index (rvalue overload).
+   *
+   * The comparator of the class says what the key is. The default one looks
+   * only at the two ends: then `info` is ignored, and the arc found is one
+   * between them whatever its content. To search also by the content, give
+   * the class a comparator that compares it.
    *
    * @param src Source node
    * @param tgt Target node

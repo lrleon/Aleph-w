@@ -64,6 +64,11 @@
  *  Bidirectional_BFS<DGT, Out_Iterator, In_Iterator> bibfs;
  *  ```
  *
+ *  With the default iterators, the backward search on a digraph goes through
+ *  the arcs that leave the end: it may give a path where there is none, and
+ *  miss one that there is. A graph
+ *  that is not directed, with these two, is searched as a digraph.
+ *
  *  A digraph keeps each arc only in the list of its source, where
  *  `In_Iterator(p)` sees only the loops of `p`. So, with `In_Iterator`, on
  *  a digraph type (see `DigraphType`), and on a graph of an undirected
