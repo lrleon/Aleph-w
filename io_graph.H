@@ -73,7 +73,8 @@
  *
  *  @code{.cpp}
  *  #include <io_graph.H>
- *  #include <tpl_graph.H>
+ *  #include <tpl_array.H>
+#include <tpl_graph.H>
  *
  *  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<double>>;
  *
@@ -143,7 +144,10 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <locale>
 #include <memory>
+#include <sstream>
 #include <type_traits>
 #include <tpl_graph.H>
 #include <ah-graph-concepts.H>
@@ -151,6 +155,117 @@
 
 namespace Aleph
 {
+
+/// What IO_Graph uses to write and to read a text
+namespace io_graph_detail
+{
+  /** @brief Writes an info with operator <<, and an end of line.
+
+      A floating one goes with the digits that it needs to be read back as
+      it was, whatever the format of the stream, which stays as it was.
+
+      @param[in,out] output The stream.
+      @param[in] info The info of a node or of an arc.
+  */
+  template <class Info>
+  void write_info(std::ostream & output, Info & info)
+  {
+    if constexpr (std::is_floating_point_v<Info>)
+      {
+        const auto flags = output.flags();
+        const auto precision = output.precision(std::numeric_limits<Info>::max_digits10);
+        output.unsetf(std::ios_base::floatfield);
+        output << info;
+        output.precision(precision);
+        output.flags(flags);
+        output << std::endl;
+      }
+    else
+      output << info << std::endl;
+  }
+
+  /** @brief Makes a stream fail if a number does not end where it was read:
+      `8x` is not an 8, nor `12.5` a 12. Only a blank, or the end of the
+      stream, can follow it.
+
+      @param[in,out] input The stream.
+  */
+  inline void check_end_of_number(std::istream & input)
+  {
+    if (not input.good()) // it failed already, or it is at its end
+      return;
+
+    // The read of the number has seen what follows, which is in the buffer
+    const int next = input.rdbuf()->sgetc();
+    const bool blank = next == ' ' or (next >= '\t' and next <= '\r');
+    if (not blank and next != std::istream::traits_type::eof())
+      input.setstate(std::ios_base::failbit);
+  }
+
+  /** @brief Reads an info with operator >>, a number up to its end.
+
+      @param[in,out] input The stream, which fails if the info cannot be read.
+      @param[out] info The info of a node or of an arc.
+  */
+  template <class Info>
+  void read_info(std::istream & input, Info & info)
+  {
+    input >> info;
+    if constexpr (std::is_arithmetic_v<Info>)
+      check_end_of_number(input);
+  }
+
+  /** @brief Gives a stream the classic locale while it lives, so that a
+      text is the same in any region.
+
+      It does not tell the buffer of the stream, whose characters are the
+      same in both: some buffers move their position for that, which one
+      that reads a pipe cannot do.
+  */
+  class With_Classic_Locale
+  {
+    std::ios & stream;
+    const std::locale old;
+
+    /// Gives the stream a locale, and leaves the rest of its format as it is
+    void set_locale(const std::locale & locale)
+    {
+      std::stringbuf none; // that of the stream is not touched
+      std::ios format(&none);
+      format.copyfmt(stream);
+      format.imbue(locale);
+      stream.copyfmt(format);
+    }
+
+  public:
+
+    /// Gives the classic locale to s
+    explicit With_Classic_Locale(std::ios & s) : stream(s), old(s.getloc())
+    {
+      if (old != std::locale::classic())
+        set_locale(std::locale::classic());
+    }
+
+    With_Classic_Locale(const With_Classic_Locale &) = delete;
+    With_Classic_Locale & operator = (const With_Classic_Locale &) = delete;
+
+    /// Gives its locale back to the stream
+    ~With_Classic_Locale()
+    {
+      if (old == std::locale::classic())
+        return;
+
+      try
+        {
+          set_locale(old);
+        }
+      catch (...)
+        {
+          // a stream that failed, and that throws for it, does so again
+        }
+    }
+  };
+} // namespace io_graph_detail
 
 /** @brief Default node storage functor for binary and text modes.
  *
@@ -186,7 +301,7 @@ struct Dft_Store_Node
   void operator()(std::ostream & output, GT & g, typename GT::Node * p)
   {
     (void)g;
-    output << p->get_info() << std::endl;
+    io_graph_detail::write_info(output, p->get_info());
   }
 };
 
@@ -224,7 +339,7 @@ struct Dft_Store_Arc
   void operator()(std::ostream & output, GT & g, typename GT::Arc * a)
   {
     (void)g;
-    output << a->get_info() << std::endl;
+    io_graph_detail::write_info(output, a->get_info());
   }
 };
 
@@ -262,7 +377,7 @@ struct Dft_Load_Node
   void operator()(std::istream & input, GT & g, typename GT::Node * p)
   {
     (void)g;
-    input >> p->get_info();
+    io_graph_detail::read_info(input, p->get_info());
   }
 };
 
@@ -300,7 +415,7 @@ struct Dft_Load_Arc
   void operator()(std::istream & input, GT & g, typename GT::Arc * a)
   {
     (void)g;
-    input >> a->get_info();
+    io_graph_detail::read_info(input, a->get_info());
   }
 };
 
@@ -450,28 +565,44 @@ private:
     ah_runtime_error_if(not output.good()) << "Failed to write the graph to the stream";
   }
 
-  /// Gives each node that the node filter shows its number in the file,
-  /// in the order of the saves, and returns how many there are
-  size_t number_shown_nodes(DynMapTreap<typename GT::Node*, int> & nodes_table)
+  /// An arc that a save writes, with the numbers of its two ends
+  struct Shown_Arc
   {
-    int i = 0;
-    for (Node_Iterator<GT, NF> it(g, node_filter); it.has_curr(); it.next_ne(), ++i)
-      nodes_table.insert(it.get_curr(), i);
-    return size_t(i);
-  }
+    typename GT::Arc * arc; ///< The arc
+    int src;                ///< The number of its source in the file
+    int tgt;                ///< The number of its target in the file
+  };
 
-  /// The arcs that the arc filter shows whose two ends are numbered
-  size_t count_shown_arcs(const DynMapTreap<typename GT::Node*, int> & nodes_table)
+  /// What a save writes: the nodes that the node filter shows, each one at
+  /// its number, and the arcs that the arc filter shows between them. The
+  /// counts go before in the file, and each filter is asked once: one that
+  /// takes a sample gave other answers when it was asked again
+  struct Shown
   {
-    size_t n = 0;
+    Array<typename GT::Node *> nodes; ///< The nodes, by their numbers
+    Array<Shown_Arc> arcs;            ///< The arcs
+  };
+
+  /// Asks the filters what a save writes
+  Shown what_is_shown()
+  {
+    Shown shown;
+    DynMapTreap<typename GT::Node *, int> numbers;
+    for (Node_Iterator<GT, NF> it(g, node_filter); it.has_curr(); it.next_ne())
+      {
+        numbers.insert(it.get_curr(), static_cast<int>(shown.nodes.size()));
+        shown.nodes.append(it.get_curr());
+      }
+
     for (Arc_Iterator<GT, AF> it(g, arc_filter); it.has_curr(); it.next_ne())
       {
         auto a = it.get_curr();
-        if (nodes_table.search(g.get_src_node(a)) != nullptr and
-            nodes_table.search(g.get_tgt_node(a)) != nullptr)
-          ++n;
+        const auto src = numbers.search(g.get_src_node(a));
+        const auto tgt = numbers.search(g.get_tgt_node(a));
+        if (src != nullptr and tgt != nullptr)
+          shown.arcs.append(Shown_Arc{a, src->second, tgt->second});
       }
-    return n;
+    return shown;
   }
 
 public:
@@ -488,30 +619,27 @@ public:
    *  @throw std::runtime_error If write operations fail, as when the stream
    *         is not open or the disk is full. It flushes the stream to know.
    *
-   *  @note Only nodes/arcs passing the filters are saved.
+   *  @note Only nodes/arcs passing the filters are saved, an arc only with
+   *        both of its ends. Each filter is asked once for each of them.
    *  @note Before 7.11.2 it did not throw if the stream failed.
    */
   void save(std::ofstream & output)
   {
-    // The counts go before what they count: the nodes and arcs that the
-    // filters show, counted first, an arc only with both of its ends
-    DynMapTreap<typename GT::Node*, int> nodes_table;
-    const size_t num_nodes = number_shown_nodes(nodes_table);
-    const size_t num_arcs = count_shown_arcs(nodes_table);
+    const Shown shown = what_is_shown();
+    const size_t num_nodes = shown.nodes.size();
+    const size_t num_arcs = shown.arcs.size();
 
     if (verbose_mode)
       std::cout << "Storing " << num_nodes << " nodes ... ";
 
     output.write(reinterpret_cast<const char*>(&num_nodes), sizeof(num_nodes));
 
-    int i = 0;
-    for (Node_Iterator<GT, NF> it(g, node_filter); it.has_curr();
-         it.next_ne(), ++i)
+    for (size_t i = 0; i < num_nodes; ++i)
       {
         if (verbose_mode)
           std::cout << i << " ";
 
-        store_node(output, g, it.get_curr());
+        store_node(output, g, shown.nodes(i));
       }
 
     if (verbose_mode)
@@ -520,17 +648,9 @@ public:
 
     output.write(reinterpret_cast<const char*>(&num_arcs), sizeof(num_arcs));
 
-    for (Arc_Iterator<GT, AF> it(g, arc_filter); it.has_curr(); it.next_ne())
+    for (size_t i = 0; i < num_arcs; ++i)
       {
-        auto a = it.get_curr();
-
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-        if (nodes_table.search(src) == nullptr or nodes_table.search(tgt) == nullptr)
-          continue; // an end that the node filter hides
-
-        const int src_idx = nodes_table.find(src);
-        const int tgt_idx = nodes_table.find(tgt);
+        const auto & [a, src_idx, tgt_idx] = shown.arcs(i);
 
         output.write(reinterpret_cast<const char*>(&src_idx), sizeof(int));
         output.write(reinterpret_cast<const char*>(&tgt_idx), sizeof(int));
@@ -651,50 +771,48 @@ public:
    *  ```
    *
    *  @param output Text output stream
+   *  The text is the same whatever the locale of the stream, which gets it
+   *  back at the end, and an info of a floating type goes with the digits
+   *  that it needs to be read back as it was. An infinite one, or NaN, is
+   *  written, but no load reads it.
+   *
    *  @throw std::runtime_error If write operations fail, as save()
    *
-   *  @note Only nodes/arcs passing the filters are saved.
-   *  @note Before 7.11.2 it did not throw if the stream failed.
+   *  @note Only nodes/arcs passing the filters are saved, an arc only with
+   *        both of its ends. Each filter is asked once for each of them.
+   *  @note Before 7.11.2 it did not throw if the stream failed, it wrote a
+   *        floating info with the precision of the stream, six digits if
+   *        nobody changes it, and its numbers followed the locale.
    */
   void save_in_text_mode(std::ostream & output)
   {
-    // The counts go first: the nodes and arcs that the filters show, an
-    // arc only with both of its ends
-    DynMapTreap<typename GT::Node*, int> nodes_table;
-    const size_t num_nodes = number_shown_nodes(nodes_table);
-    const size_t num_arcs  = count_shown_arcs(nodes_table);
-    
+    const io_graph_detail::With_Classic_Locale classic(output);
+
+    const Shown shown = what_is_shown();
+    const size_t num_nodes = shown.nodes.size();
+    const size_t num_arcs = shown.arcs.size();
+
     output << num_nodes << std::endl
            << num_arcs << std::endl;
 
     if (verbose_mode)
       std::cout << "Storing " << num_nodes << " nodes ... ";
 
-    int i = 0;
-    for (Node_Iterator<GT, NF> it(g, node_filter); it.has_curr();
-         it.next_ne(), ++i)
+    for (size_t i = 0; i < num_nodes; ++i)
       {
         if (verbose_mode)
           std::cout << i << " ";
 
-        store_node(output, g, it.get_curr());
+        store_node(output, g, shown.nodes(i));
       }
 
     if (verbose_mode)
       std::cout << " done " << std::endl 
                 << "Storing " << num_arcs << " arcs ... " << std::endl;
 
-    for (Arc_Iterator<GT, AF> it(g, arc_filter); it.has_curr(); it.next_ne())
+    for (size_t i = 0; i < num_arcs; ++i)
       {
-        auto a = it.get_curr();
-
-        auto src = g.get_src_node(a);
-        auto tgt = g.get_tgt_node(a);
-        if (nodes_table.search(src) == nullptr or nodes_table.search(tgt) == nullptr)
-          continue; // an end that the node filter hides
-
-        const int src_idx = nodes_table.find(src);
-        const int tgt_idx = nodes_table.find(tgt);
+        const auto & [a, src_idx, tgt_idx] = shown.arcs(i);
 
         output << src_idx << " " << tgt_idx << " ";
 
@@ -724,23 +842,43 @@ public:
    *  empty info, as a label that std::getline() reads, of which there is
    *  nothing else. Before 7.11.2 such a text was rejected.
    *
+   *  The numbers are those of the classic locale, whatever that of the
+   *  stream, and each one ends in a blank or at the end of the text: `8x`
+   *  or `12.5` are no integers.
+   *
    *  @param input Text input stream
    *  @throw std::runtime_error If read operations fail or stream is corrupted
    *
    *  @note The count of nodes of the stream reserves memory for 2^20 nodes
    *        at most: beyond, the nodes are kept as they are read.
+   *  @note Before 7.11.2 the numbers followed the locale of the stream: a
+   *        text that was saved with a regional one, as 1.234,5, must be
+   *        loaded with 7.11.1 and saved again. Do not wait for an error: the
+   *        `1.234` that stands there for a thousand and some is read as a
+   *        number between 1 and 2. What followed a number was left for the
+   *        next read, or ignored.
    */
   void load_in_text_mode(std::istream & input)
   {
+    const io_graph_detail::With_Classic_Locale classic(input);
+
     size_t num_nodes;
     size_t num_arcs;
 
-    input >> num_nodes >> num_arcs;
+    io_graph_detail::read_info(input, num_nodes);
+    io_graph_detail::read_info(input, num_arcs);
     ah_runtime_error_if(input.fail())
       << "Failed to read node/arc count from text stream";
 
     if (input.good()) // without nodes, the text can end here
-      input.ignore();
+      {
+        // The blank after the counts, or the two of an end of line of
+        // Windows, are not of the first node, which may be read by lines
+        const bool windows = input.peek() == '\r';
+        input.ignore();
+        if (windows and input.peek() == '\n')
+          input.ignore();
+      }
 
     if (verbose_mode)
       std::cout << "Loading " << num_nodes << " nodes ...";
@@ -771,7 +909,8 @@ public:
             int src_idx;
             int tgt_idx;
 
-            input >> src_idx >> tgt_idx;
+            io_graph_detail::read_info(input, src_idx);
+            io_graph_detail::read_info(input, tgt_idx);
             ah_runtime_error_if(input.fail())
               << "Failed to read arc " << i << " indices from text stream";
 
