@@ -162,9 +162,19 @@ namespace Aleph
       }
     };
 
+    using Index = DynSetTree <GT_Arc *, Tree, Cmp_Arc>;
+
     GT & g;
-    DynSetTree <GT_Arc *, Tree, Cmp_Arc> index;
+    Index index;
     SA sa;
+
+    // The graph may have got, by a swap or an assignment, the contents of
+    // one of the other kind; an index with arcs is of the graph of before
+    void follow_the_graph()
+    {
+      if (index.is_empty() and index.key_comp().directed != g.is_digraph())
+        index = Index(Cmp_Arc(g.is_digraph()));
+    }
 
   public:
 
@@ -178,6 +188,7 @@ namespace Aleph
     /// @return The indexed arc pointer (either `e` or the already indexed one).
     GT_Arc * insert(GT_Arc * e)
     {
+      follow_the_graph();
       auto p = index.contains_or_insert(e);
       return *p.first;
     }
@@ -296,7 +307,12 @@ namespace Aleph
       index.empty();
     }
 
-    /// Insert into the index all arcs currently present in the graph.
+    /** Insert into the index all arcs currently present in the graph.
+
+        If the graph got other contents by a swap or an assignment, empty
+        the index first, with `clear_index()`: the index then follows the
+        graph, which may have passed from undirected to directed or back.
+    */
     void build_index()
     {
       for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())

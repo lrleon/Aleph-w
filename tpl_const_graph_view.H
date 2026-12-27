@@ -853,6 +853,9 @@ namespace Aleph
     /** @brief The nodes connected to a node.
      *  @param[in] p a node of the graph.
      *  @return a list with the node at the other end of every arc of `p`.
+     *  @note The arcs of a node of a digraph are those that leave it: the
+     *        list has no node that only goes to `p`, which the graph gives,
+     *        and has one twice if two arcs go to it.
      *  @throw std::bad_alloc if there is no memory for the list.
      */
     [[nodiscard]] DynList<Node *> adjacent_nodes(Node *p) const

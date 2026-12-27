@@ -1375,6 +1375,42 @@ TYPED_TEST(DirectedGraphTest, MaxArc)
   EXPECT_DOUBLE_EQ(max->get_info(), 2.5);
 }
 
+// Every digraph of three nodes, with loops: the neighbors of a node are the
+// nodes that it goes to and those that go to it, each once. Those that come
+// from another node were left out, and those of parallel arcs came twice
+TYPED_TEST(DirectedGraphTest, TheNeighborsOfADigraphAreThoseOfBothDirections)
+{
+  using GT = std::remove_cvref_t<decltype(this->g)>;
+  for (unsigned arcs = 0; arcs < 512; ++arcs)
+    {
+      GT g;
+      typename GT::Node * p[3] = {g.insert_node(0), g.insert_node(1), g.insert_node(2)};
+      for (unsigned a = 0; a < 9; ++a)
+        if (arcs >> a & 1)
+          for (unsigned times = 0; times <= a % 2; ++times) // some of them are double
+            g.insert_arc(p[a / 3], p[a % 3], a);
+      for (unsigned i = 0; i < 3; ++i)
+        {
+          int times[3] = {0, 0, 0};
+          for (auto q : g.adjacent_nodes(p[i]))
+            ++times[q->get_info()];
+          for (unsigned j = 0; j < 3; ++j)
+            ASSERT_EQ(times[j], (arcs >> (3 * i + j) & 1) | (arcs >> (3 * j + i) & 1)) << arcs << ' ' << i << ' ' << j;
+        }
+    }
+}
+
+// In a graph that is not directed, a node goes once for each arc
+TEST(NeighborsOfAGraph, AnArcEachTime)
+{
+  ListGraph g;
+  auto p = g.insert_node(0), q = g.insert_node(1);
+  g.insert_arc(p, q, 1.0);
+  g.insert_arc(q, p, 2.0);
+  EXPECT_EQ(g.adjacent_nodes(p).size(), 2u);
+  EXPECT_EQ(g.adjacent_nodes(q).size(), 2u);
+}
+
 int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

@@ -36,6 +36,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <ahSort.H>
 #include <tpl_matgraph.H>
 #include <tpl_array.H>
 #include <tpl_graph.H>
@@ -1137,4 +1138,54 @@ TEST_F(MatGraphTestBase, AMatrixIsAssignedOnlyIfItsFilterIs)
     for (long j = 0; j < 4; ++j)
       arcs += std::as_const(copy)(i, j) != -1;
   EXPECT_EQ(arcs, 4); // two arcs, from both ends
+}
+
+// A node of another graph has no place in the matrix: its index is -1, and
+// an entry of it throws. The place where the search ends, that of another
+// node, was given instead
+TEST(MatrixOfNodes, ANodeOfAnotherGraphIsNotInIt)
+{
+  Array<IntGraph::Node *> nodes;
+  for (int i = 0; i < 9; ++i)
+    nodes.append(new IntGraph::Node(i));
+  // Those of odd places go to the graph, with others before, between and
+  // after them in memory
+  in_place_sort(nodes);
+  IntGraph g;
+  for (size_t i = 1; i < nodes.size(); i += 2)
+    g.insert_node(nodes(i));
+  for (size_t i = 3; i < nodes.size(); i += 2)
+    g.insert_arc(nodes(i - 2), nodes(i), 1);
+
+  Map_Matrix_Graph<IntGraph> map(g);
+  Matrix_Graph<IntGraph> mat(g, -1);
+  Ady_Mat<IntGraph, int> ady(g, -1);
+  Bit_Mat_Graph<IntGraph> bits(g);
+  const auto & const_ady = ady;
+  const auto & const_bits = bits;
+  for (size_t i = 0; i < nodes.size(); ++i)
+    {
+      const auto p = nodes(i);
+      const auto place = i % 2 == 1 ? static_cast<long long>(i / 2) : -1;
+      EXPECT_EQ(map(p), place) << i;
+      EXPECT_EQ(ady(p), place) << i;
+      EXPECT_EQ(bits(p), place) << i;
+      if (place >= 0)
+        continue;
+      for (const auto & [s, t] : {std::pair(p, nodes(3)), std::pair(nodes(3), p), std::pair(p, p)})
+        {
+          EXPECT_THROW((void) map(s, t), std::out_of_range) << i;
+          EXPECT_THROW((void) ady(s, t), std::out_of_range) << i;
+          EXPECT_THROW((void) const_ady(s, t), std::out_of_range) << i;
+          EXPECT_THROW((void) int(bits(s, t)), std::out_of_range) << i;
+          EXPECT_THROW((void) int(const_bits(s, t)), std::out_of_range) << i;
+        }
+    }
+  EXPECT_NE(map(nodes(1), nodes(3)), nullptr);
+
+  IntGraph empty;
+  Map_Matrix_Graph<IntGraph> none(empty);
+  EXPECT_EQ(none(nodes(0)), -1);
+  for (size_t i = 0; i < nodes.size(); i += 2)
+    delete nodes(i);
 }
