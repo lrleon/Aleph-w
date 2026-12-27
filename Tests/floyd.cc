@@ -48,6 +48,7 @@
 #include <vector>
 
 #include <tpl_graph_utils.H>
+#include <ahSort.H>
 #include <Floyd_Warshall.H>
 
 using namespace Aleph;
@@ -1065,4 +1066,37 @@ TEST(FloydLoops, ALoopAtTheBottomOfTheRangeIsANegativeCycle)
   g.insert_arc(a, a, numeric_limits<int>::lowest());
   Floyd_All_Shortest_Paths<Grafo> floyd(g);
   EXPECT_TRUE(floyd.has_negative_cycle());
+}
+
+// The weights 0.4 and -0.4 of a cycle of cost 0 round below it, and the path
+// from 0 to 2 goes round it without an end: it gives an error, and the other
+// paths are right. The answer depends on the order of the nodes in memory
+TEST(FloydRounding, ACycleOfCostZeroGivesAnErrorAndNotAnEndlessPath)
+{
+  using DGrafo = List_Digraph<Graph_Node<int>, Graph_Arc<double>>;
+  size_t errors = 0;
+  for (int order = 0; order < 6; ++order)
+    {
+      DGrafo g;
+      Array<DGrafo::Node *> nodes;
+      for (int i = 0; i < 3; ++i)
+        nodes.append(g.insert_node(i));
+      in_place_sort(nodes); // as the solver orders them
+      const int i = order / 2, j = (i + 1 + order % 2) % 3, k = 3 - i - j;
+      g.insert_arc(nodes(i), nodes(j), -0.4);
+      g.insert_arc(nodes(j), nodes(i), 0.4);
+      g.insert_arc(nodes(i), nodes(k), 0.1);
+      Floyd_All_Shortest_Paths<DGrafo> floyd(g);
+      ASSERT_FALSE(floyd.has_negative_cycle()) << order;
+      EXPECT_EQ(floyd.get_min_path(nodes(i), nodes(j)).size(), 2u) << order;
+      try
+        {
+          EXPECT_EQ(floyd.get_min_path(nodes(i), nodes(k)).size(), 2u) << order;
+        }
+      catch (const std::domain_error &)
+        {
+          ++errors;
+        }
+    }
+  EXPECT_GE(errors, 1u);
 }

@@ -439,7 +439,7 @@ private:
     while (true)  // remove block from stack until v is removed
       {
         auto p = pop_from_stack();
-        auto q = blk.insert_node(p->get_info());
+        auto q = insert_copy_of_node(blk, p);
         *q = *p;  // copy node content
         NODE_COOKIE(p) = NODE_COOKIE(q) = nullptr;
         GT::map_nodes(p, q);

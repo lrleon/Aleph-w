@@ -953,6 +953,29 @@ TEST(GraphUtilsDigraph, InvertDigraphPreservesIsolatedNodesAndMapsArcs)
   EXPECT_EQ(mapped_arc<TestDigraph>(mapped_arc<TestDigraph>(a01)), a01);
 }
 
+// The transposed graph of a digraph that is seen as its base is directed too:
+// it had each arc in the lists of its two ends
+TEST(GraphUtilsDigraph, InvertDigraphOfOneSeenAsItsBase)
+{
+  using Base = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  List_Digraph<Graph_Node<int>, Graph_Arc<int>> d;
+  auto a = d.insert_node(0), b = d.insert_node(1);
+  d.insert_node(2);
+  d.insert_arc(a, b, 5);
+  d.insert_arc(a, b, 6);
+  d.insert_arc(a, a, 7);
+  const Base & g = d;
+  auto expect_transposed = [&] (const Base & t)
+    {
+      EXPECT_TRUE(t.is_digraph());
+      EXPECT_EQ(t.get_num_nodes(), 3u);
+      EXPECT_EQ(t.get_num_arcs(mapped_node<Base>(a)), 1u);
+      EXPECT_EQ(t.get_num_arcs(mapped_node<Base>(b)), 2u);
+    };
+  expect_transposed(invert_digraph(g));
+  expect_transposed(Invert_Digraph<Base>(Dft_Show_Arc<Base>())(g));
+}
+
 TEST(GraphUtilsDigraph, InvertDigraphRejectsUndirectedGraphs)
 {
   Graph g;

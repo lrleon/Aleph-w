@@ -208,6 +208,9 @@ class Test_Hamiltonian_Sufficiency
   {
     assert(not g.is_digraph());
 
+    if (g.get_num_nodes() < 3) // a filter only takes nodes away
+      return false;
+
     const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
     const size_t n = simple.num_nodes();
 
@@ -256,6 +259,9 @@ class Test_Hamiltonian_Sufficiency
   bool test_digraph(GT & g)
   {
     assert(g.is_digraph());
+
+    if (g.get_num_nodes() < 3) // a filter only takes nodes away
+      return false;
 
     const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
     const size_t n = simple.num_nodes();
@@ -380,6 +386,9 @@ class Test_Dirac_Condition
   {
     assert(not g.is_digraph());
 
+    if (g.get_num_nodes() < 3) // a filter only takes nodes away
+      return false;
+
     const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
     const size_t n = simple.num_nodes();
 
@@ -408,6 +417,9 @@ class Test_Dirac_Condition
   bool test_digraph(GT & g)
   {
     assert(g.is_digraph());
+
+    if (g.get_num_nodes() < 3) // a filter only takes nodes away
+      return false;
 
     const hamiltonian_detail::Simple_Graph<GT, SN, SA> simple(g, sn.get(), sa.get());
     const size_t n = simple.num_nodes();
@@ -463,12 +475,19 @@ public:
    * @param g The graph
    * @return The minimum degree required (⌈n/2⌉), where n is the number
    *         of nodes that the filter shows
+   *
+   * @note It takes O(1) without a filter of the nodes, and O(V) with one,
+   *       which it does not copy
    */
   size_t min_required_degree(GT & g) const
   {
     size_t n = 0;
-    for (Node_Iterator<GT, SN> it(g, sn.get()); it.has_curr(); it.next_ne())
-      ++n;
+    if constexpr (std::is_same_v<SN, Dft_Show_Node<GT>>)
+      n = g.get_num_nodes();
+    else
+      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        if (sn.get()(it.get_curr_ne()))
+          ++n;
     return (n + 1) / 2;
   }
 

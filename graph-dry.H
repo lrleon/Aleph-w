@@ -2854,8 +2854,18 @@ public:
       For undirected graphs, returns all connected nodes.
       For directed graphs, returns the union of in-nodes and out-nodes.
       
+      A digraph keeps each arc only in the list of its source: it walks all
+      its arcs, and gives each node once, first those that `p` goes to. In
+      an undirected graph, a node goes as many times as the arcs that join
+      it to `p`.
+
       @param p node from which to get neighbors
       @return list of all adjacent nodes (without duplicates for digraphs)
+      @throw std::bad_alloc if there is not enough memory
+
+      @par Complexity
+      O(d) in an undirected graph, with d the arcs of `p`; O(E log V) in a
+      digraph
       
       @par Example:
       @code
@@ -2865,8 +2875,23 @@ public:
   DynList<Node*> adjacent_nodes(Node *p) const
   {
     DynList<Node*> result;
-    for_each_arc(p, [this, p, &result](Arc *a) {
-      result.append(get_connected_node(a, p));
+    if (not is_digraph())
+      {
+        for_each_arc(p, [this, p, &result](Arc *a) {
+          result.append(get_connected_node(a, p));
+        });
+        return result;
+      }
+
+    DynSetTree<Node*> seen;
+    auto add = [&seen, &result](Node *q) {
+      if (seen.insert(q) != nullptr)
+        result.append(q);
+    };
+    for_each_arc(p, [this, &add](Arc *a) { add(get_tgt_node(a)); });
+    for_each_arc([this, p, &add](Arc *a) {
+      if (get_tgt_node(a) == p)
+        add(get_src_node(a));
     });
     return result;
   }

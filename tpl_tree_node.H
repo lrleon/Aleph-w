@@ -571,7 +571,7 @@ public:
 
     if (this->is_leaf())
       {
-        assert(CHILD_LIST(this)->is_empty() and SIBLING_LIST(this)->is_empty());
+        assert(CHILD_LIST(this)->is_empty()); // it may have other trees beside
         this->set_is_leaf(false);
         CHILD_LIST(this)->splice(CHILD_LIST(tree));
       }
@@ -1174,10 +1174,10 @@ inline void forest_preorder_traversal(Node *root, void (*visitFct)(Node *, int, 
 {
   ah_domain_error_if(not root->is_root()) << "root is not root";
 
-  for (/* nothing */; root != nullptr; root = root->get_right_tree())
+  for (int index = 0; root != nullptr; root = root->get_right_tree(), ++index)
     {
       assert(root->is_root());
-      __tree_preorder_traversal(root, 0, 0, visitFct);
+      __tree_preorder_traversal(root, 0, index, visitFct);
     }
 }
 
@@ -1287,10 +1287,10 @@ inline void forest_postorder_traversal(Node *root, void (*visitFct)(Node *, int,
 
   ah_domain_error_if(not root->is_root()) << "root is not root";
 
-  for (/* nothing */; root not_eq nullptr; root = root->get_right_sibling())
+  for (int index = 0; root != nullptr; root = root->get_right_sibling(), ++index)
     {
       assert(root->is_root());
-      __tree_postorder_traversal(root, 0, 0, visitFct);
+      __tree_postorder_traversal(root, 0, index, visitFct);
     }
 }
 

@@ -165,7 +165,7 @@ class Find_Depth_First_Spanning_Tree
     ARC_BITS(garc).set_bit(Spanning_Tree, true);
 
     // Create corresponding node in tree and establish mapping
-    auto tree_tgt_node = tptr->insert_node(gnode->get_info());
+    auto tree_tgt_node = insert_copy_of_node(*tptr, gnode);
     GT::map_nodes(gnode, tree_tgt_node);
 
     // Create corresponding arc in tree and establish mapping
@@ -249,7 +249,7 @@ class Find_Depth_First_Spanning_Tree
     NODE_BITS(gnode).set_bit(Spanning_Tree, true);
   
     // Create root node in tree and establish mapping
-    auto tnode = tree.insert_node(gnode->get_info()); 
+    auto tnode = insert_copy_of_node(tree, gnode);
     GT::map_nodes(gnode, tnode);
   
     // Explore all adjacent arcs via DFS
@@ -438,7 +438,7 @@ class Find_Breadth_First_Spanning_Tree
 
     // Create root node in tree and establish mapping; the cookie is
     // cleared, else the mapping would compose with a former tree
-    auto tp = tree.insert_node(gp->get_info());
+    auto tp = insert_copy_of_node(tree, gp);
     NODE_BITS(gp).set_bit(Spanning_Tree, true); // Mark as visited
     NODE_COOKIE(gp) = nullptr;
     GT::map_nodes(gp, tp);
@@ -471,7 +471,7 @@ class Find_Breadth_First_Spanning_Tree
 
         // Create new node in tree and establish mapping. It is marked only
         // then: if the insertion throws, the guard clears its cookie
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         NODE_BITS(gtgt).set_bit(Spanning_Tree, true);
         NODE_COOKIE(gtgt) = nullptr;
         GT::map_nodes(gtgt, ttgt);

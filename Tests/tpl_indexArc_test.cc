@@ -201,3 +201,34 @@ TEST(IndexArc, ConstructorWithFilterOnlyIndexesMatchingArcs)
   // But the arc is in the graph.
   EXPECT_EQ(Aleph::search_arc(g, n1, n2), a12);
 }
+
+// The index is of the graph, and the graph may take the contents of one of
+// the other kind through its base: emptied before, and built again after,
+// the index follows it. It kept the direction that the graph had at first
+TEST(IndexArc, FollowsAGraphThatTakesOtherContents)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  Graph g;
+  Digraph<Graph> d;
+  Graph & base = d;
+  auto p = g.insert_node(1), q = g.insert_node(2);
+  auto pq = g.insert_arc(p, q, 12);
+  auto r = d.insert_node(10), s = d.insert_node(20);
+  auto rs = d.insert_arc(r, s, 1), sr = d.insert_arc(s, r, 2);
+
+  IndexArc<Graph> of_g(g), of_base(base);
+  EXPECT_EQ(of_g.search(q, p), pq);
+  EXPECT_EQ(of_base.search(s, r), sr);
+  of_g.clear_index();
+  of_base.clear_index();
+  g.swap(base);
+  of_g.build_index();
+  of_base.build_index();
+
+  EXPECT_EQ(of_g.size(), 2u);
+  EXPECT_EQ(of_g.search(r, s), rs);
+  EXPECT_EQ(of_g.search(s, r), sr);
+  EXPECT_EQ(of_base.size(), 1u);
+  EXPECT_EQ(of_base.search(p, q), pq);
+  EXPECT_EQ(of_base.search(q, p), pq);
+}

@@ -86,6 +86,7 @@
 #include <tpl_graph_utils.H>
 #include <tpl_dfs_stack.H>
 #include <Tarjan.H>
+#include <Negative_Cycles.H>
 #include <ah-errors.H>
 #include <ah_init_guard.H>
 #include <cookie_guard.H>
@@ -114,6 +115,11 @@ namespace Aleph {
       negative, as an arc and its residual, of opposite weights, in a
       residual network. A node without a distance takes any sum that is
       below max(), as without a tolerance.
+      Without a tolerance, the rounding may lower a node through a cycle of
+      cost zero: with arcs of 0.1 to a node, and of 0.4 and -0.4 that go and
+      come back to it, 0.1 + 0.4 - 0.4 is below 0.1. The parents then make a
+      cycle, and get_distance() and get_min_path() throw
+      `std::domain_error` for its nodes, and for those beyond it.
     - `Ait`: Arc iterator template for traversing all arcs.
     - `NAit`: Node arc iterator template for traversing arcs from a node.
     - `SA`: Arc filter for the internal iterators.
@@ -501,10 +507,11 @@ public:
       @note This is automatically called at the start of each paint/compute
             operation, so explicit calls are usually not needed.
 
-      @throw anything that the arc filter throws, while it clears the bits
-             of a painting.
+      @note It visits every arc, whether the filter shows it or not, and
+            does not call the filter, whose answer may have changed since
+            the painting.
    */
-  void clear() noexcept(nothrow_arc_filter_v<GT, SA>)
+  void clear() noexcept
   {
     if (painted_)
       {
@@ -512,7 +519,7 @@ public:
         for (typename GT::Node_Iterator it(g_); it.has_curr(); it.next_ne())
           NODE_BITS(it.get_curr()).set_bit(Aleph::Spanning_Tree, false);
 
-        for (Ait<GT, SA> it(g_, sa_); it.has_curr(); it.next_ne())
+        for (typename GT::Arc_Iterator it(g_); it.has_curr(); it.next_ne())
           ARC_BITS(it.get_curr()).set_bit(Aleph::Spanning_Tree, false);
       }
 
@@ -758,14 +765,60 @@ private:
     return arc == nullptr ? nullptr : g_.get_src_node(arc);
   }
 
-  /** A cycle of the graph of the predecessors, the arcs of the last
-      relaxations, as a path of its arcs; empty if there is none. Every cycle
-      of that graph is negative: the relaxation of its last arc made its end
-      lower than the sum of the weights from it. The search goes back from
-      relaxed_ first, and then from each node, each walk marking the nodes
-      that it reaches.
+  /** Whether the weights of the cycle of the predecessors through c add up
+      below 0; only a floating sum may not. The sum is exact: the rounded one
+      of -1, -0.4, 0.4 and 1 is 0 or below it, by the order of the arcs.
+
+      To a sum below 0 it adds a weight that is not, and to another one a
+      weight below 0, so that no sum on the way goes beyond the type: with
+      1e308, 1e308, -1.1e308 and -1.1e308 it goes to -1.1e308, to -1e307, to
+      9e307 and to -2e307. When there is no such weight left, the others do
+      not change the sign.
+
+      @throw bad_alloc if there is not enough memory
   */
-  Path<GT> cycle_of_predecessors()
+  bool costs_less_than_zero(Node *c)
+  {
+    if constexpr (std::is_floating_point_v<Distance_Type>)
+      {
+        DynList<Distance_Type> below, others;
+        Node *p = c;
+        do
+          {
+            const Distance_Type w = dist_(arcs_(idx(p)));
+            (w < 0 ? below : others).insert(w);
+            p = pred_node(p);
+          }
+        while (p != c);
+
+        negative_cycles_detail::Exact_Sum<Distance_Type> sum;
+        while (true)
+          {
+            const bool negative = sum.sign() < 0;
+            DynList<Distance_Type> &next = negative ? others : below;
+            if (next.is_empty())
+              return negative;
+            if (const Distance_Type w = next.remove_first(); not sum.add(w))
+              return w < 0;  // an infinite weight, which decides
+          }
+      }
+    else
+      return true;
+  }
+
+  /** A cycle of the graph of the predecessors, the arcs of the last
+      relaxations, as a path of its arcs; empty if there is none. A cycle of
+      that graph is negative, as the relaxation of its last arc made its end
+      lower than the sum of the weights from it, but for the rounding of a
+      floating sum: 0.1 + 0.4 - 0.4 is below 0.1, and the cycle of 0.4 and
+      -0.4 costs 0. The search goes back from relaxed_ first, and then from
+      each node, each walk marking the nodes that it reaches, up to the
+      first cycle whose weights add up below 0.
+
+      @param[in] any whether, without such a cycle, it gives the first one
+                 that it found
+  */
+  Path<GT> cycle_of_predecessors(const bool any)
   {
     for (typename GT::Node_Iterator it(g_); it.has_curr(); it.next_ne())
       mark(it.get_curr()) = 0;
@@ -785,10 +838,24 @@ private:
         return p != nullptr and mark(p) == walk ? p : nullptr;
       };
 
-    Node *c = relaxed_ == nullptr ? nullptr : cycle_reached_from(relaxed_);
+    Node *c = nullptr, *first = nullptr;
+    auto search_from = [&](Node *v)
+      {
+        Node *p = cycle_reached_from(v);
+        if (p == nullptr)
+          return;
+        if (first == nullptr)
+          first = p;
+        if (costs_less_than_zero(p))
+          c = p;
+      };
+    if (relaxed_ != nullptr)
+      search_from(relaxed_);
     for (typename GT::Node_Iterator it(g_); c == nullptr and it.has_curr(); it.next_ne())
-      c = cycle_reached_from(it.get_curr());
+      search_from(it.get_curr());
 
+    if (c == nullptr and any)
+      c = first;
     if (c == nullptr)
       return Path<GT>(g_);
 
@@ -811,7 +878,7 @@ private:
   /// The witness of a negative cycle that the last pass found
   Path<GT> negative_cycle_witness()
   {
-    Path<GT> ret = cycle_of_predecessors();
+    Path<GT> ret = cycle_of_predecessors(true);
     if (ret.is_empty())
       {
         WARNING(
@@ -1014,7 +1081,7 @@ private:
             put_in_queue(q, sentinel);
             if (i >= threshold)  // must I search negative cycles?
               {
-                ret = cycle_of_predecessors();
+                ret = cycle_of_predecessors(false);
                 if (not ret.is_empty())  // negative cycle found?
                   {
                     guard.release();
@@ -1221,8 +1288,9 @@ public:
 
       @param[in] node The destination node.
       @return The accumulated distance from the start node to node.
-      @throw std::domain_error if the graph has not been previously painted
-             or if the node is unreachable.
+      @throw std::domain_error if the graph has not been previously painted,
+             if the node is unreachable, or if the parents make a cycle by
+             the rounding of floating weights (see the class).
    */
   Distance_Type get_distance(typename GT::Node *node)
   {
@@ -1233,8 +1301,12 @@ public:
 
     // The arcs of the path, from node up to the start
     Dfs_Stack<Arc *> path;
+    const size_t n = g_.get_num_nodes();
+    size_t steps = 0;
     for (auto curr = node; curr != s_; )
       {
+        ah_domain_error_if(++steps == n) // a path has at most n - 1 arcs
+          << "Bellman_Ford::get_distance(): the parents make a cycle, by the rounding of the weights";
         auto parent = static_cast<Node *>(NODE_COOKIE(curr));
         ah_domain_error_if(parent == nullptr) << "Node is not reachable from start node";
 
@@ -1281,7 +1353,7 @@ public:
     for (typename GT::Node_Iterator it(g_); it.has_curr(); it.next_ne())
       {
         auto gp = it.get_curr();
-        auto tp = tree.insert_node(gp->get_info());
+        auto tp = insert_copy_of_node(tree, gp);
         table.insert(gp, tp);
       }
 
@@ -1355,7 +1427,9 @@ public:
       @param[in] end The destination node.
       @param[out] path Path where the shortest path will be stored.
       @return The total cost of the path.
-      @throw std::domain_error if the graph has not been previously painted.
+      @throw std::domain_error if the graph has not been previously painted,
+             or if the parents make a cycle by the rounding of floating
+             weights (see the class).
    */
   Distance_Type get_min_path(typename GT::Node *end, Path<GT> &path)
   {

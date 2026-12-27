@@ -178,6 +178,7 @@ namespace Aleph
     {
       ah_domain_error_if(g.is_digraph()) << "g is a digraph";
 
+      painted = false; // until the end, which an exception may not reach
       g.reset_bit_arcs(Aleph::Spanning_Tree); // clear arc marking bits
       Operate_On_Nodes<GT, Init_Node>()(g, Init_Node());
 
@@ -252,7 +253,7 @@ namespace Aleph
       for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto gp = it.get_curr();
-          auto tp = tree.insert_node(gp->get_info());
+          auto tp = insert_copy_of_node(tree, gp);
           GT::map_nodes(gp, tp);
         }
 

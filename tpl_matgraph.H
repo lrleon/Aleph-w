@@ -127,7 +127,28 @@ template <typename GT>
 [[nodiscard]] inline long
 node_index(const DynArray<typename GT::Node*>& nodes, long n, typename GT::Node* p)
 {
-  return Aleph::binary_search(nodes, p, 0, n - 1);
+  // The search gives the place where p would go if it is not there
+  const auto i = Aleph::binary_search(nodes, p, 0, n - 1);
+  return i >= 0 and i < n and nodes.access(i) == p ? i : -1;
+}
+
+/**
+ * @brief Find index of a node that must be in the sorted array.
+ * @tparam GT Graph type
+ * @tparam Size Type of the number of nodes, signed or not
+ * @param nodes Sorted array of node pointers
+ * @param n Number of nodes
+ * @param p Node pointer to find
+ * @return Index of node
+ * @throw std::out_of_range if the node is not in the array
+ */
+template <typename GT, typename Size>
+[[nodiscard]] inline auto
+index_of_node(const DynArray<typename GT::Node*>& nodes, Size n, typename GT::Node* p)
+{
+  const auto i = matgraph_detail::node_index<GT>(nodes, n, p);
+  ah_out_of_range_error_if(i < 0) << "The node is not of the graph of the matrix";
+  return i;
 }
 
 /**
@@ -351,7 +372,7 @@ public:
   /**
    * @brief Get index of node.
    * @param node Node pointer
-   * @return Index of node in matrix
+   * @return Index of node in matrix, or -1 if it is not of the graph
    * @note O(log n) binary search
    */
   [[nodiscard]] long operator()(Node* node) const
@@ -364,14 +385,15 @@ public:
    * @param src_node Source node
    * @param tgt_node Target node
    * @return Arc pointer, or nullptr if no arc exists
+   * @throw std::out_of_range if a node is not of the graph
    * @note O(log n) for each node lookup
    */
   [[nodiscard]] Arc* operator()(Node* src_node, Node* tgt_node) const
   {
     Mat_Entry* entry = matgraph_detail::read_matrix<Mat_Entry>(
       mat,
-      matgraph_detail::node_index<GT>(nodes, num_nodes, src_node),
-      matgraph_detail::node_index<GT>(nodes, num_nodes, tgt_node),
+      matgraph_detail::index_of_node<GT>(nodes, num_nodes, src_node),
+      matgraph_detail::index_of_node<GT>(nodes, num_nodes, tgt_node),
       num_nodes);
     return entry ? entry->arc : nullptr;
   }
@@ -444,13 +466,13 @@ Map_Matrix_Graph<GT, SA>::copy_list_graph(GT& g)
   for (typename GT::Node_Iterator nit(g); nit.has_curr(); nit.next_ne())
     {
       Node* src = nit.get_current_node_ne();
-      const long src_idx = matgraph_detail::node_index<GT>(nodes, num_nodes, src);
+      const long src_idx = matgraph_detail::index_of_node<GT>(nodes, num_nodes, src);
 
       for (Node_Arc_Iterator<GT, SA> ait(src, sa); ait.has_curr(); ait.next_ne())
         {
           Arc* arc = ait.get_current_arc_ne();
           Node* tgt = g.get_connected_node(arc, src);
-          const long tgt_idx = matgraph_detail::node_index<GT>(nodes, num_nodes, tgt);
+          const long tgt_idx = matgraph_detail::index_of_node<GT>(nodes, num_nodes, tgt);
           matgraph_detail::write_matrix<Mat_Entry>(mat, src_idx, tgt_idx, num_nodes, Mat_Entry(arc));
         }
     }
@@ -811,7 +833,7 @@ public:
   /**
    * @brief Get index of node.
    * @param node Node pointer
-   * @return Index in matrix
+   * @return Index in matrix, or -1 if the node is not of the graph
    * @note O(log n) binary search
    */
   [[nodiscard]] long operator()(Node* node) const
@@ -849,12 +871,13 @@ public:
    * @param src Source node
    * @param tgt Target node
    * @return Reference to entry
+   * @throw std::out_of_range if a node is not of the graph
    * @note O(log n) for each node lookup
    */
   [[nodiscard]] Entry_Type& operator()(Node* src, Node* tgt)
   {
-    return (*this)(matgraph_detail::node_index<GT>(nodes, num_nodes, src),
-                   matgraph_detail::node_index<GT>(nodes, num_nodes, tgt));
+    return (*this)(matgraph_detail::index_of_node<GT>(nodes, num_nodes, src),
+                   matgraph_detail::index_of_node<GT>(nodes, num_nodes, tgt));
   }
 
   /**
@@ -862,12 +885,13 @@ public:
    * @param src Source node
    * @param tgt Target node
    * @return Entry value, or null_value() if not set
+   * @throw std::out_of_range if a node is not of the graph
    * @note O(log n) for each node lookup
    */
   [[nodiscard]] const Entry_Type& operator()(Node* src, Node* tgt) const
   {
-    return (*this)(matgraph_detail::node_index<GT>(nodes, num_nodes, src),
-                   matgraph_detail::node_index<GT>(nodes, num_nodes, tgt));
+    return (*this)(matgraph_detail::index_of_node<GT>(nodes, num_nodes, src),
+                   matgraph_detail::index_of_node<GT>(nodes, num_nodes, tgt));
   }
 
   /// Get reference to underlying graph
@@ -1281,7 +1305,7 @@ public:
   /**
    * @brief Get index of node.
    * @param node Node pointer
-   * @return Index in matrix
+   * @return Index in matrix, or -1 if the node is not of the graph
    * @throw std::domain_error if no graph associated
    */
   [[nodiscard]] long operator()(Node* node) const
@@ -1303,24 +1327,26 @@ public:
     return Proxy(const_cast<Bit_Mat_Graph&>(*this), i, j);
   }
 
-  /// Access bit by node pointers
+  /// Access bit by node pointers. Throw `std::out_of_range` if a node is
+  /// not of the graph
   Proxy operator()(Node* src_node, Node* tgt_node)
   {
     ah_domain_error_if(lgraph == nullptr)
       << "No graph associated with bit matrix";
     return Proxy(*this,
-                 matgraph_detail::node_index<GT>(nodes, n, src_node),
-                 matgraph_detail::node_index<GT>(nodes, n, tgt_node));
+                 matgraph_detail::index_of_node<GT>(nodes, n, src_node),
+                 matgraph_detail::index_of_node<GT>(nodes, n, tgt_node));
   }
 
-  /// Access bit by node pointers (const)
+  /// Access bit by node pointers (const). Throw `std::out_of_range` if a
+  /// node is not of the graph
   Proxy operator()(Node* src_node, Node* tgt_node) const
   {
     ah_domain_error_if(lgraph == nullptr)
       << "No graph associated with bit matrix";
     return Proxy(const_cast<Bit_Mat_Graph&>(*this),
-                 matgraph_detail::node_index<GT>(nodes, n, src_node),
-                 matgraph_detail::node_index<GT>(nodes, n, tgt_node));
+                 matgraph_detail::index_of_node<GT>(nodes, n, src_node),
+                 matgraph_detail::index_of_node<GT>(nodes, n, tgt_node));
   }
 };
 

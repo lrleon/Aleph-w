@@ -700,7 +700,7 @@ components as well as the cross arcs.
  @param[out] cut_graph the cut graph
  @param[out] cross_arc_list the list of cross arcs; that is, the
  arcs that go from a cut node to a connected component. These arcs
- do not belong to the cut graph.
+ do not belong to the cut graph. What the list had before goes away.
 
  \throw logic_error if the graph has not been previously painted.
      */
@@ -710,6 +710,7 @@ components as well as the cross arcs.
       ah_logic_error_if(state != Painted) << "Graph is not painted";
 
       clear_graph(cut_graph);
+      cross_arc_list.empty();
 
       // Traverse the cut-node list and insert them into cut_graph
       for (typename DynDlist<typename GT::Node *>::Iterator it(*list_ptr);
@@ -769,9 +770,10 @@ components as well as the cross arcs.
         block.
 
         \param[out] block_list list of graphs where mapped copies of connected
-        components will be stored.
+        components will be stored; what it had before goes away.
         \param[out] cut_graph mapped cut graph.
-        \param[out] cross_arc_list list of cross arcs.
+        \param[out] cross_arc_list list of cross arcs; what it had before
+        goes away.
         \throw bad_alloc if there is not enough memory.
         \throw logic_error if cut nodes have not been computed.
     */
@@ -801,6 +803,7 @@ components as well as the cross arcs.
       blocks.reserve(num_blocks);
 
       // Create an ordered list of empty components by color i
+      block_list.empty();
       for (long i = 0; i < num_blocks; ++i)
         blocks.access(i) = &block_list.append(GT());
 

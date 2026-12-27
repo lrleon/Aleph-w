@@ -554,6 +554,31 @@ TEST_F(GraphCopyTest, MoveOperationsAreNoexcept)
   EXPECT_TRUE(std::is_nothrow_move_assignable<GraphCopyWithMapping<TestGraph>>::value);
 }
 
+// The assignment exchanges the graphs with their maps: the map of what this
+// had went away, and its graph stayed without it
+TEST_F(GraphCopyTest, MoveAssignmentExchangesTheMapsToo)
+{
+  TestGraph one, two;
+  auto p = one.insert_node(1), q = one.insert_node(2), r = two.insert_node(3);
+  GraphCopyWithMapping<TestGraph> a(one), b(two);
+  a = std::move(b);
+  EXPECT_EQ(a.get_graph().get_num_nodes(), 1u);
+  EXPECT_EQ(b.get_graph().get_num_nodes(), 2u);
+  ASSERT_NE(a.get_copy(r), nullptr);
+  EXPECT_EQ(a.get_copy(r)->get_info(), 3);
+  EXPECT_THROW((void) a.get_copy(p), std::domain_error); // it is of the other one
+  EXPECT_THROW((void) b.get_copy(r), std::domain_error);
+  ASSERT_NE(b.get_copy(p), nullptr);
+  ASSERT_NE(b.get_copy(q), nullptr);
+  EXPECT_EQ(b.get_copy(p)->get_info(), 1);
+  EXPECT_EQ(b.get_copy(q)->get_info(), 2);
+
+  auto & same = b;
+  b = std::move(same);
+  EXPECT_EQ(b.get_graph().get_num_nodes(), 2u);
+  EXPECT_NE(b.get_copy(p), nullptr);
+}
+
 // ==================== Main ====================
 
 int main(int argc, char **argv)

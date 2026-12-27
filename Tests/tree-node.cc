@@ -1176,3 +1176,50 @@ TEST(Tree_Node, get_parent_of_every_child)
 
   destroy_tree(nodes[0]);
 }
+
+// The visit gets the place of each node among its siblings, also that of
+// each tree of a forest, for which it got 0
+TEST(ForestTraversal, TheVisitGetsThePlaceOfEachTree)
+{
+  auto t0 = new Tree_Node<int>(0), t1 = new Tree_Node<int>(1), t2 = new Tree_Node<int>(2);
+  t0->insert_rightmost_child(new Tree_Node<int>(10));
+  t0->insert_rightmost_child(new Tree_Node<int>(11));
+  t2->insert_rightmost_child(new Tree_Node<int>(20));
+  t0->insert_tree_to_right(t2);
+  t0->insert_tree_to_right(t1);
+
+  struct Visit
+  {
+    int key, level, index;
+
+    bool operator==(const Visit &) const = default;
+  };
+  static std::vector<Visit> visits; // std-interop: compared as a whole
+  auto visit = [] (Tree_Node<int> * p, int level, int index) { visits.push_back({p->get_key(), level, index}); };
+  visits.clear();
+  forest_preorder_traversal(t0, +visit);
+  EXPECT_TRUE((visits == std::vector<Visit>{{0, 0, 0}, {10, 1, 0}, {11, 1, 1}, {1, 0, 1}, {2, 0, 2}, {20, 1, 0}})); // std-interop: as above
+  visits.clear();
+  forest_postorder_traversal(t0, +visit);
+  EXPECT_TRUE((visits == std::vector<Visit>{{10, 1, 0}, {11, 1, 1}, {0, 0, 0}, {1, 0, 1}, {20, 1, 0}, {2, 0, 2}})); // std-interop: as above
+  destroy_forest(t0);
+}
+
+// A root without children takes a subtree beside other trees of its forest;
+// an assertion stopped it
+TEST(TreeNodeJoin, ALeafOfAForestTakesATree)
+{
+  for (const bool first : {true, false})
+    {
+      auto left = new Tree_Node<int>(0), right = new Tree_Node<int>(1);
+      left->insert_tree_to_right(right);
+      auto root = first ? left : right;
+      auto tree = new Tree_Node<int>(2);
+      tree->insert_rightmost_child(new Tree_Node<int>(3));
+      root->join(tree);
+      EXPECT_EQ(left->get_right_tree(), right);
+      ASSERT_NE(root->get_left_child(), nullptr);
+      EXPECT_FALSE(root->is_leaf());
+      destroy_forest(left);
+    }
+}

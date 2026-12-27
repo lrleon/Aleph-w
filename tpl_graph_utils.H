@@ -1204,7 +1204,7 @@ namespace Aleph {
       // another algorithm may have left something in it
       [[gnu::always_inline]] static void insert_image(GT & sgr, typename GT::Node * p)
       {
-        typename GT::Node * sg_p = sgr.insert_node(p->get_info());
+        typename GT::Node * sg_p = insert_copy_of_node(sgr, p);
         NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
         GT::map_nodes(p, sg_p);
       }
@@ -1325,7 +1325,7 @@ namespace Aleph {
 
     NODE_BITS(gnode).set_bit(Spanning_Tree, true);
   
-    auto tnode = tree.insert_node(gnode->get_info()); 
+    auto tnode = insert_copy_of_node(tree, gnode);
     GT::map_nodes(gnode, tnode);
   
     for (auto it = g.get_arc_it(gnode); it.has_curr(); it.next_ne())
@@ -1403,7 +1403,7 @@ namespace Aleph {
         NODE_BITS(p).set_bit(Spanning_Tree, true);
         ARC_BITS(a).set_bit(Spanning_Tree, true);
 
-        auto tree_tgt_node = tr.insert_node(p->get_info());
+        auto tree_tgt_node = insert_copy_of_node(tr, p);
         GT::map_nodes(p, tree_tgt_node);
 
         auto tarc = tr.insert_arc(t, tree_tgt_node, a->get_info());
@@ -1609,7 +1609,7 @@ namespace Aleph {
                       tsrc = pair_ptr->second;
                     else
                       {
-                        tsrc = ret.insert_node(gsrc->get_info());
+                        tsrc = insert_copy_of_node(ret, gsrc);
                         table.insert(gsrc, tsrc);
                         NODE_COOKIE(tsrc) = gsrc;
                       }
@@ -1620,7 +1620,7 @@ namespace Aleph {
                       ttgt = pair_ptr->second;
                     else
                       {
-                        ttgt = ret.insert_node(gtgt->get_info());
+                        ttgt = insert_copy_of_node(ret, gtgt);
                         table.insert(gtgt, ttgt);
                         NODE_COOKIE(ttgt) = gtgt;
                       }
@@ -2378,12 +2378,13 @@ namespace Aleph {
     g.reset_nodes();
     g.reset_arcs();
     GT gi;
+    gi.set_digraph(true);  // GT may be the base of a digraph
 
     // Copy all nodes first so isolated vertices are preserved.
     for (auto it = g.get_node_it(); it.has_curr(); it.next_ne())
       {
         auto gp = it.get_curr();
-        auto ip = gi.insert_node(gp->get_info());
+        auto ip = insert_copy_of_node(gi, gp);
         GT::map_nodes(gp, ip);
       }
 
@@ -2444,12 +2445,13 @@ namespace Aleph {
       g.reset_nodes();
       g.reset_arcs();
       GT gi;
+      gi.set_digraph(true);  // GT may be the base of a digraph
 
       // Copy all nodes first so isolated vertices are preserved.
       for (auto it = g.get_node_it(); it.has_curr(); it.next_ne())
         {
           auto gp = it.get_curr();
-          auto ip = gi.insert_node(gp->get_info());
+          auto ip = insert_copy_of_node(gi, gp);
           GT::map_nodes(gp, ip);
         }
 
@@ -2573,6 +2575,9 @@ namespace Aleph {
       @return The total cost of the path.
       @throw std::invalid_argument If `s` or `end` is null.
       @throw std::domain_error If the cookies do not lead from `end` to `s`.
+             They may go round a cycle: with floating weights, the rounding
+             of a cycle of cost zero, as that of 0.4 and -0.4, may take it
+             below zero, and Bellman-Ford then gives parents that make it.
       @throw std::bad_alloc If there is not enough memory.
   */
   template <AlephGraph GT, ArcDistance<GT> Distance = Dft_Dist<GT>>
@@ -2597,9 +2602,13 @@ namespace Aleph {
     // Build path from end to start following cookies, collecting arcs
     DynList<std::pair<typename GT::Node*, typename GT::Arc*>> node_arc_list;
 
+    const size_t n = path.get_graph().get_num_nodes();
+    size_t steps = 0;
     auto curr = end;
     while (curr != s)
       {
+        ah_domain_error_if(++steps == n) // a path has at most n - 1 arcs
+          << "get_min_path(): the cookies make a cycle";
         auto prev = static_cast<typename GT::Node *>(NODE_COOKIE(curr));
         ah_domain_error_if(prev == nullptr)
           << "get_min_path(): broken cookie chain (nullptr)";

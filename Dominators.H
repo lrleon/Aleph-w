@@ -462,7 +462,7 @@ namespace Aleph
       Array<Node *> tree_nodes(num_reachable, nullptr);
       for (long i = 0; i < num_reachable; ++i)
         {
-          auto tn = tree.insert_node(vertex[i]->get_info());
+          auto tn = insert_copy_of_node(tree, vertex[i]);
           NODE_COOKIE(vertex[i]) = nullptr; // else it would compose with a former tree
           GT::map_nodes(vertex[i], tn);
           tree_nodes[i] = tn;
@@ -906,7 +906,7 @@ namespace Aleph
         {
           auto [rev_n, rev_id] = it.get_curr();
           auto orig = to_orig(rev_n);
-          auto tn = tree.insert_node(orig->get_info());
+          auto tn = insert_copy_of_node(tree, orig);
           NODE_COOKIE(orig) = nullptr;
           GT::map_nodes(orig, tn);
           orig_to_tree.insert(orig, tn);

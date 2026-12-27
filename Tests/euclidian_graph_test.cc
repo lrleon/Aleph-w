@@ -11,6 +11,19 @@
 #include <gtest/gtest.h>
 #include <tpl_euclidian_graph.H>
 #include <point.H>
+#include <AStar.H>
+#include <Bellman_Ford.H>
+#include <Dijkstra.H>
+#include <Dominators.H>
+#include <Johnson.H>
+#include <Kruskal.H>
+#include <Prim.H>
+#include <Tarjan.H>
+#include <kosaraju.H>
+#include <tpl_components.H>
+#include <tpl_cut_nodes.H>
+#include <tpl_graph_utils.H>
+#include <tpl_spanning_tree.H>
 
 using namespace Aleph;
 
@@ -510,6 +523,7 @@ TEST_F(EuclidianGraphTest, AGraphAndADigraphDoNotSwap)
   EXPECT_EQ(lists.get_num_arcs(q), 0u);
   EXPECT_TRUE(q->get_position() == Point(3, 4));
   static_assert(not can_swap<EDigraph, List_Graph<ENode, EArc>>);
+  static_assert(not can_swap<List_Graph<ENode, EArc>, EDigraph>);
 }
 
 // =============================================================================
@@ -698,4 +712,330 @@ TEST_F(EuclidianGraphTest, LargeCoordinates)
   Geom_Number dist = g.get_distance(arc);
   
   EXPECT_DOUBLE_EQ(dist.get_d(), std::sqrt(2.0));
+}
+
+// ----------------------------------------------------------------------------
+// The position of a node goes with it to every graph that is built from its
+// own: they were at (0, 0)
+// ----------------------------------------------------------------------------
+
+namespace
+{
+  Point place_of(const int i) { return Point(3 * i + 1, 10 * i * i + 2); }
+
+  // The nodes 0 to 4, each one at its place, 0 -> 1 -> 2 -> 0, 2 -> 3 and
+  // 3 -> 4: there are three strong components, and two cut nodes, 2 and 3
+  template <class GT>
+  void fill(GT & g, typename GT::Node * (& p)[5])
+  {
+    for (int i = 0; i < 5; ++i)
+      {
+        p[i] = g.insert_node(i);
+        p[i]->get_position() = place_of(i);
+      }
+    g.insert_arc(p[0], p[1], 1);
+    g.insert_arc(p[1], p[2], 1);
+    g.insert_arc(p[2], p[0], 1);
+    g.insert_arc(p[2], p[3], 1);
+    g.insert_arc(p[3], p[4], 1);
+  }
+
+  template <class GT>
+  void expect_places(const GT & g, const char * name, const size_t n = 5)
+  {
+    EXPECT_EQ(g.get_num_nodes(), n) << name;
+    g.for_each_node([name] (auto p) { EXPECT_EQ(p->get_position(), place_of(p->get_info())) << name << ' ' << p->get_info(); });
+  }
+
+  template <class GT>
+  void expect_places_of_all(const char * name)
+  {
+    SCOPED_TRACE(name);
+    GT g;
+    typename GT::Node * p[5];
+    fill(g, p);
+    {
+      GT t;
+      copy_graph(t, g);
+      expect_places(t, "copy_graph()");
+    }
+    {
+      GT t;
+      inter_copy_graph(t, g);
+      expect_places(t, "inter_copy_graph()");
+    }
+    {
+      GT t;
+      Copy_Graph<GT>()(t, g, false);
+      expect_places(t, "Copy_Graph");
+    }
+    expect_places(GraphCopyWithMapping<GT>(g).get_graph(), "GraphCopyWithMapping");
+    expect_places(find_depth_first_spanning_tree(g, p[0]), "find_depth_first_spanning_tree()");
+    expect_places(find_breadth_first_spanning_tree(g, p[0]), "find_breadth_first_spanning_tree()");
+    {
+      GT t;
+      Find_Depth_First_Spanning_Tree<GT>()(g, p[0], t);
+      expect_places(t, "Find_Depth_First_Spanning_Tree");
+    }
+    {
+      GT t;
+      Find_Breadth_First_Spanning_Tree<GT>()(g, p[0], t);
+      expect_places(t, "Find_Breadth_First_Spanning_Tree");
+    }
+    {
+      DynArray<typename GT::Arc *> arcs;
+      g.for_each_arc([&arcs] (auto a) { arcs.append(a); });
+      expect_places(build_spanning_tree<GT>(arcs), "build_spanning_tree()");
+    }
+    {
+      GT t;
+      g.reset_nodes();
+      g.reset_arcs();
+      Build_Subgraph<GT>()(g, t, p[0]);
+      expect_places(t, "Build_Subgraph");
+    }
+    {
+      GT t;
+      Dijkstra_Min_Paths<GT>().compute_min_paths_tree(g, p[0], t);
+      expect_places(t, "Dijkstra, all the nodes");
+      Dijkstra_Min_Paths<GT>().compute_partial_min_paths_tree(g, p[0], p[4], t);
+      expect_places(t, "Dijkstra, up to the last node");
+    }
+    {
+      GT t;
+      AStar_Min_Path<GT>().compute_min_paths_tree(g, p[0], t);
+      expect_places(t, "A*, all the nodes");
+      AStar_Min_Path<GT>().compute_partial_min_paths_tree(g, p[0], p[4], t);
+      expect_places(t, "A*, up to the last node");
+      AStar_Min_Path<GT>().compute_partial_min_paths_tree(g, p[3], p[3], t);
+      expect_places(t, "A*, up to the first node", 1);
+      AStar_Min_Path<GT>().compute_partial_path(g, p[0], p[4], t);
+      expect_places(t, "A*, a path");
+      AStar_Min_Path<GT>().compute_partial_path(g, p[3], p[3], t);
+      expect_places(t, "A*, a path of one node", 1);
+    }
+  }
+
+  // The sum of the nodes of the graphs of a list, each node at its place
+  template <class List>
+  void expect_places_of_the_blocks(const List & blocks, const char * name)
+  {
+    size_t n = 0;
+    for (auto it = blocks.get_it(); it.has_curr(); it.next_ne())
+      {
+        n += it.get_curr().get_num_nodes();
+        expect_places(it.get_curr(), name, it.get_curr().get_num_nodes());
+      }
+    EXPECT_EQ(n, 5u) << name;
+  }
+}
+
+TEST(PositionsOfTheNodes, GoWithThemFromADigraph)
+{
+  EDigraph g;
+  EDigraph::Node * p[5];
+  fill(g, p);
+  EDigraph t;
+  Lengauer_Tarjan_Dominators<EDigraph>().build_tree(g, p[0], t);
+  expect_places(t, "the dominators");
+  Lengauer_Tarjan_Post_Dominators<EDigraph>().build_tree(g, p[4], t);
+  expect_places(t, "the postdominators");
+  expect_places(invert_digraph(g), "invert_digraph()");
+  expect_places(Invert_Digraph<EDigraph>(Dft_Show_Arc<EDigraph>())(g), "Invert_Digraph");
+  {
+    Bellman_Ford<EDigraph> bf(g);
+    ASSERT_FALSE(bf.paint_spanning_tree(p[0]));
+    bf.build_tree(t);
+    expect_places(t, "Bellman-Ford");
+  }
+  expect_places(Johnson<EDigraph>(g).get_reweighted_graph(), "Johnson");
+  DynList<EDigraph> blocks;
+  DynList<EDigraph::Arc *> arcs;
+  Tarjan_Connected_Components<EDigraph>().connected_components(g, blocks, arcs);
+  EXPECT_EQ(blocks.size(), 3u);
+  expect_places_of_the_blocks(blocks, "Tarjan");
+  blocks.empty();
+  arcs.empty();
+  kosaraju_connected_components(g, blocks, arcs);
+  EXPECT_EQ(blocks.size(), 3u);
+  expect_places_of_the_blocks(blocks, "Kosaraju");
+}
+
+TEST(PositionsOfTheNodes, GoWithThemFromAGraph)
+{
+  EGraph g;
+  EGraph::Node * p[5];
+  fill(g, p);
+  EGraph t;
+  Kruskal_Min_Spanning_Tree<EGraph>()(g, t);
+  expect_places(t, "Kruskal");
+  Prim_Min_Spanning_Tree<EGraph>()(g, t);
+  expect_places(t, "Prim");
+  expect_places_of_the_blocks(inconnected_components(g), "inconnected_components()");
+  {
+    DynList<EGraph> blocks;
+    Unconnected_Components<EGraph>()(g, blocks);
+    expect_places_of_the_blocks(blocks, "Unconnected_Components");
+  }
+  DynDlist<EGraph::Node *> cuts;
+  Compute_Cut_Nodes<EGraph> alg(g);
+  alg(p[0], cuts);
+  EXPECT_EQ(cuts.size(), 2u);
+  DynDlist<EGraph> blocks;
+  DynDlist<EGraph::Arc *> cross;
+  alg.compute_blocks(blocks, t, cross);
+  expect_places(t, "the graph of the cut nodes", 2);
+  for (auto it = blocks.get_it(); it.has_curr(); it.next_ne())
+    expect_places(it.get_curr(), "the blocks of the cut nodes", it.get_curr().get_num_nodes());
+}
+
+TEST(PositionsOfTheNodes, GoWithThemToTheCopiesAndTheTrees)
+{
+  expect_places_of_all<EGraph>("graph");
+  expect_places_of_all<EDigraph>("digraph");
+  expect_places_of_all<List_Graph<ENode, EArc>>("list of nodes with a position");
+}
+
+// A graph takes the contents of a digraph, and is directed as they are. The
+// digraph is left empty, and directed: it was left not directed, and gave
+// then an arc to both its nodes
+template <class Base, class Directed>
+void expect_moves_that_leave_the_digraph_directed()
+{
+  for (const bool empty : {false, true})
+    {
+      Base g;
+      Directed d;
+      auto gone = g.insert_node(9);
+      g.insert_arc(gone, gone);
+      typename Base::Node * p = nullptr;
+      if (not empty)
+        {
+          p = d.insert_node(1);
+          d.insert_arc(p, d.insert_node(2));
+        }
+      g = std::move(d);
+      EXPECT_TRUE(g.is_digraph());
+      EXPECT_TRUE(d.is_digraph());
+      EXPECT_EQ(g.get_num_nodes(), empty ? 0u : 2u);
+      EXPECT_EQ(g.exists_node([p] (auto q) { return q == p; }), not empty);
+      size_t ends = 0;
+      g.for_each_node([&] (auto q) { ends += g.get_num_arcs(q); });
+      EXPECT_EQ(ends, empty ? 0u : 1u);
+      EXPECT_EQ(d.get_num_nodes(), 0u);
+      EXPECT_EQ(d.get_num_arcs(), 0u);
+      auto a = d.insert_node(3), b = d.insert_node(4);
+      d.insert_arc(a, b);
+      EXPECT_EQ(d.get_num_arcs(a), 1u);
+      EXPECT_EQ(d.get_num_arcs(b), 0u);
+    }
+}
+
+TEST(MovesOfADigraph, TheSourceStaysDirected)
+{
+  expect_moves_that_leave_the_digraph_directed<List_Graph<ENode, EArc>, EDigraph>();
+  expect_moves_that_leave_the_digraph_directed<List_Graph<Graph_Node<int>, Graph_Arc<int>>, List_Digraph<Graph_Node<int>, Graph_Arc<int>>>();
+}
+
+// The arcs that the lists of the nodes have, all together: E in a digraph,
+// and 2E in a graph without loops
+template <class GT>
+size_t ends_of(const GT & g)
+{
+  size_t ends = 0;
+  g.for_each_node([&] (auto p) { ends += g.get_num_arcs(p); });
+  return ends;
+}
+
+// A Euclidean graph and a digraph seen as one do not exchange their
+// contents: each stays as directed as it was, and the source as it was
+TEST(MovesOfEuclideanGraphs, AGraphAndADigraphSeenAsItsBaseCopy)
+{
+  EGraph::Node * p[5];
+  EGraph g;
+  g.insert_arc(g.insert_node(8), g.insert_node(9), 1);
+  EDigraph d;
+  fill(d, p);
+  EGraph & base = d;
+  g = std::move(base);
+  EXPECT_FALSE(g.is_digraph());
+  expect_places(g, "from a digraph");
+  EXPECT_EQ(ends_of(g), 10u);
+  EXPECT_TRUE(d.is_digraph());
+  EXPECT_EQ(d.get_first_node(), p[0]);
+  EXPECT_EQ(ends_of(d), 5u);
+
+  EDigraph e;
+  e.insert_arc(e.insert_node(8), e.insert_node(9), 1);
+  EGraph & base_of_e = e;
+  auto first = g.get_first_node();
+  base_of_e = std::move(g);
+  EXPECT_TRUE(e.is_digraph());
+  expect_places(e, "to a digraph");
+  EXPECT_EQ(ends_of(e), 5u);
+  EXPECT_FALSE(g.is_digraph());
+  EXPECT_EQ(g.get_first_node(), first);
+  EXPECT_EQ(ends_of(g), 10u);
+
+  // An arc that is inserted later goes to the lists of its kind
+  d.insert_arc(p[4], p[0], 1);
+  EXPECT_EQ(ends_of(d), 6u);
+  g.insert_arc(g.get_first_node(), g.insert_node(5), 1);
+  EXPECT_EQ(ends_of(g), 12u);
+
+  // Of the same kind, they do: the nodes are the same
+  base_of_e = std::move(base);
+  EXPECT_EQ(e.get_first_node(), p[0]);
+  EXPECT_TRUE(d.is_digraph() and e.is_digraph());
+  EXPECT_EQ(ends_of(d), 5u);
+}
+
+// A move keeps the nodes, and what points to them: it copied them, so that
+// the map of a digraph that a function returns was lost, and the
+// postdominators had one node. A digraph moved to a graph is copied, as it
+// was, to one that is not directed
+template <class GT>
+void expect_moves_that_keep_the_nodes()
+{
+  static_assert(std::is_nothrow_move_constructible_v<GT>);
+  GT g;
+  typename GT::Node * p[5];
+  fill(g, p);
+  auto a = g.search_arc(p[2], p[3]);
+  GT h(std::move(g));
+  EXPECT_EQ(h.get_num_nodes(), 5u);
+  EXPECT_EQ(h.search_arc(p[2], p[3]), a);
+  EXPECT_EQ(g.get_num_nodes(), 0u);
+  EXPECT_EQ(g.is_digraph(), h.is_digraph());
+  GT k;
+  auto other = k.insert_node(7);
+  k = std::move(h);
+  EXPECT_EQ(k.get_num_arcs(), 5u);
+  EXPECT_EQ(k.search_arc(p[2], p[3]), a);
+  EXPECT_EQ(h.get_num_nodes(), 1u);
+  EXPECT_EQ(h.get_first_node(), other);
+  expect_places(k, "moved");
+}
+
+TEST(MovesOfEuclideanGraphs, KeepTheNodes)
+{
+  expect_moves_that_keep_the_nodes<EGraph>();
+  expect_moves_that_keep_the_nodes<EDigraph>();
+  static_assert(std::is_nothrow_move_assignable_v<EDigraph>);
+
+  EDigraph d;
+  EDigraph::Node * p[5];
+  fill(d, p);
+  EGraph g(std::move(d));
+  EXPECT_FALSE(g.is_digraph());
+  EXPECT_EQ(d.get_num_nodes(), 5u);
+  EXPECT_EQ(g.get_num_nodes(), 5u);
+  EGraph h;
+  h = std::move(d);
+  EXPECT_FALSE(h.is_digraph());
+  EXPECT_TRUE(d.is_digraph());
+  EXPECT_EQ(d.get_num_nodes(), 5u);
+  size_t ends = 0;
+  h.for_each_node([&] (auto q) { ends += h.get_num_arcs(q); });
+  EXPECT_EQ(ends, 10u);
 }

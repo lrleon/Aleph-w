@@ -911,3 +911,74 @@ TEST(CopyData, DataWithoutAnEqualityIsCopied)
         });
     });
 }
+
+// A graph is not copied to itself, which would free what is to be copied:
+// nothing changes, neither in its items nor in their cookies. Neither is a
+// digraph through its base
+TEST(CopiesOfAGraph, NotToItself)
+{
+  with_each_kind<No_Equal>([] <class GT> ()
+    {
+      with_each_copy<GT>([] (const char * name, auto copy)
+        {
+          Sample<GT> s;
+          s.set(Before::null);
+          const auto nodes = s.g.get_num_nodes();
+          const auto arcs = s.g.get_num_arcs();
+          EXPECT_THROW(copy(s.g, s.g), std::invalid_argument) << name;
+          EXPECT_EQ(s.g.get_num_nodes(), nodes) << name;
+          EXPECT_EQ(s.g.get_num_arcs(), arcs) << name;
+        });
+    });
+}
+
+namespace
+{
+  // Copies whose second arc fails, to a digraph seen as its base, which is
+  // left empty, and directed as it was
+  template <class Base>
+  void check_a_failed_copy_to_a_digraph()
+  {
+    Base src;
+    auto p = src.insert_node(0), q = src.insert_node(1);
+    src.insert_arc(p, q);
+    src.insert_arc(q, p);
+    struct Fail
+    {
+      void operator()(typename Base::Arc *, typename Base::Arc *) const { throw std::runtime_error("the arc"); }
+    };
+    struct Fail_Filter
+    {
+      bool operator()(typename Base::Arc *) const { throw std::runtime_error("the filter"); }
+    };
+    for (const bool filtered : {false, true})
+      {
+        Digraph<Base> d;
+        Base & base = d;
+        if (filtered)
+          EXPECT_THROW((Copy_Graph<Base, Dft_Show_Node<Base>, Fail_Filter>()(base, src)), std::runtime_error);
+        else
+          EXPECT_THROW((inter_copy_graph<Base, Base, Dft_Copy_Node<Base, Base>, Fail>(base, src)), std::runtime_error);
+        EXPECT_TRUE(d.is_digraph()) << filtered;
+        EXPECT_EQ(d.get_num_nodes(), 0u) << filtered;
+        auto r = d.insert_node(4), s = d.insert_node(5);
+        d.insert_arc(r, s);
+        EXPECT_EQ(d.get_num_arcs(r), 1u) << filtered;
+        EXPECT_EQ(d.get_num_arcs(s), 0u) << filtered;
+      }
+    if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+      return;
+    Digraph<Base> d;
+    Base & base = d;
+    const Fail_At fail(3);
+    EXPECT_THROW(copy_graph(base, src), std::bad_alloc);
+    EXPECT_TRUE(d.is_digraph());
+  }
+}
+
+TEST(CopiesOfAGraph, AFailureLeavesADigraphDirected)
+{
+  check_a_failed_copy_to_a_digraph<List_Graph<Graph_Node<int>, Graph_Arc<int>>>();
+  check_a_failed_copy_to_a_digraph<List_SGraph<Graph_Snode<int>, Graph_Sarc<int>>>();
+  check_a_failed_copy_to_a_digraph<Array_Graph<Graph_Anode<int>, Graph_Aarc<int>>>();
+}

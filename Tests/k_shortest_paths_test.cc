@@ -938,3 +938,93 @@ TEST(KShortestPathsTest, PerfRegression)
       }
     }
 }
+
+// The tree that Dijkstra painted stays after a search of k paths, with the
+// counters: the search left its own marks, that of the dear arc among them
+TEST(KShortestPathsState, ThePaintingOfAnotherAlgorithmStays)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  auto check = [] <class GT> (GT g)
+    {
+      auto s = g.insert_node(0), t = g.insert_node(1);
+      g.insert_arc(s, t, 7);
+      auto cheap = g.insert_arc(s, t, 2);
+      for (const bool yen : {true, false})
+        {
+          Dijkstra_Min_Paths<GT> dijkstra;
+          dijkstra.paint_min_paths_tree(g, s);
+          ASSERT_EQ(dijkstra.get_distance(t), 2);
+          NODE_COUNTER(s) = 5;
+          ARC_COUNTER(cheap) = 6;
+          NODE_BITS(s).set_bit(Aleph::Cut, true);
+          ARC_BITS(cheap).set_bit(Aleph::Cut, true);
+          const auto paths = yen ? yen_k_shortest_paths(g, s, t, 2) : eppstein_k_shortest_paths(g, s, t, 2);
+          EXPECT_EQ(paths.size(), 2u);
+          EXPECT_EQ(dijkstra.get_distance(t), 2) << yen;
+          Path<GT> path(g);
+          EXPECT_EQ(dijkstra.get_min_path(t, path), 2) << yen;
+          EXPECT_EQ(NODE_COUNTER(s), 5) << yen;
+          EXPECT_EQ(ARC_COUNTER(cheap), 6) << yen;
+          EXPECT_TRUE(IS_NODE_VISITED(s, Aleph::Cut)) << yen;
+          EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Cut)) << yen;
+
+          // The same if the filter throws in its call number n, for every n
+          // up to the end of the search: the first ones are of the check of
+          // the weights, before any mark
+          size_t n = 0;
+          for (bool thrown = true; thrown; ++n)
+            {
+              thrown = false;
+              size_t calls = 0;
+              auto filter = [&calls, n] (auto) -> bool
+                {
+                  ah_runtime_error_if(calls++ == n) << "the filter";
+                  return true;
+                };
+              try
+                {
+                  (void) (yen ? yen_k_shortest_paths(g, s, t, 2, Dft_Dist<GT>(), filter)
+                              : eppstein_k_shortest_paths(g, s, t, 2, Dft_Dist<GT>(), filter));
+                }
+              catch (const std::runtime_error &)
+                {
+                  thrown = true;
+                }
+              EXPECT_EQ(dijkstra.get_distance(t), 2) << yen << ' ' << n;
+              EXPECT_EQ(NODE_COUNTER(s), 5) << yen << ' ' << n;
+              EXPECT_EQ(ARC_COUNTER(cheap), 6) << yen << ' ' << n;
+              EXPECT_TRUE(IS_NODE_VISITED(s, Aleph::Cut)) << yen << ' ' << n;
+              EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Cut)) << yen << ' ' << n;
+              EXPECT_TRUE(IS_ARC_VISITED(cheap, Aleph::Spanning_Tree)) << yen << ' ' << n;
+            }
+          EXPECT_GT(n, 2 * g.get_num_arcs()) << yen;
+        }
+    };
+  check(Graph());
+  check(Digraph<Graph>());
+}
+
+// A digraph seen as its base is directed: the graph with its arcs reversed
+// was not, and took an arc against its direction
+TEST(KShortestPathsState, EppsteinFollowsTheArcsOfADigraphSeenAsItsBase)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  for (const bool third : {false, true})
+    {
+      Digraph<Graph> d;
+      const Graph & g = d;
+      auto s = d.insert_node(0), t = d.insert_node(1), x = d.insert_node(2);
+      auto st = d.insert_arc(s, t, 7);
+      if (third)
+        {
+          d.insert_arc(x, t, 1);
+          d.insert_arc(x, s, 1);
+        }
+      else
+        d.insert_arc(t, s, 1);
+      const auto paths = eppstein_k_shortest_paths(g, s, t, 1);
+      ASSERT_EQ(paths.size(), 1u) << third;
+      EXPECT_EQ(paths.get_first().total_cost, 7) << third;
+      paths.get_first().path.for_each_arc([st, third] (auto a) { EXPECT_EQ(a, st) << third; });
+    }
+}

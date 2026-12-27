@@ -461,7 +461,6 @@ TYPED_TEST(ConstGraphView, reads_what_the_graph_reads)
         }
       EXPECT_FALSE(git.has_curr());
       EXPECT_EQ(view.arcs(cp).size(), n);
-      EXPECT_EQ(view.adjacent_nodes(cp).size(), n);
       if (n > 0)
         EXPECT_EQ(view.get_first_arc(cp), g.get_first_arc(p));
 
@@ -473,6 +472,39 @@ TYPED_TEST(ConstGraphView, reads_what_the_graph_reads)
   EXPECT_EQ(view.search_arc(s.nodes[0], s.nodes[1]), s.arcs[0]);
   EXPECT_EQ(view.search_arc(s.nodes[0], s.nodes[1]), g.search_arc(s.nodes[0], s.nodes[1]));
   EXPECT_EQ(view.search_arc(s.nodes[4], s.nodes[1]), nullptr);
+}
+
+// The neighbors are those of the graph, in the same order: in a digraph those
+// of both directions, each one once, also with loops, opposite arcs and
+// parallel arcs. The view gave only those that the node goes to, and one
+// twice if two arcs go to it
+TYPED_TEST(ConstGraphView, the_neighbors_are_those_of_the_graph)
+{
+  using G = TypeParam;
+  G g;
+  typename G::Node *p[5];
+  for (int i = 0; i < 5; ++i)
+    p[i] = g.insert_node(i);
+  g.insert_arc(p[0], p[1], 1);
+  g.insert_arc(p[0], p[1], 2);
+  g.insert_arc(p[1], p[0], 3);
+  g.insert_arc(p[2], p[2], 4);
+  g.insert_arc(p[2], p[1], 5);
+  g.insert_arc(p[3], p[1], 6);
+  g.insert_arc(p[3], p[1], 7);
+  const Const_Graph_View<G> view(g);
+  const size_t in_a_digraph[] = {1, 3, 2, 1, 0};
+  for (int i = 0; i < 5; ++i)
+    {
+      auto expected = g.adjacent_nodes(p[i]);
+      auto neighbors = view.adjacent_nodes(p[i]);
+      EXPECT_EQ(neighbors.size(), expected.size()) << i;
+      if (g.is_digraph())
+        EXPECT_EQ(neighbors.size(), in_a_digraph[i]) << i;
+      auto e = expected.get_it();
+      for (auto it = neighbors.get_it(); it.has_curr() and e.has_curr(); it.next_ne(), e.next_ne())
+        EXPECT_EQ(it.get_curr(), e.get_curr()) << i;
+    }
 }
 
 TYPED_TEST(ConstGraphView, the_functional_members_read_the_graph)

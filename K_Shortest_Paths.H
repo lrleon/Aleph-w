@@ -524,6 +524,7 @@ namespace Aleph
       Suffix_Index<GT, Cost_Type> index;
 
       GT reverse_graph;
+      reverse_graph.set_digraph(true); // GT may be the base of a digraph
       DynMapTree<Node *, Node *> orig_to_rev;
       DynMapTree<Node *, Node *> rev_to_orig;
       DynMapTree<Arc *, Arc *> rev_arc_to_orig;
@@ -693,6 +694,68 @@ namespace Aleph
       return true;
     }
 
+
+    /** Keeps the control bits and the counters of the nodes and of the arcs
+        of a graph, and puts them back at the end of its life, as the
+        cookies, which each search saves: another algorithm may have a tree
+        painted in them.
+
+        @tparam GT the type of the graph
+    */
+    template <AlephGraph GT>
+    class Control_Saver
+    {
+      template <class Item>
+      struct Control
+      {
+        Item * item;
+        Bit_Fields bits;
+        std::remove_cvref_t<decltype(NODE_COUNTER(std::declval<Item *>()))> counter;
+      };
+
+      Array<Control<typename GT::Node>> nodes;
+      Array<Control<typename GT::Arc>> arcs;
+
+    public:
+      /** Save the control bits and the counters.
+
+          @param[in] g the graph.
+          @throw std::bad_alloc if there is not enough memory.
+      */
+      explicit Control_Saver(const GT & g)
+      {
+        nodes.reserve(g.get_num_nodes());
+        arcs.reserve(g.get_num_arcs());
+        for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+          {
+            auto p = it.get_curr_ne();
+            nodes.append({p, NODE_BITS(p), NODE_COUNTER(p)});
+          }
+        for (Arc_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+          {
+            auto a = it.get_curr_ne();
+            arcs.append({a, ARC_BITS(a), ARC_COUNTER(a)});
+          }
+      }
+
+      Control_Saver(const Control_Saver &) = delete;
+      Control_Saver & operator=(const Control_Saver &) = delete;
+
+      /// Put the control bits and the counters back.
+      ~Control_Saver()
+      {
+        for (size_t i = 0; i < nodes.size(); ++i)
+          {
+            NODE_BITS(nodes(i).item) = nodes(i).bits;
+            NODE_COUNTER(nodes(i).item) = nodes(i).counter;
+          }
+        for (size_t i = 0; i < arcs.size(); ++i)
+          {
+            ARC_BITS(arcs(i).item) = arcs(i).bits;
+            ARC_COUNTER(arcs(i).item) = arcs(i).counter;
+          }
+      }
+    };
 
     // The shortest path from source to target, without the forbidden
     // nodes and arcs, in out. False if there is none, or if its cost does
@@ -1006,6 +1069,9 @@ namespace Aleph
     accepted.reserve(k);
     candidates.reserve(k * 2 + 1);
 
+    // The tree that another algorithm painted in g stays
+    const k_shortest_paths_detail::Control_Saver<GT> control_saver(g);
+
     // A path whose cost does not fit was left out; the spur paths are
     // searched only while more paths are asked
     bool beyond = false;
@@ -1202,6 +1268,9 @@ namespace Aleph
     Array<State> candidates;
     accepted.reserve(k);
     candidates.reserve(k * 3 + 1);
+
+    // The tree that another algorithm painted in g stays
+    const k_shortest_paths_detail::Control_Saver<GT> control_saver(g);
 
     const auto suffix_index =
         k_shortest_paths_detail::build_suffix_index<GT, Distance, SA>(

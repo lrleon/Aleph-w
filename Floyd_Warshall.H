@@ -571,7 +571,9 @@ namespace Aleph
         @param[in] tgt_idx Matrix index of target node.
         @return Path object containing the shortest path.
         @throw std::out_of_range if indices are invalid.
-        @throw std::domain_error if the graph has a negative cycle.
+        @throw std::domain_error if the graph has a negative cycle, or if,
+        with floating weights, a cycle of cost zero, as that of 0.4 and
+        -0.4, came out below it by the rounding, and the path goes round it.
         @note With a distance whose call operator is not const, it measures
         the parallel arcs with a copy of the distance of the solver.
      */
@@ -596,8 +598,11 @@ namespace Aleph
 
       auto && d = path_distance();
       long i = src_idx;
-      while (true)
+      for (std::ptrdiff_t steps = 1; true; ++steps)
         {
+          ah_domain_error_if(steps == n) // a path has at most n - 1 arcs
+            << "Floyd_All_Shortest_Paths::get_min_path(): the rounding of the "
+            << "weights made a cycle, and there is no path to give";
           const auto & k = path_mat(i, tgt_idx);
           append_lightest_arc(path, nodes(i), nodes(k), d);
           if (k == tgt_idx)
@@ -618,7 +623,8 @@ namespace Aleph
         @return Path object containing the shortest path.
         @throw std::invalid_argument if either node pointer is null.
         @throw std::domain_error if either node is not found in the graph,
-        or if the graph has a negative cycle.
+        if the graph has a negative cycle, or if the rounding of the weights
+        made one (see get_min_path(const long, const long) const).
      */
     Path<GT> get_min_path(typename GT::Node *src,
                           typename GT::Node *tgt) const

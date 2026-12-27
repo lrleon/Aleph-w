@@ -1335,3 +1335,32 @@ TEST(Bridges, DisconnectedGraphBridgesFromAllComponents)
   EXPECT_TRUE(bs.exist(a34));
   EXPECT_TRUE(bs.exist(a45));
 }
+
+// The lists that the caller gives take the answer of the last call alone:
+// the blocks and the cross arcs of a former one, some of whose arcs may be
+// gone, stayed before it
+TEST(CutNodes, TheListsForgetTheAnswerOfBefore)
+{
+  Graph g;
+  auto nodes = make_nodes(g, 5);
+  Array<Graph::Arc *> arcs;
+  for (int i = 1; i < 5; ++i)
+    arcs.append(g.insert_arc(nodes[0], nodes[i], 1));
+
+  DynDlist<Graph> blocks;
+  Graph cg;
+  DynDlist<Graph::Arc *> cross;
+  for (size_t leaves = 4; leaves > 1; --leaves)
+    {
+      DynDlist<Graph::Node *> cuts;
+      Compute_Cut_Nodes<Graph> alg(g);
+      alg(nodes[0], cuts);
+      alg.compute_blocks(blocks, cg, cross);
+      EXPECT_EQ(blocks.size(), leaves);
+      EXPECT_EQ(cross.size(), leaves);
+      alg.map_cut_graph(cg, cross);
+      EXPECT_EQ(cross.size(), leaves);
+      EXPECT_EQ(cg.get_num_nodes(), 1u);
+      g.remove_node(nodes[static_cast<int>(leaves)]);
+    }
+}

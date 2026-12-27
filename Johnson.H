@@ -671,7 +671,7 @@ public:
         Node * p = it.get_curr_ne();
         number.insert(p, nodes.size());
         pnodes.push_back(pg.insert_node(nodes.size()));
-        copies.push_back(reweighted.insert_node(p->get_info()));
+        copies.push_back(insert_copy_of_node(reweighted, p));
         nodes.push_back(p);
       }
 

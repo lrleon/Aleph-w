@@ -2826,3 +2826,62 @@ TEST(PlanarityTest, NonPlanarCertificateExportRequiresCertificate)
   EXPECT_FALSE(nonplanar_certificate_is_valid(r));
 }
 // satisfy CI policy
+
+// Without the check, nothing says that no arcs cross
+TEST(PlanarDrawing, WhatIsNotCheckedIsNotValidated)
+{
+  for (const size_t n : {0, 1, 5})
+    {
+      using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+      Graph g;
+      Array<Graph::Node *> nodes;
+      for (size_t i = 0; i < n; ++i)
+        nodes.append(g.insert_node(static_cast<int>(i)));
+      for (size_t i = 0; n > 1 and i < n; ++i)
+        g.insert_arc(nodes(i), nodes((i + 1) % n), 1);
+      Planarity_Test_Options opts;
+      opts.compute_embedding = true;
+      const auto r = planarity_test(g, opts);
+      ASSERT_TRUE(r.is_planar) << n;
+      ASSERT_TRUE(r.has_combinatorial_embedding) << n;
+      for (const bool check : {true, false})
+        {
+          Planar_Geometric_Drawing_Options options;
+          options.validate_crossings = check;
+          const auto d = planar_geometric_drawing(r, options);
+          EXPECT_TRUE(d.drawing_available) << n;
+          EXPECT_EQ(d.drawing_validated_no_crossings, check) << n;
+          EXPECT_EQ(d.crossing_count, 0u) << n;
+        }
+    }
+}
+
+// The arcs of a component are not checked against those of another, so that
+// without a gap between their drawings nothing says that they do not cross
+TEST(PlanarDrawing, ComponentsWithoutAGapAreNotValidated)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  for (const int triangles : {1, 2, 3})
+    {
+      Graph g;
+      for (int i = 0; i < triangles; ++i)
+        {
+          auto a = g.insert_node(3 * i), b = g.insert_node(3 * i + 1), c = g.insert_node(3 * i + 2);
+          g.insert_arc(a, b, 1);
+          g.insert_arc(b, c, 1);
+          g.insert_arc(c, a, 1);
+        }
+      Planarity_Test_Options opts;
+      opts.compute_embedding = true;
+      const auto r = planarity_test(g, opts);
+      ASSERT_TRUE(r.has_combinatorial_embedding) << triangles;
+      for (const double gap : {-100.0, -1.0, 0.0, 0.5, 3.0})
+        {
+          Planar_Geometric_Drawing_Options options;
+          options.component_spacing = gap;
+          const auto d = planar_geometric_drawing(r, options);
+          EXPECT_TRUE(d.drawing_available) << triangles << ' ' << gap;
+          EXPECT_EQ(d.drawing_validated_no_crossings, triangles == 1 or gap > 0) << triangles << ' ' << gap;
+        }
+    }
+}
