@@ -175,6 +175,10 @@ struct Wide
     @tparam Distance Arc weight accessor class. Must provide:
             - `Distance_Type`: The numeric type for weights
             - `operator()(Arc*)`: Returns the weight of an arc
+            .
+            The queries ask besides that the type of the infos of the arcs
+            converts to `Distance_Type`, although the weight is that of the
+            accessor: one of several fields needs a conversion operator.
     @tparam Ait Arc iterator template with which Bellman-Ford traverses the
             arcs that the filter shows, on a digraph of the solver.
     @tparam NAit Node arc iterator template with which Bellman-Ford takes,
@@ -1001,14 +1005,16 @@ public:
 
   /** Get access to the internal reweighted graph.
 
-      It is a copy of the graph, with all its nodes and all its arcs, even
-      those that the filter hides, which keep their infos. Each arc that
-      the filter shows has as its info its new weight w(u,v) + h(u) - h(v),
-      converted to the type of the info: `max()` if, with an integer type,
-      it is above `max()`; an integer info keeps only the integer part of
-      a floating new weight, which the queries keep whole. If the type of
-      the info cannot take a distance, the infos are those of the graph.
-      The queries do not read it, nor paint it.
+      It is a copy of the graph, of the type `GT`, with all its nodes and all
+      its arcs, even those that the filter hides, which keep their infos: if
+      `GT` is not a type of digraph, as `List_Graph` with a digraph behind
+      it, the copy is a graph, and each node has also the arcs that arrive.
+      Each arc that the filter shows has as its info its new weight
+      w(u,v) + h(u) - h(v), converted to the type of the info: `max()` if,
+      with an integer type, it is above `max()`; an integer info keeps only
+      the integer part of a floating new weight, which the queries keep
+      whole. If the type of the info cannot take a distance, the infos are
+      those of the graph. The queries do not read it, nor paint it.
 
       Useful for debugging or advanced operations.
 

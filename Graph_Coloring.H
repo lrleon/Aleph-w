@@ -49,7 +49,7 @@
  *    Complexity:@f$O((V+E) \log V)@f$.
  *  - **DSatur (Degree of Saturation)**: Adaptive heuristic that prioritizes
  *    nodes with the most distinct colors in their neighborhood.
- *    Complexity:@f$O(V^2 + E \log V)@f$.
+ *    Complexity:@f$O((V^2 + E) \log V)@f$.
  *  - **Chromatic Number**: Exact minimum colors (@f$\chi(G)@f$) for small
  *    graphs (up to 64 nodes) via backtracking. Complexity: Exponential.
  *
@@ -58,6 +58,14 @@
  *  All algorithms use the `NODE_COOKIE` field of graph nodes for O(1)
  *  color lookups. @ref Aleph::Cookie_Saver ensures pre-existing cookies
  *  are restored upon exit.
+ *
+ *  The filter of the arcs is asked in several passes: first for the loops, then
+ *  for the adjacencies, and in chromatic_number() for the first coloring too.
+ *  It must give the same answers in all of them: one that remembers what it
+ *  has seen, as to show one arc of each pair of nodes, shows nothing in the
+ *  second. In chromatic_number() it must not read the cookies of the nodes,
+ *  which hold their colors or their indexes when it is asked. Parallel arcs
+ *  need no filter.
  *
  *  @ingroup Graphs
  *  @author Leandro Rabindranath León
@@ -341,7 +349,7 @@ size_t welsh_powell_coloring(const GT &g, DynMapTree<typename GT::Node *, size_t
  *
  *  @pre No self-loops in @p g.
  *
- *  @note **Complexity**:@f$O(V^2 + E \log V)@f$.
+ *  @note **Complexity**:@f$O((V^2 + E) \log V)@f$.
  *
  *  @note **Thread safety**: not thread-safe.  Temporarily writes to
  *        @c NODE_COOKIE on every node; saved and restored via
@@ -492,8 +500,8 @@ template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
  *  @param[in]  g      Input graph.  Must have at most 64 nodes and no
  *                     self-loops.
  *  @param[out] colors Output map from @c GT::Node* to 0-based color index
- *                     for an optimal coloring.  Cleared and overwritten on
- *                     entry.
+ *                     for an optimal coloring.  Cleared and overwritten,
+ *                     unless @p g has more than 64 nodes.
  *  @param[in]  sa     The filter of the arcs, which each pass copies.
  *
  *  @return The chromatic number@f$\chi(G)@f$(0 for an empty graph,

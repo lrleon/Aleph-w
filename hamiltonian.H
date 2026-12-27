@@ -56,8 +56,12 @@
  *
  *  | Operation | Time |
  *  |-----------|------|
- *  | Sufficiency test (undirected) | O(V²) |
- *  | Sufficiency test (directed) | O(V² + E) |
+ *  | Ore's test, `Test_Hamiltonian_Sufficiency` | O(V² + E) |
+ *  | Dirac's test, `Test_Dirac_Condition` | O(V + E) |
+ *
+ *  A filter of the nodes is asked about the ends of each arc, and not once
+ *  for each node: one that goes through the arcs of the node multiplies the
+ *  cost by its degree. Compute its answers before, and look them up.
  *
  *  ## Usage Example
  *
@@ -167,8 +171,8 @@ namespace hamiltonian_detail
  *
  * ## Complexity
  *
- * - Undirected: O(V²) - checks all pairs of non-adjacent vertices
- * - Directed: O(V² + E) - also counts in-degrees
+ * O(V² + E): it goes through the arcs, parallel ones too, and checks the
+ * pairs of non-adjacent vertices.
  *
  * @par Example
  * @code
@@ -335,7 +339,7 @@ public:
  *
  * | Property | Dirac | Ore |
  * |----------|-------|-----|
- * | Complexity | O(V) | O(V²) |
+ * | Complexity | O(V + E) | O(V² + E) |
  * | Condition | deg(v) ≥ n/2 for all v | deg(u)+deg(v) ≥ n for non-adjacent |
  * | Strictness | More restrictive | Less restrictive |
  *
@@ -459,7 +463,7 @@ public:
    * @param g Graph to test
    * @return true if deg(v) ≥ n/2 for all vertices
    *
-   * @note This is faster than Ore's test: O(V) vs O(V²)
+   * @note This is faster than Ore's test: O(V + E) vs O(V² + E)
    */
   bool operator () (GT & g)
   {

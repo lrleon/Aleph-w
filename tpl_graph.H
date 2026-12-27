@@ -387,8 +387,8 @@ namespace Aleph
         the list of each one of its nodes, the source and the target.
 
         At the contrary, in `List_Digraph` the arc references are not
-        stored in the target node, which saves 24 bytes for each arc, and
-        what the allocator adds to them.
+        stored in the target node, which saves 24 bytes for each arc that is
+        not a loop, where a pointer has 8, and what the allocator adds to them.
 
         A graph read as a digraph
         -------------------------
@@ -1963,7 +1963,8 @@ namespace Aleph
     /// searches of shortest paths, as Dijkstra_Min_Paths, ask for it.
     ///
     /// \note Before 7.11.2 it was missing, and Dijkstra_Min_Paths and
-    /// AStar_Min_Path did not compile with Out_Iterator nor In_Iterator.
+    /// AStar_Min_Path did not compile with Out_Iterator nor In_Iterator. The
+    /// second one takes only a graph of a type that is not directed.
     typename GT::Arc * get_current_arc_ne() const noexcept
     {
       return get_curr_ne();
@@ -4318,8 +4319,8 @@ namespace Aleph
           the source node of `arc` must match the current last node of
           a directed path.
 
-          \note It is for graphs non-directed treated as directed: on a
-          digraph, the methods without `directed` do the same.
+          \note The method without `directed` takes also an arc that arrives at
+          the last node, and walks it backwards, on a digraph too.
 
           If the operation is successful, then `node` becomes the last node
           of the path.
@@ -4456,8 +4457,8 @@ namespace Aleph
           this, the target node of `arc` must be the current first node of
           a directed path.
 
-          \note It is for graphs non-directed treated as directed: on a
-          digraph, the methods without `directed` do the same.
+          \note The method without `directed` takes also an arc that leaves the
+          first node, and walks it backwards, on a digraph too.
 
           @param[in] arc pointer
           @throw bad_alloc if there is no enough memory
@@ -4480,14 +4481,14 @@ namespace Aleph
       list.insert(Path_Desc(static_cast<Node *>(arc->src_node), arc));
     }
 
-    /// Return the first node of path; throws `overflow_error` if path
+    /// Return the first node of path; throws `underflow_error` if path
     /// is empty
     Node * get_first_node() const
     {
       return list.get_first().node;
     }
 
-    /// Return the last node of path; throws `overflow_error` if path
+    /// Return the last node of path; throws `underflow_error` if path
     /// is empty
     Node * get_last_node() const
     {
@@ -4496,14 +4497,14 @@ namespace Aleph
       return last_path_desc.node;
     }
 
-    /// Return the first arc of path; throws `overflow_error` if path
+    /// Return the first arc of path; throws `underflow_error` if path
     /// is empty
     Arc * get_first_arc() const
     {
       return list.get_first().arc;
     }
 
-    /// Return the last arc of a path; throws `overflow_error` if the path
+    /// Return the last arc of a path; throws `underflow_error` if the path
     /// is empty
     Arc * get_last_arc() const
     {
@@ -4522,7 +4523,7 @@ namespace Aleph
         comes back by the same edge, which are no cycles of the graph.
 
         @return `true` if the first node and the last one are the same.
-        @throw domain_error if the path is empty
+        @throw underflow_error if the path is empty
     */
     [[nodiscard]] bool is_cycle() const
     {
@@ -4547,7 +4548,7 @@ namespace Aleph
     /** Remove the first node of a path
 
           \return pointer to the extracted node
-          \throw overflow_error if the path is empty
+          \throw underflow_error if the path is empty
       */
     Node * remove_first_node()
     {
@@ -5499,8 +5500,9 @@ namespace Aleph
         Two graphs are equal if their nodes have the same infos and, between
         the nodes of each two infos, the arcs have the same infos, each one
         as many times, whatever the order in which the nodes and the arcs
-        went in. The infos of the nodes must be sortable, and those of the
-        arcs comparable with `==`. It takes
+        went in. In a graph that is not directed, the direction in which an
+        arc was inserted does not count either. The infos of the nodes must
+        be sortable, and those of the arcs comparable with `==`. It takes
         \f$O(V \lg V + E \lg V + E \lg E)\f$, and, for \f$k\f$ parallel arcs
         between two nodes, \f$O(k^2)\f$ comparisons of their infos.
 

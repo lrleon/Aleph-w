@@ -67,8 +67,15 @@
  *
  *  | Operation | Time | Space |
  *  |-----------|------|-------|
- *  | Dominator tree | O(E * alpha(V)) | O(V) |
- *  | Dominance frontiers | O(V + E) additional | O(V + |DF|) |
+ *  | Dominator tree | O(E * alpha(V)) | O(V + E) |
+ *  | Dominance frontiers | O(V + E + W log V) additional | O(V + |DF|) |
+ *
+ *  W is the sum, for each arc into the root or into a node with two or more,
+ *  of the steps up
+ *  the tree from the source of the arc to the immediate dominator of the
+ *  node: O(E * V) at most. |DF|, the sum of the sizes of the frontiers, is
+ *  not more than W, and may be quadratic: a graph of O(k) nodes and arcs can
+ *  have k^2.
  *
  *  ## Applications
  *
@@ -722,6 +729,15 @@ namespace Aleph
    *  Each method computes the post-dominators again, with a new reversed
    *  graph, so that a change of the graph is always seen.
    *
+   *  @note The filter is asked about the arcs of the reversed graph, which
+   *        are copies with the same info: their nodes are copies too, and
+   *        their source and target are exchanged. So it must tell by the
+   *        info of the arc, or of its ends, and not by an address, by a
+   *        mark, or by the direction.
+   *  @note Each method, also a query as get_ipdom(), clears the marks, the
+   *        counters and the cookies of the nodes and of the arcs of the
+   *        graph (see invert_digraph()): a mapping that they held is lost.
+   *
    *  @tparam GT The directed graph type.
    *  @tparam SA Arc filter class for the internal iterator.
    *
@@ -730,7 +746,9 @@ namespace Aleph
    *  | Operation | Time | Space |
    *  |-----------|------|-------|
    *  | Post-dominator tree | O(E * alpha(V)) | O(V + E) |
-   *  | Post-dominance frontiers | O(V + E) additional | O(V + |PDF|) |
+   *  | Post-dominance frontiers | O(V + E + W log V) additional | O(V + |PDF|) |
+   *
+   *  W is that of the dominance frontiers of the reversed graph.
    *
    *  ## Applications
    *
@@ -780,11 +798,9 @@ namespace Aleph
      *  Inverts the graph and runs dominator computation on the reversed
      *  graph from the exit node.
      *
-     *  @note `invert_digraph` creates a new graph with fresh Arc objects.
-     *        If the arc filter `SA` depends on the identity (address) of the
-     *        original arcs, it will fail or filter incorrectly on the reversed
-     *        graph. Stateless filters (like `Dft_Show_Arc`) or those depending
-     *        only on Node identities are safe.
+     *  @note `invert_digraph` creates a new graph, with other nodes and arcs:
+     *        the arc filter `SA` must not depend on the address of any of
+     *        them, nor on the direction of the arcs (see the class).
      *
      *  @param g The directed graph.
      *  @param exit_node Exit node (must not be null).

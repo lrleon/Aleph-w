@@ -79,11 +79,13 @@ namespace Aleph
             included. Defaults to `Dft_Show_Arc<GT>` which includes all arcs.
 
       Time complexity, for n nodes and m arcs:
-      - Standard version: O(m) at least per iteration, of which there are n^2
-        if their number is not given: O(n^2 m), that is O(n^4) in a graph
-        without parallel arcs
-      - Fast version (Karger-Stein): O(n^2 log^3 n) in a graph without
-        parallel arcs, and never less than O(m)
+      - Standard version: each of the n - 2 contractions of an iteration
+        moves the arcs of the two nodes that it joins, all of them in the
+        worst case: from O(m) to O(n m) per iteration, of which there are
+        1.05 n^2 if their number is not given
+      - Fast version (Karger-Stein): O(n^2 log^3 n) if the contractions down
+        to n / sqrt(2) nodes cost O(n^2), as its authors take them, and never
+        less than O(m)
 
       Features:
       - Early termination when a cut of size 1 is found
@@ -644,7 +646,8 @@ namespace Aleph
     /** Compute minimum cut using Karger-Stein fast algorithm.
 
         This version uses the recursive Karger-Stein algorithm which has
-        better time complexity: O(n^2 log^3 n) vs O(n^4) for the standard.
+        better time complexity, since its iterations share the first
+        contractions, and few of them are enough: see the class.
 
         The algorithm is run O(log^2 n) times to achieve high probability
         of finding the true minimum cut.

@@ -50,6 +50,9 @@
  *  - Eulerian cycle: Connected + all vertices have even degree
  *  - Eulerian path: Connected + exactly 0 or 2 vertices have odd degree
  *
+ *  Connected is said of the nodes that have arcs: an isolated node, which no
+ *  walk has to visit, does not count, here nor in the directed graphs.
+ *
  *  ### Directed Graphs
  *  - Eulerian cycle: Strongly connected + in-degree = out-degree for all
  *  - Eulerian path: Weakly connected + at most one vertex with out-in=1,
@@ -256,6 +259,10 @@ namespace eulerian_detail
  *       keeps its data in those cookies, so that the filter of the arcs
  *       must not read them; in a digraph, the counters of the nodes hold
  *       the arcs that enter them, and neither filter must read them.
+ * @note The filter of the nodes is asked about the two ends of each arc, and
+ *       not once for each node: one that goes through the arcs of the node
+ *       makes the test O(E * d) for a degree d. Compute its answers before,
+ *       and look them up.
  *
  * @par Example
  * @code
@@ -524,7 +531,10 @@ public:
  *       on entry, and on exit they have it still. The filters must not
  *       read what the algorithm uses: the filter of the arcs, the cookies
  *       of the nodes; both, in a digraph, the counters of the nodes; and
- *       both, the arcs' counters and cookies, which the walk resets.
+ *       both, the marks, the counters and the cookies of the arcs, which
+ *       the walk clears: a filter of the arcs, or of the nodes that have
+ *       some, by the `Spanning_Tree` mark of another algorithm shows none
+ *       in the walk.
  *
  * @par Example
  * @code

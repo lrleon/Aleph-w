@@ -80,8 +80,16 @@ namespace Aleph
            in the vast majority of cases, this is zero.
         .
       -# SA: Arc filter for arc iterators.
+      .
+      The weights are read through a `const` object of Distance, whose call
+      operator must be `const`.
 
-      Time complexity: O(E log E) where E is the number of arcs.
+      @note The filter must not read the `Spanning_Tree` mark, nor the
+            counters of the nodes, which the algorithm uses. See "What a
+            filter may read" in ITERATOR_FILTERS.md.
+
+      Time complexity: O(V + E log E) where V is the number of nodes and E
+      that of arcs.
       Space complexity: O(V) for the Union-Find structure.
 
       @see Prim_Min_Spanning_Tree

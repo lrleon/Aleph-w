@@ -77,16 +77,17 @@
  *  nodes, or a part of one, and may have cut nodes of its own: that of the
  *  cycle 0-1-2-3 with a leaf at 0 is the path 1-2-3.
  *
- *  @note Both algorithms require an **undirected** graph: a
- *        `std::domain_error` is thrown for digraphs. That of the cut nodes
- *        looks only at the component of the start; that of the bridges, at
- *        all of them.
+ *  @note Both algorithms require an **undirected** graph. That of the
+ *        bridges throws `std::domain_error` for a digraph; that of the cut
+ *        nodes does not look, and what it finds in one means nothing. The
+ *        second one goes only through the component of the start; the first
+ *        one, through all of them.
  *  @note Complexity: O(V + E) time and O(V) extra space to find the cut nodes
  *        or the bridges. The copies of `map_subgraph()` and
  *        `compute_blocks()` go again through the arcs of the end of each arc
  *        that they copy: O(m^2) for m parallel arcs between two nodes.
  *  @note The filter must not read the marks, the counters or the cookies of
- *        the nodes and of the arcs: all of them are cleared before it is
+ *        the nodes and of the arcs: they are cleared, or used, while it is
  *        asked. See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  *  @see tpl_components.H Connected components

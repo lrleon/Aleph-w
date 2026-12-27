@@ -54,6 +54,7 @@
  *
  *  ```cpp
  *  #include <net_utils.H>
+ *  #include <tpl_maxflow.H>
  *
  *  // Generate a random network
  *  auto net = generate_random_network<Net_Graph<>>(100, 500, 1, 100);
@@ -470,12 +471,21 @@ Net generate_bipartite_network(size_t left_size, size_t right_size,
  *  Creates a network with multiple layers, where each node in layer i
  *  is connected to some nodes in layer i+1.
  *
+ *  After the draw, a node of a layer that has no arc to the next one gets
+ *  one, and one of a layer but the first that has none from the previous one
+ *  gets one too: with `edge_prob` 0 there are arcs, and a pair
+ *  is joined with a probability above `edge_prob`. Only the first layer and
+ *  the last one may be empty: there is nothing to join next to them.
+ *
  *  @tparam Net Network type.
  *  @param layer_sizes Vector of sizes for each layer.
  *  @param capacity Arc capacity.
- *  @param edge_prob Probability of arc between adjacent layers.
+ *  @param edge_prob Probability that the draw joins each pair of nodes of
+ *         adjacent layers, before the arcs that are always there.
  *  @param seed Random seed.
  *  @return Layered network.
+ *  @throw std::invalid_argument If a layer between the first and the last is
+ *         empty.
  *
  *  @ingroup Networks
  */

@@ -75,7 +75,7 @@
  *
  *  ## Complexity
  *
- *  - Normalization: O(E log E)
+ *  - Normalization: O((V + E) log V + E log E)
  *  - LR planarity test on simplified graph: O(V + E log D), for the largest
  *    degree D: the edges that leave each node are sorted by their nesting
  *    depth
@@ -268,9 +268,13 @@ struct Planarity_Test_Result
   bool has_combinatorial_embedding = false; /**< True if embedding is valid. */
   bool embedding_is_lr_linear = false;      /**< True if the embedding is that of the LR algorithm. */
   bool embedding_search_truncated = false;  /**< True if search limit was reached. */
-  size_t embedding_num_faces = 0;           /**< Total number of faces found. */
+  size_t embedding_num_faces = 0;           /**< Number of faces of the plane: the components share the outer one. */
   Array<Rotation_Entry> embedding_rotation; /**< Full rotation system. */
-  Array<Array<Node *>> embedding_faces;     /**< Lists of nodes forming each face. */
+  /** Walks along the boundaries of the faces, each one with its nodes. Each
+   *  component with arcs gives its own, that of the outer face included, so
+   *  that with several of them there are more than `embedding_num_faces`; a
+   *  face without a walk, as that of a single node, has an empty list. */
+  Array<Array<Node *>> embedding_faces;
 
   // --- Non-Planarity Witness Output ---
   bool has_nonplanar_certificate = false;    /**< True if witness was extracted. */

@@ -46,11 +46,14 @@
     #include <load_digraph.H>
     #include <fstream>
     
-    // Create node file (pipe-separated: id|name|value)
+    // Create node file (pipe-separated): a header, which is not read, and
+    // a line for each node with MIN_NODE_FIELDS fields at least, of which
+    // the first one is its id. A line with less fields is skipped
     // nodes.txt:
-    // 1|Node_A|100
-    // 2|Node_B|200
-    // 3|Node_C|300
+    // id|name|value|owner|state|from|to
+    // 1|Node_A|100|x|on|0|9
+    // 2|Node_B|200|y|on|0|9
+    // 3|Node_C|300|z|off|0|9
     
     // Create arc file (space-separated: src dst)
     // arcs.txt:
@@ -72,7 +75,7 @@
     @par Example: Exporting to DOT format
     @code
     ofstream dot_file("graph.dot");
-    save_in_dot(g, dot_file);
+    generate_dot_file(g, dot_file);
     // Creates DOT file for visualization with Graphviz
     @endcode
 

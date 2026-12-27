@@ -327,6 +327,7 @@ public:
     }
   } // namespace are_equal_detail
 
+  // Documented in tpl_graph.H, which declares it
   template <AlephGraph GT> inline
   bool are_equal(const GT & g1, const GT & g2)
   {

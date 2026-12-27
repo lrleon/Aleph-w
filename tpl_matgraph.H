@@ -240,10 +240,11 @@ write_matrix(DynArray<Entry>& mat, long i, long j, long n, const Entry& entry)
  * ## Usage Example
  *
  * ```cpp
- * List_Graph<int, double> g;
+ * using GT = List_Graph<Graph_Node<int>, Graph_Arc<double>>;
+ * GT g;
  * // ... build graph ...
  *
- * Map_Matrix_Graph<List_Graph<int,double>> mat(g);
+ * Map_Matrix_Graph<GT> mat(g);
  *
  * // Access by indices
  * auto arc = mat(0, 1);  // Arc from node 0 to node 1
@@ -405,6 +406,8 @@ public:
    * @return Arc pointer, or nullptr if no arc exists
    * @throw std::out_of_range if indices out of bounds
    * @note O(1) access
+   * @note For the first item, write `(0L, 0L)`: two literals 0 of type `int`
+   *       convert to pointers to nodes too, and the call is ambiguous.
    */
   [[nodiscard]] Arc* operator()(long i, long j) const
   {
@@ -500,11 +503,12 @@ Map_Matrix_Graph<GT, SA>::copy_list_graph(GT& g)
  * ## Usage Example
  *
  * ```cpp
- * List_Graph<std::string, int> g;
+ * using GT = List_Graph<Graph_Node<std::string>, Graph_Arc<int>>;
+ * GT g;
  * // ... build graph ...
  *
  * // -1 indicates no arc
- * Matrix_Graph<List_Graph<std::string,int>> mat(g, -1);
+ * Matrix_Graph<GT> mat(g, -1);
  *
  * // Read arc weight
  * int weight = mat(0, 1);  // Returns -1 if no arc
@@ -722,7 +726,7 @@ public:
  * ## Usage Example
  *
  * ```cpp
- * List_Digraph<std::string, int> g;
+ * List_Digraph<Graph_Node<std::string>, Graph_Arc<int>> g;
  * // ... build graph ...
  *
  * // Matrix storing distances (int) with infinity as null
@@ -847,6 +851,8 @@ public:
    * @param j Column index
    * @return Reference to entry (creates if needed)
    * @throw std::out_of_range if indices out of bounds
+   * @note For the first item, write `(0L, 0L)`: two literals 0 of type `int`
+   *       convert to pointers to nodes too, and the call is ambiguous.
    */
   [[nodiscard]] Entry_Type& operator()(long i, long j)
   {
@@ -859,6 +865,8 @@ public:
    * @param j Column index
    * @return Entry value, or null_value() if not set
    * @throw std::out_of_range if indices out of bounds
+   * @note For the first item, write `(0L, 0L)`: two literals 0 of type `int`
+   *       convert to pointers to nodes too, and the call is ambiguous.
    */
   [[nodiscard]] const Entry_Type& operator()(long i, long j) const
   {
@@ -1119,7 +1127,7 @@ Ady_Mat<GT, __Entry_Type, SA>::operate_all_arcs_matrix(void* ptr)
  * ## Usage Example
  *
  * ```cpp
- * List_Graph<int, int> g;
+ * List_Graph<Graph_Node<int>, Graph_Arc<int>> g;
  * // ... build graph ...
  *
  * Bit_Mat_Graph<decltype(g)> bits(g);
@@ -1315,7 +1323,8 @@ public:
     return matgraph_detail::node_index<GT>(nodes, n, node);
   }
 
-  /// Access bit by indices
+  /// Access bit by indices. For the first one, write `(0L, 0L)`: two literals 0
+  /// of type `int` convert to pointers to nodes too, and the call is ambiguous
   Proxy operator()(long i, long j)
   {
     return Proxy(*this, i, j);

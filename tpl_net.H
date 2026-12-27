@@ -114,7 +114,9 @@ namespace net_detail {
     of `double`: so the far magnitude that hides the real improvements
     comes with ordinary data, as an arc of cost 500 hides from the cycle
     canceling the cycles of cost -1 among the others on a network of 100
-    nodes, without notice; the tolerance of check_node(), 1e-9, is below
+    nodes, without notice; rounding_tolerance(), 1.2e-4 of the largest
+    flow, takes a real deficit of 1 in 10000 as met; the tolerance of
+    check_node(), 1e-9, is below
     its epsilon; and its integers stay exact only up to 2^24. Use `double`:
     `float` is rejected in 8.0.0. The warning comes from this header, so
     that a pragma around the code that uses the network does not silence

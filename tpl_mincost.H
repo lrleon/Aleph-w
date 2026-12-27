@@ -38,7 +38,9 @@
  *  ## Algorithms Included
  *
  *  ### Successive Shortest Paths (SSP)
- *  - **Complexity**: O(V * E + V * U * SP) where SP is shortest path time
+ *  - **Complexity**: O(V * E + A * SP), where SP is the time of a shortest
+ *    path and A the number of augmenting paths, at most the flow U if the
+ *    capacities are integers
  *  - **Best for**: Sparse graphs with small flow values
  *  - Intuitive algorithm that repeatedly finds min-cost augmenting paths
  *
@@ -57,7 +59,7 @@
  *  |-------------------|---------------------|-------------------------|
  *  | Cycle Canceling   | O(V*E²*C*U)         | Simple implementation   |
  *  | Network Simplex   | O(n*m*log(n*C))     | General purpose         |
- *  | SSP              | O(V*U*m*log(V))     | Small flow values       |
+ *  | SSP (integers)   | O(U*m*log(V))       | Small flow values       |
  *  | Cost Scaling      | O(V³*log(V*C))      | Dense, large costs      |
  *
  *  @see tpl_netcost.H Basic min-cost flow algorithms
@@ -455,8 +457,11 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  network simplex takes the flow.
  *
  *  ## Complexity
- *  O(V * U * (E + V log V)) where U is the max flow value.
- *  Best when flow value is small.
+ *  O(A * (E + V log V)), where A is the number of augmenting paths, after
+ *  the O(V * E) of Bellman-Ford. With integer capacities A is at most the
+ *  max flow value, so it is best when that is small. With floating ones the
+ *  value does not bound A: m parallel arcs of capacity 1/m carry a flow of
+ *  1 in m paths.
  *
  *  ## Algorithm Steps
  *  1. Initialize the potentials with Bellman-Ford, from the flow that the
@@ -1516,6 +1521,14 @@ DynMapTree<typename Net::Arc *, typename Net::Flow_Type> save_flow_solution(cons
  *
  *  Restores previously saved flow values. Useful when solving
  *  similar problems (e.g., after small modifications).
+ *
+ *  It writes the flows as they were saved, and compares them with nothing:
+ *  after a change that the solution no longer obeys, as a capacity lowered
+ *  below the flow that its arc had, the flow is not feasible, and an
+ *  algorithm that goes on from it, as successive_shortest_paths(), may give
+ *  back more than the maximum. Then start from a flow of 0, with
+ *  `net.reset()`, or ask first whether each flow is within its capacity
+ *  and `net.check_network()`.
  *
  *  @tparam Net Network type.
  *  @param net Network to restore solution to.

@@ -95,12 +95,13 @@ class Tree_Node;  // Forward declaration for CRTP
     @par Internal link invariants
 
     The representation deliberately avoids storing an explicit parent
-    pointer. To make `get_parent()` O(1), the embedded `child` link also
+    pointer. So that `get_parent()` needs none, the embedded `child` link also
     participates in the chain from a parent to its leftmost descendant.
     If a node is the leftmost child of its parent, that node's `child`
     link is connected with the parent's child-list header. Walking left
     across siblings to the leftmost node and then following this shared
-    child-list spine yields the parent.
+    child-list spine yields the parent: O(1) from the first child and from
+    the last one, and O(d) from the others of a node of d children.
 
     Consequently, functions that change the first child or the first
     sibling must preserve both structures at once:
@@ -645,7 +646,8 @@ public:
     return left_link();
   }
 
-  /// Return a list with all trees belonging to the forest
+  /// Return a list with this tree of the forest and those to its right; all
+  /// of them, if this is the leftmost one
   template <template <typename> class Container = DynList>
   Container<Tree_Node *> trees() const
   {
@@ -1572,10 +1574,16 @@ static inline Node *__deway_search(Node *node, int path[], const int &idx, const
     tree is root for the node that corresponds to the given Dewey number.
 
     @param[in] root root of the first tree of the forest.
-    @param[in] path array containing the Dewey number.
-    @param[in] size length of the Dewey number.
+    The number ends in a negative item, as {1, 0, -1} for the first child
+    of the second tree. search_deway() does not write it: after it, do
+    `path[n] = -1`, in an array with room for it, and give `n + 1` here.
+
+    @param[in] path array containing the Dewey number and its negative end.
+    @param[in] size length of the Dewey number, its end included.
     @return pointer to the node corresponding to the given Dewey number;
     nullptr if it does not exist,
+    @throw out_of_range if the first size items have no negative one, and
+    the nodes that they lead to exist.
     @ingroup Trees
 */
 template <class Node>
@@ -1607,7 +1615,8 @@ inline static Node *__search_deway(Node *root, const typename Node::key_type &ke
     @param[in] key key to search.
     @param[out] deway array that stores the Dewey number.
     @param[in] size maximum length of the Dewey number.
-    @param[out] n length of the computed Dewey number (if the node is found).
+    @param[out] n length of the computed Dewey number (if the node is
+    found), without the negative end that deway_search() asks for.
     @return pointer to the node containing key;
     nullptr if there is no node with key,
     @throw overflow_error if size is not sufficient to store the Dewey sequence.

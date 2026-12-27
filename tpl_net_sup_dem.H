@@ -42,7 +42,8 @@
  *
  *  - **Supply node**: A node with positive supply_flow that provides flow
  *  - **Demand node**: A node with negative supply_flow that consumes flow
- *  - **Feasibility**: Whether all demands can be satisfied from supplies
+ *  - **Feasibility**: Whether every supply can be shipped and every demand
+ *    satisfied, both at once
  *
  *  @par Example: Basic supply-demand network
  *  @code
@@ -51,7 +52,7 @@
  *  NetSD net;
  *
  *  // Create nodes with supply/demand values
- *  auto supplier = net.insert_node("Factory", 100);   // supplies 100 units
+ *  auto supplier = net.insert_node("Factory", 50);    // supplies 50 units
  *  auto consumer = net.insert_node("Customer", -50);  // demands 50 units
  *  auto transit  = net.insert_node("Warehouse", 0);   // transit node
  *
@@ -59,10 +60,12 @@
  *  net.insert_arc(supplier, transit, 80);
  *  net.insert_arc(transit, consumer, 60);
  *
- *  // Compute auxiliary network and check feasibility
+ *  // Compute the auxiliary network and its maximum flow, and ask whether
+ *  // that flow ships every supply and satisfies every demand
  *  net.compute_aux_net();
+ *  ford_fulkerson_maximum_flow(net);   // from tpl_maxflow.H
  *  if (net.is_feasible())
- *    cout << "All demands can be satisfied!\n";
+ *    cout << "All supplies and demands are met!\n";
  *  @endcode
  *
  *  @par Example: Multi-source multi-sink network
@@ -115,7 +118,10 @@ namespace Aleph
  * - Zero: the node is a transit node (neither supplies nor demands)
  *
  * @tparam Node_Info Type of information stored in the node
- * @tparam F_Type Type representing flow values (default: long)
+ * @tparam F_Type Type representing flow values (default: long). It should
+ *         be that of the arcs of the network: a supply of 1.5 is kept as 1
+ *         by a node of `long`, also in a network whose flows are `double`,
+ *         as the default ones are.
  *
  * @ingroup Graphs
  */
@@ -147,6 +153,9 @@ public:
   /**
    * @brief Get the supply/demand flow value.
    * @return Reference to the supply_flow attribute
+   * @note Writing through it is for a network without an auxiliary one:
+   *       that one keeps the supplies that it was computed with. Use
+   *       Net_Sup_Dem_Graph::set_supply_flow(), which brings it up to date.
    */
   [[nodiscard]] Flow_Type& get_supply_flow() noexcept { return supply_flow; }
 

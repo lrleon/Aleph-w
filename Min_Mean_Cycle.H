@@ -58,7 +58,9 @@
  *  @f$V \cdot \max|w|@f$ stays below `LLONG_MAX`, and 128-bit integers
  *  otherwise (GCC and Clang, `ALEPH_KARP_INT128`); only the cost of the
  *  reported witness has to fit the cost type, and a minimum-mean cycle
- *  whose cost fits is preferred to one of the same mean that does not.
+ *  whose cost fits is preferred to one of the same mean that does not, among
+ *  those that the table has: of two arcs that arrive with the same sum it
+ *  keeps one, so that a cycle that fits may not be in it.
  *  Without 128-bit integers (MSVC), and for `unsigned long long` or
  *  128-bit costs, the sums are checked and may overflow. Floating-point
  *  sums must stay finite. Integral means are compared exactly where
@@ -67,7 +69,7 @@
  *
  *  ## Complexity
  *
- *  - Time:@f$O(VE)@f$
+ *  - Time:@f$O(V(V + E))@f$, also for the nodes without arcs
  *  - Space:@f$O(V^2)@f$ (twice as many bytes for the table when its sums
  *    need 128 bits)
  *
@@ -1015,7 +1017,8 @@ Min_Mean_Cycle_Result<GT, typename Distance::Distance_Type> karp_minimum_mean_cy
  *             their sums) are not finite.
  *  @exception overflow_error If a checked integer addition overflows:
  *             never for integer costs of at most 64 bits where 128-bit
- *             integers exist (see the file documentation).
+ *             integers exist, but for `unsigned long long` (see the file
+ *             documentation).
  *
  *  @ingroup Graphs
  */
