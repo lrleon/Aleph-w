@@ -3055,6 +3055,36 @@ inline void update_flow(const Rnet &rnet)
     }
 }
 
+namespace net_detail {
+/** @brief Send flow along the augmenting paths, until none is left.
+
+    @tparam Net Network type.
+    @tparam Find_Path the search of a path, Find_Aumenting_Path_BFS<Net> or
+    another one like it.
+    @param[in,out] net the network, of a single source and sink.
+    @throws bad_alloc if there is not enough memory.
+*/
+template <class Net, template <class> class Find_Path>
+void fill_open_paths(Net &net)
+{
+  while (true)  // while an augmenting path exists
+    {
+      SemiPath<Net> semi_path = Find_Path<Net>(net)();
+      if (not get<0>(semi_path))
+        break;
+
+      // Skip paths with zero slack.
+      // This can happen with parallel arcs where one arc is saturated
+      // but the path finder still finds a path through it.
+      auto slack = get<1>(semi_path);
+      if (slack <= typename Net::Flow_Type{0})
+        break;
+
+      increase_flow<Net>(net, get<2>(semi_path), slack);
+    }
+}
+}  // namespace net_detail
+
 /** @brief Maximize flow using repeated augmenting-path searches.
  *
  * With a floating type of flow, the residues of rounding that the paths
@@ -3083,21 +3113,7 @@ typename Net::Flow_Type aumenting_path_maximum_flow(Net &net)
   ah_domain_error_if(not (net.is_single_source() and net.is_single_sink()))
     << "Network is not single source and single sink";
 
-  while (true)  // while an augmenting path exists
-    {
-      SemiPath<Net> semi_path = Find_Path<Net>(net)();
-      if (not get<0>(semi_path))
-        break;
-
-      // Skip paths with zero slack.
-      // This can happen with parallel arcs where one arc is saturated
-      // but the path finder still finds a path through it.
-      auto slack = get<1>(semi_path);
-      if (slack <= typename Net::Flow_Type{0})
-        break;
-
-      increase_flow<Net>(net, get<2>(semi_path), slack);
-    }
+  net_detail::fill_open_paths<Net, Find_Path>(net);
 
   // A slack that rounding left on an arc of larger flows, next to one of
   // smaller capacity, may go along a path as a residue, whose nodes then
@@ -3804,6 +3820,15 @@ struct Random_Preflow_Maximum_Flow
 
 /** @brief Compute max flow and the corresponding minimum cut.
  *
+ * With a floating flow, the arcs that a preflow algorithm leaves an ulp
+ * below their capacity, as 0.5 - 0.4 does with one of 0.1, may make a path
+ * from the source to the sink; and with an infinite maximum flow, it fills
+ * only one of the paths of infinite capacity. The flow takes those paths
+ * then, so that the cut always sets the source and the sink apart.
+ *
+ * What the sets and the lists had before, as the cut of another call, goes
+ * away.
+ *
  * @param[in,out] net Flow network (must have a single source and sink).
  * @param[out] vs Set of nodes in V_s.
  * @param[out] vt Set of nodes in V_t.
@@ -3813,7 +3838,7 @@ struct Random_Preflow_Maximum_Flow
  * @throws overflow_error with a preflow algorithm, if the value of the
  *         maximum flow does not fit in the type of the flow, an integer of
  *         64 bits or fewer; the arcs keep a maximum flow, and the sets and
- *         the lists nothing new.
+ *         the lists what they had.
  *
  * @ingroup Networks
  */
@@ -3825,16 +3850,47 @@ typename Net::Flow_Type min_cut(Net &net, DynSetTree<typename Net::Node *> &vs,
 {
   Maxflow<Net>()(net);  // compute max flow
 
+  using Flow_Type = typename Net::Flow_Type;
   typename Net::Node *source = net.get_source();
+  typename Net::Node *sink = net.get_sink();
 
   // Traverse the residual network from source: reachable nodes go to vs.
-  (Graph_Traverse_BFS<Net, Net_Iterator<Net>>(net))(source, [&vs](typename Net::Node *p)
+  // It marks the nodes only: a traversal of the graph reset the arcs, with
+  // their cookies, which update() of a Net_Cap_Graph needs in its auxiliary
+  // network
+  auto reach = [&net, &vs, source]
     {
-      vs.insert(p);
-      return true;
-    });
+      vs.empty();
+      net.reset_nodes();
+      DynListQueue<typename Net::Node *> queue;
+      source->set_state(Processed);
+      queue.put(source);
+      while (not queue.is_empty())
+        {
+          typename Net::Node *p = queue.get();
+          vs.insert(p);
+          for (Net_Iterator<Net> it(p); it.has_curr(); it.next_ne())
+            if (auto q = net.get_connected_node(it.get_curr(), p); q->state() == Unprocessed)
+              {
+                q->set_state(Processed);
+                queue.put(q);
+              }
+        }
+    };
+  reach();
+
+  // Close the paths to the sink that rounding, or infinity, left open
+  if constexpr (std::is_floating_point_v<Flow_Type> or std::numeric_limits<Flow_Type>::has_infinity)
+    if (source != sink and vs.contains(sink))
+      {
+        net_detail::fill_open_paths<Net, Find_Aumenting_Path_BFS>(net);
+        reach();
+      }
 
   // Compute vt by complement.
+  vt.empty();
+  cuts.empty();
+  cutt.empty();
   const size_t size_vt = net.get_num_nodes() - vs.size();
   for (Node_Iterator<Net> it(net); it.has_curr() and vt.size() < size_vt; it.next_ne())
     if (auto p = it.get_curr(); p->state() == Unprocessed)

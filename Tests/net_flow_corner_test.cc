@@ -1352,3 +1352,353 @@ TEST(FlowCornersLists, TheListsOfANodeMayFail)
     EXPECT_THROW((void) net.in_nodes(m), std::bad_alloc);
   }
 }
+
+// A chain of 8 nodes whose flow fills it, with an empty arc inserted before
+// it and two after it: HLPP goes on from that flow to the maximum one, that
+// of the least of the 64 cuts. It counted a full arc of the chain as open,
+// and not the way back through it, so that 10 networks lost a unit
+TYPED_TEST(FlowCorners, HlppGoesOnFromTheFlowOfAChain)
+{
+  using Net = Net_Of<TypeParam>;
+  constexpr int n = 8;
+  DynArray<std::pair<int, int>> ahead; // the arcs that go forward
+  for (int i = 0; i < n - 1; ++i)
+    for (int j = i + 1; j < n; ++j)
+      ahead.append({i, j});
+
+  for (size_t x = 0; x < ahead.size(); ++x)
+    for (size_t y = 0; y < ahead.size(); ++y)
+      for (size_t z = y + 1; z < ahead.size(); ++z)
+        {
+          Net net;
+          typename Net::Node * p[n];
+          for (auto & q : p)
+            q = net.insert_node();
+          net.insert_arc(p[ahead(x).first], p[ahead(x).second], 1);
+          for (int i = n - 2; i >= 0; --i)
+            net.insert_arc(p[i], p[i + 1], 1, 1);
+          for (const size_t a : {y, z})
+            net.insert_arc(p[ahead(a).first], p[ahead(a).second], 1);
+
+          int least = n * n;
+          for (int code = 0; code < 1 << (n - 2); ++code)
+            {
+              const int side = 1 | code << 1; // the nodes with the source
+              auto crosses = [&] (const std::pair<int, int> & a) -> int
+                { return (side >> a.first & 1) and not (side >> a.second & 1); };
+              int cut = crosses(ahead(x)) + crosses(ahead(y)) + crosses(ahead(z));
+              for (int i = 0; i < n - 1; ++i)
+                cut += crosses({i, i + 1});
+              least = std::min(least, cut);
+            }
+          ASSERT_EQ(hlpp_maximum_flow(net), TypeParam(least)) << x << ' ' << y << ' ' << z;
+          ASSERT_TRUE(net.check_network());
+        }
+}
+
+namespace
+{
+  // Checks the cut that min_cut() gives with an algorithm: it sets the
+  // source and the sink apart, its lists are those of the arcs between the
+  // two sides, and the flow fills those that go and leaves empty those that
+  // come back
+  template <template <class> class Maxflow, class N>
+  void check_cut(N & net, const double value)
+  {
+    DynSetTree<typename N::Node *> vs, vt;
+    DynList<typename N::Arc *> cuts, cutt;
+    const double got = (min_cut<N, Maxflow>(net, vs, vt, cuts, cutt));
+    ASSERT_TRUE(vs.contains(net.get_source()) and vt.contains(net.get_sink()));
+    ASSERT_EQ(vs.size() + vt.size(), net.get_num_nodes());
+
+    double capacity = 0;
+    size_t go = 0, come = 0;
+    for (Arc_Iterator<N> it(net); it.has_curr(); it.next_ne())
+      {
+        auto a = it.get_curr_ne();
+        const bool from = vs.contains(net.get_src_node(a)), to = vs.contains(net.get_tgt_node(a));
+        if (from and not to)
+          {
+            ++go;
+            capacity += a->cap;
+            EXPECT_EQ(a->flow, a->cap);
+          }
+        else if (to and not from)
+          {
+            ++come;
+            EXPECT_EQ(a->flow, 0);
+          }
+      }
+    EXPECT_EQ(cuts.size(), go);
+    EXPECT_EQ(cutt.size(), come);
+    if (value == inf)
+      {
+        EXPECT_EQ(got, inf);
+        EXPECT_EQ(capacity, inf);
+        return;
+      }
+    EXPECT_NEAR(got, value, 1e-12);
+    EXPECT_NEAR(capacity, value, 1e-12);
+  }
+
+  // The networks of 4 nodes, of one source and one sink, whose six arcs
+  // are absent, or have a capacity of 0.1, 0.4 or infinity: the cut of an
+  // algorithm in each one, against the least of the four cuts
+  template <template <class> class Maxflow>
+  void check_every_cut()
+  {
+    using Net = Net_Of<double>;
+    constexpr int from[] = {0, 0, 0, 1, 1, 2}, to[] = {1, 2, 3, 2, 3, 3};
+    constexpr double caps[] = {0, 0.1, 0.4, inf};
+    size_t networks = 0, infinite = 0;
+    for (int code = 0; code < 1 << 12; ++code)
+      {
+        double cap[6];
+        int in[4] = {0, 0, 0, 0}, out[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 6; ++i)
+          if ((cap[i] = caps[code >> 2 * i & 3]) > 0)
+            {
+              ++out[from[i]];
+              ++in[to[i]];
+            }
+        if (out[0] * in[1] * out[1] * in[2] * out[2] * in[3] == 0)
+          continue; // another source, or another sink
+
+        double least = inf;
+        for (int side = 1; side < 8; side += 2)
+          {
+            double cut = 0;
+            for (int i = 0; i < 6; ++i)
+              if ((side >> from[i] & 1) and not (side >> to[i] & 1))
+                cut += cap[i];
+            least = std::min(least, cut);
+          }
+
+        Net net;
+        Net::Node * p[4];
+        for (auto & q : p)
+          q = net.insert_node();
+        for (int i = 0; i < 6; ++i)
+          if (cap[i] > 0)
+            net.insert_arc(p[from[i]], p[to[i]], cap[i]);
+        ++networks;
+        infinite += least == inf;
+        SCOPED_TRACE(code);
+        check_cut<Maxflow>(net, least);
+        if (::testing::Test::HasFailure())
+          return;
+      }
+    EXPECT_GT(networks, 1000u);
+    EXPECT_GT(infinite, 100u);
+  }
+}
+
+// With an infinite maximum flow the preflows fill one path only, and with
+// a finite one they leave 0.5 - 0.4, an ulp below 0.1, in an arc of 0.1:
+// the sink was then on the side of the source, and the cut had no arcs
+TEST(FlowCornersCuts, TheHeapPreflowSetsTheEndsApart) { check_every_cut<Heap_Preflow_Maximum_Flow>(); }
+TEST(FlowCornersCuts, TheFifoPreflowSetsTheEndsApart) { check_every_cut<Fifo_Preflow_Maximum_Flow>(); }
+TEST(FlowCornersCuts, TheRandomPreflowSetsTheEndsApart) { check_every_cut<Random_Preflow_Maximum_Flow>(); }
+TEST(FlowCornersCuts, HlppSetsTheEndsApart) { check_every_cut<HLPP_Maximum_Flow>(); }
+TEST(FlowCornersCuts, TheShortestPathsSetTheEndsApart) { check_every_cut<Edmonds_Karp_Maximum_Flow>(); }
+TEST(FlowCornersCuts, DinicSetsTheEndsApart) { check_every_cut<Dinic_Maximum_Flow>(); }
+
+namespace
+{
+  template <template <class> class Maxflow>
+  void check_the_cut_goes_back()
+  {
+    Cap_Net_Of<double> net;
+    auto s = net.insert_node(), t = net.insert_node();
+    auto a = net.insert_arc(s, t, 0.4), b = net.insert_arc(s, t, 0.1);
+    check_cut<Maxflow>(*net.compute_aux_net(), 0.5);
+    net.update();
+    EXPECT_EQ(a->flow, 0.4);
+    EXPECT_EQ(b->flow, 0.1);
+    EXPECT_EQ(s->out_flow, 0.5);
+    EXPECT_EQ(t->in_flow, 0.5);
+  }
+}
+
+// The same cut in the auxiliary network of one without limits in its nodes,
+// whose arcs of the nodes are infinite: its flow goes back to the network.
+// The search of the cut erased the cookies that lead there
+TEST(FlowCornersCuts, TheCutOfAnAuxiliaryNetworkGoesBack)
+{
+  check_the_cut_goes_back<Heap_Preflow_Maximum_Flow>();
+  check_the_cut_goes_back<Fifo_Preflow_Maximum_Flow>();
+  check_the_cut_goes_back<Random_Preflow_Maximum_Flow>();
+  check_the_cut_goes_back<HLPP_Maximum_Flow>();
+  check_the_cut_goes_back<Edmonds_Karp_Maximum_Flow>();
+  check_the_cut_goes_back<Dinic_Maximum_Flow>();
+}
+
+namespace
+{
+  template <template <class> class Maxflow>
+  void check_the_cut_forgets()
+  {
+    using Net = Net_Of<int>;
+    Net net;
+    auto s = net.insert_node(), m = net.insert_node(), p = net.insert_node();
+    auto q = net.insert_node(), t = net.insert_node();
+    net.insert_arc(s, m, 9);
+    auto a = net.insert_arc(m, p, 5), b = net.insert_arc(p, q, 3);
+    auto c = net.insert_arc(p, m, 1), d = net.insert_arc(q, p, 1); // they come back
+    net.insert_arc(q, t, 9);
+    DynSetTree<Net::Node *> vs, vt;
+    DynList<Net::Arc *> cuts, cutt;
+    for (const int cap : {5, 2, 2, 5})
+      {
+        net.reset();
+        net.set_cap(a, cap);
+        EXPECT_EQ((min_cut<Net, Maxflow>(net, vs, vt, cuts, cutt)), std::min(cap, 3));
+        const bool last = cap == 5; // whether p is with the source
+        EXPECT_TRUE(vs.contains(s) and vs.contains(m) and vt.contains(q) and vt.contains(t));
+        EXPECT_EQ(vs.size(), last ? 3u : 2u);
+        EXPECT_EQ(vt.size(), last ? 2u : 3u);
+        EXPECT_EQ(vs.contains(p), last);
+        ASSERT_EQ(cuts.size(), 1u);
+        EXPECT_EQ(cuts.get_first(), last ? b : a);
+        ASSERT_EQ(cutt.size(), 1u);
+        EXPECT_EQ(cutt.get_first(), last ? d : c);
+      }
+  }
+}
+
+// The sets and the lists of a cut are used again for another one, of other
+// capacities: they kept the nodes of the last one, on its sides
+TEST(FlowCornersCuts, TheCutForgetsTheLastOne)
+{
+  check_the_cut_forgets<Heap_Preflow_Maximum_Flow>();
+  check_the_cut_forgets<Fifo_Preflow_Maximum_Flow>();
+  check_the_cut_forgets<Random_Preflow_Maximum_Flow>();
+  check_the_cut_forgets<HLPP_Maximum_Flow>();
+  check_the_cut_forgets<Edmonds_Karp_Maximum_Flow>();
+  check_the_cut_forgets<Dinic_Maximum_Flow>();
+}
+
+namespace
+{
+  // Checks that the paths and the cycles of a flow give back that of each arc
+  template <class N>
+  void check_decomposition(const N & net, const double paths)
+  {
+    DynMapTree<typename N::Arc *, double> left;
+    for (Arc_Iterator<N> it(net); it.has_curr(); it.next_ne())
+      left.insert(it.get_curr_ne(), static_cast<double>(it.get_curr_ne()->flow));
+
+    const auto pieces = decompose_flow(net);
+    double sent = 0;
+    auto take = [&left] (const auto & piece)
+      {
+        EXPECT_GT(piece.flow, 0);
+        EXPECT_EQ(piece.nodes.size(), piece.arcs.size() + 1);
+        for (auto it = piece.arcs.get_it(); it.has_curr(); it.next_ne())
+          left.find(it.get_curr_ne()) -= static_cast<double>(piece.flow);
+      };
+    for (auto it = pieces.paths.get_it(); it.has_curr(); it.next_ne())
+      {
+        take(it.get_curr_ne());
+        sent += static_cast<double>(it.get_curr_ne().flow);
+      }
+    for (auto it = pieces.cycles.get_it(); it.has_curr(); it.next_ne())
+      take(it.get_curr_ne());
+
+    EXPECT_NEAR(sent, paths, 1e-9);
+    for (Arc_Iterator<N> it(net); it.has_curr(); it.next_ne())
+      EXPECT_NEAR(left.find(it.get_curr_ne()), 0, 1e-9) << it.get_curr_ne()->flow;
+  }
+}
+
+// Two nodes that send all that they receive, 0.9, in three arcs, and 5 that
+// go round between them: (0.9 - 0.2) - 0.2 is an ulp below 0.5, and the
+// cycle, behind that residue, was lost
+TEST(FlowCornersDouble, TheDecompositionKeepsACycleBehindAResidue)
+{
+  Net_Of<double> net;
+  auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+  for (auto p : {u, v})
+    {
+      net.insert_arc(s, p, 0.9, 0.9);
+      for (const double flow : {0.2, 0.2, 0.5})
+        net.insert_arc(p, t, flow, flow);
+    }
+  net.insert_arc(u, v, 5, 5);
+  net.insert_arc(v, u, 5, 5);
+  check_decomposition(net, 1.8);
+}
+
+// Flows at random, sums of paths and of cycles, in units or in tenths, that
+// round: their pieces give back the flow of each arc
+TYPED_TEST(FlowCorners, TheDecompositionGivesBackEachFlow)
+{
+  using Net = Net_Of<TypeParam>;
+  constexpr TypeParam unit = std::is_integral_v<TypeParam> ? 1 : 10;
+  for (unsigned seed = 1; seed <= 1500; ++seed)
+    {
+      std::mt19937 gen(seed);
+      auto random = [&gen] (const int least, const int most)
+        { return std::uniform_int_distribution<int>(least, most)(gen); };
+      const int n = random(3, 6);
+      int flow[6][6] = {};
+      int paths = 0;
+      for (int walks = random(1, 8); walks > 0; --walks)
+        { // a walk without repeated nodes, from the source to the sink, or back to its first node
+          int order[6];
+          for (int i = 0; i < n; ++i)
+            order[i] = i;
+          std::shuffle(order + 1, order + n - 1, gen);
+          const int amount = random(1, 9), inner = random(0, n - 2);
+          if (random(0, 1) == 0)
+            {
+              paths += amount;
+              int last = 0;
+              for (int i = 1; i <= inner; ++i)
+                {
+                  flow[last][order[i]] += amount;
+                  last = order[i];
+                }
+              flow[last][n - 1] += amount;
+            }
+          else if (inner >= 1)
+            for (int i = 1; i <= inner; ++i)
+              flow[order[i]][order[i == inner ? 1 : i + 1]] += amount;
+        }
+
+      Net net;
+      typename Net::Node * p[6];
+      for (int i = 0; i < n; ++i)
+        p[i] = net.insert_node();
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+          if (flow[i][j] > 0)
+            net.insert_arc(p[i], p[j], TypeParam(flow[i][j]) / unit, TypeParam(flow[i][j]) / unit);
+      for (int i = 1; i < n - 1; ++i)
+        { // the inner nodes that no walk takes are no source nor sink
+          net.insert_arc(p[0], p[i], 1, 0);
+          net.insert_arc(p[i], p[n - 1], 1, 0);
+        }
+      net.insert_arc(p[0], p[n - 1], 1, 0);
+      SCOPED_TRACE(seed);
+      check_decomposition(net, static_cast<double>(paths) / static_cast<double>(unit));
+      if (this->HasFailure())
+        return;
+    }
+}
+
+// Beside the paths, a flow that goes nowhere makes no cycle, nor stops the search
+TYPED_TEST(FlowCorners, TheDecompositionOfAFlowThatStops)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, u, 3, 0);
+  net.insert_arc(u, t, 3, 2);
+  net.insert_arc(u, v, 3, 1);
+  net.insert_arc(v, u, 3, 1);
+  net.insert_arc(v, t, 3, 3);
+  const auto pieces = decompose_flow(net);
+  EXPECT_TRUE(pieces.paths.is_empty());
+  ASSERT_EQ(pieces.cycles.size(), 1u);
+  EXPECT_EQ(pieces.cycles.get_first().flow, TypeParam(1));
+}

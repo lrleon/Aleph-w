@@ -888,7 +888,8 @@ struct FlowDecomposition
  *         flow is not conserved at a node between the source and the sink
  *         beyond the tolerance of check_node(): a node that receives more
  *         than it sends. What a floating flow keeps within that tolerance
- *         is a residue of rounding and is left out of the paths.
+ *         is a residue of rounding and is left out of the paths, and of the
+ *         cycles, which go on through the other arcs of its nodes.
  *
  *  @note A path or a cycle whose arcs carry an infinite flow has flow
  *        infinity, and takes all the flow of its arcs, which cannot be
@@ -1151,7 +1152,7 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
                 }
 
               if (next_arc == nullptr)
-                break;  // Dead end, no cycle from this path
+                break;  // Dead end: the last arc leads to no cycle
 
               path_arcs.append(next_arc);
               curr = net.get_tgt_node(next_arc);
@@ -1168,7 +1169,10 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
               result.cycles.append(std::move(cycle));
             }
           else
-            break;  // No cycle found from this start node
+            // What the last arc keeps is a residue of the subtractions, as
+            // 0.9 - 0.2 - 0.2 is an ulp below 0.5: without it, the search
+            // goes on through the other arcs of its nodes
+            remaining_flow[path_arcs.get_last()] = Flow_Type{0};
         }
     }
 
@@ -1479,10 +1483,12 @@ typename Net::Flow_Type hlpp(Net &net, const typename Net::Flow_Type &bound)
             if (next == source or hlpp_height<Net>(next) != n)
               continue;
 
-            // In the residual graph (flow = 0 initially), there is a
-            // residual arc next→curr iff the original arc goes
-            // next→curr with cap > 0.
-            if (net.get_src_node(arc) == next and arc->cap > Flow_Type{0})
+            // next reaches curr if their arc goes to curr and is not full,
+            // or comes from it with flow, which next may send back: the
+            // network may have a flow. Without the second, next kept the
+            // height n when it had a shorter way, and sent its excess back
+            // to the source instead of to the sink
+            if (net.get_src_node(arc) == next ? arc->cap > arc->flow : arc->flow > Flow_Type{0})
               {
                 hlpp_height<Net>(next) = hlpp_height<Net>(curr) + 1;
                 queue.put(next);
