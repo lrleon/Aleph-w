@@ -134,6 +134,7 @@
 # include <ah-graph-concepts.H>
 # include <ah-iterator.H>
 # include <htlist.H>
+# include <tpl_dynSetTree.H>
 
 namespace Aleph
 {
@@ -850,19 +851,41 @@ namespace Aleph
       return ret;
     }
 
-    /** @brief The nodes connected to a node.
+    /** @brief The nodes connected to a node, as the graph gives them.
+     *
+     *  In a digraph they are those that `p` goes to and, after them, those
+     *  that go to `p`, each one once: it walks all the arcs. In an
+     *  undirected graph, a node goes as many times as the arcs that join it
+     *  to `p`.
+     *
      *  @param[in] p a node of the graph.
-     *  @return a list with the node at the other end of every arc of `p`.
-     *  @note The arcs of a node of a digraph are those that leave it: the
-     *        list has no node that only goes to `p`, which the graph gives,
-     *        and has one twice if two arcs go to it.
+     *  @return a list with the nodes.
      *  @throw std::bad_alloc if there is no memory for the list.
+     *  @par Complexity
+     *  O(d) in an undirected graph, with d the arcs of `p`; O(E log V) in a
+     *  digraph.
      */
     [[nodiscard]] DynList<Node *> adjacent_nodes(Node *p) const
     {
       DynList<Node *> ret;
+      if (not is_digraph())
+        {
+          for (Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+            ret.append(it.get_tgt_node_ne());
+          return ret;
+        }
+
+      DynSetTree<Node *> seen;
+      auto add = [&seen, &ret](Node *q)
+      {
+        if (seen.insert(q) != nullptr)
+          ret.append(q);
+      };
       for (Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
-        ret.append(it.get_tgt_node_ne());
+        add(it.get_tgt_node_ne());
+      for (Arc_Iterator it(*this); it.has_curr(); it.next_ne())
+        if (it.get_tgt_node_ne() == p)
+          add(it.get_src_node_ne());
       return ret;
     }
 
