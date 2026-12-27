@@ -38,6 +38,7 @@
  * before it is solved, and the networks copied, moved and swapped.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -1654,3 +1655,171 @@ int main(int argc, char ** argv)
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace
+{
+  template <class Flow>
+  class MulticommodityIntegers : public ::testing::Test
+  {};
+}
+
+using Integer_Types = ::testing::Types<signed char, unsigned char, short, unsigned short, int, unsigned, long long>;
+TYPED_TEST_SUITE(MulticommodityIntegers, Integer_Types);
+
+// The flow of a commodity between two nodes, by an arc that goes and one
+// that comes back, of any amounts of a grid that reaches the largest number
+// of the type: the demand is met if and only if the difference is it. The
+// difference was one of the type: 60000 that come back met a demand of
+// 5536 that goes in uint16_t
+TYPED_TEST(MulticommodityIntegers, WhatComesBackDoesNotMeetTheDemand)
+{
+  using Flow = TypeParam;
+  constexpr long long max = std::numeric_limits<Flow>::max();
+  constexpr long long amounts[] = {0, 1, 5536 % (max / 2), max / 3, max / 2, max / 2 + 1, max - 1, max};
+  size_t met = 0;
+  for (const long long go : amounts)
+    for (const long long come : amounts)
+      for (const long long demand : amounts)
+        {
+          Net_Of<Flow> net;
+          auto s = net.insert_node(), t = net.insert_node();
+          auto a = net.insert_arc(s, t, Flow(max)), b = net.insert_arc(t, s, Flow(max));
+          net.add_commodity(s, t, Flow(demand));
+          a->set_flow(0, Flow(go));
+          b->set_flow(0, Flow(come));
+          met += go - come == demand;
+          EXPECT_EQ(net.demands_satisfied(), go - come == demand) << go << ' ' << come << ' ' << demand;
+        }
+  EXPECT_GT(met, 5u);
+}
+
+// The flows of two commodities in one arc, or of three, whose sum may be
+// beyond the type: 35000 and 35000 fitted in 60000
+TYPED_TEST(MulticommodityIntegers, CommoditiesBeyondTheTypeDoNotFit)
+{
+  using Flow = TypeParam;
+  constexpr long long max = std::numeric_limits<Flow>::max();
+  if constexpr (sizeof(Flow) == sizeof(long long))
+    GTEST_SKIP() << "no wider type adds them";
+  else
+    {
+      constexpr long long amounts[] = {0, 1, max / 3, max / 2, max / 2 + 1, max};
+      for (const long long x : amounts)
+        for (const long long y : amounts)
+          for (const long long z : amounts)
+            for (const long long capacity : amounts)
+              {
+                Net_Of<Flow> net;
+                auto s = net.insert_node(), t = net.insert_node();
+                auto a = net.insert_arc(s, t, Flow(capacity));
+                size_t k = 0;
+                for (const long long flow : {x, y, z})
+                  {
+                    net.add_commodity(s, t, Flow(flow));
+                    ++k;
+                  }
+                k = 0;
+                for (const long long flow : {x, y, z})
+                  a->set_flow(k++, Flow(flow));
+                EXPECT_TRUE(net.demands_satisfied());
+                EXPECT_EQ(net.capacities_respected(), x + y + z <= capacity) << x << ' ' << y << ' ' << z << ' ' << capacity;
+              }
+    }
+}
+
+namespace
+{
+  // An arc of a user with a traffic of its own, that total_flow() counts
+  struct Busy_Arc : public MCF_Arc<Empty_Class, short>
+  {
+    using MCF_Arc<Empty_Class, short>::MCF_Arc;
+    Busy_Arc() = default;
+    short busy = 0;
+    short total_flow() const { return short(MCF_Arc<Empty_Class, short>::total_flow() + busy); }
+  };
+}
+
+// The total_flow() of the arc of a user counts, beside the sum of the flows
+TEST(MulticommodityDemands, TheTotalOfTheArcOfAUserCounts)
+{
+  MCF_Graph<Graph_Anode<Empty_Class>, Busy_Arc> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto a = net.insert_arc(s, t, 10);
+  net.add_commodity(s, t, 6);
+  a->set_flow(0, 6);
+  for (const short busy : {0, 4, 5})
+    {
+      a->busy = busy;
+      EXPECT_EQ(net.capacities_respected(), busy <= 4) << busy;
+    }
+}
+
+// Costs of 1e16, 1 and -1e16, in every order of the arcs, in two
+// commodities: the total is 1, in the network and in the result. It was 0
+// if the 1 was between the others
+TEST(MulticommodityCosts, TheTotalIsThatOfAnyOrder)
+{
+  int order[] = {0, 1, 2};
+  do
+    {
+      MCF_Graph<> net;
+      auto s = net.insert_node(), m = net.insert_node(), t = net.insert_node();
+      auto p = net.insert_node(), q = net.insert_node();
+      for (const int i : order)
+        if (i == 0)
+          net.insert_arc(s, m, 1e8, 1e8);
+        else if (i == 1)
+          net.insert_arc(p, q, 1, 1);
+        else
+          net.insert_arc(m, t, 1e8, -1e8);
+      net.add_commodity(s, t, 1e8);
+      net.add_commodity(p, q, 1);
+      const auto result = solve_multicommodity_flow(net);
+      ASSERT_TRUE(result.is_optimal());
+      EXPECT_EQ(result.total_cost, 1) << order[0] << order[1] << order[2];
+      EXPECT_EQ(net.total_cost(), 1) << order[0] << order[1] << order[2];
+      EXPECT_EQ(result.commodity_costs.at(0), 0);
+      EXPECT_EQ(result.commodity_costs.at(1), 1);
+    }
+  while (std::next_permutation(order, order + 3));
+}
+
+// The costs of one commodity along a path, 1e16, 1 and -1e16 in every order
+TEST(MulticommodityCosts, TheCostOfACommodityIsThatOfAnyOrder)
+{
+  double costs[] = {-1e8, 1e-8, 1e8};
+  do
+    {
+      MCF_Graph<> net;
+      auto p = net.insert_node();
+      const auto s = p;
+      for (const double cost : costs)
+        {
+          auto q = net.insert_node();
+          net.insert_arc(p, q, 1e8, cost);
+          p = q;
+        }
+      net.add_commodity(s, p, 1e8);
+      const auto result = solve_multicommodity_flow(net);
+      ASSERT_TRUE(result.is_optimal());
+      EXPECT_EQ(result.commodity_costs.at(0), 1) << costs[0] << ' ' << costs[1] << ' ' << costs[2];
+      EXPECT_EQ(result.total_cost, 1);
+      EXPECT_EQ(net.total_cost(), 1);
+    }
+  while (std::next_permutation(costs, costs + 3));
+}
+
+// The linear program takes any floating type, and an integer one with a
+// warning, which the pragmas silence here: this asks what the solver asks
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+TEST(MulticommodityCosts, TheTypesOfTheLinearProgram)
+{
+  using multicommodity_detail::program_type_ok;
+  static_assert(program_type_ok(static_cast<const double *>(nullptr)));
+  static_assert(program_type_ok(static_cast<const long double *>(nullptr)));
+  static_assert(program_type_ok(static_cast<const int *>(nullptr)));
+  static_assert(program_type_ok(static_cast<const unsigned char *>(nullptr)));
+  SUCCEED();
+}
+#pragma GCC diagnostic pop
