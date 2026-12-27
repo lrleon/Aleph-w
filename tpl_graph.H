@@ -1934,6 +1934,16 @@ namespace Aleph
       return get_curr();
     }
 
+    /// get_current_arc() without its check: the current arc must exist. The
+    /// searches of shortest paths, as Dijkstra_Min_Paths, ask for it.
+    ///
+    /// \note Before 7.11.2 it was missing, and Dijkstra_Min_Paths and
+    /// AStar_Min_Path did not compile with Out_Iterator nor In_Iterator.
+    typename GT::Arc * get_current_arc_ne() const noexcept
+    {
+      return get_curr_ne();
+    }
+
     /// Return the connected node to `arc`. The result depends on iterator
     /// type
     typename GT::Node * get_node(typename GT::Arc *a) const noexcept
