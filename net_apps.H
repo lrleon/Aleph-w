@@ -434,9 +434,9 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     }
 
   // No flow fits demands whose total is not 0; without demands left,
-  // the lower bounds are the circulation. Bounds of 1e7 may leave demands
-  // of 0.1, whose totals differ in what the bounds round, more than 1e-9
-  // of 0.1
+  // the lower bounds are the circulation, unless a node still gives, which
+  // no other takes. Bounds of 1e7 may leave demands of 0.1, whose totals
+  // differ in what the bounds round, more than 1e-9 of 0.1
   bool balanced = netcost_detail::same_total(need, give);
   if constexpr (std::is_floating_point_v<Flow_Type>)
     balanced = balanced or (need.carries == 0 and give.carries == 0
@@ -445,7 +445,7 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
     return result;
   if (need.is_zero())
     {
-      result.feasible = true;
+      result.feasible = give.is_zero();
       return result;
     }
   ah_range_error_if(need.carries != 0)

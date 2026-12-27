@@ -1880,6 +1880,30 @@ TEST_F(CirculationTest, ALoopSaysNothingOfTheDemandOfItsNode)
   two_loops(0.75 * std::numeric_limits<double>::max());
 }
 
+// Without a node that needs flow, a node that gives 1 has where to send it
+// neither if bounds of 5e14 round 1 in a part that nothing joins to it: it
+// circulated. The same with one that needs 1 and none that gives
+TEST_F(CirculationTest, ASupplyThatNobodyTakesIsNoRounding)
+{
+  using Net = Net_Graph<Net_Node<double>, Net_Arc<double, double>>;
+  for (const double bound : {5.0, 5e14})
+    for (const double demand : {-1.0, 0.0, 1.0})
+      for (const bool first : {true, false})
+        {
+          Net net;
+          if (first)
+            net.insert_node(demand);
+          auto p = net.insert_node(0.0), q = net.insert_node(0.0);
+          net.insert_arc(p, q, bound, 0.0, bound);
+          net.insert_arc(q, p, bound, 0.0, bound);
+          if (not first)
+            net.insert_node(demand);
+          const auto r = solve_circulation(net, [] (Net::Node * n) { return n->get_info(); },
+                                           [] (Net::Arc * e) { return e->get_info(); });
+          EXPECT_EQ(r.feasible, demand == 0) << bound << ' ' << demand << ' ' << first;
+        }
+}
+
 namespace
 {
   // Whether a pair circulates, a node that gives `supply` to one that needs
