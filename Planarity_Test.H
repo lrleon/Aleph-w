@@ -352,7 +352,9 @@ struct Planar_Geometric_Drawing_Options
   /** Base radius for boundary-node placement on outer-face polygon. */
   double outer_face_radius = 1.0;
 
-  /** Horizontal gap between disconnected component drawings. */
+  /** Horizontal gap between disconnected component drawings. With one below
+      0 they may overlap, and the check of the crossings, which looks inside
+      each component, does not see it. */
   double component_spacing = 3.0;
 
   /** If true, evaluates straight-edge crossings and keeps best candidate. */
@@ -377,7 +379,12 @@ struct Planar_Geometric_Drawing
 
   bool has_embedding = false;
   bool drawing_available = false;
+
+  /** Whether the drawing was checked and no arcs cross. It is false if
+      Planar_Geometric_Drawing_Options::validate_crossings is: nothing was
+      checked. */
   bool drawing_validated_no_crossings = false;
+
   bool drawing_search_truncated = false;
 
   size_t chosen_outer_face = std::numeric_limits<size_t>::max();
@@ -3241,7 +3248,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
   if (n == 0)
     {
       drawing.drawing_available = true;
-      drawing.drawing_validated_no_crossings = true;
+      drawing.drawing_validated_no_crossings = options.validate_crossings;
       return drawing;
     }
 
@@ -3690,7 +3697,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
 
   drawing.drawing_available = true;
   drawing.drawing_validated_no_crossings =
-    (not options.validate_crossings) or drawing.crossing_count == 0;
+    options.validate_crossings and drawing.crossing_count == 0;
   return drawing;
 }
 

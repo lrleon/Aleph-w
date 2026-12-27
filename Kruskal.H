@@ -178,6 +178,7 @@ namespace Aleph
     {
       ah_domain_error_if(g.is_digraph()) << "g is a digraph";
 
+      painted = false; // until the end, which an exception may not reach
       g.reset_bit_arcs(Aleph::Spanning_Tree); // clear arc marking bits
       Operate_On_Nodes<GT, Init_Node>()(g, Init_Node());
 

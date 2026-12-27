@@ -801,6 +801,54 @@ TEST_F(HamiltonianDigraphTest, FiltersOfVerdictsTakeTheShownSubgraph)
     }
 }
 
+// The threshold of Dirac does not copy the filter, which may own what cannot
+// be copied
+TEST(DiracThreshold, OfAFilterThatIsNotCopied)
+{
+  using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  struct Even
+  {
+    std::unique_ptr<int> divisor = std::make_unique<int>(2);
+
+    bool operator()(Graph::Node * p) const { return p->get_info() % *divisor == 0; }
+  };
+  Graph g;
+  for (int i = 0; i < 9; ++i)
+    g.insert_node(i);
+  EXPECT_EQ((Test_Dirac_Condition<Graph, Even>(Even{}).min_required_degree(g)), 3u); // of 5 nodes
+  EXPECT_EQ(Test_Dirac_Condition<Graph>().min_required_degree(g), 5u); // of 9
+}
+
+// With one or two nodes there is no cycle, however many arcs: none is looked at
+TEST(HamiltonianConditions, TwoNodesNeedNoLookAtTheirArcs)
+{
+  auto check = [] <class GT> (GT g)
+    {
+      static size_t calls;
+      calls = 0;
+      struct Count
+      {
+        bool operator()(typename GT::Arc *) const { ++calls; return true; }
+      };
+      for (int n = 0; n < 3; ++n)
+        {
+          EXPECT_FALSE((Test_Hamiltonian_Sufficiency<GT, Dft_Show_Node<GT>, Count>()(g))) << n;
+          EXPECT_FALSE((Test_Dirac_Condition<GT, Dft_Show_Node<GT>, Count>()(g))) << n;
+          EXPECT_EQ(calls, 0u) << n;
+          auto p = g.insert_node(n);
+          for (int i = 0; i < 10; ++i)
+            {
+              g.insert_arc(g.get_first_node(), p, i);
+              g.insert_arc(p, g.get_first_node(), i);
+            }
+        }
+      EXPECT_FALSE((Test_Dirac_Condition<GT, Dft_Show_Node<GT>, Count>()(g)) and calls == 0u); // three are looked at
+      EXPECT_GT(calls, 0u);
+    };
+  check(List_Graph<Graph_Node<int>, Graph_Arc<int>>());
+  check(List_Digraph<Graph_Node<int>, Graph_Arc<int>>());
+}
+
 int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

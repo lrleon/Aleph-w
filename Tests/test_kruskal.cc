@@ -1273,6 +1273,41 @@ TEST(KruskalTest, MapsANewTreeAfterTheOldOneIsGone)
     }
 }
 
+// A painting that fails is no painting: the former one is gone, and
+// is_painted() said that it was there
+TEST(KruskalPainting, AFailureLeavesItWithoutPainting)
+{
+  struct Fail_Later
+  {
+    int * calls;
+
+    bool operator()(Arc *) const
+    {
+      if (++*calls > 1)
+        throw std::runtime_error("the filter");
+      return true;
+    }
+  };
+  GT g;
+  auto a = g.insert_node(0), b = g.insert_node(1);
+  g.insert_arc(a, b, 1);
+  int calls = 0;
+  Kruskal_Min_Spanning_Tree<GT, Dft_Dist<GT>, Fail_Later> kruskal(Dft_Dist<GT>(), Fail_Later{&calls});
+  kruskal(g);
+  EXPECT_TRUE(kruskal.is_painted());
+  EXPECT_THROW(kruskal(g), std::runtime_error);
+  EXPECT_FALSE(kruskal.is_painted());
+  calls = 0;
+  kruskal(g);
+  EXPECT_TRUE(kruskal.is_painted());
+
+  // A digraph is refused before anything changes
+  g.set_digraph(true);
+  EXPECT_THROW(kruskal(g), std::domain_error);
+  g.set_digraph(false);
+  EXPECT_TRUE(kruskal.is_painted());
+}
+
 // ========== GoogleTest main ==========
 int main(int argc, char **argv)
 {

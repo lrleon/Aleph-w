@@ -2826,3 +2826,33 @@ TEST(PlanarityTest, NonPlanarCertificateExportRequiresCertificate)
   EXPECT_FALSE(nonplanar_certificate_is_valid(r));
 }
 // satisfy CI policy
+
+// Without the check, nothing says that no arcs cross
+TEST(PlanarDrawing, WhatIsNotCheckedIsNotValidated)
+{
+  for (const size_t n : {0, 1, 5})
+    {
+      using Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+      Graph g;
+      Array<Graph::Node *> nodes;
+      for (size_t i = 0; i < n; ++i)
+        nodes.append(g.insert_node(static_cast<int>(i)));
+      for (size_t i = 0; n > 1 and i < n; ++i)
+        g.insert_arc(nodes(i), nodes((i + 1) % n), 1);
+      Planarity_Test_Options opts;
+      opts.compute_embedding = true;
+      const auto r = planarity_test(g, opts);
+      ASSERT_TRUE(r.is_planar) << n;
+      if (not r.has_combinatorial_embedding)
+        continue;
+      for (const bool check : {true, false})
+        {
+          Planar_Geometric_Drawing_Options options;
+          options.validate_crossings = check;
+          const auto d = planar_geometric_drawing(r, options);
+          EXPECT_TRUE(d.drawing_available) << n;
+          EXPECT_EQ(d.drawing_validated_no_crossings, check) << n;
+          EXPECT_EQ(d.crossing_count, 0u) << n;
+        }
+    }
+}
