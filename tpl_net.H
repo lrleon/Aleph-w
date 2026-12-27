@@ -210,7 +210,10 @@ Flow_Type flow_tolerance(const Flow_Type & in, const Flow_Type & out) noexcept
     binary, takes 1.89999998 past 5e8 to a demand of 1.9. That of the
     network forgives at most a thousandth of the capacity: it is of the
     largest flow, and with one of 1e14, about 22, it took a demand of 1,
-    or of 21, that nothing reached, as met. A real deficit stays beyond
+    or of 21, that nothing reached, as met. It suits a network whose every
+    node trades with every other, as that of solve_transportation(); in
+    others the largest flow may have nothing to do with the arc, and
+    lacks_only_rounding() judges what it lacks. A real deficit stays beyond
     both, also that of a supply or a demand far smaller than the others,
     as one of 1 beside one of 1e10, and an arc without flow never fills a
     capacity above 0. Only an infinite flow fills an infinite capacity:
@@ -243,26 +246,288 @@ bool fills(const typename Net::Arc * a, const typename Net::Flow_Type & tol) noe
     }
 }
 
-/** Whether the flow fills each arc of `p`, a super-source or a
-    super-sink, but for rounding (see fills()). It reads the arcs with
-    the Node_Arc_Iterator of the network: those of a super-source leave
-    it and those of a super-sink enter it. Out_Iterator and In_Iterator
-    need of that iterator what a network of the user may not have, as
-    an Item_Type: one with a Node_Arc_Iterator of its own without it did
-    not compile.
+/** @brief A node of a network that super nodes join: what it takes, or
+    what it gives, and the arc that brings it or takes it away.
 
     @tparam Net Network type.
-    @param[in] p A super-source or a super-sink of a network of type `Net`.
-    @param[in] tol Tolerance of the network, as rounding_tolerance() gives.
-    @return true if the flow of each arc of `p` fills its capacity.
 */
 template <class Net>
-bool fills_each_arc(typename Net::Node * p, const typename Net::Flow_Type & tol)
+struct Demand_Node
 {
-  for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
-    if (not fills<Net>(it.get_curr_ne(), tol))
+  typename Net::Node * node = nullptr;   ///< The node
+  typename Net::Flow_Type demand{0};     ///< What it takes, if above 0, or gives, if below
+  typename Net::Flow_Type rounding{0};   ///< An epsilon of the magnitudes that its demand adds up
+  typename Net::Arc * arc = nullptr;     ///< Its arc of a super node; nullptr if it has none
+
+  /** @brief What its arc lacks to be full, if it is on the side that is
+      asked for, that of the nodes that take or of those that give, else 0.
+      @param[in] takes Whether the side is that of the nodes that take.
+      @return The capacity that the flow leaves. */
+  [[nodiscard]] typename Net::Flow_Type lack(const bool takes) const noexcept
+  {
+    using Flow_Type = typename Net::Flow_Type;
+    if (arc == nullptr or (demand > Flow_Type{0}) != takes)
+      return Flow_Type{0};
+    return arc->cap - arc->flow;
+  }
+};
+
+/** @brief Whether the flow fills the arc of each node with a super node,
+    within the tolerance of the arc alone (see fills()).
+
+    @tparam Net Network type.
+    @param[in] nodes The nodes that the super nodes join.
+    @return true if each node takes, or gives, all its demand.
+*/
+template <class Net>
+bool meets_each_demand(const Array<Demand_Node<Net>> & nodes) noexcept
+{
+  for (size_t i = 0; i < nodes.size(); ++i)
+    if (nodes(i).arc != nullptr and not fills<Net>(nodes(i).arc, typename Net::Flow_Type{0}))
       return false;
   return true;
+}
+
+/** @brief Whether what the nodes lack after a maximum floating flow is
+    the rounding of the numbers of the network, and not a deficit.
+
+    A flow of decimals seldom fills every arc of the super nodes: 0.1 may
+    be what is left between amounts of 1e8, and lacks what they round,
+    1e-8. How much is rounding, the numbers of the cut that stops the flow
+    say, and no others.
+
+    First, what still fits is shipped, as the dust that a preflow may leave
+    in its nodes, so that no node that lacks something, of those that take,
+    is reached from those that still have something to give. The nodes that
+    are not reached make pieces, without arcs between them. All that a
+    piece can get enters it through full arcs, so that what it lacks is
+    what the data say,
+
+        the demands of its nodes - the capacities of the arcs that enter it
+
+    whatever way the flow took, and whatever its sums rounded. Each of
+    those numbers rounds within an epsilon of itself, or of what it comes
+    from. If the piece lacks more than all of that, no flow meets its
+    demands. For example, with 5 that enter a piece whose nodes take 3 and
+    2.1, it lacks 0.1, which is a deficit; beside a node that takes 1e15,
+    and an arc of 1e15 that brings it, 0.1 is within what those round.
+
+    The user may have added up a demand, as the supply of a store from
+    those of its hundreds of customers, and such a sum rounds more than an
+    epsilon. Thus, if no arc of the piece lacks more than a thousandth of
+    its capacity, the piece may lack up to 1000 epsilons of its numbers.
+    An arc without flow is never full.
+
+    The same is asked of the nodes that give, with the arcs the other way:
+    the pieces are of nodes that do not reach one that lacks something,
+    and the arcs that leave them are full.
+
+    It reads the arcs of a node with the Node_Arc_Iterator of the network,
+    which goes through those that leave it and those that enter it, and
+    asks of that iterator no more: one of the user may not have an
+    Item_Type. The cookies of the nodes lead to their places meanwhile,
+    and get back what they had.
+
+    @tparam Net Network type, of a floating flow.
+    @param[in,out] net The network, with a maximum flow from `source` to
+    `sink`, but for dust; the flow that still fits is added to it.
+    @param[in] source The super-source.
+    @param[in] sink The super-sink.
+    @param[in] nodes All the other nodes.
+    @return true if what the nodes lack is rounding; false if it is a
+            deficit.
+    @throw std::bad_alloc if there is not enough memory; then nothing
+           changes.
+    @par Complexity
+    O(V + E), and O(V + E) more for each way that dust is shipped along.
+*/
+template <class Net>
+bool lacks_only_rounding(Net & net, typename Net::Node * source, typename Net::Node * sink,
+                         const Array<Demand_Node<Net>> & nodes)
+{
+  using Node = typename Net::Node;
+  using Arc = typename Net::Arc;
+  using Flow_Type = typename Net::Flow_Type;
+
+  struct Place
+  {
+    const Demand_Node<Net> * at;  // the node, with its demand
+    void * cookie;                // what the cookie of the node had
+    bool reached = false;         // from a node of the other side that lacks something
+    Arc * way = nullptr;          // the arc that it is reached by; nullptr if none was needed
+    bool in_piece = false;        // of those not reached, whether its piece is known
+  };
+  const size_t n = nodes.size();
+  auto places = Array<Place>::create_reserved(n);
+  auto queue = Array<Place *>::create_reserved(n);
+  for (size_t i = 0; i < n; ++i)
+    places.append(Place{&nodes(i), NODE_COOKIE(nodes(i).node)});
+
+  // From here on nothing throws. The super nodes have no place
+  void * const source_cookie = NODE_COOKIE(source);
+  void * const sink_cookie = NODE_COOKIE(sink);
+  NODE_COOKIE(source) = NODE_COOKIE(sink) = nullptr;
+  for (size_t i = 0; i < n; ++i)
+    NODE_COOKIE(nodes(i).node) = &places(i);
+
+  // Visits the other end of each arc of a node, but those of the super nodes
+  auto visit_neighbors = [&](const Place & p, auto visit)
+    {
+      Node * node = p.at->node;
+      for (typename Net::Node_Arc_Iterator it(node); it.has_curr(); it.next_ne())
+        {
+          Arc * a = it.get_curr_ne();
+          const bool leaves = net.get_src_node(a) == node;
+          Node * other = leaves ? net.get_tgt_node(a) : net.get_src_node(a);
+          if (auto q = static_cast<Place *>(NODE_COOKIE(other)); q != nullptr)
+            visit(*q, *a, leaves);
+        }
+    };
+
+  // Marks what is reached from the nodes that still give, along the arcs
+  // with capacity left and back along those with flow; or, for the side of
+  // the nodes that give, what reaches those that still take
+  auto reach = [&](const bool takes)
+    {
+      queue.empty();
+      for (size_t i = 0; i < n; ++i)
+        {
+          Place & p = places(i);
+          p.in_piece = false;
+          p.reached = p.at->lack(not takes) > Flow_Type{0};
+          if (p.reached)
+            queue.append(&p);
+        }
+      for (size_t head = 0; head < queue.size(); ++head)
+        visit_neighbors(*queue(head), [&](Place & q, Arc & a, const bool leaves)
+          {
+            const bool open = leaves == takes ? a.cap - a.flow > Flow_Type{0} : a.flow > Flow_Type{0};
+            if (q.reached or not open)
+              return;
+            q.reached = true;
+            q.way = &a;
+            queue.append(&q);
+          });
+    };
+
+  // Ships along the way to a node that takes what fits: it fills an arc
+  // of the way, or one of the super nodes, or takes all the flow of one
+  // that it goes back along
+  auto ship_to = [&](Place & end)
+    {
+      auto forward = [&](const Place & p) { return net.get_tgt_node(p.way) == p.at->node; };
+      auto before = [&](const Place & p)
+        {
+          return static_cast<Place *>(NODE_COOKIE(forward(p) ? net.get_src_node(p.way) : net.get_tgt_node(p.way)));
+        };
+      auto fill = [](Arc * a, const Flow_Type & amount)
+        {
+          a->flow = amount < a->cap - a->flow ? std::min(a->flow + amount, a->cap) : a->cap;
+        };
+      Flow_Type amount = end.at->lack(true);
+      Place * p = &end;
+      for (; p->way != nullptr; p = before(*p))
+        amount = std::min(amount, forward(*p) ? p->way->cap - p->way->flow : p->way->flow);
+      amount = std::min(amount, p->at->lack(false));
+      fill(p->at->arc, amount);
+      fill(end.at->arc, amount);
+      for (p = &end; p->way != nullptr; p = before(*p))
+        if (forward(*p))
+          fill(p->way, amount);
+        else
+          p->way->flow = amount < p->way->flow ? p->way->flow - amount : Flow_Type{0};
+    };
+
+  // Ships what still fits, as the dust that a preflow may leave in its
+  // nodes. Each way is one of the shortest, and so they come to an end, as
+  // those of Edmonds and Karp
+  auto ship_what_fits = [&]
+    {
+      for (size_t i = 0; i < queue.size(); ++i)
+        if (queue(i)->at->lack(true) > Flow_Type{0})
+          {
+            ship_to(*queue(i));
+            return true;
+          }
+      return false;
+    };
+
+  // Whether what the piece of a node lacks is rounding
+  auto piece_lacks_only_rounding = [&](Place & start, const bool takes)
+    {
+      Flow_Type lack{0}, lost{0};  // a sum, and what its rounding takes
+      Flow_Type rounding{0};       // an epsilon of the magnitudes of its numbers
+      auto add = [&](const Flow_Type & x)
+        {
+          const Flow_Type sum = lack + x;
+          lost += std::abs(lack) >= std::abs(x) ? (lack - sum) + x : (x - sum) + lack;
+          lack = sum;
+        };
+      bool slight = true;  // whether no arc lacks more than a thousandth of its capacity
+      queue.empty();
+      queue.append(&start);
+      start.in_piece = true;
+      for (size_t head = 0; head < queue.size(); ++head)
+        {
+          const Place & p = *queue(head);
+          if (const Flow_Type gap = p.at->lack(takes); gap > Flow_Type{0})
+            {
+              if (not (p.at->arc->flow > Flow_Type{0}))
+                return false;
+              slight = slight and gap <= p.at->arc->cap / 1000;
+            }
+          add(takes ? p.at->demand : -p.at->demand);
+          rounding += p.at->rounding;
+          visit_neighbors(p, [&](Place & q, const Arc & a, const bool leaves)
+            {
+              if (q.reached)
+                {
+                  if (leaves != takes)  // a full arc, that brings to the piece all that it can
+                    {
+                      add(-a.cap);
+                      rounding += std::numeric_limits<Flow_Type>::epsilon() * a.cap;
+                    }
+                  return;
+                }
+              if (q.in_piece)
+                return;
+              q.in_piece = true;
+              queue.append(&q);
+            });
+        }
+      lack += lost;
+      return std::isfinite(lack) and std::isfinite(rounding)
+             and lack <= (slight ? 1000 * rounding : rounding);
+    };
+
+  // Whether what each piece of a side lacks is, once reach() marks them
+  auto side_lacks_only_rounding = [&](const bool takes)
+    {
+      for (size_t i = 0; i < n; ++i)
+        {
+          Place & p = places(i);
+          if (p.in_piece or p.at->lack(takes) == Flow_Type{0} or fills<Net>(p.at->arc, Flow_Type{0}))
+            continue;
+          if (not piece_lacks_only_rounding(p, takes))
+            return false;
+        }
+      return true;
+    };
+  do
+    reach(true);
+  while (ship_what_fits());
+  bool rounding = side_lacks_only_rounding(true);
+  if (rounding)
+    {
+      reach(false);
+      rounding = side_lacks_only_rounding(false);
+    }
+
+  for (size_t i = 0; i < n; ++i)
+    NODE_COOKIE(nodes(i).node) = places(i).cookie;
+  NODE_COOKIE(source) = source_cookie;
+  NODE_COOKIE(sink) = sink_cookie;
+  return rounding;
 }
 
 /** @brief Whether the excess of a node is kept exactly for a flow of type
