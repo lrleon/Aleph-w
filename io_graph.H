@@ -159,6 +159,40 @@ namespace Aleph
 /// What IO_Graph uses to write and to read a text
 namespace io_graph_detail
 {
+  /** @brief Gives a stream, while it lives, the digits that a floating number
+      needs to be read back as it was.
+
+      The stream gets its format back also if it throws when it fails.
+
+      @tparam Number A floating type.
+  */
+  template <typename Number>
+  class With_All_Digits
+  {
+    std::ios_base & stream;
+    const std::ios_base::fmtflags flags;
+    const std::streamsize precision;
+
+  public:
+
+    /// Gives the digits to s
+    explicit With_All_Digits(std::ios_base & s)
+      : stream(s), flags(s.flags()), precision(s.precision(std::numeric_limits<Number>::max_digits10))
+    {
+      stream.unsetf(std::ios_base::floatfield);
+    }
+
+    With_All_Digits(const With_All_Digits &) = delete;
+    With_All_Digits & operator = (const With_All_Digits &) = delete;
+
+    /// Gives its format back to the stream
+    ~With_All_Digits()
+    {
+      stream.precision(precision);
+      stream.flags(flags);
+    }
+  };
+
   /** @brief Writes an info with operator <<, and an end of line.
 
       A floating one goes with the digits that it needs to be read back as
@@ -172,13 +206,8 @@ namespace io_graph_detail
   {
     if constexpr (std::is_floating_point_v<Info>)
       {
-        const auto flags = output.flags();
-        const auto precision = output.precision(std::numeric_limits<Info>::max_digits10);
-        output.unsetf(std::ios_base::floatfield);
-        output << info;
-        output.precision(precision);
-        output.flags(flags);
-        output << std::endl;
+        const With_All_Digits<Info> _(output);
+        output << info << std::endl;
       }
     else
       output << info << std::endl;
@@ -239,11 +268,21 @@ namespace io_graph_detail
 
   public:
 
-    /// Gives the classic locale to s
+    /** @brief Gives the classic locale to s.
+
+        @param[in,out] s The stream.
+        @throw std::ios_base::failure if s comes with an error for which it
+               throws; it then keeps its locale.
+    */
     explicit With_Classic_Locale(std::ios & s) : stream(s), old(s.getloc())
     {
-      if (old != std::locale::classic())
-        set_locale(std::locale::classic());
+      if (old == std::locale::classic())
+        return;
+
+      // To give a stream its own mask makes it throw if it has such an error.
+      // set_locale() would do so too, but once the locale is another one
+      stream.exceptions(stream.exceptions());
+      set_locale(std::locale::classic());
     }
 
     With_Classic_Locale(const With_Classic_Locale &) = delete;

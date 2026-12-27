@@ -1163,6 +1163,7 @@ TEST(TextOfNumbers, LeavesTheFormatOfTheStream)
   out.str("");
   out << 1234.5;
   EXPECT_EQ(out.str(), "1.234,50");
+  EXPECT_EQ(out.exceptions(), std::ios::goodbit);
 }
 
 // A stream that throws when it fails, in another region: the exception of the
@@ -1186,6 +1187,58 @@ TEST(TextOfNumbers, AStreamThatThrowsWithMarksThrows)
   EXPECT_THROW(IO_Graph<G>(loaded).load_in_text_mode(in), std::runtime_error);
   EXPECT_EQ(loaded.get_num_nodes(), 0U);
   EXPECT_TRUE(in.getloc() != std::locale::classic());
+}
+
+// Its format stays too, wherever the place ends: before a number, in it or
+// after it. The one of the numbers stayed in the stream
+TEST(TextOfNumbers, AStreamThatThrowsKeepsItsFormat)
+{
+  using G = List_Graph<Graph_Node<double>, Graph_Arc<double>>;
+  G g;
+  auto a = g.insert_node(0.1), b = g.insert_node(1234.5);
+  g.insert_arc(a, b, 1.0 / 3);
+  std::ostringstream whole;
+  IO_Graph<G>(g).save_in_text_mode(whole);
+
+  for (size_t n = 0; n < whole.str().size(); ++n)
+    {
+      Limited_Place place(n);
+      std::ostream out(&place);
+      out << std::fixed;
+      out.precision(2);
+      const auto flags = out.flags();
+      out.exceptions(std::ios::badbit | std::ios::failbit);
+      EXPECT_THROW(IO_Graph<G>(g).save_in_text_mode(out), std::ios_base::failure) << n;
+      EXPECT_EQ(out.precision(), 2) << n;
+      EXPECT_EQ(out.flags(), flags) << n;
+    }
+}
+
+// One that comes with its error throws before it changes, and keeps the
+// locale: its own was lost
+TEST(TextOfNumbers, AStreamThatHadFailedKeepsItsLocale)
+{
+  using G = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+  G g, loaded;
+  g.insert_node(7);
+  std::stringstream stream("1 0 7");
+  const auto locale = locale_with('.', ',');
+  stream.imbue(locale);
+  stream.exceptions(std::ios::failbit);
+  EXPECT_THROW(stream.setstate(std::ios::failbit), std::ios_base::failure);
+
+  EXPECT_THROW(IO_Graph<G>(g).save_in_text_mode(stream), std::ios_base::failure);
+  EXPECT_TRUE(stream.getloc() == locale) << "save";
+  EXPECT_THROW(IO_Graph<G>(loaded).load_in_text_mode(stream), std::ios_base::failure);
+  EXPECT_TRUE(stream.getloc() == locale) << "load";
+  EXPECT_EQ(stream.exceptions(), std::ios::failbit);
+  EXPECT_EQ(stream.rdstate(), std::ios::failbit);
+
+  // Without its error, it works
+  stream.clear();
+  IO_Graph<G>(loaded).load_in_text_mode(stream);
+  EXPECT_EQ(loaded.get_num_nodes(), 1U);
+  EXPECT_TRUE(stream.getloc() == locale);
 }
 
 // What followed a number was ignored, or it was the next one: 8x was 8, 12.5
