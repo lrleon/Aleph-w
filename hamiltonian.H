@@ -56,8 +56,11 @@
  *
  *  | Operation | Time |
  *  |-----------|------|
- *  | Ore's test, `Test_Hamiltonian_Sufficiency` | O(V² + E) |
- *  | Dirac's test, `Test_Dirac_Condition` | O(V + E) |
+ *  | Ore's test, `Test_Hamiltonian_Sufficiency` | O((V² + E) log V) |
+ *  | Dirac's test, `Test_Dirac_Condition` | O((V + E) log V) |
+ *
+ *  Both go first through the arcs, and put the neighbors of each node in a
+ *  tree, where a parallel arc is found: that is the logarithm.
  *
  *  A filter of the nodes is asked about the ends of each arc, and not once
  *  for each node: one that goes through the arcs of the node multiplies the
@@ -171,8 +174,8 @@ namespace hamiltonian_detail
  *
  * ## Complexity
  *
- * O(V² + E): it goes through the arcs, parallel ones too, and checks the
- * pairs of non-adjacent vertices.
+ * O((V² + E) log V): it goes through the arcs, parallel ones too, and checks
+ * the pairs of vertices; the neighbors of each one are in a tree.
  *
  * @par Example
  * @code
@@ -339,7 +342,7 @@ public:
  *
  * | Property | Dirac | Ore |
  * |----------|-------|-----|
- * | Complexity | O(V + E) | O(V² + E) |
+ * | Complexity | O((V + E) log V) | O((V² + E) log V) |
  * | Condition | deg(v) ≥ n/2 for all v | deg(u)+deg(v) ≥ n for non-adjacent |
  * | Strictness | More restrictive | Less restrictive |
  *
@@ -463,7 +466,8 @@ public:
    * @param g Graph to test
    * @return true if deg(v) ≥ n/2 for all vertices
    *
-   * @note This is faster than Ore's test: O(V + E) vs O(V² + E)
+   * @note This is faster than Ore's test: O((V + E) log V) vs
+   *       O((V² + E) log V)
    */
   bool operator () (GT & g)
   {

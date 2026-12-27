@@ -43,14 +43,16 @@
  *  | Algorithm | Time | Space |
  *  |-----------|------|-------|
  *  | Yen | O(k * V * (E + V log V) + k² * V) | O(k * V² + E) |
- *  | Eppstein-style | O(E + V log V + V * L) and that of the k paths | O(E + V) and the paths that wait |
+ *  | Eppstein-style | O(E + V log V + V * S) and that of the k paths | O(E + V) and the paths that wait |
  *
- *  L is the number of arcs of the longest of the shortest paths to the
- *  target. For each path that they accept, both go through all those accepted
- *  before, and compare each new candidate with those that wait: with many
- *  candidates this is what costs most. A candidate is kept as a whole path:
- *  for each path that it accepts, Yen adds up to one for each of its nodes,
- *  and Eppstein-style up to one for each arc that leaves them.
+ *  To add up the shortest path of a node to the target, the arcs that enter
+ *  each node of the path are searched: S is the greatest number of them for
+ *  one path, at most E. For each path that they accept, both go through all
+ *  those accepted before, and compare each new candidate with those that
+ *  wait: with many candidates this is what costs most. A candidate is kept
+ *  as a whole path: for each path that it accepts, Yen adds up to one for
+ *  each of its nodes, and Eppstein-style up to one for each arc that leaves
+ *  them.
  *
  *  @par Example
  *  @code
@@ -1222,10 +1224,12 @@ namespace Aleph
    *          goes through it.
    *
    *  @par Complexity
-   *  O(E + V log V) for the suffix tree, and the sum of the lengths of the
-   *  shortest paths of all the nodes to `target`, whose costs are added up
-   *  apart: O(V²) in a chain. Then each of the k paths goes through the arcs
-   *  that leave it, and compares each candidate with those found before.
+   *  O(E + V log V) for the suffix tree. Then the cost of the shortest path
+   *  of each node to `target` is added up apart, and for each arc of the path
+   *  those that enter the same node are searched: O(V²) in a chain, and also
+   *  in a star whose arcs enter `target`. Each of the k paths goes through
+   *  the arcs that leave it, and compares each candidate with those found
+   *  before.
    *
    *  @note This implementation is NOT thread-safe due to internal use of
    *        static thread-local storage for reverse graph traversal.

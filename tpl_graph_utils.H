@@ -2086,7 +2086,9 @@ namespace Aleph {
    *
    * Given a list of cut nodes (typically computed with compute_cut_nodes()),
    * paints with a distinct positive "color" each of the components that are
-   * left without all the cut nodes. A biconnected block of several cut nodes
+   * left without all the cut nodes and that were joined to one of the list.
+   * The others keep color `0`, as a whole triangle, which has no cut nodes,
+   * or a component apart without them. A biconnected block of several cut nodes
    * may be split among several colors: in the cycle 0-1-2-3 with a leaf at 0
    * and another at 2, the nodes 1 and 3 have different ones.
    *

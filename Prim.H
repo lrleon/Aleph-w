@@ -211,9 +211,11 @@ namespace Aleph
       `const`.
 
       @note The filter must not read the marks, the counters or the cookies
-            of the nodes and of the arcs, as the images that Kruskal leaves
-            in them: they are cleared before it is asked. See "What a filter
-            may read" in ITERATOR_FILTERS.md.
+            of the arcs, nor the cookies and the mark `Spanning_Tree` of the
+            nodes, as the images that Kruskal leaves in them: they are
+            cleared before it is asked. The version that only paints the
+            tree clears also the other marks and the counters of the nodes.
+            See "What a filter may read" in ITERATOR_FILTERS.md.
 
       @see Kruskal_Min_Spanning_Tree
       @ingroup Graphs

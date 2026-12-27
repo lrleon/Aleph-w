@@ -261,8 +261,8 @@ namespace eulerian_detail
  *       the arcs that enter them, and neither filter must read them.
  * @note The filter of the nodes is asked about the two ends of each arc, and
  *       not once for each node: one that goes through the arcs of the node
- *       makes the test O(E * d) for a degree d. Compute its answers before,
- *       and look them up.
+ *       makes the test O(V + E * d), for a greatest degree d. Compute its
+ *       answers before, and look them up.
  *
  * @par Example
  * @code

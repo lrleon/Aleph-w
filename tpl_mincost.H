@@ -59,7 +59,7 @@
  *  |-------------------|---------------------|-------------------------|
  *  | Cycle Canceling   | O(V*E²*C*U)         | Simple implementation   |
  *  | Network Simplex   | O(n*m*log(n*C))     | General purpose         |
- *  | SSP (integers)   | O(U*m*log(V))       | Small flow values       |
+ *  | SSP (integers)    | O(V*m + U*m*log(V)) | Small flow values       |
  *  | Cost Scaling      | O(V³*log(V*C))      | Dense, large costs      |
  *
  *  @see tpl_netcost.H Basic min-cost flow algorithms

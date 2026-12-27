@@ -110,10 +110,11 @@ The marks, the counters and the cookies of the nodes and of the arcs (`NODE_BITS
 
 | Algorithm | What the filter must not read |
 |-----------|-------------------------------|
-| `Graph_Traverse_DFS`, `Graph_Traverse_BFS` and their generators, `Unconnected_Components`, `Find_Path_Breadth_First`, `Directed_Find_Path`, `Compute_Cut_Nodes`, `Compute_Bridges`, `Find_Depth_First_Spanning_Tree`, `compute_bipartite()`, `Karger_Min_Cut`, `Prim_Min_Spanning_Tree`, `yen_k_shortest_paths()`, `eppstein_k_shortest_paths()`, `Invert_Digraph` | Any mark, counter or cookie |
+| `Graph_Traverse_DFS`, `Graph_Traverse_BFS` and their generators, `Unconnected_Components`, `Find_Path_Breadth_First`, `Directed_Find_Path`, `Compute_Cut_Nodes`, `Compute_Bridges`, `Find_Depth_First_Spanning_Tree`, `compute_bipartite()`, `Karger_Min_Cut`, `yen_k_shortest_paths()`, `eppstein_k_shortest_paths()`, `Invert_Digraph` | Any mark, counter or cookie |
 | `hopcroft_karp_matching()`, `compute_maximum_cardinality_bipartite_matching()` | Any of them but the cookies of the arcs |
 | `Tarjan_Connected_Components`, `Compute_Cycle_In_Digraph` | Those of the nodes; and the cookies of the arcs, if it gives the components as graphs |
 | `Bellman_Ford` | Those of the arcs; the cookies and the marks `Spanning_Tree` and `Depth_First` of the nodes |
+| `Prim_Min_Spanning_Tree` | Those of the arcs; the cookies and the mark `Spanning_Tree` of the nodes, and any of them if it only paints the tree |
 | `Find_Eulerian_Path` | Those of the arcs; the cookies of the nodes and, in a digraph, their counters |
 | `Test_Eulerian` | The cookies of the nodes and, in a digraph, their counters |
 | `Dijkstra_Min_Paths`, `AStar_Min_Path` | The cookies, the `Spanning_Tree` mark and the `Min` mark of the arcs |
