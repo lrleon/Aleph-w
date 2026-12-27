@@ -196,6 +196,22 @@ public:
     copy_from(euclidian_graph);
   }
 
+  /** Take in constant time the nodes and the arcs of `g`, which is left
+      empty. The nodes are the same, so that what points to them, as the
+      cookies of another graph, still does.
+
+      @param[in,out] g the graph.
+  */
+  Euclidian_Graph(Euclidian_Graph &&g) noexcept : Graph(static_cast<Graph &&>(g)) {}
+
+  /** Copy a digraph to a graph, which is not directed; `g` stays as it was.
+
+      @param[in] g the digraph.
+      @throw bad_alloc if there is not enough memory for the copy.
+  */
+  Euclidian_Graph(Euclidian_Digraph<Node, Arc> &&g)
+    : Euclidian_Graph(static_cast<const Euclidian_Graph &>(g)) {}
+
   Node *insert_node(Node *node) noexcept override
   {
     return Graph::insert_node(node);
@@ -242,6 +258,30 @@ public:
     return *this;
   }
 
+  /** Take in constant time the nodes and the arcs of `g`, in exchange for
+      those of this graph.
+
+      @param[in,out] g the graph.
+      @return this graph.
+  */
+  Euclidian_Graph &operator = (Euclidian_Graph &&g) noexcept
+  {
+    Graph::operator = (static_cast<Graph &&>(g));
+    return *this;
+  }
+
+  /** Replace the contents of this graph with a copy of a digraph, which
+      stays as it was, as the assignment that copies does.
+
+      @param[in] g the digraph.
+      @return this graph.
+      @throw bad_alloc if there is not enough memory for the copy.
+  */
+  Euclidian_Graph &operator = (Euclidian_Digraph<Node, Arc> &&g)
+  {
+    return *this = static_cast<const Euclidian_Graph &>(g);
+  }
+
   ~Euclidian_Graph() override
   {
     clear_graph(*this);
@@ -257,9 +297,8 @@ public:
 
 protected:
   /** Copies into this graph, which must be empty, the nodes of `src`, with
-      their positions, which copy_graph() does not copy, and its arcs. If
-      it throws, this graph keeps what it copied, which its destructor
-      frees.
+      their positions, and its arcs. If it throws, this graph keeps what
+      it copied, which its destructor frees.
   */
   void copy_from(const Euclidian_Graph<Node, Arc> &src)
   {
@@ -302,6 +341,28 @@ public:
     const Euclidian_Digraph<__Euclidian_Node, __Euclidian_Arc> &eg)
   {
     Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc>::operator = (eg);
+    return *this;
+  }
+
+  /** Take in constant time the nodes and the arcs of `g`, which is left
+      empty, and directed.
+
+      @param[in,out] g the digraph.
+  */
+  Euclidian_Digraph(Euclidian_Digraph &&g) noexcept
+    : Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc>(
+        static_cast<Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc> &&>(g)) {}
+
+  /** Take in constant time the nodes and the arcs of `g`, in exchange for
+      those of this digraph.
+
+      @param[in,out] g the digraph.
+      @return this digraph.
+  */
+  Euclidian_Digraph &operator = (Euclidian_Digraph &&g) noexcept
+  {
+    using Base = Euclidian_Graph<__Euclidian_Node, __Euclidian_Arc>;
+    Base::operator = (static_cast<Base &&>(g));
     return *this;
   }
 

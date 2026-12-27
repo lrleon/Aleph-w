@@ -155,7 +155,7 @@ namespace Aleph
     {
       g.reset_bit(p, Aleph::Spanning_Tree);
       auto info = std::make_unique<Prim_Info<GT>>();
-      info->tree_node = tree.insert_node(p->get_info());
+      info->tree_node = insert_copy_of_node(tree, p);
       NODE_COOKIE(p) = info.release();
     }
   };

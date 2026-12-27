@@ -195,7 +195,7 @@ public:
 
     NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
     ACC(start) = 0;
-    auto ret = TREENODE(start) = tree.insert_node(start->get_info());
+    auto ret = TREENODE(start) = insert_copy_of_node(tree, start);
     NODE_COOKIE(TREENODE(start)) = start;
 
     for (Itor<GT, SA> it(start, sa); it.has_curr(); it.next_ne())
@@ -227,7 +227,7 @@ public:
 
         NODE_BITS(gtgt).set_bit(Aleph::Spanning_Tree, true);
 
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         TREENODE(gtgt) = ttgt;
         auto tsrc = TREENODE(gsrc);
 
@@ -285,7 +285,7 @@ public:
 
     NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
     ACC(start) = 0;
-    TREENODE(start) = tree.insert_node(start->get_info());
+    TREENODE(start) = insert_copy_of_node(tree, start);
     NODE_COOKIE(TREENODE(start)) = start;
 
     for (Itor<GT, SA> it(start, sa); it.has_curr(); it.next_ne())
@@ -315,7 +315,7 @@ public:
         if (IS_NODE_VISITED(gtgt, Aleph::Spanning_Tree))
           std::swap(gsrc, gtgt);
 
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         TREENODE(gtgt) = ttgt;
         NODE_BITS(gtgt).set_bit(Aleph::Spanning_Tree, true);
 

@@ -298,7 +298,7 @@ public:
       {
         NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
         AACC(start) = 0;
-        auto tree_node = tree.insert_node(start->get_info());
+        auto tree_node = insert_copy_of_node(tree, start);
         ATREENODE(start) = tree_node;
         NODE_COOKIE(tree_node) = start;
         return tree_node;
@@ -306,7 +306,7 @@ public:
 
     NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
     AACC(start) = 0;
-    ATREENODE(start) = tree.insert_node(start->get_info());
+    ATREENODE(start) = insert_copy_of_node(tree, start);
     NODE_COOKIE(ATREENODE(start)) = start;
 
     for (Itor<GT, SA> it(start, sa); it.has_curr(); it.next_ne())
@@ -343,7 +343,7 @@ public:
 
         NODE_BITS(gtgt).set_bit(Aleph::Spanning_Tree, true);
 
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         ATREENODE(gtgt) = ttgt;
         auto tsrc = ATREENODE(gsrc);
 
@@ -568,7 +568,7 @@ public:
 
     NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
     AACC(start) = 0;
-    auto ret = ATREENODE(start) = tree.insert_node(start->get_info());
+    auto ret = ATREENODE(start) = insert_copy_of_node(tree, start);
     NODE_COOKIE(ATREENODE(start)) = start;
 
     for (Itor<GT, SA> it(start, sa); it.has_curr(); it.next_ne())
@@ -600,7 +600,7 @@ public:
 
         NODE_BITS(gtgt).set_bit(Aleph::Spanning_Tree, true);
 
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         ATREENODE(gtgt) = ttgt;
         auto tsrc = ATREENODE(gsrc);
 
@@ -661,7 +661,7 @@ public:
       {
         NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
         AACC(start) = 0;
-        auto tree_node = tree.insert_node(start->get_info());
+        auto tree_node = insert_copy_of_node(tree, start);
         ATREENODE(start) = tree_node;
         NODE_COOKIE(tree_node) = start;
         return;
@@ -669,7 +669,7 @@ public:
 
     NODE_BITS(start).set_bit(Aleph::Spanning_Tree, true);
     AACC(start) = 0;
-    ATREENODE(start) = tree.insert_node(start->get_info());
+    ATREENODE(start) = insert_copy_of_node(tree, start);
     NODE_COOKIE(ATREENODE(start)) = start;
 
     for (Itor<GT, SA> it(start, sa); it.has_curr(); it.next_ne())
@@ -701,7 +701,7 @@ public:
 
         NODE_BITS(gtgt).set_bit(Aleph::Spanning_Tree, true);
 
-        auto ttgt = tree.insert_node(gtgt->get_info());
+        auto ttgt = insert_copy_of_node(tree, gtgt);
         ATREENODE(gtgt) = ttgt;
 
         auto tarc = tree.insert_arc(ATREENODE(gsrc), ATREENODE(gtgt), garc->get_info());

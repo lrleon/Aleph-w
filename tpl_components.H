@@ -152,7 +152,7 @@ public:
     NODE_BITS(p).set_bit(Build_Subtree, true);
     ++count;
 
-    auto sg_p = sg.insert_node(p->get_info());
+    auto sg_p = insert_copy_of_node(sg, p);
     NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
     GT::map_nodes(p, sg_p);
     return sg_p;

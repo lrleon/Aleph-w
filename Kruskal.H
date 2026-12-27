@@ -252,7 +252,7 @@ namespace Aleph
       for (typename GT::Node_Iterator it(g); it.has_curr(); it.next_ne())
         {
           auto gp = it.get_curr();
-          auto tp = tree.insert_node(gp->get_info());
+          auto tp = insert_copy_of_node(tree, gp);
           GT::map_nodes(gp, tp);
         }
 

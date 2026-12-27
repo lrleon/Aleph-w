@@ -85,6 +85,9 @@ namespace Aleph
   template <typename __Graph_Node, typename __Graph_Arc>
   class List_Graph;
 
+  template <class __Euclidian_Node, class __Euclidian_Arc>
+  class Euclidian_Digraph;
+
   // List_Digraph is defined as a type alias later in this file
   // using the generic Digraph<> template wrapper
 
@@ -1018,6 +1021,24 @@ namespace Aleph
         which says that it is not directed. Until 7.11.2 it compiled.
     */
     void swap(Digraph<List_Graph> & g) = delete;
+
+    /// Nor does it with a Euclidian_Digraph, which is a digraph too
+    void swap(Euclidian_Digraph<Node, Arc> & g) = delete;
+
+    /** Move assignment from a Euclidian_Digraph, which is left empty, and
+        directed, as with a Digraph.
+
+        @param[in,out] g the digraph
+        @return this graph, which is directed, as what it takes
+    */
+    template <class D>
+      requires std::is_convertible_v<D *, Euclidian_Digraph<Node, Arc> *>
+    List_Graph & operator = (D && g) noexcept
+    {
+      List_Graph moved(std::move(g));
+      swap(moved);
+      return *this;
+    }
   };
 
   /** Default filter for filtered iterators on arcs.
@@ -3733,7 +3754,8 @@ namespace Aleph
         An arc is copied whole, as with the capacity and the flow of a
         network. Of a node, its info is, and what copy_own_data() takes if
         its class has that function, as Net_Cap_Node, whose capacity is
-        apart from the info.
+        apart from the info. The position of a node of Euclidian_Graph is
+        copied too.
 
         Eventually, the copy can be mapped through the cookies. For
         that, a forth bool parameter is specified-
@@ -3742,6 +3764,8 @@ namespace Aleph
         @param[in] gtgt target graph
         @param[in] cookie_map boolean indicating if the result must be
         mapped through the nodes and arcs cookies.
+        @throw std::invalid_argument if gsrc and gtgt are the same object;
+        then nothing changes.
         @throw bad_alloc if there is no enough memory. Then gtgt is empty:
         the copy assignments of the graphs, which copy to a new graph and
         swap, keep their contents instead. The cookies of gsrc are as they
@@ -4886,6 +4910,56 @@ namespace Aleph
   /// What the copies of a graph need, and no one else
   namespace graph_copy_detail
   {
+    /** Leave a graph empty after a copy to it that fails, without
+          allocating. It keeps its cookie, and whether it is directed, as it
+          may be a digraph seen as its base.
+
+          @tparam GT the type of the graph
+          @param[in,out] g the graph
+      */
+    template <AlephGraph GT>
+    void leave_empty(GT & g)
+    {
+      GT empty;
+      empty.get_cookie() = g.get_cookie();
+      if constexpr (requires { empty.set_digraph(true); })
+        empty.set_digraph(g.is_digraph());
+      g.swap(empty);
+    }
+
+    /** Refuse the copy of a graph to itself, which would free what is to
+          be copied.
+
+          @param[in] gtgt the target graph
+          @param[in] gsrc the source graph
+          @throw std::invalid_argument if both are the same object
+      */
+    template <class GTT, class GTS>
+    void check_not_the_same(const GTT & gtgt, const GTS & gsrc)
+    {
+      ah_invalid_argument_if(static_cast<const void *>(&gtgt) == static_cast<const void *>(&gsrc))
+        << "The source and the target of a copy are the same graph";
+    }
+
+    /** Copy the position of a node, if both nodes have one, as those of
+          Euclidian_Graph: it is apart from the info.
+
+          @param[in,out] tgt the node that takes the position
+          @param[in] src the node that has it
+          @throw anything that the copy of the position throws
+      */
+    template <class Tgt, class Src>
+    void copy_position([[maybe_unused]] Tgt & tgt, [[maybe_unused]] Src & src) noexcept {}
+
+    /// See the other overload.
+    template <class Tgt, class Src>
+      requires requires (Tgt & tgt, Src & src) { tgt.get_position() = src.get_position(); }
+    void copy_position(Tgt & tgt, Src & src)
+      noexcept(noexcept(tgt.get_position() = src.get_position()))
+    {
+      tgt.get_position() = src.get_position();
+    }
+
     /** The cookies that the items of a graph had before a copy mapped them.
 
           If the copy does not end, the destructor puts them back: they
@@ -5009,9 +5083,30 @@ namespace Aleph
       }
   }
 
+  /** Insert in a graph a new node with what a node of another one has: its
+        info and, if it has one, as those of Euclidian_Graph, its position.
+        The trees and the subgraphs that the algorithms build have their
+        nodes from it.
+
+        @param[in,out] g the graph
+        @param[in] p a node, of another graph or of the same one
+        @return the new node
+        @throw anything that an allocation or the copy of the info or of the
+        position throws; in the last case the node is already in g
+        @ingroup Graphs
+    */
+  template <AlephGraph GT, class Node>
+  typename GT::Node * insert_copy_of_node(GT & g, Node * p)
+  {
+    auto q = g.insert_node(p->get_info());
+    graph_copy_detail::copy_position(*q, *p);
+    return q;
+  }
+
   template <AlephGraph GT>
   void copy_graph(GT & gtgt, const GT & gsrc, const bool cookie_map)
   {
+    graph_copy_detail::check_not_the_same(gtgt, gsrc);
     try
       {
         clear_graph(gtgt); // clear this before copying
@@ -5026,6 +5121,7 @@ namespace Aleph
                 tgt_node(new typename GT::Node(src_node->get_info()));
             if constexpr (requires { tgt_node->copy_own_data(*src_node); })
               tgt_node->copy_own_data(*src_node);
+            graph_copy_detail::copy_position(*tgt_node, *src_node);
             map.insert(src_node, tgt_node.get());
 
             typename GT::Node *tgt = tgt_node.release();
@@ -5066,9 +5162,7 @@ namespace Aleph
     catch (...)
       { // If an exception occurs, empty gtgt without allocating: a network
         // allocates when it removes an arc, and its destructor does not
-        std::remove_cvref_t<decltype(gtgt)> empty;
-        empty.get_cookie() = gtgt.get_cookie();
-        gtgt.swap(empty);
+        graph_copy_detail::leave_empty(gtgt);
         throw;
       }
   }
@@ -5080,11 +5174,14 @@ namespace Aleph
   template <class GTT, class GTS>
   struct Dft_Copy_Node
   {
-    /// Copies the data of `src`; it throws what that assignment throws
+    /// Copies the data of `src` and, if both nodes have one, its position;
+    /// it throws what those assignments throw
     void operator()(typename GTT::Node *tgt, typename GTS::Node *src)
-      noexcept(noexcept(tgt->get_info() = src->get_info()))
+      noexcept(noexcept(tgt->get_info() = src->get_info())
+               and noexcept(graph_copy_detail::copy_position(*tgt, *src)))
     {
       tgt->get_info() = src->get_info();
+      graph_copy_detail::copy_position(*tgt, *src);
     }
   };
 
@@ -5107,6 +5204,8 @@ namespace Aleph
         @param[in] gsrc source graph
         @param[in] cookie_map if `true` ==> a mapping will be done through
         nodes and arcs cookies
+        @throw std::invalid_argument if gsrc and gtgt are the same object;
+        then nothing changes.
         @throw anything that the copy of the data or an allocation throws.
         Then gtgt is empty, and the mapping of gsrc is undone: its cookies
         are as they were.
@@ -5118,6 +5217,7 @@ namespace Aleph
   void inter_copy_graph(GTT & gtgt, const GTS & gsrc,
                         const bool cookie_map = false)
   {
+    graph_copy_detail::check_not_the_same(gtgt, gsrc);
     try
       {
         clear_graph(gtgt); // clear this before copying
@@ -5168,9 +5268,7 @@ namespace Aleph
     catch (...)
       { // If an exception occurs, empty gtgt without allocating: a network
         // allocates when it removes an arc, and its destructor does not
-        std::remove_cvref_t<decltype(gtgt)> empty;
-        empty.get_cookie() = gtgt.get_cookie();
-        gtgt.swap(empty);
+        graph_copy_detail::leave_empty(gtgt);
         throw;
       }
   }
@@ -5209,6 +5307,7 @@ namespace Aleph
   private:
     void copy(GT & gtgt, const GT & gsrc, const bool cookie_map)
     {
+      graph_copy_detail::check_not_the_same(gtgt, gsrc);
       try
         {
           clear_graph(gtgt); // clear this before copying
@@ -5260,9 +5359,7 @@ namespace Aleph
         }
       catch (...)
         { // If an exception occurs, gtgt is emptied, without allocating
-          GT empty;
-          empty.get_cookie() = gtgt.get_cookie();
-          gtgt.swap(empty);
+          graph_copy_detail::leave_empty(gtgt);
           throw;
         }
     }
@@ -5274,6 +5371,8 @@ namespace Aleph
           @param[in] gsrc source graph
           @param[in] cookie_map if `true` ==> the nodes and arcs of both
           graphs are mapped through their cookies
+          @throw std::invalid_argument if gsrc and gtgt are the same
+          object; then nothing changes
           @throw anything that a filter, the copy of the data or an
           allocation throws. Then gtgt is empty, and the mapping of gsrc
           is undone: its cookies are as they were.
@@ -5430,7 +5529,7 @@ namespace Aleph
       for (typename GT::Node_Iterator it(src); it.has_curr(); it.next_ne())
         {
           Node *src_node = it.get_curr();
-          Node *tgt_node = copied_graph.insert_node(src_node->get_info());
+          Node *tgt_node = insert_copy_of_node(copied_graph, src_node);
           node_map.insert(src_node, tgt_node);
         }
 
@@ -5498,7 +5597,12 @@ namespace Aleph
      *  @note Complexity: O(1)
      *  @note Exception safety: noexcept
      */
-    GraphCopyWithMapping &operator=(GraphCopyWithMapping && other) noexcept = default;
+    GraphCopyWithMapping &operator=(GraphCopyWithMapping && other) noexcept
+    {
+      copied_graph.swap(other.copied_graph);
+      node_map.swap(other.node_map);
+      return *this;
+    }
 
     // Disable copy (graphs can be large)
     GraphCopyWithMapping(const GraphCopyWithMapping &) = delete;

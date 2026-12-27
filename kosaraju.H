@@ -194,7 +194,7 @@ inline static void __dfp_phase2_subgraph(const GT & g,
 {
   kosaraju_detail::search(g, p, [&blk, &color](typename GT::Node * q)
                           {
-                            auto b = blk.insert_node(q->get_info());
+                            auto b = insert_copy_of_node(blk, q);
                             NODE_COUNTER(b) = color;
                             GT::map_nodes(q, b);
                           },
