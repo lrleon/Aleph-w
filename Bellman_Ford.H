@@ -769,25 +769,38 @@ private:
       below 0; only a floating sum may not. The sum is exact: the rounded one
       of -1, -0.4, 0.4 and 1 is 0 or below it, by the order of the arcs.
 
+      To a sum below 0 it adds a weight that is not, and to another one a
+      weight below 0, so that no sum on the way goes beyond the type: with
+      1e308, 1e308, -1.1e308 and -1.1e308 it goes to -1.1e308, to -1e307, to
+      9e307 and to -2e307. When there is no such weight left, the others do
+      not change the sign.
+
       @throw bad_alloc if there is not enough memory
   */
   bool costs_less_than_zero(Node *c)
   {
     if constexpr (std::is_floating_point_v<Distance_Type>)
       {
-        negative_cycles_detail::Exact_Sum<Distance_Type> exact;
-        Distance_Type sum = 0;
-        bool fits = true;  // false with an infinite weight, or beyond the type
+        DynList<Distance_Type> below, others;
         Node *p = c;
         do
           {
             const Distance_Type w = dist_(arcs_(idx(p)));
-            fits = fits and exact.add(w);
-            sum += w;
+            (w < 0 ? below : others).insert(w);
             p = pred_node(p);
           }
         while (p != c);
-        return fits ? exact.sign() < 0 : sum < 0;
+
+        negative_cycles_detail::Exact_Sum<Distance_Type> sum;
+        while (true)
+          {
+            const bool negative = sum.sign() < 0;
+            DynList<Distance_Type> &next = negative ? others : below;
+            if (next.is_empty())
+              return negative;
+            if (const Distance_Type w = next.remove_first(); not sum.add(w))
+              return w < 0;  // an infinite weight, which decides
+          }
       }
     else
       return true;

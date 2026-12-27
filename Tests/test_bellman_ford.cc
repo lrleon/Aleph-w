@@ -1807,6 +1807,40 @@ TEST(BellmanFordRounding, TheEarlySearchAddsUpACycleInAnyOrder)
   EXPECT_GT(rounded, 0u);
 }
 
+// Two weights of a cycle add up beyond the type, and the whole cycle does not:
+// the early search finds it in as many rounds as with weights that fit, from
+// whichever node it adds them up
+TEST(BellmanFordRounding, TheEarlySearchAddsUpACycleBesideTheLimitOfTheType)
+{
+  const double w[] = {1, 1, -1.1, -1.1};
+  for (int turn = 0; turn < 4; ++turn)
+    for (int target = 0; target < 4; ++target)
+      for (const double entry : {-0.9, 0.0, 0.5})
+        {
+          if (entry >= 0 and (turn + target) % 4 == 0)
+            continue; // the distance by the two weights of 1 is beyond the type
+
+          size_t rounds_of[2] = {0, 0};
+          for (const bool great : {false, true})
+            {
+              const double scale = great ? 0x1p1023 : 1;
+              DGT g;
+              auto s = g.insert_node(9);
+              DGT::Node * p[4];
+              for (int i = 0; i < 4; ++i)
+                p[i] = g.insert_node(i);
+              for (int i = 0; i < 4; ++i)
+                g.insert_arc(p[i], p[(i + 1) % 4], w[(i + turn) % 4] * scale);
+              g.insert_arc(s, p[target], entry * scale);
+              Bellman_Ford<DGT> bf(g);
+              const auto [cycle, rounds] = bf.search_negative_cycle(s, 0.1, 1);
+              EXPECT_FALSE(cycle.is_empty()) << turn << target << ' ' << entry << ' ' << great;
+              rounds_of[great] = rounds;
+            }
+          EXPECT_EQ(rounds_of[0], rounds_of[1]) << turn << target << ' ' << entry;
+        }
+}
+
 // Around -0.1 - 0.1 + 0.2, which is 0, from -0.9, the rounding goes down once
 // and again, and the last pass takes that for a cycle. It gives it, as it says that there is one;
 // but if there is also a negative one, it gives this, whatever the pass
