@@ -704,6 +704,126 @@ TYPED_TEST(SplitSet, SplitsOnlyByAnAbsentKey)
     }
 }
 
+// The size that a set says, against its keys counted one by one
+template <class Set>
+void expect_keys(const Set & set, const size_t n, const long long sum)
+{
+  size_t counted = 0;
+  long long total = 0;
+  set.for_each([&] (const int key) { ++counted; total += key; });
+  ASSERT_EQ(counted, n);
+  ASSERT_EQ(total, sum);
+  ASSERT_EQ(set.size(), n);
+}
+
+// The sizes come from those of before, and not from counting the nodes, or
+// from the counter of the root
+TYPED_TEST(SplitSet, KnowsItsSizeAfterEachOperation)
+{
+  using Tree = typename TypeParam::Tree_Type;
+  // Treap::split_key_dup() is the only one that says otherwise
+  constexpr bool equal_goes_left = not std::is_same_v<Tree, Treap<int, Aleph::less<int>>>;
+
+  for (const int n : {0, 1, 2, 3, 40})
+    for (const int m : {0, 1, 2, 3, 40})
+      for (const int step : {1, 2, 100})  // almost all in both, some, few
+        {
+          const auto filled = [] (TypeParam & set, const int count, const int by)
+          {
+            long long sum = 0;
+            for (int i = 0; i < count; ++i)
+              {
+                set.insert(i * by);
+                sum += i * by;
+              }
+            return sum;
+          };
+
+          int common = 0;
+          long long common_sum = 0;
+          for (int i = 0; i < m; ++i)
+            if (i * step < n)
+              {
+                ++common;
+                common_sum += i * step;
+              }
+
+          if constexpr (requires (Tree & x) { x.join(x, x); })
+            for (const int before : {0, 1, 5})  // the nodes that dup has
+              {
+                TypeParam s, t, dup;
+                const long long sum = filled(s, n, 1) + filled(t, m, step);
+                long long dup_sum = 0;
+                for (int i = 0; i < before; ++i)
+                  {
+                    dup.insert(1000000 + i);
+                    dup_sum += 1000000 + i;
+                  }
+                s.join(t, dup);
+                expect_keys(s, n + m - common, sum - common_sum);
+                expect_keys(t, 0, 0);
+                expect_keys(dup, before + common, dup_sum + common_sum);
+              }
+
+          if constexpr (requires (Tree & x) { x.join_dup(x); })
+            {
+              TypeParam s, t;
+              const long long sum = filled(s, n, 1) + filled(t, m, step);
+              s.join_dup(t);
+              expect_keys(s, n + m, sum);
+              expect_keys(t, 0, 0);
+
+              for (int key = -1; key <= n; ++key)
+                {
+                  TypeParam all, u, l, r;
+                  const long long whole = filled(all, n, 1) + filled(u, m, step);
+                  all.join_dup(u);
+                  size_t less = 0;
+                  long long less_sum = 0;
+                  all.for_each([&] (const int k)
+                               {
+                                 if (equal_goes_left ? k <= key : k < key)
+                                   {
+                                     ++less;
+                                     less_sum += k;
+                                   }
+                               });
+                  all.split_key_dup(key, l, r);
+                  expect_keys(all, 0, 0);
+                  expect_keys(l, less, less_sum);
+                  expect_keys(r, n + m - less, whole - less_sum);
+                }
+            }
+        }
+}
+
+// The parts may have nodes already: only the ranked balanced trees keep them
+template <class Set>
+struct SplitIntoSetsWithKeys : ::testing::Test {};
+
+using Keeping_Sets = ::testing::Types<DynSetTree<int, Avl_Tree_Rk>, DynSetTree<int, Rb_Tree_Rk>>;
+TYPED_TEST_SUITE(SplitIntoSetsWithKeys, Keeping_Sets);
+
+TYPED_TEST(SplitIntoSetsWithKeys, KnowTheirSizes)
+{
+  for (const int in_l : {0, 3})
+    for (const int in_r : {0, 3})
+      {
+        TypeParam set, l, r;
+        for (int i = 0; i < 20; ++i)
+          set.insert(2 * i);  // they add up to 380
+        for (int i = 0; i < in_l; ++i)
+          l.insert(-1 - i);
+        for (int i = 0; i < in_r; ++i)
+          r.insert(100 + i);
+
+        ASSERT_TRUE(set.split_key(9, l, r));  // 0, 2, 4, 6 and 8 to l
+        expect_keys(set, 0, 0);
+        expect_keys(l, 5 + in_l, 20 - (in_l == 3 ? 6 : 0));
+        expect_keys(r, 15 + in_r, 360 + (in_r == 3 ? 303 : 0));
+      }
+}
+
 int main(int argc, char ** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

@@ -542,6 +542,30 @@ namespace Aleph
         delete p;
     }
 
+    /// The number of nodes of `t`: the counter of its root, in constant time,
+    /// if its nodes have one. Otherwise it goes through the whole tree.
+    [[nodiscard]] static size_t count_nodes(Tree_Type & t) noexcept
+    {
+      if constexpr (RankedBinNodeLike<Node>)
+        return COUNT(t.getRoot());
+      else
+        return compute_cardinality_rec(t.getRoot());
+    }
+
+    /** Sets the sizes of the two parts of a split of `total` nodes.
+
+        Without counters, only the nodes of `l` are counted: `r` has the others.
+        But if the parts had nodes before the split, what is left of them
+        depends on the tree, and both are counted.
+    */
+    static void size_the_parts(DynSetTree & l, DynSetTree & r, const size_t total) noexcept
+    {
+      const bool were_empty = l.num_nodes == 0 and r.num_nodes == 0;
+      l.num_nodes = count_nodes(l.tree);
+      r.num_nodes = were_empty ? total - l.num_nodes : count_nodes(r.tree);
+      assert(r.num_nodes == compute_cardinality_rec(r.tree.getRoot()));
+    }
+
     /// Pin the arena, if any: nodes of this set are going to another one
     void pin_arena() noexcept
     {
@@ -1593,11 +1617,13 @@ namespace Aleph
     {
       t.pin_arena(); // its nodes go to this, and maybe to dup
       const size_t dup_before = dup.num_nodes;
+      const size_t total = num_nodes + t.num_nodes + dup_before;
       tree.join(t.tree, dup.tree);
       t.tree.getRoot() = Node::NullPtr;
       t.num_nodes = 0;
-      num_nodes = compute_cardinality_rec(tree.getRoot());
-      dup.num_nodes = compute_cardinality_rec(dup.tree.getRoot());
+      dup.num_nodes = count_nodes(dup.tree);
+      num_nodes = total - dup.num_nodes; // no node is lost
+      assert(num_nodes == compute_cardinality_rec(tree.getRoot()));
       if (dup.num_nodes != dup_before)
         pin_arena(); // the node that went to dup may be one of this
       return *this;
@@ -1633,9 +1659,10 @@ namespace Aleph
     {
       t.pin_arena(); // its nodes come to this
       tree.join_dup(t.tree);
+      num_nodes += t.num_nodes; // every node comes, also with repeated keys
       t.num_nodes = 0;
       t.tree.getRoot() = Node::NullPtr;
-      num_nodes = compute_cardinality_rec(tree.getRoot());
+      assert(num_nodes == compute_cardinality_rec(tree.getRoot()));
       return *this;
     }
 
@@ -1670,9 +1697,8 @@ namespace Aleph
 
       pin_arena();
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
 
       return true;
     }
@@ -1703,9 +1729,8 @@ namespace Aleph
         pin_arena();
       call_split_pos(tree, pos + 1, l.tree, r.tree, 0);
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
     }
 
     /** Partitions the binary search tree based on a key that
@@ -1719,15 +1744,16 @@ namespace Aleph
         @param[in] key partition key.
         @param[out] l tree with keys less than or equal to key.
         @param[out] r tree with keys greater than key.
+        @note With Treap, the keys equal to `key` go to `r`, and not to `l`:
+        see Gen_Treap::split_key_dup().
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {
       pin_arena();
       tree.split_key_dup(key, l.tree, r.tree);
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
     }
 
     struct Iterator : public Tree_Type::Iterator
