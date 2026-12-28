@@ -285,7 +285,8 @@ public:
    */
   Node * search(const Key & key) const noexcept(nothrow_compare_v<Compare, Key>)
   {
-    return rb_search(root, key, cmp);
+    Node *p = searchInBinTree(root, key, cmp);
+    return p == Node::NullPtr ? nullptr : p;
   }
 
   /// Get reference to root pointer
