@@ -79,9 +79,22 @@
 #include <type_traits>
 #include <utility>
 
-#include <gtest/gtest.h>
-
+// The functions of tpl_sort_utils.H compare their signed indexes with the
+// size_t thresholds Quicksort_Threshold and Insertion_Threshold only after
+// converting them: a comparison of a signed and an unsigned integer, of
+// which GCC and Clang warn with -Wsign-compare, is an error in all that
+// these tests instantiate. The header goes before gtest, so that the error
+// does not reach the headers of the tests.
+#if defined(__GNUC__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic error "-Wsign-compare"
+#endif
 #include <tpl_sort_utils.H>
+#if defined(__GNUC__)
+#  pragma GCC diagnostic pop
+#endif
+
+#include <gtest/gtest.h>
 
 // The block of zeros of the searches of an array, which the system maps
 // for reading (Mapped_Zeros). After the headers of Aleph and of the tests,
