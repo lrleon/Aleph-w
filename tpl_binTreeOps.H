@@ -728,9 +728,8 @@ namespace Aleph
         @param[out] r tree with keys greater than `key`
         @return `true` if tree was split; that is if `key` is not in the
         tree. Otherwise, if `key` is in the tree, `false` is returned
-        @throws anything that the comparison throws; every comparison comes
-        before the first change, so the tree, `l` and `r` are left as they
-        were.
+        @throws anything that the comparison throws; then the tree, `l` and
+        `r` are put back as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
@@ -751,9 +750,8 @@ namespace Aleph
         @param[in] key for splitting
         @param[out] l tree with keys lesser or equal than `key`
         @param[out] r tree with keys greater than `key`
-        @throws anything that the comparison throws; every comparison comes
-        before the first change, so the tree, `l` and `r` are left as they
-        were.
+        @throws anything that the comparison throws; then the tree, `l` and
+        `r` are put back as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
