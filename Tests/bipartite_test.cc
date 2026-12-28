@@ -49,6 +49,9 @@
 #include <gtest/gtest.h>
 #include <tpl_bipartite.H>
 #include <tpl_graph.H>
+#include <tpl_sgraph.H>
+#include <tpl_agraph.H>
+#include <tpl_array.H>
 #include <tpl_maxflow.H>
 
 #include <random>
@@ -1195,6 +1198,144 @@ TEST(HopcroftKarp, StressPath200)
 
   EXPECT_EQ(matching.size(), 100u);
   EXPECT_TRUE(verify_matching(g, matching));
+}
+
+// =============================================================================
+// Digraphs, which all the calls reject
+// =============================================================================
+
+template <class GT>
+class BipartiteDigraph : public ::testing::Test
+{};
+
+using Digraph_Kinds = ::testing::Types<List_Digraph<Graph_Node<int>, Graph_Arc<Empty_Class>>,
+                                       List_SDigraph<Graph_Snode<int>, Graph_Sarc<Empty_Class>>,
+                                       Array_Digraph<Graph_Anode<int>, Graph_Aarc<Empty_Class>>>;
+TYPED_TEST_SUITE(BipartiteDigraph, Digraph_Kinds);
+
+/// A digraph by the number of its nodes and its arcs, as pairs of nodes
+struct Digraph_Case
+{
+  const char *name;
+  int num_nodes;
+  Array<std::pair<int, int>> arcs;
+};
+
+// A node of a digraph does not see the arcs that arrive. Before, the answer
+// for 0 -> 1 was a matching and that for 1 -> 0, where the target was
+// inserted first, was that the graph is not bipartite. Each call throws for
+// any digraph, also for the empty one, and touches neither it nor the lists
+TYPED_TEST(BipartiteDigraph, EveryCallThrowsAndTouchesNothing)
+{
+  using GT = TypeParam;
+  using Node = typename GT::Node;
+  using Arc = typename GT::Arc;
+
+  const Array<Digraph_Case> cases = {
+    {"empty", 0, {}},
+    {"one node", 1, {}},
+    {"loop", 1, {{0, 0}}},
+    {"two nodes without arcs", 2, {}},
+    {"source first", 2, {{0, 1}}},
+    {"target first", 2, {{1, 0}}},
+    {"parallel arcs", 2, {{0, 1}, {0, 1}}},
+    {"both directions", 2, {{0, 1}, {1, 0}}},
+    {"two sources of a target inserted first", 3, {{1, 0}, {2, 0}}},
+    {"odd cycle", 3, {{0, 1}, {1, 2}, {2, 0}}},
+    {"from one set to the other", 6, {{0, 3}, {0, 4}, {1, 3}, {2, 5}}}};
+
+  for (size_t i = 0; i < cases.size(); ++i)
+    {
+      const Digraph_Case &c = cases(i);
+      SCOPED_TRACE(c.name);
+      GT g;
+      Array<Node *> nodes;
+      for (int k = 0; k < c.num_nodes; ++k)
+        nodes.append(g.insert_node(k));
+      for (size_t k = 0; k < c.arcs.size(); ++k)
+        g.insert_arc(nodes(c.arcs(k).first), nodes(c.arcs(k).second));
+
+      int mark = 0; // its address is the cookie of all
+      for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        {
+          NODE_COOKIE(it.get_curr()) = &mark;
+          NODE_COUNTER(it.get_curr()) = 7;
+          NODE_BITS(it.get_curr()).set_bit(Depth_First, true);
+        }
+      for (Arc_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+        {
+          ARC_COOKIE(it.get_curr()) = &mark;
+          ARC_COUNTER(it.get_curr()) = 7;
+          ARC_BITS(it.get_curr()).set_bit(Depth_First, true);
+        }
+
+      // The lists come with something of before, which stays
+      GT before;
+      Node *p = before.insert_node(0);
+      Node *q = before.insert_node(1);
+      Arc *a = before.insert_arc(p, q);
+      DynDlist<Node *> l = {p}, r = {q};
+      DynDlist<Arc *> matching = {a};
+
+      auto expect_rejected = [&](const char *name, auto call)
+        {
+          SCOPED_TRACE(name);
+          EXPECT_THROW(call(), std::domain_error);
+
+          ASSERT_EQ(l.size(), 1u);
+          ASSERT_EQ(r.size(), 1u);
+          ASSERT_EQ(matching.size(), 1u);
+          EXPECT_EQ(l.get_first(), p);
+          EXPECT_EQ(r.get_first(), q);
+          EXPECT_EQ(matching.get_first(), a);
+          for (Node_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+            {
+              EXPECT_EQ(NODE_COOKIE(it.get_curr()), &mark);
+              EXPECT_EQ(NODE_COUNTER(it.get_curr()), 7);
+              EXPECT_TRUE(IS_NODE_VISITED(it.get_curr(), Depth_First));
+              EXPECT_FALSE(IS_NODE_VISITED(it.get_curr(), Cut));
+            }
+          for (Arc_Iterator<GT> it(g); it.has_curr(); it.next_ne())
+            {
+              EXPECT_EQ(ARC_COOKIE(it.get_curr()), &mark);
+              EXPECT_EQ(ARC_COUNTER(it.get_curr()), 7);
+              EXPECT_TRUE(IS_ARC_VISITED(it.get_curr(), Depth_First));
+              EXPECT_FALSE(IS_ARC_VISITED(it.get_curr(), Cut));
+            }
+        };
+
+      expect_rejected("compute_bipartite", [&] { compute_bipartite<GT>(g, l, r); });
+      expect_rejected("Compute_Bipartite", [&] { Compute_Bipartite<GT>()(g, l, r); });
+      expect_rejected("compute_bipartite_all_components",
+                      [&] { (void) compute_bipartite_all_components<GT>(g, l, r); });
+      expect_rejected("compute_maximum_cardinality_bipartite_matching",
+                      [&] { compute_maximum_cardinality_bipartite_matching<GT>(g, matching); });
+      expect_rejected("Compute_Maximum_Cardinality_Bipartite_Matching",
+                      [&] { Compute_Maximum_Cardinality_Bipartite_Matching<GT>()(g, matching); });
+      expect_rejected("hopcroft_karp_matching", [&] { hopcroft_karp_matching<GT>(g, matching); });
+      expect_rejected("Hopcroft_Karp_Matching", [&] { Hopcroft_Karp_Matching<GT>()(g, matching); });
+    }
+}
+
+// The way out for who has arcs with a direction: a List_Graph, whose arcs
+// keep it. The target of 1 -> 0 and 2 -> 0 goes first, as it was rejected
+TEST(BipartiteDigraph, AGraphTakesTheSameArcsAndKeepsTheirDirection)
+{
+  Graph g;
+  auto target = g.insert_node(0);
+  auto s1 = g.insert_node(1);
+  auto s2 = g.insert_node(2);
+  g.insert_arc(s1, target);
+  g.insert_arc(s2, target);
+
+  DynDlist<Graph::Arc *> by_flow, by_hopcroft_karp;
+  compute_maximum_cardinality_bipartite_matching(g, by_flow);
+  hopcroft_karp_matching(g, by_hopcroft_karp);
+
+  ASSERT_EQ(by_flow.size(), 1u);
+  ASSERT_EQ(by_hopcroft_karp.size(), 1u);
+  EXPECT_EQ(g.get_tgt_node(by_flow.get_first()), target);
+  EXPECT_EQ(g.get_tgt_node(by_hopcroft_karp.get_first()), target);
 }
 
 // The network of the matching has an integer flow, exact: on a sparse

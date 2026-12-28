@@ -53,7 +53,7 @@
  *   their own node or arc, and with the mapping that copy_graph() leaves.
  *   The four calls go on the same graph, and give the same result;
  * - on every digraph of up to 3 nodes and 3 arcs, which the
- *   connectivities reject and Karger_Min_Cut takes;
+ *   connectivities and the matchings reject and Karger_Min_Cut takes;
  * - on a graph for each exit of each algorithm, and on some larger ones,
  *   with what each algorithm gives there, and with their arcs inserted as
  *   written, from their other end and in the reverse order;
@@ -75,9 +75,6 @@
  * rest of the data of the nodes and of the arcs, the control bits, the
  * states and the counters, as the bipartition that they called before
  * did: a test sets that data before each call, and looks at it after.
- *
- * What the tests leave out, since something else fails there first: the
- * matching of the flow on a digraph, where it reads a null pointer on some.
  */
 
 #include <algorithm>
@@ -282,8 +279,7 @@ namespace
   {
     std::string name;
     std::function<std::string(GT &)> run;
-    bool no_digraph = false; ///< it does not take every digraph
-    bool matching = false;   ///< it is a matching
+    bool matching = false;   ///< it is a matching, which takes no digraph
     Failures kept;           ///< the cookies are not those of before
     Failures same;           ///< the result is not that of the cookies in nullptr
   };
@@ -386,8 +382,6 @@ namespace
         return text_of(int(test.compute(g)));
       });
 
-    // Whether a matching takes a digraph is not said: that of the flow reads
-    // a null pointer on some, and that of Hopcroft and Karp ends on all
     const size_t num_not_matchings = r.size();
     add("compute_maximum_cardinality_bipartite_matching()", [sa] (GT & g)
       {
@@ -417,11 +411,7 @@ namespace
       });
     size_t i = 0;
     for (auto it = r.get_it(); it.has_curr(); it.next_ne(), ++i)
-      {
-        Call<GT> & c = it.get_curr();
-        c.matching = i >= num_not_matchings;
-        c.no_digraph = c.matching and (c.name.find("opcroft") == std::string::npos);
-      }
+      it.get_curr().matching = i >= num_not_matchings;
     return r;
   }
 
@@ -1380,7 +1370,7 @@ TYPED_TEST(CookiesReturned, AGraphWithItsOwnSearchGetsTheCookiesBack)
 }
 
 // =============================================================================
-// Digraphs: the connectivities do not take them, and most of the rest do
+// Digraphs: the connectivities and the matchings do not take them
 // =============================================================================
 
 template <class GT>
@@ -1389,10 +1379,9 @@ class CookiesReturnedOnDigraphs : public ::testing::Test
 
 TYPED_TEST_SUITE(CookiesReturnedOnDigraphs, Directed_Kinds);
 
-// The connectivities throw that the graph is a digraph before they touch a
-// cookie, and Karger_Min_Cut and the matching of Hopcroft and Karp, which do
-// not look at it, give them back: every digraph of up to 3 nodes and 3 arcs.
-// The matching of the flow reads a null pointer on some: it is left out
+// The connectivities and the matchings throw that the graph is a digraph
+// before they touch a cookie, and Karger_Min_Cut, which does not look at it,
+// gives them back: every digraph of up to 3 nodes and 3 arcs
 TYPED_TEST(CookiesReturnedOnDigraphs, EveryCallOnEverySmallDigraphGivesBackTheCookies)
 {
   using GT = TypeParam;
@@ -1426,14 +1415,17 @@ TYPED_TEST(CookiesReturnedOnDigraphs, EveryCallOnEverySmallDigraphGivesBackTheCo
     {
       Built<GT> b(s);
       for (auto it = all.get_it(); it.has_curr(); it.next_ne())
-        if (not it.get_curr().no_digraph)
-          check_call(it.get_curr(), b, s);
+        {
+          Call<GT> & c = it.get_curr();
+          check_call(c, b, s);
+          if (c.matching)
+            EXPECT_THROW((void) c.run(b.g), std::domain_error) << c.name << " on " << s.str();
+        }
     });
   EXPECT_GT(specs, 200U);
 
   for (auto it = all.get_it(); it.has_curr(); it.next_ne())
-    if (not it.get_curr().no_digraph)
-      expect_none(it.get_curr());
+    expect_none(it.get_curr());
 }
 
 // =============================================================================

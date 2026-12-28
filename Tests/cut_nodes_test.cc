@@ -38,11 +38,14 @@
 #include <gtest/gtest.h>
 
 #include <initializer_list>
+#include <string>
+#include <tpl_agraph.H>
 #include <tpl_array.H>
 #include <tpl_cut_nodes.H>
 #include <tpl_dynSetTree.H>
 #include <tpl_graph.H>
 #include <tpl_graph_utils.H>
+#include <tpl_sgraph.H>
 
 using namespace Aleph;
 
@@ -1363,4 +1366,104 @@ TEST(CutNodes, TheListsForgetTheAnswerOfBefore)
       EXPECT_EQ(cg.get_num_nodes(), 1u);
       g.remove_node(nodes[static_cast<int>(leaves)]);
     }
+}
+
+template <class GT>
+class CutNodesOfADigraph : public ::testing::Test
+{};
+
+using Digraph_Kinds = ::testing::Types<List_Digraph<Graph_Node<int>, Graph_Arc<int>>,
+                                       List_SDigraph<Graph_Snode<int>, Graph_Sarc<int>>,
+                                       Array_Digraph<Graph_Anode<int>, Graph_Aarc<int>>>;
+TYPED_TEST_SUITE(CutNodesOfADigraph, Digraph_Kinds);
+
+// The class gave an answer for a digraph, which depended on the start: from
+// 0, the path 0 -> 1 -> 2 has the cut node 1, and from 1, none. Now it
+// rejects it, as compute_cut_nodes() and the bridges do, and touches neither
+// the digraph nor the list
+TYPED_TEST(CutNodesOfADigraph, IsRejectedAndNothingIsTouched)
+{
+  using GT = TypeParam;
+  using Node = typename GT::Node;
+
+  // the arcs of the path 0 -> 1 -> 2, of the cycle of 3 nodes and of a node alone
+  for (const int num_arcs : {2, 3, 0})
+    {
+      SCOPED_TRACE(num_arcs);
+      GT g;
+      const int n = num_arcs == 0 ? 1 : 3;
+      Array<Node *> nodes;
+      for (int i = 0; i < n; ++i)
+        nodes.append(g.insert_node(i));
+      for (int i = 0; i < num_arcs; ++i)
+        g.insert_arc(nodes(i), nodes((i + 1)%n), i);
+
+      int mark = 0; // its address is the cookie of all
+      g.for_each_node([&mark](auto p)
+                      {
+                        NODE_COOKIE(p) = &mark;
+                        NODE_COUNTER(p) = 7;
+                        NODE_BITS(p).set_bit(Depth_First, true);
+                      });
+      g.for_each_arc([&mark](auto a)
+                     {
+                       ARC_COOKIE(a) = &mark;
+                       ARC_COUNTER(a) = 7;
+                       ARC_BITS(a).set_bit(Depth_First, true);
+                     });
+
+      Compute_Cut_Nodes<GT> alg(g);
+      DynDlist<Node *> list = {nodes(0)}; // with something of before, which stays
+      auto expect_rejected = [&](auto call)
+        {
+          EXPECT_THROW(call(), std::domain_error);
+          ASSERT_EQ(list.size(), 1u);
+          EXPECT_EQ(list.get_first(), nodes(0));
+          g.for_each_node([&mark](auto p)
+                          {
+                            EXPECT_EQ(NODE_COOKIE(p), &mark);
+                            EXPECT_EQ(NODE_COUNTER(p), 7);
+                            EXPECT_TRUE(IS_NODE_VISITED(p, Depth_First));
+                            EXPECT_FALSE(IS_NODE_VISITED(p, Cut));
+                          });
+          g.for_each_arc([&mark](auto a)
+                         {
+                           EXPECT_EQ(ARC_COOKIE(a), &mark);
+                           EXPECT_EQ(ARC_COUNTER(a), 7);
+                           EXPECT_TRUE(IS_ARC_VISITED(a, Depth_First));
+                           EXPECT_FALSE(IS_ARC_VISITED(a, Cut));
+                         });
+          EXPECT_THROW((void) alg.paint_subgraphs(), std::logic_error); // nothing was computed
+        };
+
+      for (int i = 0; i < n; ++i)
+        {
+          expect_rejected([&] { alg.cut_nodes(nodes(i), list); });
+          expect_rejected([&] { alg(nodes(i), list); });
+        }
+      expect_rejected([&] { alg(list); });
+      expect_rejected([&] { (void) compute_cut_nodes(g, nodes(0)); });
+    }
+}
+
+// The start by omission is the first node, which an empty digraph has not:
+// it is rejected before looking for it, with the same exception in each kind
+TYPED_TEST(CutNodesOfADigraph, AnEmptyOneIsRejectedToo)
+{
+  using GT = TypeParam;
+
+  GT g;
+  DynDlist<typename GT::Node *> list = {nullptr};
+  Compute_Cut_Nodes<GT> alg(g);
+  try
+    {
+      alg(list);
+      FAIL() << "it threw nothing";
+    }
+  catch (const std::domain_error & e)
+    { // the search for the first node of a List_SDigraph throws this type too
+      EXPECT_NE(std::string(e.what()).find("digraph"), std::string::npos) << e.what();
+    }
+  EXPECT_THROW(alg.cut_nodes(nullptr, list), std::domain_error);
+  EXPECT_EQ(list.size(), 1u);
 }
