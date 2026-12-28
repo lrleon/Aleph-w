@@ -42,7 +42,7 @@ namespace Primes
 
   // list of primes, from ~100 to ~4e9 with increasing step sizes
 
-  const unsigned long primeList[] =
+  const size_t primeList[] =
     {
       101, 211, 307, 401, 503, 601, 701, 809, 907, 1009,
       1103, 1201, 1301, 1409, 1511, 1601, 1709, 1801, 1901, 2003,
@@ -378,9 +378,9 @@ namespace Primes
   // num of entries of array above
   const size_t numPrimes = sizeof(primeList) / sizeof(primeList[0]);
 
-  const unsigned long DefaultPrime = primeList[0];
+  const size_t DefaultPrime = primeList[0];
 
-  unsigned long next_prime(unsigned long n)
+  size_t next_prime(size_t n)
   {
     // Return a prime number p such that p >= n: the first one of primeList,
     // which holds only some of the primes, or the smallest one below and
@@ -394,7 +394,7 @@ namespace Primes
 
     if (n < primeList[0])
       {
-        unsigned long p = n;
+        size_t p = n;
         if (p % 2 == 0)
           ++p;
         while (not Primes::is_prime(p))

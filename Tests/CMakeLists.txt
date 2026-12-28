@@ -228,6 +228,7 @@ endif()
 set(TEST_PROGRAMS
     array
     array_utils
+    array_table_64_test
     array-it
     bitarray
     packed_matrix_test
