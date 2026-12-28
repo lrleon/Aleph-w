@@ -249,7 +249,7 @@ TEST_F(RandomTreeTest, RefusesMoreNodesThanTheGeneratorCanPlace)
 {
   if constexpr (sizeof(size_t) > sizeof(std::uint32_t))
     {
-      constexpr size_t two_to_32 = size_t{1} << 32;
+      constexpr size_t two_to_32 = static_cast<size_t>(std::uint64_t{1} << 32);
       RandTree<int> gen(42);
       for (const size_t n : {two_to_32 + 1, two_to_32 + 6, ~size_t{0}})
         EXPECT_THROW((void) gen(n), std::domain_error) << n;
