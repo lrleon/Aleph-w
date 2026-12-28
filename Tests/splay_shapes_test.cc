@@ -262,8 +262,8 @@ namespace
   // What an operation gives
   struct Outcome
   {
-    long node = No_Node;  // the node that it returns, as number_of() numbers it
-    long position = 0;    // and the position, of those that give one
+    long node = No_Node;         // the node that it returns, as number_of() numbers it
+    std::ptrdiff_t position = 0; // and the position, of those that give one
 
     bool operator == (const Outcome &) const noexcept = default;
   };

@@ -270,6 +270,7 @@ set(TEST_PROGRAMS
     dynsettree
     dynsethash
     rand-tree
+    ranked_tree_position_64_test
     lin-hash
     bintree
     avl

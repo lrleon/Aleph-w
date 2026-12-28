@@ -36,6 +36,7 @@
  */
 
 #include <algorithm>
+#include <cstddef>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -398,7 +399,7 @@ TEST(BinNodeXt, InorderPositionReturnsRankOrMinusOne)
     {
       auto * p = select(root, i);
       Node * out = Node::NullPtr;
-      EXPECT_EQ(inorder_position(root, KEY(p), out), static_cast<long>(i));
+      EXPECT_EQ(inorder_position(root, KEY(p), out), static_cast<std::ptrdiff_t>(i));
       EXPECT_EQ(out, p);
     }
 
@@ -507,9 +508,9 @@ namespace
 
     /// The number of keys that `cmp` puts before `key`
     template <class Compare>
-    long before(const int key, Compare & cmp)
+    std::ptrdiff_t before(const int key, Compare & cmp)
     {
-      long count = 0;
+      std::ptrdiff_t count = 0;
       for (size_t i = 0; i < n; ++i)
         if (cmp(KEY(&nodes[i]), key))
           ++count;
@@ -518,9 +519,9 @@ namespace
 
     /// The number of keys that `cmp` does not put after `key`
     template <class Compare>
-    long not_after(const int key, Compare & cmp)
+    std::ptrdiff_t not_after(const int key, Compare & cmp)
     {
-      long count = 0;
+      std::ptrdiff_t count = 0;
       for (size_t i = 0; i < n; ++i)
         if (not cmp(key, KEY(&nodes[i])))
           ++count;
@@ -528,9 +529,9 @@ namespace
     }
 
     /// The node at the position `pos`, or Node::NullPtr if there is none
-    Node * at(const long pos) noexcept
+    Node * at(const std::ptrdiff_t pos) noexcept
     {
-      return pos >= 0 and pos < static_cast<long>(n) ? &nodes[pos] : Node::NullPtr;
+      return pos >= 0 and pos < static_cast<std::ptrdiff_t>(n) ? &nodes[pos] : Node::NullPtr;
     }
 
     /// What the case is, for a failure
@@ -658,13 +659,13 @@ TYPED_TEST(BinNodeXtShapes, FindPositionOnEveryTree)
       for (int step = 1; step <= 2 * c.distinct + 1; ++step)
         {
           const int key = sign * 5 * step;  // between two keys if step is odd
-          const long before = c.before(key, cmp);
-          const long not_after = c.not_after(key, cmp);
+          const std::ptrdiff_t before = c.before(key, cmp);
+          const std::ptrdiff_t not_after = c.not_after(key, cmp);
 
           Node * p = &outside;
-          const long pos = find_position(c.root, key, p, cmp);
+          const std::ptrdiff_t pos = find_position(c.root, key, p, cmp);
           Node * q = &outside;
-          long pos_by_rvalue = 0;
+          std::ptrdiff_t pos_by_rvalue = 0;
           if constexpr (sign > 0)
             pos_by_rvalue = find_position(c.root, key, q);
           else
@@ -712,7 +713,7 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
                          and select_ne(c.root, i) == &c.nodes[i] and selected == &c.nodes[i]
                          and parent == c.parent[i]
                          and inorder_position_of_node(c.root, &c.nodes[i], cmp)
-                               == static_cast<long>(i), [&]
+                               == static_cast<std::ptrdiff_t>(i), [&]
             {
               return c.text(KEY(&c.nodes[i])) + ": the position " + std::to_string(i)
                 + " gave " + c.text_of(select(c.root, i)) + ", with the parent "
@@ -733,13 +734,13 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
       for (int step = 1; step <= 2 * c.distinct + 1; ++step)
         {
           const int key = sign * 5 * step;  // between two keys if step is odd
-          const long before = c.before(key, cmp);
-          const long not_after = c.not_after(key, cmp);
+          const std::ptrdiff_t before = c.before(key, cmp);
+          const std::ptrdiff_t not_after = c.not_after(key, cmp);
           const bool in_tree = before < not_after;
 
           // A position of the key, with its node if `p` is not null; -1 if
           // the key is not in the tree
-          const auto right = [&] (const long pos, Node * const * p)
+          const auto right = [&] (const std::ptrdiff_t pos, Node * const * p)
             {
               if (not in_tree)
                 return pos == -1;
@@ -749,10 +750,10 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
           Node * p1 = &outside;
           Node * p2 = &outside;
           Node * p3 = &outside;
-          const long by_lvalue = inorder_position(c.root, key, p1, cmp);
-          const long without_node = inorder_position(c.root, key, cmp);
-          long by_rvalue = 0;
-          long without_node_by_rvalue = 0;
+          const std::ptrdiff_t by_lvalue = inorder_position(c.root, key, p1, cmp);
+          const std::ptrdiff_t without_node = inorder_position(c.root, key, cmp);
+          std::ptrdiff_t by_rvalue = 0;
+          std::ptrdiff_t without_node_by_rvalue = 0;
           if constexpr (sign > 0)
             {
               by_rvalue = inorder_position(c.root, key, p2);
@@ -763,7 +764,7 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
               by_rvalue = inorder_position(c.root, key, p2, Greater());
               without_node_by_rvalue = inorder_position(c.root, key, Greater());
             }
-          const long by_ops = ops.inorder_position(c.root, key, p3);
+          const std::ptrdiff_t by_ops = ops.inorder_position(c.root, key, p3);
 
           // For a key that is not in the tree, the find_position() of
           // BinTreeXt_Operation gives the number of keys before it and the
@@ -772,16 +773,16 @@ TYPED_TEST(BinNodeXtShapes, PositionsOnEveryTree)
           // the last node if every key is before it, and 0 and nullptr in an
           // empty tree
           Node * p4 = &outside;
-          const long found = ops.find_position(c.root, key, p4);
-          const long size = static_cast<long>(n);
-          const long want = before == 0 and size > 0 ? -1 : before;
+          const std::ptrdiff_t found = ops.find_position(c.root, key, p4);
+          const std::ptrdiff_t size = static_cast<std::ptrdiff_t>(n);
+          const std::ptrdiff_t want = before == 0 and size > 0 ? -1 : before;
           Node * const want_node = size == 0 ? nullptr : c.at(before < size ? before : size - 1);
           const bool found_right = in_tree
             ? found >= before and found < not_after and p4 == c.at(found)
             : found == want and p4 == want_node;
 
           Node stranger(key);  // the key, in a node outside the tree
-          const long of_stranger = inorder_position_of_node(c.root, &stranger, cmp);
+          const std::ptrdiff_t of_stranger = inorder_position_of_node(c.root, &stranger, cmp);
 
           failures.check(right(by_lvalue, &p1) and right(by_rvalue, &p2)
                          and right(without_node, nullptr) and right(without_node_by_rvalue, nullptr)
@@ -828,7 +829,7 @@ TEST(BinNodeXt, FindPositionWhenTheComparisonThrows)
           const int key = 5 * step;  // between two keys if step is odd
           Aleph::less<int> less;
           Node * expected_node = &outside;
-          const long expected = find_position(c.root, key, expected_node, less);
+          const std::ptrdiff_t expected = find_position(c.root, key, expected_node, less);
 
           for (size_t throw_at = 1; ; ++throw_at)
             {
@@ -837,7 +838,7 @@ TEST(BinNodeXt, FindPositionWhenTheComparisonThrows)
               Node * p = &outside;
               try
                 {
-                  const long pos = find_position(c.root, key, p, cmp);
+                  const std::ptrdiff_t pos = find_position(c.root, key, p, cmp);
                   failures.check(pos == expected and p == expected_node, [&]
                     {
                       return c.text(key) + ": " + std::to_string(pos) + " with "

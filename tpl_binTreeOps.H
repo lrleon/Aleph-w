@@ -42,6 +42,7 @@
 # ifndef TPL_BINTREEOPS_H
 # define TPL_BINTREEOPS_H
 
+# include <cstddef>
 # include <tpl_binNodeUtils.H>
 # include <tpl_binNodeXt.H>
 # include <ah-concepts.H>
@@ -734,10 +735,13 @@ namespace Aleph
         modify the tree, and `p` is written only when `key` is found.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on
+        64-bit Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
 
         @ingroup Trees
     */
-    long inorder_position(Node *r, const Key & key, Node *& p)
+    std::ptrdiff_t inorder_position(Node *r, const Key & key, Node *& p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
       assert(COUNT(Node::NullPtr) == 0);
@@ -755,7 +759,7 @@ namespace Aleph
         {
           if (RLINK(r) != Node::NullPtr) [[likely]]
             __builtin_prefetch(RLINK(r));
-          long ret = inorder_position(RLINK(r), key, p);
+          const std::ptrdiff_t ret = inorder_position(RLINK(r), key, p);
           if (ret != -1)
             return ret + COUNT(LLINK(r)) + 1;
           return ret;
@@ -795,8 +799,11 @@ namespace Aleph
         modify the tree, and `p` is written only at the end.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on
+        64-bit Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    long find_position(Node *r, const Key & key, Node *& p)
+    std::ptrdiff_t find_position(Node *r, const Key & key, Node *& p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
       assert(COUNT(Node::NullPtr) == 0);
@@ -809,7 +816,7 @@ namespace Aleph
       // the answer must not.
       Node *next = nullptr;
       Node *prev = nullptr;
-      long less = 0;
+      std::ptrdiff_t less = 0;
 
       while (r != Node::NullPtr)
         if (const auto & kr = KEY(r); this->cmp(key, kr)) // key < KEY(r): go left

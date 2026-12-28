@@ -47,6 +47,7 @@
 
 # include <cassert>
 # include <concepts>
+# include <cstddef>
 # include <typeinfo>
 # include <type_traits>
 # include <utility>
@@ -482,10 +483,10 @@ namespace Aleph
 
     /// Throws `std::domain_error`: the tree has no `position()`.
     template <typename T>
-    static std::pair<long, Node *> call_position(T &, const Key &, ...)
+    static std::pair<std::ptrdiff_t, Node *> call_position(T &, const Key &, ...)
     {
       ah_domain_error() << "position is not supported by underlying tree";
-      return std::pair<long, Node *>(0, nullptr);
+      return std::pair<std::ptrdiff_t, Node *>(0, nullptr);
     }
 
     /// Calls the const `find_position()` of the tree.
@@ -507,10 +508,10 @@ namespace Aleph
 
     /// Throws `std::domain_error`: the tree has no `find_position()`.
     template <typename T>
-    static std::pair<long, Node *> call_find_position(T &, const Key &, ...)
+    static std::pair<std::ptrdiff_t, Node *> call_find_position(T &, const Key &, ...)
     {
       ah_domain_error() << "find_position is not supported by underlying tree";
-      return std::pair<long, Node *>(0, nullptr);
+      return std::pair<std::ptrdiff_t, Node *>(0, nullptr);
     }
 
     static constexpr size_t dim = 13;
@@ -1176,21 +1177,25 @@ namespace Aleph
         @note Over a splay tree it splays the tree, as search() does, also
         on a constant set; and a comparison that throws ends the program,
         since the splay is `noexcept`.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    std::pair<long, Key *> find_position(const Key & key) const
+    std::pair<std::ptrdiff_t, Key *> find_position(const Key & key) const
     {
       ah_domain_error_if_constexpr(not Has_Range_Methods<Tree_Type>::has_find_position)
         << "find_position is not supported by underlying tree";
 
       if (num_nodes == 0)
-        return std::pair<long, Key *>(0, nullptr);
+        return std::pair<std::ptrdiff_t, Key *>(0, nullptr);
 
       auto p = call_find_position(tree, key, 0);
       if (p.second == nullptr)
-        return std::pair<long, Key *>(static_cast<long>(p.first), nullptr);
+        return std::pair<std::ptrdiff_t, Key *>(static_cast<std::ptrdiff_t>(p.first),
+                                                nullptr);
 
-      return std::pair<long, Key *>(static_cast<long>(p.first),
-                                    &p.second->get_key());
+      return std::pair<std::ptrdiff_t, Key *>(static_cast<std::ptrdiff_t>(p.first),
+                                              &p.second->get_key());
     }
 
     /** Find an element in the set.
@@ -1327,14 +1332,17 @@ namespace Aleph
         @note Over a splay tree it splays the tree, as search() does, also
         on a constant set; and a comparison that throws ends the program,
         since the splay is `noexcept`.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    long position(const Key & key) const
+    std::ptrdiff_t position(const Key & key) const
     {
       ah_domain_error_if_constexpr(not Has_Range_Methods<Tree_Type>::has_position)
         << "position is not supported by underlying tree";
 
       auto p = call_position(tree, key, 0);
-      return static_cast<long>(p.first);
+      return static_cast<std::ptrdiff_t>(p.first);
     }
 
     /** Returns the ith node in infix position
