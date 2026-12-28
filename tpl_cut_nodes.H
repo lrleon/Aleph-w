@@ -77,11 +77,10 @@
  *  nodes, or a part of one, and may have cut nodes of its own: that of the
  *  cycle 0-1-2-3 with a leaf at 0 is the path 1-2-3.
  *
- *  @note Both algorithms require an **undirected** graph. That of the
- *        bridges throws `std::domain_error` for a digraph; that of the cut
- *        nodes does not look, and what it finds in one means nothing. The
- *        second one goes only through the component of the start; the first
- *        one, through all of them.
+ *  @note Both algorithms require an **undirected** graph, and throw
+ *        `std::domain_error` for a digraph with nodes. That of the cut nodes goes only
+ *        through the component of the start; that of the bridges, through
+ *        all of them.
  *  @note Complexity: O(V + E) time and O(V) extra space to find the cut nodes
  *        or the bridges. The copies of `map_subgraph()` and
  *        `compute_blocks()` go again through the arcs of the end of each arc
@@ -131,7 +130,8 @@ The dynamic list is provided by the user.
       the cut graph, and the cross arcs.
 
       It is assumed that g is connected and no verification is
-      performed in this regard.
+      performed in this regard. A digraph is rejected by the computation of
+      the cut nodes, not by the constructor.
 
 The class template parameters are:
 - GT: the graph type.
@@ -241,6 +241,12 @@ well as the cross arcs.
       return child;
     }
 
+    // Throws if the graph is a digraph
+    void reject_digraph() const
+    {
+      ah_domain_error_if(gptr->is_digraph()) << "Compute_Cut_Nodes: does not work on digraphs";
+    }
+
     // Depth-first search from p, reached through a, that appends to the
     // list the cut nodes below the root. A path can have as many nodes as
     // the graph, too many for recursion, so that the search keeps its own
@@ -283,6 +289,8 @@ well as the cross arcs.
   @param[in] start starting node from which to begin the computation.
         @param[out] list dynamic list where pointers to cut nodes of the
         graph are stored.
+        @throw domain_error if the graph is a digraph; neither it nor the
+        list is touched.
         @throw bad_alloc if there is no memory to insert into the dynamic
         list or if there is no memory for the internal computation data of
         the algorithm.
@@ -293,6 +301,8 @@ well as the cross arcs.
     void cut_nodes(typename GT::Node *start,
                    DynDlist<typename GT::Node *> & list)
     {
+      reject_digraph();
+
       curr_df = 0; // global visit counter
       list_ptr = &list;
 
@@ -573,9 +583,13 @@ well as the cross arcs.
      *  Compute cut nodes starting from the first node of the graph.
      *
      *  @param[out] list Output list of cut nodes.
+     *  @throws std::domain_error If the graph is a digraph.
+     *  @note If the graph has no nodes, it throws what `get_first_node()`
+     *        throws for one of its kind.
      */
     void operator ()(DynDlist<typename GT::Node *> & list)
     {
+      reject_digraph(); // before a first node, which an empty one has not
       cut_nodes(gptr->get_first_node(), list);
     }
 
@@ -585,6 +599,7 @@ well as the cross arcs.
      *
      *  @param[in] start Starting node for the computation.
      *  @param[out] list Output list of cut nodes.
+     *  @throws std::domain_error If the graph is a digraph.
      */
     void operator ()(typename GT::Node *start,
                      DynDlist<typename GT::Node *> & list)
