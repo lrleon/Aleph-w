@@ -122,22 +122,9 @@ template <RankedBinNodeLike Node> inline auto & COUNT(Node * p) noexcept
 }
 
 
-    template <RankedBinNodeLike Node> static inline
-Node * __select_rec(Node * r, const size_t i) noexcept
-{
-  assert(r != Node::NullPtr);
-  assert(COUNT(Node::NullPtr) == 0);
+template <RankedBinNodeLike Node> inline Node * select(Node * r, const size_t pos);
 
-  if (i == COUNT(LLINK(r)))
-    return r;
-
-  if (i < COUNT(LLINK(r)))
-    return __select_rec(LLINK(r), i);
-
-  return __select_rec(RLINK(r), i - COUNT(LLINK(r)) - 1);
-}
-
-  /** Recursively select the i-th node inorder sense.
+  /** Select the i-th node inorder sense.
 
       @param[in] r root of tree
       @param[in] i position inorder sense
@@ -151,9 +138,7 @@ Node * __select_rec(Node * r, const size_t i) noexcept
     template <RankedBinNodeLike Node> inline
 Node * select_rec(Node * r, const size_t i)
 {
-  ah_out_of_range_error_if(i >= COUNT(r)) << "infix position out of range";
-
-  return __select_rec(r, i);
+  return select(r, i);
 }
 
     /** Iterative selection of a node according to inorder position
@@ -267,21 +252,24 @@ std::ptrdiff_t inorder_position(Node * r,
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  if (r == Node::NullPtr)
-    return -1;
+  std::ptrdiff_t before = 0; // the keys that the search leaves on its left
+  while (r != Node::NullPtr)
+    if (cmp(key, KEY(r)))
+      r = LLINK(r);
+    else if (cmp(KEY(r), key))
+      {
+        before += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
+        r = RLINK(r);
+      }
+    else
+      {
+        p = r;
+        return before + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
+      }
 
-  if (cmp(key, KEY(r)))
-    return inorder_position(LLINK(r), key, p, cmp);
-  if (cmp(KEY(r), key))
-    {
-      const std::ptrdiff_t ret = inorder_position(RLINK(r), key, p, cmp);
-      if (ret != -1)
-        return ret + COUNT(LLINK(r)) + 1;
-      return ret;
-    }
-  p = r;
-  return COUNT(LLINK(r));
+  return -1;
 }
+
 
 /// @brief See `inorder_position()`.
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
@@ -410,6 +398,9 @@ std::ptrdiff_t find_position(Node * r, const typename Node::key_type & key,
     @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
     Windows, where a `long` has 32: see
     @ref ranked_tree_positions "the type of the positions".
+    @note Only if more than `Bin_Tree_Depth_Bound` subtrees with equivalent
+    keys wait at once it takes memory from the heap; if there is none, it
+    throws `std::bad_alloc`, or terminates the program if it is `noexcept`.
 
     @ingroup Trees
 */
@@ -417,27 +408,66 @@ template <RankedBinNodeLike Node, class Compare> inline
 std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
+  // Each task is a subtree where p may be, and how many nodes of the whole
+  // tree come before it in order
+  struct Place
+  {
+    Node * subtree;
+    std::ptrdiff_t before;
+  };
+
   const typename Node::key_type & key = KEY(p);
-  std::ptrdiff_t offset = 0;
-  while (r != Node::NullPtr)
-    if (r == p)
-      return offset + static_cast<std::ptrdiff_t>(COUNT(LLINK(r)));
-    else if (cmp(key, KEY(r)))
-      r = LLINK(r);
-    else if (cmp(KEY(r), key))
-      {
-        offset += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
-        r = RLINK(r);
-      }
-    else // an equivalent key: p is on one of its sides
-      {
-        const std::ptrdiff_t pos = inorder_position_of_node(LLINK(r), p, cmp);
-        if (pos >= 0)
-          return offset + pos;
-        offset += static_cast<std::ptrdiff_t>(COUNT(LLINK(r)) + 1);
-        r = RLINK(r);
-      }
+  SmallVector<Place, Bin_Tree_Depth_Bound> places;
+  places.append({r, 0});
+
+  while (not places.is_empty())
+    {
+      auto [q, before] = places.remove_last();
+      while (q != Node::NullPtr)
+        {
+          if (cmp(key, KEY(q)))
+            {
+              q = LLINK(q);
+              continue;
+            }
+
+          const std::ptrdiff_t pos = before + static_cast<std::ptrdiff_t>(COUNT(LLINK(q)));
+          if (q == p)
+            return pos;
+
+          if (cmp(KEY(q), key))
+            {
+              before = pos + 1;
+              q = RLINK(q);
+            }
+          else // an equivalent key: p is on one of its sides
+            {
+              places.append({RLINK(q), pos + 1}); // the right one, for later
+              q = LLINK(q);
+            }
+        }
+    }
+
   return -1;
+}
+
+
+/** Hang a node from a link found with link_of_key().
+
+    @param[in,out] link the empty link where `p` hangs
+    @param[in] p node to hang
+    @param[in] way the nodes above the link, each of which has one more
+    node below
+    @return `p`
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node> inline
+Node * hang_and_count(Node *& link, Node * p, const Node_Path<Node> & way) noexcept
+{
+  for (Node * q : way)
+    ++COUNT(q);
+
+  return link = p;
 }
 
     /** Insert a node in an extended binary search tree.
@@ -458,26 +488,14 @@ Node * insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  if (r == Node::NullPtr)
-    return r = p;
+  Node_Path<Node> way;
+  Node *& link = link_of_key(r, KEY(p), cmp, [&way] (Node * q) { way.append(q); });
+  if (link != Node::NullPtr)
+    return Node::NullPtr; // the key is already in the tree
 
-  Node * q = Node::NullPtr;
-  if (cmp(KEY(p), KEY(r)))
-    {
-      q = insert_by_key_xt(LLINK(r), p, cmp);
-      if (q != Node::NullPtr)
-        ++COUNT(r);
-    }
-  else if (cmp(KEY(r), KEY(p)))
-    {
-      q = insert_by_key_xt(RLINK(r), p, cmp);
-      if (q != Node::NullPtr)
-        ++COUNT(r);
-    }
-  // else return Node::NullPtr; is not needed
-
-  return q;
+  return hang_and_count(link, p, way);
 }
+
 
 /// @brief See `insert_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
   template <BinNodeLike Node,
@@ -503,19 +521,10 @@ Node * insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  if (r == Node::NullPtr)
-    return r = p;
-
-  Node * q;
-  if (cmp(KEY(p), KEY(r)))
-    q = insert_dup_by_key_xt(LLINK(r), p, cmp);
-  else
-    q = insert_dup_by_key_xt(RLINK(r), p, cmp);
-
-  ++COUNT(r);
-
-  return q;
+  // p is always inserted, so the nodes are counted on the way down
+  return link_for_dup_key(r, KEY(p), cmp, [] (Node * q) noexcept { ++COUNT(q); }) = p;
 }
+
 
 /// @brief See `insert_dup_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
     template <BinNodeLike Node,
@@ -544,27 +553,14 @@ Node * search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp) noexcept
 {
   assert(COUNT(Node::NullPtr) == 0);
 
-  if (r == Node::NullPtr)
-    return r = p;
+  Node_Path<Node> way;
+  Node *& link = link_of_key(r, KEY(p), cmp, [&way] (Node * q) { way.append(q); });
+  if (link != Node::NullPtr)
+    return link; // the node that already had the key
 
-  Node * q;
-  if (cmp(KEY(p), KEY(r)))
-    {
-      q = search_or_insert_by_key_xt(LLINK(r), p, cmp);
-      if (q == p)
-        ++COUNT(r);
-    }
-  else if (cmp(KEY(r), KEY(p)))
-    {
-      q = search_or_insert_by_key_xt(RLINK(r), p, cmp);
-      if (q == p)
-        ++COUNT(r);
-    }
-  else
-    return r;
-
-  return q;
+  return hang_and_count(link, p, way);
 }
+
 
 /// @brief See `search_or_insert_by_key_xt(Node *& r, Node * p, Compare & cmp)`.
 template <BinNodeLike Node,
@@ -576,52 +572,72 @@ Node * search_or_insert_by_key_xt(Node *& r, Node * p,
 }
 
 
-/** @brief The recursion of split_key_rec_xt().
+/** Split a tree with counters: the first `num` nodes in order, and the rest.
 
-    It compares on the way down and links and counts on the way back, so a
-    comparison that throws leaves the tree as it was.
+    At each node on the way down, `num` is how many nodes of its subtree go
+    to `ts`. If they all fit in its left subtree, the node goes to `tg` with
+    its right subtree, and it loses those `num` nodes. If not, the node goes
+    to `ts` with its left subtree, and of its nodes only those `num` stay.
+    In both cases, the subtree of the other side is still to be split.
 
-    @param[in] root of the subtree to split
-    @param[in] key for splitting
-    @param[out] l where the subtree with the keys lesser than `key` goes
-    @param[out] r where the subtree with the keys greater than `key` goes
-    @param[in] cmp comparison criteria
-    @return `true` if `key` is not in the subtree, which is then split
-    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
-    cannot throw, so that what a comparison throws reaches the caller.
+    The nodes of each side hang one below the other. So each side has a
+    loose link, where its next node hangs. At the beginning it is the root of
+    its tree; after a node of `tg`, its left link, since what comes next goes
+    before it; and after one of `ts`, its right link.
+
+    When none, or all, of the nodes of a subtree go to `ts`, there is nothing
+    else to split: the whole subtree hangs from the loose link of its side.
+
+    For example, with the first 3 nodes for `ts`:
+
+    @verbatim
+            8              ts:  3        tg:     8
+          /   \                / \              / \
+         3     9              1   4            6   9
+        / \                                     \
+       1   6                                     7
+          / \
+         4   7
+    @endverbatim
+
+    8 has 5 nodes on its left, so it goes to `tg` and loses 3 of them. 3 has
+    only 1 on its left, so it goes to `ts`, where those 3 stay; 2 of them are
+    1 and 3 itself, so 1 is still to be found on its right. 6 has 1 on its
+    left: it goes to `tg` and loses it. And that one is 4, a whole subtree,
+    which goes to `ts`.
+
+    @param[in] root of the tree
+    @param[in] num how many nodes go to `ts`, at most those of the tree
+    @param[out] ts tree with the first `num` nodes
+    @param[out] tg tree with the others
     @ingroup Trees
-*/
-    template <RankedBinNodeLike Node, class Compare> static inline
-bool __split_key_rec_xt(Node * root, const typename Node::key_type & key,
-                        Node *& l, Node *& r, Compare & cmp)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+ */
+template <RankedBinNodeLike Node> inline
+void split_first_nodes(Node * root, size_t num, Node *& ts, Node *& tg) noexcept
 {
-  if (root == Node::NullPtr)
-    {
-      l = r = Node::NullPtr;
-      return true;
-    }
+  Node ** loose_in_ts = &ts;
+  Node ** loose_in_tg = &tg;
+  Node * p = root;
+  while (num != 0 and num != COUNT(p))
+    if (const size_t num_left = COUNT(LLINK(p)); num <= num_left)
+      {
+        COUNT(p) -= num;
+        *loose_in_tg = p;
+        loose_in_tg = &LLINK(p);
+        p = LLINK(p);
+      }
+    else
+      {
+        COUNT(p) = num;
+        *loose_in_ts = p;
+        loose_in_ts = &RLINK(p);
+        p = RLINK(p);
+        num -= num_left + 1; // the left subtree and the node are in ts
+      }
 
-  if (cmp(key, KEY(root)))
-    {
-      if (not __split_key_rec_xt(LLINK(root), key, l, LLINK(root), cmp))
-        return false;
-
-      r = root;
-      COUNT(r) -= COUNT(l);
-    }
-  else if (cmp(KEY(root), key))
-    {
-      if (not __split_key_rec_xt(RLINK(root), key, RLINK(root), r, cmp))
-        return false;
-
-      l = root;
-      COUNT(l) -= COUNT(r);
-    }
-  else
-    return false;
-
-  return true;
+  // what is left of the tree goes whole to one side
+  *loose_in_ts = num != 0 ? p : Node::NullPtr;
+  *loose_in_tg = num != 0 ? Node::NullPtr : p;
 }
 
 /** @brief Split an extended binary search tree according to a key
@@ -648,11 +664,25 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
                       Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  const bool ret = __split_key_rec_xt(root, key, l, r, cmp);
-  if (ret)
-    root = Node::NullPtr;
-  return ret;
+  // First, how many keys are lesser: nothing changes while it compares
+  size_t num_lesser = 0;
+  Node * p = root;
+  while (p != Node::NullPtr)
+    if (cmp(key, KEY(p)))
+      p = LLINK(p);
+    else if (cmp(KEY(p), key))
+      {
+        num_lesser += COUNT(LLINK(p)) + 1;
+        p = RLINK(p);
+      }
+    else
+      return false; // the key is in the tree
+
+  split_first_nodes(root, num_lesser, l, r);
+  root = Node::NullPtr;
+  return true;
 }
+
 
 /** @brief Split an extended binary search tree according to a key, with a
     temporary comparison criteria.
@@ -677,47 +707,6 @@ bool split_key_rec_xt(Node *& root, const typename Node::key_type & key,
 }
 
 
-/** @brief The recursion of split_key_dup_rec_xt().
-
-    It compares on the way down and links and counts on the way back, so a
-    comparison that throws leaves the tree as it was.
-
-    @param[in] root of the subtree to split
-    @param[in] key for splitting
-    @param[out] l where the subtree with the keys lesser than `key` goes
-    @param[out] r where the subtree with the keys greater or equal than
-    `key` goes
-    @param[in] cmp comparison criteria
-    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
-    cannot throw, so that what a comparison throws reaches the caller.
-    @ingroup Trees
-*/
-    template <RankedBinNodeLike Node, class Compare> static inline
-void __split_key_dup_rec_xt(Node * root, const typename Node::key_type & key,
-                            Node *& l, Node *& r, Compare & cmp)
-  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
-{
-  if (root == Node::NullPtr)
-    {
-      l = r = Node::NullPtr;
-      return;
-    }
-
-  if (cmp(key, KEY(root)))
-    {
-      __split_key_dup_rec_xt(LLINK(root), key, l, LLINK(root), cmp);
-      r = root;
-      COUNT(r) -= COUNT(l);
-    }
-  else
-    {
-      __split_key_dup_rec_xt(RLINK(root), key, RLINK(root), r, cmp);
-      l = root;
-      COUNT(l) -= COUNT(r);
-    }
-}
-
-
 /** @brief Split an extended binary search tree according to a key which can
     be in the tree.
 
@@ -726,7 +715,7 @@ void __split_key_dup_rec_xt(Node * root, const typename Node::key_type & key,
 
     @param[in,out] root pointer to tree root
     @param[in] key for splitting
-    @param[out] l tree with keys lesser than `key`
+    @param[out] l tree with keys lesser or equal than `key`
     @param[out] r tree with keys greater than `key`
     @param[in] cmp comparison criteria
     @throws anything that `cmp` throws; every comparison comes before the
@@ -741,17 +730,30 @@ void split_key_dup_rec_xt(Node *& root, const typename Node::key_type & key,
                           Node *& l, Node *& r, Compare & cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  __split_key_dup_rec_xt<Node, Compare>(root, key, l, r, cmp);
+  // First, how many keys are not greater: nothing changes while it compares
+  size_t num = 0;
+  Node * p = root;
+  while (p != Node::NullPtr)
+    if (cmp(key, KEY(p)))
+      p = LLINK(p);
+    else
+      {
+        num += COUNT(LLINK(p)) + 1;
+        p = RLINK(p);
+      }
+
+  split_first_nodes(root, num, l, r);
   root = Node::NullPtr;
 }
+
 
 /** @brief Split an extended binary search tree according to a key which can
     be in the tree, with a temporary comparison criteria.
 
     @param[in,out] root pointer to tree root
     @param[in] key for splitting
-    @param[out] l tree with keys lesser than `key`
-    @param[out] r tree with keys greater or equal than `key`
+    @param[out] l tree with keys lesser or equal than `key`
+    @param[out] r tree with keys greater than `key`
     @param[in] cmp comparison criteria
     @throws anything that `cmp` throws; then the trees are left as they
     were. It is `noexcept` only if `cmp` cannot throw.
@@ -782,7 +784,8 @@ void split_key_dup_rec_xt(Node *& root, const typename Node::key_type & key,
         @ingroup Trees
      */
     template <RankedBinNodeLike Node, class Compare> inline
-Node * insert_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
+Node * insert_root_xt(Node *& root, Node * p, Compare & cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   if (root == Node::NullPtr)
     {
@@ -802,8 +805,8 @@ Node * insert_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
 /// @brief See `insert_root_xt(Node *& root, Node * p, Compare & cmp)`.
     template <BinNodeLike Node,
               class Compare = Aleph::less<typename Node::key_type>> inline
-Node * insert_root_xt(Node *& root, Node * p, Compare && cmp = Compare()) 
-      noexcept
+Node * insert_root_xt(Node *& root, Node * p, Compare && cmp = Compare())
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   return insert_root_xt(root, p, cmp);
 }
@@ -823,7 +826,8 @@ Node * insert_root_xt(Node *& root, Node * p, Compare && cmp = Compare())
         @ingroup Trees
      */
     template <RankedBinNodeLike Node, class Compare> inline
-Node * insert_dup_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
+Node * insert_dup_root_xt(Node *& root, Node * p, Compare & cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   if (root == Node::NullPtr)
     {
@@ -842,36 +846,9 @@ Node * insert_dup_root_xt(Node *& root, Node * p, Compare & cmp) noexcept
 template <BinNodeLike Node,
 	  class Compare = Aleph::less<typename Node::key_type>> inline
 Node * insert_dup_root_xt(Node *& root, Node * p, Compare && cmp = Compare())
-   noexcept
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
   return insert_dup_root_xt(root, p, cmp);
-}
-
-
-    template <RankedBinNodeLike Node> static inline
-void __split_pos_rec(Node * r, size_t i, Node *& ts, Node *& tg) noexcept
-{
-  if (i == COUNT(LLINK(r)))
-    {
-      ts = LLINK(r);
-      tg = r;
-      LLINK(tg) = Node::NullPtr;
-      COUNT(tg) -= COUNT(ts);
-      return;
-    }
-
-  if (i < COUNT(LLINK(r)))
-    {
-      __split_pos_rec(LLINK(r), i, ts, LLINK(r));
-      tg = r;
-      COUNT(r) -= COUNT(ts);
-    }
-  else
-    {
-      __split_pos_rec(RLINK(r), i - (COUNT(LLINK(r)) + 1), RLINK(r), tg);
-      ts = r;
-      COUNT(r) -= COUNT(tg);
-    }
 }
 
 
@@ -895,15 +872,7 @@ void split_pos_rec(Node *& r, const size_t i, Node *& ts, Node *& tg)
 {
   ah_out_of_range_error_if(i > COUNT(r)) << "infix position out of range";
 
-  if (i == COUNT(r)) // Is it the last position?
-    {
-      ts = r;
-      r = tg = Node::NullPtr;
-      return;
-    }
-
-  __split_pos_rec<Node>(r, i, ts, tg);
-
+  split_first_nodes(r, i, ts, tg);
   r = Node::NullPtr;
 }
 
@@ -931,6 +900,13 @@ void insert_by_pos_xt(Node *& r, Node * p, size_t pos)
   r = p;
 }
 
+/// @brief For join_choosing(): the subtree `loser` will be below `winner`.
+template <RankedBinNodeLike Node> inline
+void count_absorbed(Node * winner, Node * loser) noexcept
+{
+  COUNT(winner) += COUNT(loser);
+}
+
     /** Exclusive union of two extended binary search trees
 
         `join_exclusive_xt(ts, tg)` joins `ts` with `tg` in a
@@ -952,17 +928,15 @@ Node * join_exclusive_xt(Node *& ts, Node *& tg) noexcept
   if (tg == Node::NullPtr)
     return ts;
 
-  LLINK(tg) = join_exclusive_xt(RLINK(ts), LLINK(tg));
-  RLINK(ts) = tg;
+  // the roots are taken by turns, first that of ts, as in join_exclusive()
+  bool turn_of_ts = false;
+  Node * root = join_choosing(ts, tg, [&turn_of_ts] (Node *, Node *) noexcept
+                              { return turn_of_ts = not turn_of_ts; },
+                              count_absorbed<Node>);
 
-      // Update Counters
-  COUNT(tg) = COUNT(LLINK(tg)) + 1 + COUNT(RLINK(tg));
-  COUNT(ts) = COUNT(LLINK(ts)) + 1 + COUNT(RLINK(ts));
-
-  Node * ret_val = ts;
   ts = tg = Node::NullPtr; // should be empty after joining
 
-  return ret_val;
+  return root;
 }
 
 
@@ -986,34 +960,23 @@ Node * join_exclusive_xt(Node *& ts, Node *& tg) noexcept
 Node * remove_by_key_xt(Node *& root, const typename Node::key_type & key,
 			Compare & cmp) noexcept
 {
-  if (root == Node::NullPtr)
-    return Node::NullPtr;
+  Node_Path<Node> way;
+  Node *& link = link_of_key(root, key, cmp, [&way] (Node * q) { way.append(q); });
+  if (link == Node::NullPtr)
+    return Node::NullPtr; // the key is not in the tree
 
-  Node * ret_val = Node::NullPtr;
-  if (cmp(key, KEY(root)))
-    {
-      ret_val = remove_by_key_xt(LLINK(root), key, cmp);
-      if (ret_val != Node::NullPtr)
-        --COUNT(root);
+  for (Node * q : way)
+    --COUNT(q); // each one has one less node below
 
-      return ret_val;
-    }
-  if (cmp(KEY(root), key))
-    {
-      ret_val = remove_by_key_xt(RLINK(root), key, cmp);
-      if (ret_val != Node::NullPtr)
-        --COUNT(root);
+  // what stays of the subtree hangs in the place of the removed node
+  Node * removed = link;
+  link = join_exclusive_xt(LLINK(removed), RLINK(removed));
 
-      return ret_val;
-    }
+  removed->reset();
 
-  ret_val = root;
-  root = join_exclusive_xt(LLINK(root), RLINK(root));
-
-  ret_val->reset();
-
-  return ret_val;
+  return removed;
 }
+
 
 /// @brief See `remove_by_key_xt()`.
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
@@ -1025,29 +988,41 @@ inline Node * remove_by_key_xt(Node *& root,
 }
 
 
-    template <RankedBinNodeLike Node> static inline
-Node * __remove_by_pos_xt(Node *& root, size_t pos) noexcept
+/** Find the link from which the node of an inorder position hangs.
+
+    The nodes of the left subtree of a node come before it, and those of the
+    right one, after it. So the position tells the side: if it is less than
+    the count of the left subtree, the node is there, in the same position;
+    if it is equal, it is this one; if it is greater, it is on the right,
+    and its position there does not count the left subtree nor this node.
+
+    @param[in] root of tree
+    @param[in] pos inorder position, less than the number of nodes
+    @param[in] visit called as `visit(p)` with each node above the link
+    @return a reference to the link, which is not empty
+    @ingroup Trees
+ */
+template <RankedBinNodeLike Node, class Visit>
+[[nodiscard]] inline Node *& link_of_pos(Node *& root, size_t pos, Visit && visit) noexcept
 {
-  if (COUNT(LLINK(root)) == pos) // found position?
+  Node ** link = &root;
+  while (true)
     {
-      Node * ret_val = root;
-      root = join_exclusive_xt(LLINK(root), RLINK(root));
+      Node * p = *link;
+      const size_t num_left = COUNT(LLINK(p));
+      if (pos == num_left)
+        return *link;
 
-      ret_val->reset();
+      visit(p);
 
-      return ret_val;
+      if (pos < num_left)
+        link = &LLINK(p);
+      else
+        {
+          pos -= num_left + 1;
+          link = &RLINK(p);
+        }
     }
-
-  Node * ret_val;
-  if (pos < COUNT(LLINK(root)))
-    ret_val = __remove_by_pos_xt(LLINK(root), pos);
-  else
-    ret_val = __remove_by_pos_xt(RLINK(root), pos - (COUNT(LLINK(root)) + 1));
-
-  if (ret_val != Node::NullPtr) // removal was done?
-    --COUNT(root);
-
-  return ret_val;
 }
 
 /** Remove from a extended binary tree the node whose inorder position
@@ -1065,24 +1040,37 @@ Node * remove_by_pos_xt(Node *& root, size_t pos)
 {
   ah_out_of_range_error_if(pos >= COUNT(root)) << "infix position out of range";
 
-  return __remove_by_pos_xt(root, pos);
+  // the node is there, so those above it are counted on the way down
+  Node *& link = link_of_pos(root, pos, [] (Node * q) noexcept { --COUNT(q); });
+
+  Node * removed = link;
+  link = join_exclusive_xt(LLINK(removed), RLINK(removed));
+
+  removed->reset();
+
+  return removed;
 }
 
-/** Return `true` if `root` is a valid extended binary tree.
+/** Return `true` if `root` is a valid extended binary tree: the count of
+    each node is that of the nodes of its subtree.
+
+    @param[in] root of tree
+    @return `true` if every count is right
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
 
     @ingroup Trees
 */
     template <RankedBinNodeLike Node> inline
 bool check_rank_tree(Node * root) noexcept
 {
-  if (root == Node::NullPtr)
-    return true;
-
-  if (COUNT(LLINK(root)) + COUNT(RLINK(root)) + 1 != COUNT(root))
-    return false;
-
-  return check_rank_tree(LLINK(root)) and check_rank_tree(RLINK(root));
+  return holds_for_every_node(root, [] (Node * p) noexcept
+    {
+      return COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1 == COUNT(p);
+    });
 }
+
 
     /**  Rotate to right the extended bianry tree with root `p`
 
@@ -1141,38 +1129,14 @@ Node * rotate_to_left_xt(Node* p) noexcept
 Node * search_or_insert_root_rec_xt(Node * root, Node * p, Compare & cmp)
       noexcept
 {
-  if (root == Node::NullPtr)
-    return p; // insertion in empty tree
+  // To insert p as a leaf and to rotate it up to the root gives the same
+  // tree as to split by its key and to put p over both parts
+  if (insert_root_xt(root, p, cmp) != Node::NullPtr)
+    return p;
 
-  if (cmp(KEY(p), KEY(root)))
-    { // insert in left subtree
-      Node * left_branch = search_or_insert_root_rec_xt<Node, Key>(LLINK(root), p, cmp);
-      if (left_branch == p) // p was inserted?
-        {
-          ++COUNT(root);
-          LLINK(root) = left_branch;
-          root        = rotate_to_right_xt(root);
-          return p;
-        }
-
-        return left_branch;
-    }
-  if (cmp(KEY(root), KEY(p)))
-    { // insert in right subtree
-      Node * right_branch = search_or_insert_root_rec_xt<Node, Key>(RLINK(root), p, cmp);
-      if (right_branch == p) // p was inserted?
-        {
-          ++COUNT(root);
-          RLINK(root) = right_branch;
-          root        = rotate_to_left_xt(root);
-          return p;
-        }
-
-      return right_branch;
-    }
-
-  return root;
+  return searchInBinTree(root, KEY(p), cmp); // the node that has the key
 }
+
 
 /// @brief See `search_or_insert_root_rec_xt()`.
 template <BinNodeLike Node, class Key,

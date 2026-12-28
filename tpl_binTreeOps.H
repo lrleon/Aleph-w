@@ -631,29 +631,9 @@ namespace Aleph
     std::ptrdiff_t inorder_position(Node *r, const Key & key, Node *& p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      assert(COUNT(Node::NullPtr) == 0);
-
-      if (r == Node::NullPtr)
-        return -1;
-
-      if (this->cmp(key, KEY(r)))
-        {
-          if (LLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(LLINK(r));
-          return inorder_position(LLINK(r), key, p);
-        }
-      if (this->cmp(KEY(r), key))
-        {
-          if (RLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(RLINK(r));
-          const std::ptrdiff_t ret = inorder_position(RLINK(r), key, p);
-          if (ret != -1)
-            return ret + COUNT(LLINK(r)) + 1;
-          return ret;
-        }
-      p = r;
-      return COUNT(LLINK(r));
+      return Aleph::inorder_position(r, key, p, this->cmp);
     }
+
 
     /** Find the inorder position of a key in an extended binary search
         tree.
@@ -748,42 +728,18 @@ namespace Aleph
         @param[out] r tree with keys greater than `key`
         @return `true` if tree was split; that is if `key` is not in the
         tree. Otherwise, if `key` is in the tree, `false` is returned
-        @throws anything that the comparison throws; it compares on the way
-        down and links and counts on the way back, so the tree, `l` and `r`
-        are left as they were.
+        @throws anything that the comparison throws; every comparison comes
+        before the first change, so the tree, `l` and `r` are left as they
+        were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     bool split_key_rec(Node *root, const Key & key, Node *& l, Node *& r)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        {
-          l = r = Node::NullPtr;
-          return true;
-        }
-
-      if (this->cmp(key, KEY(root)))
-        {
-          if (not split_key_rec(LLINK(root), key, l, LLINK(root)))
-            return false;
-
-          r = root;
-          COUNT(r) -= COUNT(l);
-        }
-      else if (this->cmp(KEY(root), key))
-        {
-          if (not split_key_rec(RLINK(root), key, RLINK(root), r))
-            return false;
-
-          l = root;
-          COUNT(l) -= COUNT(r);
-        }
-      else
-        return false; // Duplicate Key
-
-      return true;
+      return Aleph::split_key_rec_xt(root, key, l, r, this->cmp);
     }
+
 
     /** @brief Split an extended binary search tree according to a key which
         can be in the tree.
@@ -793,36 +749,20 @@ namespace Aleph
 
         @param[in,out] root pointer to tree root
         @param[in] key for splitting
-        @param[out] l tree with keys lesser than `key`
+        @param[out] l tree with keys lesser or equal than `key`
         @param[out] r tree with keys greater than `key`
-        @throws anything that the comparison throws; it compares on the way
-        down and links and counts on the way back, so the tree, `l` and `r`
-        are left as they were.
+        @throws anything that the comparison throws; every comparison comes
+        before the first change, so the tree, `l` and `r` are left as they
+        were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     void split_key_dup_rec(Node *root, const Key & key, Node *& l, Node *& r)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        {
-          l = r = Node::NullPtr;
-          return;
-        }
-
-      if (this->cmp(key, KEY(root)))
-        {
-          split_key_dup_rec(LLINK(root), key, l, LLINK(root));
-          r = root;
-          COUNT(r) -= COUNT(l);
-        }
-      else
-        {
-          split_key_dup_rec(RLINK(root), key, RLINK(root), r);
-          l = root;
-          COUNT(l) -= COUNT(r);
-        }
+      Aleph::split_key_dup_rec_xt(root, key, l, r, this->cmp);
     }
+
 
     /** Insert a node `p` as root of an extended binary search tree.
 
@@ -845,17 +785,9 @@ namespace Aleph
     Node * insert_root(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      if (not split_key_rec(root, KEY(p), LLINK(p), RLINK(p)))
-        return Node::NullPtr;
-
-      COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-      root = p;
-
-      return p;
+      return Aleph::insert_root_xt(root, p, this->cmp);
     }
+
 
     /** Insert a node as root of an extended binary search tree.
 
@@ -875,15 +807,9 @@ namespace Aleph
     Node * insert_dup_root(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      split_key_dup_rec(root, KEY(p), LLINK(p), RLINK(p));
-
-      COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-
-      return root = p;
+      return Aleph::insert_dup_root_xt(root, p, this->cmp);
     }
+
   };
 } // end namespace Aleph
 
