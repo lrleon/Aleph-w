@@ -37,6 +37,8 @@
  */
 #include <gtest/gtest.h>
 #include <tpl_agraph.H>
+#include <concepts>
+#include <cstddef>
 #include <random>
 #include <string>
 #include <utility>
@@ -335,7 +337,7 @@ TEST(ArrayGraph, NodeArcIteratorDoesWhatTheArrayIteratorDid)
   std::mt19937 gen(5);
   for (auto p : {hub, leaf, lonely})
     {
-      const long n = long(p->num_arcs);
+      const auto n = static_cast<std::ptrdiff_t>(p->num_arcs);
       IntGraph::Node_Arc_Iterator it(p);
       Array_Iterator<void *> ref(no_exception_ctor, p->arc_array, p->arcs_dim,
                                  p->num_arcs);
@@ -380,7 +382,7 @@ TEST(ArrayGraph, NodeArcIteratorDoesWhatTheArrayIteratorDid)
       for (int step = 0; step < 400; ++step)
         {
           const int what = int(gen() % 9);
-          const long new_pos = long(gen() % (n + 3)) - 1; // from -1 to n + 1
+          const auto new_pos = static_cast<std::ptrdiff_t>(gen() % (n + 3)) - 1; // from -1 to n + 1
           switch (what)
             {
             case 0:
@@ -898,4 +900,18 @@ TEST(ConceptsTest, ArrayGraphIteratorsSatisfyConcepts)
   auto ait = g.get_arc_it();
   EXPECT_TRUE(ait.has_curr());
   EXPECT_NE(ait.get_curr(), nullptr);
+}
+
+// Whether set_pos() takes any position: between braces, one of fewer bits
+// than std::ptrdiff_t does not compile
+template <class It>
+concept Takes_Every_Position = requires(It it, std::ptrdiff_t p) { it.set_pos({p}); };
+
+// The position is a std::ptrdiff_t, as that of the other iterators: a long
+// has 32 bits on 64-bit Windows
+TEST(ArrayGraphArcIterator, GivesItsPositionInAPtrdiff)
+{
+  using It = IntGraph::Node_Arc_Iterator;
+  EXPECT_TRUE((std::same_as<decltype(std::declval<const It &>().get_pos()), std::ptrdiff_t>));
+  EXPECT_TRUE(Takes_Every_Position<It>);
 }
