@@ -171,6 +171,8 @@ public:
    * @return Pointer to root of newly allocated tree
    *
    * @pre n > 0
+   * @throw std::domain_error if `n` is greater than 2^32, the most nodes
+   * among which the generator can choose a root
    * @note Caller is responsible for freeing the returned tree
    *
    * @par Example
@@ -184,6 +186,9 @@ public:
   Tree_Node<T> * operator () (size_t n)
   {
     assert(n != 0);
+    ah_domain_error_if(n - 1 > Gsl_Compatible_Rng::max())
+      << "RandTree: " << n << " nodes are more than 2^32";
+
     BinNode<T> * l = random(n - 1); // only left side
     BinNode<T> broot;
     broot.getL() = l;

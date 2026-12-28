@@ -3,6 +3,9 @@
  * @brief Comprehensive tests for random_tree.H
  */
 
+#include <cstdint>
+#include <stdexcept>
+
 #include <gtest/gtest.h>
 #include <random_tree.H>
 #include <tpl_tree_node.H>
@@ -239,6 +242,19 @@ TEST_F(RandomTreeTest, VeryLargeTree)
 // =============================================================================
 // Edge Cases
 // =============================================================================
+
+// The generator chooses a root among 2^32 - 1 nodes at most. On 64-bit Windows
+// a greater number was cut to its low 32 bits, and the tree was another one.
+TEST_F(RandomTreeTest, RefusesMoreNodesThanTheGeneratorCanPlace)
+{
+  if constexpr (sizeof(size_t) > sizeof(std::uint32_t))
+    {
+      constexpr size_t two_to_32 = size_t{1} << 32;
+      RandTree<int> gen(42);
+      for (const size_t n : {two_to_32 + 1, two_to_32 + 6, ~size_t{0}})
+        EXPECT_THROW((void) gen(n), std::domain_error) << n;
+    }
+}
 
 TEST_F(RandomTreeTest, TwoNodes)
 {
