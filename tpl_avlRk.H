@@ -1073,7 +1073,7 @@ private:
         // Heights are close enough, pivot becomes root
         LLINK(pivot) = t1;
         RLINK(pivot) = t2;
-        DIFF(pivot) = static_cast<signed char>(static_cast<long>(h2) - static_cast<long>(h1));
+        DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(h2) - static_cast<std::ptrdiff_t>(h1));
         COUNT(pivot) = COUNT(t1) + COUNT(t2) + 1;
         return pivot;
       }
@@ -1113,7 +1113,7 @@ private:
     LLINK(pivot) = *pp;
     RLINK(pivot) = t2;
     const size_t left_h = (*pp != Node::NullPtr) ? avl_height(*pp) : 0;
-    DIFF(pivot) = static_cast<signed char>(static_cast<long>(h2) - static_cast<long>(left_h));
+    DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(h2) - static_cast<std::ptrdiff_t>(left_h));
     COUNT(pivot) = COUNT(*pp) + COUNT(t2) + 1;
     *pp = pivot;
 
@@ -1161,7 +1161,7 @@ private:
     RLINK(pivot) = *pp;
     LLINK(pivot) = t1;
     const size_t right_h = (*pp != Node::NullPtr) ? avl_height(*pp) : 0;
-    DIFF(pivot) = static_cast<signed char>(static_cast<long>(right_h) - static_cast<long>(h1));
+    DIFF(pivot) = static_cast<signed char>(static_cast<std::ptrdiff_t>(right_h) - static_cast<std::ptrdiff_t>(h1));
     COUNT(pivot) = COUNT(t1) + COUNT(*pp) + 1;
     *pp = pivot;
 

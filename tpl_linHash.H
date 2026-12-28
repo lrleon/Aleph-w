@@ -238,7 +238,7 @@ private:
 
   void expand()
   { // expand the table until load is below upper_alpha
-    for (float alpha = 1.0*N/MP; alpha >= upper_alpha; alpha = 1.0*N/MP)
+    for (float alpha = current_alpha(); alpha >= upper_alpha; alpha = current_alpha())
       {
         BucketList * src_list_ptr = table.test(p);
         if (src_list_ptr != nullptr) // is table[p] written?
@@ -292,8 +292,8 @@ private:
   // the end of a step copies no key: the header of a list holds none.
   void contract()
   { // contract the table until load is below lower_alpha
-    for (float alpha = (1.0*N)/MP; alpha <= lower_alpha and MP > len;
-         alpha = (1.0*N)/MP)
+    for (float alpha = current_alpha(); alpha <= lower_alpha and MP > len;
+         alpha = current_alpha())
       {
         // the last list, table[MP - 1], goes into table[new_p]
         const size_t new_p = p == 0 ? divide_by_two(M) - 1 : p - 1;
@@ -361,7 +361,7 @@ public:
   const Cmp & get_compare() const noexcept { return cmp; }
 
   /// return the current table load
-  float current_alpha() const noexcept { return 1.0*N/MP; }
+  float current_alpha() const noexcept { return static_cast<float>(1.0*N/MP); }
 
  protected:
 

@@ -121,7 +121,7 @@ ostream & operator<<(ostream &os, mpfr_srcptr a)
 
     /* outputs exponent */
     if (e) {
-	os << (mpfr_class::get_base() <= 10 ? 'e' : '@') << (long) e;
+	os << (mpfr_class::get_base() <= 10 ? 'e' : '@') << (long) e; // long-interop: the type of a mp_exp_t
     }
 
     return os;
@@ -133,7 +133,7 @@ ostream & operator<<(ostream &os, mpfr_srcptr a)
 void mpz_set_mpfr(mpz_ptr w, mpfr_srcptr u)
 {
     char *s, *t;
-    long k, sz;
+    long k, sz; // long-interop: the type of a mp_exp_t
     mp_exp_t  e;
   
     // abs(u)<1 truncates to zero
@@ -175,7 +175,7 @@ void mpz_set_mpfr(mpz_ptr w, mpfr_srcptr u)
 void mpq_set_mpfr(mpq_ptr w, mpfr_srcptr u)
 {
     char *s, *t;
-    long k, sz;
+    long k, sz; // long-interop: the type of a mp_exp_t
     mp_exp_t  e, bits;
     
     if ( mpfr_zero_p(u) || mpfr_nan_p(u) || mpfr_inf_p(u) ) {

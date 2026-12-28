@@ -379,6 +379,7 @@ set(TEST_PROGRAMS
     mat_latex_path_test
     io_graph_test
     huffman_btreepic_test
+    btreepic_avl_test
     stat_utils_test
     ah_parallel_test
     topological_sort_test

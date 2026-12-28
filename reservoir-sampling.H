@@ -170,7 +170,7 @@ namespace Aleph
       else
         {
           // Probability of replacement is k / (n_seen + 1)
-          ah_overflow_error_if(n_seen_ >= std::numeric_limits<unsigned long>::max())
+          ah_overflow_error_if(n_seen_ >= std::numeric_limits<unsigned long>::max()) // long-interop: uniform_int() takes one
             << "Reservoir_Sampler::update: stream length exceeds unsigned long capacity";
 
           // the bound n_seen_ + 1 of uniform_int() is at most
@@ -179,7 +179,7 @@ namespace Aleph
             << "Reservoir_Sampler::update: stream length exceeds RNG generator range (" << rng_range_ << ")";
 
           // Exclusive upper bound for the uniform random index in [0, n_seen_]
-          const auto upper_bound = static_cast<unsigned long>(n_seen_ + 1);
+          const auto upper_bound = static_cast<unsigned long>(n_seen_ + 1); // long-interop: uniform_int() takes one
           const size_t j = rng_->uniform_int(upper_bound);
           if (j < k_)
             reservoir_(j) = val;

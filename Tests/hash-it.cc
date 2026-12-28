@@ -943,6 +943,22 @@ TEST(LhashTable, CurrentAlphaNonZero)
     delete it.del();
 }
 
+// Without resizing, so that the load passes through each value: none, less
+// than one key for each list, one, and more
+TEST(LhashTable, CurrentAlphaIsTheNumberOfKeysForEachList)
+{
+  LhashTable<int> tbl(13);
+  tbl.set_with_resize(false);
+  const size_t len = tbl.capacity();
+  for (size_t n = 0; n <= 3*len; ++n)
+    {
+      ASSERT_EQ(tbl.size(), n);
+      EXPECT_FLOAT_EQ(tbl.current_alpha(), static_cast<float>(n)/static_cast<float>(len));
+      ASSERT_NE(tbl.insert(new LhashBucket<int>(static_cast<int>(n))), nullptr);
+    }
+  EXPECT_EQ(tbl.capacity(), len);
+}
+
 static_assert(!std::is_copy_constructible_v<LhashTable<int>>,
               "LhashTable should not be copy constructible");
 static_assert(!std::is_copy_assignable_v<LhashTable<int>>,

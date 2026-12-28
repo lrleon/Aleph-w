@@ -122,13 +122,13 @@ class RandTree
    * @param n Number of nodes in the subtree
    * @return Root of the generated subtree, or nullptr if n=0
    */
-  BinNode<T> * random(unsigned long n)
+  BinNode<T> * random(size_t n)
   {
     if (n == 0)
       return nullptr;
 
     // inorder position of the root (random choice)
-    unsigned long i = r->uniform_int(n);
+    const size_t i = r->uniform_int(static_cast<unsigned long>(n)); // long-interop: uniform_int() takes one
     BinNode<T> * root = new BinNode<T>();
     LLINK(root) = random(i);
     RLINK(root) = random(n - i - 1);

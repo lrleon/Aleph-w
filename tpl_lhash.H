@@ -481,7 +481,7 @@ namespace Aleph
 
   private:
     // The load of a table that has lists
-    float load() const noexcept { return 1.0 * N / len; }
+    float load() const noexcept { return static_cast<float>(1.0 * N / len); }
 
     // The lists of the default capacity, for a table that a move left
     // without them and that a bucket is about to enter

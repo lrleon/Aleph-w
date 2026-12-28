@@ -62,7 +62,7 @@
 #    include <intrin.h>
 inline int __builtin_ctzll(unsigned long long x) noexcept
 {
-  unsigned long idx = 0;
+  unsigned long idx = 0; // long-interop: _BitScanForward64() takes a pointer to one
   _BitScanForward64(&idx, x);
   return static_cast<int>(idx);
 }

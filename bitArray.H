@@ -243,14 +243,14 @@ namespace Aleph
     class BitProxy
     {
       const size_t index;
-      const size_t bit_index;
+      const unsigned int bit_index; // in its byte, from 0 to 7
       const size_t byte_index;
       BitArray *array;
       Byte *byte_ptr;
 
     public:
       BitProxy(BitArray & a, const size_t i) noexcept
-        : index(i), bit_index(i % 8), byte_index(i / 8), array(&a)
+        : index(i), bit_index(static_cast<unsigned int>(i % 8)), byte_index(i / 8), array(&a)
       {
         if (array->array_of_bytes.exist(byte_index))
           byte_ptr = &array->array_of_bytes.access(byte_index);
@@ -276,7 +276,7 @@ namespace Aleph
         if (grew)
           array->current_size = index + 1;
 
-        byte_ptr->write_bit(bit_index, value);
+        byte_ptr->write_bit(bit_index, static_cast<unsigned int>(value));
 
         if (grew)
           array->clear_unused_bits_in_last_byte();
@@ -685,7 +685,7 @@ namespace Aleph
 
       for (size_t i = 0; i < num_bytes; ++i)
         {
-          long v = 0;
+          long long v = 0;
           ah_runtime_error_if(not (input >> v)) << "BitArray::load: read failed (payload)";
           ah_runtime_error_if(v < 0 or v > 255) << "BitArray::load: byte value out of range";
 

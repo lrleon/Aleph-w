@@ -35,7 +35,12 @@
  */
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cstddef>
+#include <fstream>
 #include <sstream>
+#include <string>
+#include <type_traits>
 #include <vector>
 #include <mat_latex.H>
 
@@ -233,6 +238,68 @@ TEST_F(MatLatexTest, DefaultFormatters)
   EXPECT_TRUE(result.find("0") != std::string::npos);
   EXPECT_TRUE(result.find("1") != std::string::npos);
   EXPECT_TRUE(result.find("2") != std::string::npos);
+}
+
+// A matrix and a formatter that take indexes of any type, and tell whether
+// it is the documented one
+struct Matrix_Of_Any_Index
+{
+  template <typename Row, typename Col>
+  int operator()(Row, Col) const
+  {
+    return std::is_same_v<Row, std::ptrdiff_t> and std::is_same_v<Col, std::ptrdiff_t> ? 7 : 0;
+  }
+};
+
+struct Formatter_Of_Any_Index
+{
+  template <typename... Index>
+  std::string operator()(Matrix_Of_Any_Index &, Index...) const
+  {
+    return (std::is_same_v<Index, std::ptrdiff_t> and ...) ? "7" : "0";
+  }
+};
+
+// Whether each function takes the numbers of rows and columns in an Index,
+// with no conversion
+template <typename Index, typename Out, typename Mat, typename... Formatters>
+concept Takes_Sizes_In = requires
+{
+  static_cast<void (*)(Mat &, Index, Index, Out &, const std::string &, const std::string &)>(
+    &mat_to_latex<Mat, Formatters...>);
+};
+
+template <typename Index, typename Mat>
+concept Simple_Takes_Sizes_In = requires
+{
+  static_cast<void (*)(Mat &, Index, Index, std::ostream &, const std::string &, const std::string &)>(
+    &mat_to_latex_simple<Mat>);
+};
+
+// The numbers of rows and columns and every index are std::ptrdiff_t, of
+// 64 bits also on 64-bit Windows, where the long that they were has 32
+TEST_F(MatLatexTest, EveryIndexIsAPtrdiff)
+{
+  using Any = Formatter_Of_Any_Index;
+  Matrix_Of_Any_Index any;
+
+  std::ostringstream out;
+  mat_to_latex<Matrix_Of_Any_Index, Any, Any, Any>(any, 2, 3, out, "", "");
+  std::string result = out.str();
+  EXPECT_EQ(std::count(result.begin(), result.end(), '7'), 3 + 2 + 2 * 3) << result;
+  EXPECT_EQ(result.find('0'), std::string::npos) << result;
+
+  // The default formatter of an entry gives the indexes to the matrix
+  out.str("");
+  mat_to_latex<Matrix_Of_Any_Index, Any, Any,
+               Default_Entry_Formatter<Matrix_Of_Any_Index>>(any, 2, 3, out, "", "");
+  result = out.str();
+  EXPECT_EQ(std::count(result.begin(), result.end(), '7'), 3 + 2 + 2 * 3) << result;
+
+  EXPECT_TRUE((Takes_Sizes_In<std::ptrdiff_t, std::ostream, Matrix_Of_Any_Index, Any, Any, Any>));
+  EXPECT_TRUE((Takes_Sizes_In<std::ptrdiff_t, std::ofstream, Matrix_Of_Any_Index, Any, Any, Any>));
+  EXPECT_TRUE((Simple_Takes_Sizes_In<std::ptrdiff_t, Matrix_Of_Any_Index>));
+  EXPECT_FALSE((Simple_Takes_Sizes_In<int, Matrix_Of_Any_Index>)); // the check can tell
 }
 
 TEST_F(MatLatexTest, EmptyPrefix)

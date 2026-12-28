@@ -75,7 +75,7 @@ extern "C" {
 /** Starts the generator with `seed`: do this before using it.
 
     @deprecated `ran_array.h` goes in 8.0.0. */
-ALEPH_RAN_ARRAY_DEPRECATED extern void ran_start(long seed);
+ALEPH_RAN_ARRAY_DEPRECATED extern void ran_start(long seed); // long-interop: from the code of Knuth
 
 /* the following routines are from exercise 3.6--15 */
 /* after calling ran_start, get new randoms by, e.g., "x=ran_arr_next()" */
@@ -84,14 +84,14 @@ ALEPH_RAN_ARRAY_DEPRECATED extern void ran_start(long seed);
     run out.
 
     @deprecated `ran_array.h` goes in 8.0.0. */
-ALEPH_RAN_ARRAY_DEPRECATED extern long *ran_arr_ptr;
+ALEPH_RAN_ARRAY_DEPRECATED extern long *ran_arr_ptr; // long-interop: from the code of Knuth
 
 /** Makes a new batch of numbers and returns its first one:
     `ran_arr_next()` calls it when the batch runs out. Without
     `ran_start()`, it first starts the generator as `ran_start(314159)`.
 
     @deprecated `ran_array.h` goes in 8.0.0. */
-ALEPH_RAN_ARRAY_DEPRECATED extern long ran_arr_cycle(void);
+ALEPH_RAN_ARRAY_DEPRECATED extern long ran_arr_cycle(void); // long-interop: from the code of Knuth
 
 /** The next random number.
 
