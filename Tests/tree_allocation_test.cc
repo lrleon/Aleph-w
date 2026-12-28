@@ -496,6 +496,11 @@ TEST(TreeAllocation, a_way_down_allocates_only_if_it_is_long)
         EXPECT_EQ(taken > 0, depth >= bound);
         EXPECT_FALSE(tree.is_as_it_was());
         EXPECT_TRUE(check_rank_tree(tree.root));
+        if (way.ts != &before) // a split, whose parts have every node
+          {
+            EXPECT_TRUE(check_rank_tree(way.ts) and check_rank_tree(way.tg));
+            EXPECT_EQ(COUNT(way.ts) + COUNT(way.tg), size_t(depth));
+          }
       }
 }
 
