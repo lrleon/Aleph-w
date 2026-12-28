@@ -1310,8 +1310,12 @@ inline std::ptrdiff_t find_in_inorder(const DynArray<Key> &inorder, const std::p
     @param[in] r_i last index in `inorder`
     @return the root of built tree
     @throws std::bad_alloc if there is not enough memory
-    @throws std::domain_error if no tree has the two traversals: the key of
-    a root, that of a leaf included, is not in its range of `inorder`
+    @throws std::domain_error if the key of a root, that of a leaf included,
+    is not in its range of `inorder`: if the keys are different, no tree has
+    the two traversals
+    @note If a key is repeated, its first place in the range of `inorder` is
+    taken for the root. The tree has the two traversals, but others may have
+    them too; and it may throw although one has them.
     @note If it throws, the nodes already built are freed.
     @note The indexes are `std::ptrdiff_t`: signed, since an empty range
     has its last index before its first, and of 64 bits also on 64-bit
@@ -1375,8 +1379,12 @@ inline Node<Key> *build_tree(const DynArray<Key> &preorder,
     @param[in] ri last index in `in`
     @return the root of built tree
     @throws std::bad_alloc if there is not enough memory
-    @throws std::domain_error if no tree has the two traversals: the key of
-    a root, that of a leaf included, is not in its range of `in`
+    @throws std::domain_error if the key of a root, that of a leaf included,
+    is not in its range of `in`: if the keys are different, no tree has
+    the two traversals
+    @note If a key is repeated, its first place in the range of `in` is
+    taken for the root. The tree has the two traversals, but others may have
+    them too; and it may throw although one has them.
     @note If it throws, the nodes already built are freed.
     @note The indexes are `std::ptrdiff_t`: signed, since an empty range
     has its last index before its first, and of 64 bits also on 64-bit

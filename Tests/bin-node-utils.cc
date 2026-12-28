@@ -805,7 +805,9 @@ TEST(BinNodeUtils, UnionsLoseNoNodeWithRepeatedKeys)
 // keys in 0..2, and every array of four in 0..3 with the inorder 0 1 2 3: with
 // different keys in the inorder, another order only gives them other names,
 // and the preorders and the postorders that a tree has are the Catalan
-// numbers.
+// numbers. With repeated keys the builders look only at the first place where
+// the root may be, so that they refuse some traversals that a tree has: 6 of
+// the 87 of three keys.
 TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
 {
   using Node = BinNode<int>;
@@ -829,6 +831,24 @@ TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
       post(LLINK(p), keys);
       post(RLINK(p), keys);
       keys.append(KEY(p));
+    }
+
+    // Whether a tree has the n keys of `keys` from `first` on as its preorder,
+    // or postorder, and those of `in` from `first_in` on as its inorder: it
+    // tries the root in every place
+    static bool admits(const bool is_pre, const DynArray<int> & keys, const int first,
+                       const DynArray<int> & in, const int first_in, const int n)
+    {
+      if (n == 0)
+        return true;
+      const int root = is_pre ? first : first + n - 1;
+      const int left = is_pre ? first + 1 : first;
+      for (int k = 0; k < n; ++k)
+        if (in(size_t(first_in + k)) == keys(size_t(root)) and
+            admits(is_pre, keys, left, in, first_in, k) and
+            admits(is_pre, keys, left + k, in, first_in + k + 1, n - k - 1))
+          return true;
+      return false;
     }
   };
 
@@ -872,7 +892,7 @@ TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
         for (int k = 0; k < n; ++k)
           how_many *= base;
 
-        size_t wrong = 0, built_from_ascending = 0;
+        size_t wrong = 0, refused = 0, built_from_ascending = 0;
         for (int j = 0; j < how_many; ++j)
           {
             const DynArray<int> in = keys_of(j, n, base);
@@ -882,10 +902,11 @@ TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
             if (n == 4 and not ascending)
               continue;
 
+            DynArray<int> other;
             for (int i = 0; i < how_many; ++i)
               try
                 {
-                  const DynArray<int> other = keys_of(i, n, base);
+                  other = keys_of(i, n, base);
                   Node * root = build(other, in);
                   DynArray<int> inorder_keys, other_keys;
                   for_each_in_order(root, [&] (Node * p) { inorder_keys.append(KEY(p)); });
@@ -894,9 +915,13 @@ TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
                   built_from_ascending += ascending;
                   destroyRec(root);
                 }
-              catch (const std::domain_error &) { /* no tree has the two */ }
+              catch (const std::domain_error &)
+                {
+                  refused += Order::admits(visit == &Order::pre, other, 0, in, 0, n);
+                }
           }
         EXPECT_EQ(wrong, 0u) << name << " with " << n << " keys";
+        EXPECT_LE(refused, n == 3 ? 6u : 0u) << name << " with " << n << " keys";
         EXPECT_EQ(built_from_ascending, catalan[n]) << name << " with " << n << " keys";
       }
 }
