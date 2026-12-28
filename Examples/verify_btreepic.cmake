@@ -1,14 +1,16 @@
 # btreepic draws the same tree whatever the numbers that name its nodes are.
 # The wide ones have the same low 32 bits, as the addresses of three nodes may
-# have: a reader that cuts them takes the three nodes for one.
+# have: a reader that cuts them takes the three nodes for one. A node has a
+# distance line beside it only if the file asks for one.
 foreach(_variable EXAMPLE_PATH OUTPUT_PREFIX)
   if(NOT DEFINED ${_variable})
     message(FATAL_ERROR "${_variable} is required")
   endif()
 endforeach()
 
-# Writes a tree of three nodes, whose root is `root`, runs btreepic on it and
-# leaves in `picture` what it draws, without the comments, which name the files
+# Writes a tree of three nodes, whose root is `root`, and the options that come
+# after `picture`; runs btreepic on it, and leaves in `picture` what it draws,
+# without the comments, which name the files
 function(draw name root left right picture)
   set(_input "${OUTPUT_PREFIX}_${name}.Tree")
   set(_output "${OUTPUT_PREFIX}_${name}.eepic")
@@ -16,7 +18,8 @@ function(draw name root left right picture)
   file(WRITE "${_input}"
     "start-prefix ${root} ${left} ${right}\n\n"
     "start-infix ${left} ${root} ${right}\n\n"
-    "start-key 10 20 30\n")
+    "start-key 10 20 30\n\n"
+    ${ARGN})
   execute_process(
     COMMAND "${EXAMPLE_PATH}" -f "${_input}" -o "${_output}"
     RESULT_VARIABLE _result
@@ -48,3 +51,23 @@ if(NOT _wide STREQUAL _narrow)
     "The tree with wide numbers is another one:\n${_wide}\n"
     "Expected:\n${_narrow}")
 endif()
+
+# The first leaf as a rectangle of four nodes, without and with a line that
+# says its height, on each side
+draw(plain 1 2 3 _plain "RECTANGLE 0 4\n")
+foreach(_side L R)
+  draw(line_${_side} 1 2 3 _line "RECTANGLE 0 4\n" "DISTANCE 0 \"h+1\" ${_side} 0 0\n")
+  string(FIND "${_line}" "{h+1}" _label)
+  if(_label EQUAL -1)
+    message(FATAL_ERROR "The distance line on ${_side} has no label:\n${_line}")
+  endif()
+
+  string(REGEX MATCHALL "path[(]" _line_paths "${_line}")
+  string(REGEX MATCHALL "path[(]" _plain_paths "${_plain}")
+  list(LENGTH _line_paths _with)
+  list(LENGTH _plain_paths _without)
+  if(NOT _with GREATER _without)
+    message(FATAL_ERROR
+      "There is no distance line on ${_side}: ${_with} paths, and ${_without} without it")
+  endif()
+endforeach()
