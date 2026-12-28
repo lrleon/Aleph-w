@@ -363,3 +363,44 @@ TYPED_TEST(Unions, OfEveryPairOfSets)
           destroyRec(dup.getRoot());
         }
 }
+
+// Every tree of up to 6 keys of {1, 3, 5}, with repeated ones, split by each
+// key from 0 to 6. The equal ones go to the first part, on the three trees:
+// Treap put them in the second one. No node is lost, and those with the same
+// key keep their order
+TYPED_TEST(Unions, SplitByRepeatedKeyPutsTheEqualOnesFirst)
+{
+  using Tree = TypeParam;
+  using Tree_Node = typename Tree::Node;
+  for (int n = 0, sequences = 1; n <= 6; ++n, sequences *= 3)
+    for (int code = 0; code < sequences; ++code)
+      for (int key = 0; key <= 6; ++key)
+        {
+          Tree_Node nodes[6];
+          Tree tree(code + 1), first(1), second(1);
+          for (int i = 0, rest = code; i < n; ++i, rest /= 3)
+            {
+              KEY(nodes + i) = 1 + 2 * (rest % 3);
+              (void) tree.insert_dup(nodes + i);
+            }
+
+          const auto put = [] (Tree & t, Array<Tree_Node *> & all)
+          {
+            for_each_in_order(t.getRoot(), [&all] (Tree_Node * p) { all.append(p); });
+          };
+          Array<Tree_Node *> before, after;
+          put(tree, before);
+
+          tree.split_key_dup(key, first, second);
+
+          put(first, after);
+          const size_t in_first = after.size();
+          put(second, after);
+          ASSERT_EQ(before, after) << code << ' ' << key;
+          for (size_t i = 0; i < after.size(); ++i)
+            ASSERT_EQ(KEY(after(i)) <= key, i < in_first) << code << ' ' << key;
+          ASSERT_TRUE(first.verify() and second.verify());
+          ASSERT_EQ(tree.getRoot(), Tree_Node::NullPtr);
+        }
+}
+

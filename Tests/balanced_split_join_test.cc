@@ -721,9 +721,6 @@ void expect_keys(const Set & set, const size_t n, const long long sum)
 TYPED_TEST(SplitSet, KnowsItsSizeAfterEachOperation)
 {
   using Tree = typename TypeParam::Tree_Type;
-  // Treap::split_key_dup() is the only one that says otherwise
-  constexpr bool equal_goes_left = not std::is_same_v<Tree, Treap<int, Aleph::less<int>>>;
-
   for (const int n : {0, 1, 2, 3, 40})
     for (const int m : {0, 1, 2, 3, 40})
       for (const int step : {1, 2, 100})  // almost all in both, some, few
@@ -782,7 +779,7 @@ TYPED_TEST(SplitSet, KnowsItsSizeAfterEachOperation)
                   long long less_sum = 0;
                   all.for_each([&] (const int k)
                                {
-                                 if (equal_goes_left ? k <= key : k < key)
+                                 if (k <= key)
                                    {
                                      ++less;
                                      less_sum += k;
