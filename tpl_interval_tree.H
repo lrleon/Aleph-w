@@ -626,6 +626,12 @@ namespace Aleph
 
     using Pending = interval_tree_detail::Pending_Max<T>;
 
+    // insert(), insert_dup(), remove() and join() are recursive on purpose.
+    // Each call keeps its step in its own frame, linked to the one above, so
+    // the notes of the way down take no memory from the heap, which could
+    // fail. The calls are as many as the levels of a treap: O(log n)
+    // expected.
+
     /// A step of the way down from the root: a node, and the side taken there.
     struct Step
     {
@@ -898,59 +904,47 @@ namespace Aleph
       return remove(step.left ? LLINK(root) : RLINK(root), key, &step);
     }
 
-    /// Recursive: find all intervals overlapping query
+    /// Call `op` with every interval that overlaps the query, in order
     template <class Op>
     static void all_overlaps(Node *root, const Key & query,
                              Op & op, const Compare & cmp)
     {
-      if (root == Node::NullPtr)
-        return;
+      // In order: the nodes on the way down wait for their left subtree. A
+      // subtree is skipped if none of its intervals gets to the query
+      SmallVector<Node *, Bin_Tree_Depth_Bound> waiting;
+      Node *p = root;
+      while (true)
+        {
+          for (; p != Node::NullPtr and not cmp(MAX_EP(p), query.low); p = LLINK(p))
+            waiting.append(p);
 
-      // Prune: if max_endpoint < query.low, no overlap in this subtree
-      if (cmp(MAX_EP(root), query.low))
-        return;
+          if (waiting.is_empty())
+            return;
 
-      // Recurse left
-      all_overlaps(LLINK(root), query, op, cmp);
+          p = waiting.remove_last();
+          if (KEY(p).overlaps(query, cmp))
+            op(KEY(p));
 
-      // Check current node
-      if (KEY(root).overlaps(query, cmp))
-        op(KEY(root));
-
-      // Prune right: if root.low > query.high, no overlap in right subtree
-      if (cmp(query.high, KEY(root).low))
-        return;
-
-      // Recurse right
-      all_overlaps(RLINK(root), query, op, cmp);
+          // on the right the intervals begin later: none if p begins past the query
+          p = cmp(query.high, KEY(p).low) ? Node::NullPtr : RLINK(p);
+        }
     }
+
 
     /// Verify max_endpoint invariant
     static bool check_max(Node *root, const Compare & cmp)
     {
-      if (root == Node::NullPtr)
-        return true;
+      return holds_for_every_node(root, [&cmp] (Node *p)
+        {
+          const T *expected = std::addressof(KEY(p).high);
+          for (Node *child : {LLINK(p), RLINK(p)})
+            if (child != Node::NullPtr and cmp(*expected, MAX_EP(child)))
+              expected = std::addressof(MAX_EP(child));
 
-      T expected = KEY(root).high;
-      if (LLINK(root) != Node::NullPtr)
-        if (cmp(expected, MAX_EP(LLINK(root))))
-          expected = MAX_EP(LLINK(root));
-      if (RLINK(root) != Node::NullPtr)
-        if (cmp(expected, MAX_EP(RLINK(root))))
-          expected = MAX_EP(RLINK(root));
-
-      if (cmp(MAX_EP(root), expected) or cmp(expected, MAX_EP(root)))
-        return false; // MAX_EP(root) != expected
-
-      return check_max(LLINK(root), cmp) and check_max(RLINK(root), cmp);
+          return not cmp(MAX_EP(p), *expected) and not cmp(*expected, MAX_EP(p));
+        });
     }
 
-    static size_t count_nodes(Node *root) noexcept
-    {
-      if (root == Node::NullPtr)
-        return 0;
-      return 1 + count_nodes(LLINK(root)) + count_nodes(RLINK(root));
-    }
 
   public:
     /** @brief Seeds the Mersenne Twister of the tree, as `gsl_rng_set()`
@@ -1253,7 +1247,7 @@ namespace Aleph
         return false;
       if (not check_max(tree_root, cmp))
         return false;
-      if (count_nodes(tree_root) != num_nodes)
+      if (Aleph::size(tree_root) != num_nodes)
         return false;
       return true;
     }

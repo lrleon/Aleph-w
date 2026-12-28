@@ -66,6 +66,7 @@
 
 # include <limits.h> 
 # include <tpl_binNode.H>
+# include <tpl_binNodeUtils.H>
 
 using namespace Aleph;
 
@@ -120,6 +121,46 @@ template <class Node>
 unsigned long & PRIO(Node * p) noexcept { return p->getPriority(); }
 
 /**
+ * @brief Tells above which nodes of a treap goes a new one: those of
+ * greater priority.
+ *
+ * @tparam Node Treap node type
+ * @param p the new node, with its priority
+ * @return a function that, called with a node, gives `true` if `p` goes
+ *         above it; with equal priorities, `p` goes below
+ *
+ * @see search_or_insert_above() insert_dup_above()
+ * @ingroup Trees
+ */
+template <class Node>
+auto goes_above_by_priority(Node * p) noexcept
+{
+  return [p] (Node * q) noexcept { return PRIO(p) < PRIO(q); };
+}
+
+/**
+ * @brief Join two treaps whose keys do not overlap.
+ *
+ * The root is that of less priority; with equal ones, that of `t2`.
+ *
+ * @tparam Node Treap node type
+ * @param t1 treap whose keys go before those of `t2`
+ * @param t2 the other treap
+ * @param absorb called as `absorb(winner, loser)` before the whole subtree
+ *        `loser` goes below `winner`: a treap with counters adds its count
+ * @return the root of the union
+ *
+ * @see join_choosing()
+ * @ingroup Trees
+ */
+template <class Node, class Absorb>
+Node * join_by_priority(Node * t1, Node * t2, Absorb && absorb) noexcept
+{
+  return join_choosing(t1, t2, [] (Node * s, Node * g) noexcept { return PRIO(s) < PRIO(g); },
+                       absorb);
+}
+
+/**
  * @brief Validate that a tree satisfies treap (heap) property.
  *
  * Checks that every parent has priority ≤ both children's priorities.
@@ -143,14 +184,11 @@ unsigned long & PRIO(Node * p) noexcept { return p->getPriority(); }
     template <class Node>
 bool is_treap(Node * root) noexcept
 {
-  if (root == Node::NullPtr) 
-    return true;  
-
   // Parent priority must be ≤ children's priorities
-  if (PRIO(root) > PRIO(LLINK(root)) or PRIO(root) > PRIO(RLINK(root)))
-    return false; // heap property violation
-
-  return is_treap(LLINK(root)) and is_treap(RLINK(root));
+  return holds_for_every_node(root, [] (Node * p) noexcept
+    {
+      return PRIO(p) <= PRIO(LLINK(p)) and PRIO(p) <= PRIO(RLINK(p));
+    });
 }
 
 } // end namespace Aleph

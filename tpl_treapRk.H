@@ -55,6 +55,8 @@
 # include <type_traits>
 # include <ah-random.H>
 # include <ahFunction.H>
+# include <tpl_binNodeUtils.H>
+# include <tpl_binNodeXt.H>
 # include <tpl_binTreeOps.H>
 # include <treapNode.H>
 # include <ah-errors.H>
@@ -383,115 +385,19 @@ public:
 
 private:
 
-  // The insertions and the removal compare on the way down and link,
-  // count or rotate on the way back, so a comparison that throws leaves
-  // the tree as it was
-  bool insert(Node *& root, Node * p) noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    if (root == Node::NullPtr)
-      {
-        root = p;
-        return true;
-      }
+  // Every comparison of these comes before the first change, so one that
+  // throws leaves the tree as it was
 
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        if (insert(LLINK(root), p))
-          {
-            ++COUNT(root);
-            if (PRIO(LLINK(root)) < PRIO(root) )
-              root = rotate_to_right_xt(root);
-
-            return true;
-          }
-      }
-    else if (cmp(rk, pk))
-      {
-        if (insert(RLINK(root), p))
-          {
-            ++COUNT(root);
-            if (PRIO(RLINK(root)) < PRIO(root) )
-              root = rotate_to_left_xt(root);
-
-            return true;
-          }
-      }
-
-    return false;
-  }
-
-  // Search or insert p. Return p if KEY(p) is not in the tree;
-  // otherwise, it returns a pointer to a node containing KEY(p)
+  // Insert p, or give the node that already has its key
   Node * search_or_insert(Node *& root, Node * p)
     noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return root = p;
-
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        Node * ret = search_or_insert(LLINK(root), p);
-        if (ret == p) // insertion done?
-          { // yes ==> increase counter and perhaps rotate
-            ++COUNT(root);
-            if (PRIO(LLINK(root)) < PRIO(root))
-              root = rotate_to_right_xt(root);
-
-            assert(PRIO(root) <= PRIO(LLINK(root)) and
-                   PRIO(root) <= PRIO(LLINK(root)));
-          }
-
-        return ret;
-      }
-    if (cmp(rk, pk))
-      {
-        Node * ret = search_or_insert(RLINK(root), p);
-        if (ret == p) // insertion done?
-          { // yes ==> increase counter and perhaps rotate
-            ++COUNT(root);
-            if (PRIO(RLINK(root)) < PRIO(root))
-              root = rotate_to_left_xt(root);
-
-            assert(PRIO(root) <= PRIO(LLINK(root)) and
-                   PRIO(root) <= PRIO(LLINK(root)));
-          }
-
-        return ret;
-      }
-
-    assert(PRIO(root) <= PRIO(LLINK(root)) and PRIO(root) <= PRIO(LLINK(root)));
-
-    return root;
+    return search_or_insert_above_xt(root, p, cmp, goes_above_by_priority(p));
   }
 
-  // Return p; root could be modified
   Node * insert_dup(Node *& root, Node * p) noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return root = p;
-
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        insert_dup(LLINK(root), p);
-        ++COUNT(root);
-        if (PRIO(LLINK(root)) < PRIO(root))
-          root = rotate_to_right_xt(root);
-      }
-    else
-      {
-        insert_dup(RLINK(root), p);
-        ++COUNT(root);
-        if (PRIO(RLINK(root)) < PRIO(root))
-          root = rotate_to_left_xt(root);
-      }
-
-    return p;
+    return insert_dup_above_xt(root, p, cmp, goes_above_by_priority(p));
   }
 
 public:
@@ -517,7 +423,7 @@ public:
 
     PRIO(p) = r.get();
 
-    return insert(tree_root, p) ? p : nullptr;
+    return search_or_insert(tree_root, p) == p ? p : nullptr;
   }
 
   /** @brief Insert a node in the tree.
@@ -578,51 +484,17 @@ public:
 
 private:
 
-  static Node * join_exclusive(Node * t1, Node * t2) noexcept
+  static Node * join_subtrees(Node * t1, Node * t2) noexcept
   {
-    if (t1 == Node::NullPtr)
-      return t2;
-
-    if (t2 == Node::NullPtr)
-      return t1;
-
-    if (PRIO(t1) < PRIO(t2))
-      {
-        COUNT(t1) += COUNT(t2);
-        RLINK(t1) = join_exclusive(RLINK(t1), t2);
-        return t1;
-      }
-    COUNT(t2) += COUNT(t1);
-    LLINK(t2) = join_exclusive(t1, LLINK(t2) );
-    return t2;
+    return join_by_priority(t1, t2, count_absorbed<Node>);
   }
+
 
   Node * remove(Node *& root, const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return Node::NullPtr;
-
-    Node * ret_val;
-    const Key & rk = KEY(root);
-    if (cmp(key, rk))
-      ret_val = remove(LLINK(root), key);
-    else if (cmp(rk, key))
-      ret_val = remove(RLINK(root), key);
-    else
-      {
-        ret_val = root;
-        root = join_exclusive(LLINK(root), RLINK(root) );
-
-        return ret_val;
-      }
-
-    if (ret_val == Node::NullPtr)
-      return Node::NullPtr;
-
-    --COUNT(root);
-
-    return ret_val;
+    return take_out_key_xt(root, key, cmp, join_subtrees);
   }
+
 
 public:
 
@@ -639,25 +511,22 @@ public:
   Node * remove(const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
   {
     Node * ret_val = remove(tree_root, key);
-    if (ret_val == Node::NullPtr)
-      return nullptr;
-
-    ret_val->reset();
-
-    return ret_val;
+    return ret_val == Node::NullPtr ? nullptr : ret_val;
   }
 
   /** Remove from the treap all the keys between  inorder position `beg`
       and `end`.
 
-      @param[in] beg beggining inorder position
-      @param[in] end ending inorder position
+      @param[in] beg inorder position of the first key to remove
+      @param[in] end inorder position of the last one, which is removed
+      too
       @return a pointer to a tree root containing all the removed nodes
-      @throw range_error if the range is invalid
+      @throw range_error if `beg > end`, or if `end` is not the position of
+      a key; then the treap is left as it was
   */
   Node * remove(const size_t beg, const size_t end)
   {
-    ah_range_error_if(beg > end or end > COUNT(tree_root)) << "remove of TreapRk out of range";
+    ah_range_error_if(beg > end or end >= COUNT(tree_root)) << "remove of TreapRk out of range";
 
     Node * before_beg, * after_end, * aux;
 
@@ -666,7 +535,7 @@ public:
     split_pos_rec(ret_val, end + 1, aux, after_end);
     split_pos_rec(aux, beg, before_beg, ret_val);
 
-    tree_root = join_exclusive(before_beg, after_end);
+    tree_root = join_subtrees(before_beg, after_end);
 
     return ret_val;
   }
@@ -675,18 +544,9 @@ private:
 
   static Node * remove_pos(Node *& root, const size_t pos) noexcept
   {
-    if (pos == COUNT(LLINK(root)))
-      {
-        Node * ret_val = root;
-        root = join_exclusive(LLINK(ret_val), RLINK(ret_val));
-        return ret_val;
-      }
-
-    --COUNT(root);
-    if (pos < COUNT(LLINK(root)))
-      return remove_pos(LLINK(root), pos);
-    return remove_pos(RLINK(root), pos - COUNT(LLINK(root)) - 1);
+    return take_out_pos_xt(root, pos, join_subtrees);
   }
+
 
 public:
 
@@ -858,35 +718,20 @@ private:
 
   void join_dup(Node *& t1, Node * t2) noexcept
   {
-    if (t2 == Node::NullPtr)
-      return;
-
-    Node * l = LLINK(t2), * r = RLINK(t2);
-    t2->reset();
-    insert_dup(t1, t2);  // insert_dup modifies t1 by reference
-    join_dup(t1, l);
-    join_dup(t1, r);
+    take_apart(t2, [&] (Node * p) { insert_dup(t1, p); });
   }
+
 
   void join(Node *& t1, Node * t2, Node *& dup) noexcept
   {
-    if (t2 == Node::NullPtr)
-      return;
-
-    Node * l = LLINK(t2), * r = RLINK(t2);
-    t2->reset();
-  ins:
-    const bool inserted = insert(t1, t2);
-    if (not inserted)
-      {
-        Node * removed = remove(t1, KEY(t2));
-        removed->reset();
-        insert_dup(dup, removed);
-        goto ins;
-      }
-    join(t1, l, dup);
-    join(t1, r, dup);
+    // if a key is in both trees, that of t2 stays and that of t1 goes to dup
+    take_apart(t2, [&] (Node * p)
+               {
+                 while (search_or_insert(t1, p) != p)
+                   insert_dup(dup, remove(t1, KEY(p)));
+               });
   }
+
 
 public:
 
@@ -946,7 +791,7 @@ public:
   */
   void join_exclusive(Gen_Treap_Rk & t) noexcept
   {
-    tree_root = join_exclusive(tree_root, t.tree_root);
+    tree_root = join_subtrees(tree_root, t.tree_root);
     t.tree_root = Node::NullPtr;
   }
 

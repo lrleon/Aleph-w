@@ -262,6 +262,7 @@ set(TEST_PROGRAMS
     bin-node
     bin-node-utils
     ranked_tree_without_recursion_test
+    treap_without_recursion_test
     tree_without_recursion_test
     bin-node-xt
     splay-tree

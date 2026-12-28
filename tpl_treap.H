@@ -354,89 +354,19 @@ namespace Aleph
     }
 
   private:
-    // The insertions and the removal compare on the way down and link or
-    // rotate on the way back, so a comparison that throws leaves the tree
-    // as it was
-    Node * insert(Node *root, Node *p) noexcept(nothrow_compare_v<Compare, Key>)
-    {
-      if (root == Node::NullPtr)
-        return p;
+    // Every comparison of these comes before the first change, so one that
+    // throws leaves the tree as it was
 
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      Node *insertion_result = nullptr;
-      if (cmp(pk, rk))
-        {
-          insertion_result = insert(LLINK(root), p);
-          if (insertion_result == Node::NullPtr)
-            return Node::NullPtr;
-
-          LLINK(root) = insertion_result;
-          if (PRIO(insertion_result) < PRIO(root))
-            return rotate_to_right(root);
-          return root;
-        }
-      if (cmp(rk, pk))
-        {
-          insertion_result = insert(RLINK(root), p);
-          if (insertion_result == Node::NullPtr)
-            return Node::NullPtr;
-
-          RLINK(root) = insertion_result;
-          if (PRIO(insertion_result) < PRIO(root))
-            return rotate_to_left(root);
-          return root;
-        }
-
-      return Node::NullPtr;
-    }
-
+    // Insert p, or give the node that already has its key
     Node * search_or_insert(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Compare, Key>)
     {
-      if (root == Node::NullPtr)
-        return root = p;
-
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      if (cmp(pk, rk))
-        {
-          Node *ret = search_or_insert(LLINK(root), p);
-          if (ret == p) // p was inserted?
-            if (PRIO(LLINK(root)) < PRIO(root))
-              root = rotate_to_right(root);
-
-          return ret;
-        }
-      if (cmp(rk, pk))
-        {
-          Node *ret = search_or_insert(RLINK(root), p);
-          if (ret == p) // p was inserted?
-            if (PRIO(RLINK(root)) < PRIO(root))
-              root = rotate_to_left(root);
-
-          return ret;
-        }
-
-      return root;
+      return search_or_insert_above(root, p, cmp, goes_above_by_priority(p));
     }
 
-    Node * insert_dup(Node *root, Node *p) noexcept(nothrow_compare_v<Compare, Key>)
+    Node * insert_dup(Node *& root, Node *p) noexcept(nothrow_compare_v<Compare, Key>)
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      if (cmp(pk, rk))
-        {
-          if (Node *result = LLINK(root) = insert_dup(LLINK(root), p); PRIO(result) < PRIO(root))
-            return rotate_to_right(root);
-          return root;
-        }
-      if (Node *result = RLINK(root) = insert_dup(RLINK(root), p); PRIO(result) < PRIO(root))
-        return rotate_to_left(root);
-      return root;
+      return insert_dup_above(root, p, cmp, goes_above_by_priority(p));
     }
 
   public:
@@ -460,13 +390,7 @@ namespace Aleph
       assert(p != Node::NullPtr);
 
       PRIO(p) = r.get(); // Priority Random Selection
-      Node *result = insert(tree_root, p);
-      if (result == Node::NullPtr)
-        return nullptr;
-
-      tree_root = result;
-
-      return p;
+      return search_or_insert(tree_root, p) == p ? p : nullptr;
     }
 
     /** Search or insert a key.
@@ -514,9 +438,7 @@ namespace Aleph
       assert(p != Node::NullPtr);
 
       PRIO(p) = r.get(); // Priority Random Selection
-      tree_root = insert_dup(tree_root, p);
-
-      return p;
+      return insert_dup(tree_root, p);
     }
 
     /// Return `true` if `this` is a consistent treap. It throws what the
@@ -538,116 +460,40 @@ namespace Aleph
     */
     Node * remove(const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
     {
-      Node **pp = &RLINK(head_ptr);
-      Node *p = tree_root;
-
-      while (p != Node::NullPtr) // descender buscando la clave
-        {
-          const Key & pk = KEY(p);
-          if (cmp(key, pk))
-            {
-              pp = &LLINK(p);
-              p = LLINK(p);
-            }
-          else if (cmp(pk, key))
-            {
-              pp = &RLINK(p);
-              p = RLINK(p);
-            }
-          else
-            break; //found!
-        }
-
-      if (p == Node::NullPtr)
-        return nullptr; // Key was not found
-
-      // rotate p until it becomes a leaf
-      while (not (LLINK(p) == Node::NullPtr and RLINK(p) == Node::NullPtr))
-        if (PRIO(LLINK(p)) < PRIO(RLINK(p)))
-          {
-            *pp = rotate_to_right(p);
-            pp = &RLINK(*pp);
-          }
-        else
-          {
-            *pp = rotate_to_left(p);
-            pp = &LLINK(*pp);
-          }
-
-      *pp = Node::NullPtr;
-
-      p->reset();
-
-      return p;
+      Node *p = remove(tree_root, key);
+      return p == Node::NullPtr ? nullptr : p;
     }
 
   private:
-    static Node * join_exclusive(Node *t1, Node *t2) noexcept
+    static Node * join_subtrees(Node *t1, Node *t2) noexcept
     {
-      if (t1 == Node::NullPtr)
-        return t2;
-
-      if (t2 == Node::NullPtr)
-        return t1;
-
-      if (PRIO(t1) < PRIO(t2))
-        {
-          RLINK(t1) = join_exclusive(RLINK(t1), t2);
-          return t1;
-        }
-      LLINK(t2) = join_exclusive(t1, LLINK(t2));
-      return t2;
+      return join_by_priority(t1, t2, [] (Node *, Node *) noexcept {});
     }
+
 
     Node * remove(Node *& root, const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
     {
-      if (root == Node::NullPtr)
-        return Node::NullPtr;
-
-      const Key & rk = KEY(root);
-      if (cmp(key, rk))
-        return remove(LLINK(root), key);
-      if (cmp(rk, key))
-        return remove(RLINK(root), key);
-
-      Node *ret = root; // key found!
-      root = join_exclusive(LLINK(root), RLINK(root));
-      ret->reset();
-
-      return ret;
+      Node *& link = link_of_key(root, key, cmp);
+      return link == Node::NullPtr ? Node::NullPtr : take_out(link, join_subtrees);
     }
+
 
     void join_dup(Node *& t1, Node *t2) noexcept
     {
-      if (t2 == Node::NullPtr)
-        return;
-
-      Node *l = LLINK(t2), *r = RLINK(t2);
-      t2->reset();
-      t1 = insert_dup(t1, t2);
-      join_dup(t1, l);
-      join_dup(t1, r);
+      take_apart(t2, [&] (Node *p) { insert_dup(t1, p); });
     }
+
 
     void join(Node *& t1, Node *t2, Node *& dup) noexcept
     {
-      if (t2 == Node::NullPtr)
-        return;
-
-      Node *l = LLINK(t2), *r = RLINK(t2);
-      t2->reset();
-    ins:
-      Node *ret = insert(t1, t2);
-      if (ret == Node::NullPtr)
-        {
-          dup = insert_dup(dup, remove(t1, KEY(t2)));
-          goto ins;
-        }
-
-      t1 = ret;
-      join(t1, l, dup);
-      join(t1, r, dup);
+      // if a key is in both trees, that of t2 stays and that of t1 goes to dup
+      take_apart(t2, [&] (Node *p)
+                 {
+                   while (search_or_insert(t1, p) != p)
+                     insert_dup(dup, remove(t1, KEY(p)));
+                 });
     }
+
 
   public:
     /** @brief Join `this` with `t` filtering the duplicated keys
@@ -706,7 +552,7 @@ namespace Aleph
     */
     void join_exclusive(Gen_Treap & t) noexcept
     {
-      tree_root = join_exclusive(tree_root, t.tree_root);
+      tree_root = join_subtrees(tree_root, t.tree_root);
       t.tree_root = Node::NullPtr;
     }
 

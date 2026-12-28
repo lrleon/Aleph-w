@@ -2362,6 +2362,59 @@ inline Node *search_rank_parent(Node *root, const typename Node::key_type &key,
 template <class Node>
 using Node_Path = SmallVector<Node *, Bin_Tree_Depth_Bound>;
 
+/** @brief The place where the search of a key stopped.
+
+    @ingroup Trees
+ */
+template <class Node>
+struct Key_Place
+{
+  Node *&link;  ///< the link where it stopped
+  bool has_key; ///< whether the node of that link has the key
+};
+
+/** Search a key until a node stops the search.
+
+    It is the search of link_of_key(), which asks at each node, before it
+    compares, whether to stop there.
+
+    @param[in] root of tree
+    @param[in] key to search
+    @param[in] cmp comparison criteria
+    @param[in] stop called as `stop(p)` with each node; if it gives `true`,
+    the search stops at the link of `p`
+    @param[in] visit called as `visit(p)` with each node that the search
+    leaves above the link, once it knows by which side it goes on
+    @return the link where the search stopped, and whether it was because
+    its node has the key
+    @throws anything that `cmp`, `stop` or `visit` throw; it is `noexcept`
+    only if none can throw, so that what they throw reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Stop, class Visit>
+[[nodiscard]] inline Key_Place<Node>
+search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop,
+                 Visit &&visit)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
+           noexcept(stop(root)) and noexcept(visit(root)))
+{
+  Node **link = &root;
+  while (*link != Node::NullPtr and not stop(*link))
+    {
+      Node *p = *link;
+      if (cmp(key, KEY(p)))
+        link = &LLINK(p);
+      else if (cmp(KEY(p), key))
+        link = &RLINK(p);
+      else
+        return {*link, true};
+
+      visit(p);
+    }
+
+  return {*link, false};
+}
+
 /** Find the link of a search tree where a key hangs, or would hang.
 
     A link is a place where a subtree hangs: the root of the tree, or the
@@ -2391,22 +2444,10 @@ template <BinNodeLike Node, class Compare, class Visit>
   noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
            noexcept(visit(root)))
 {
-  Node **link = &root;
-  while (*link != Node::NullPtr)
-    {
-      Node *p = *link;
-      if (cmp(key, KEY(p)))
-        link = &LLINK(p);
-      else if (cmp(KEY(p), key))
-        link = &RLINK(p);
-      else
-        break; // p has the key
-
-      visit(p);
-    }
-
-  return *link;
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_key_until(root, key, cmp, never, visit).link;
 }
+
 
 /// @brief See `link_of_key()`; nothing is done with the nodes on the way.
 template <BinNodeLike Node, class Compare>
@@ -2417,6 +2458,41 @@ template <BinNodeLike Node, class Compare>
   return link_of_key(root, key, cmp, [] (Node *) noexcept {});
 }
 
+
+/** Go down to where a key that may be repeated hangs, until a node stops.
+
+    As search_key_until(), but it does not stop at a node with the key: it
+    goes on by its right.
+
+    @param[in] root of tree
+    @param[in] key to hang
+    @param[in] cmp comparison criteria
+    @param[in] stop called as `stop(p)` with each node; if it gives `true`,
+    the search stops at the link of `p`
+    @param[in] visit called as `visit(p)` with each node that the search
+    leaves above the link
+    @return a reference to the link where the search stopped
+    @throws anything that `cmp`, `stop` or `visit` throw; it is `noexcept`
+    only if none can throw, so that what they throw reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Stop, class Visit>
+[[nodiscard]] inline Node *&
+search_dup_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop,
+                     Visit &&visit)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
+           noexcept(stop(root)) and noexcept(visit(root)))
+{
+  Node **link = &root;
+  while (*link != Node::NullPtr and not stop(*link))
+    {
+      Node *p = *link;
+      link = cmp(key, KEY(p)) ? &LLINK(p) : &RLINK(p);
+      visit(p);
+    }
+
+  return *link;
+}
 
 /** Find the empty link of a search tree where to hang a key that may be
     repeated.
@@ -2439,16 +2515,10 @@ template <BinNodeLike Node, class Compare, class Visit>
   noexcept(nothrow_compare_v<Compare, typename Node::key_type> and
            noexcept(visit(root)))
 {
-  Node **link = &root;
-  while (*link != Node::NullPtr)
-    {
-      Node *p = *link;
-      link = cmp(key, KEY(p)) ? &LLINK(p) : &RLINK(p);
-      visit(p);
-    }
-
-  return *link;
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_dup_key_until(root, key, cmp, never, visit);
 }
+
 
 /// @brief See `link_for_dup_key()`; nothing is done with the nodes on the way.
 template <BinNodeLike Node, class Compare>
@@ -2843,6 +2913,27 @@ inline Node *join_exclusive(Node *&ts, Node *&tg) noexcept
 
 
 
+/** Take out of a tree the node of a link.
+
+    What stays of its subtree, its two subtrees joined, hangs in its place.
+
+    @param[in,out] link where the node hangs, which is not empty
+    @param[in] join called as `join(l, r)` with the subtrees of the node,
+    where every key of `l` goes before those of `r`; it gives their union
+    @return the node, already without links to the tree
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Join>
+inline Node *take_out(Node *&link, Join &&join)
+{
+  Node *removed = link;
+  link = join(LLINK(removed), RLINK(removed));
+
+  removed->reset();
+
+  return removed;
+}
+
 /** Remove a key from a binary search tree
 
     @param[in,out] root of tree
@@ -2863,13 +2954,7 @@ inline Node *remove_from_bst(Node *&root, const typename Node::key_type &key,
   if (link == Node::NullPtr)
     return Node::NullPtr; // the key is not in the tree
 
-  // what stays of the subtree hangs in the place of the removed node
-  Node *removed = link;
-  link = join_exclusive(LLINK(removed), RLINK(removed));
-
-  removed->reset();
-
-  return removed;
+  return take_out(link, join_exclusive<Node>);
 }
 
 
@@ -2921,6 +3006,110 @@ inline Node *insert_dup_root(Node *&root, Node *p, const Compare &cmp = Compare(
   return root = p;
 }
 
+/** Search or insert a node that may go above others.
+
+    There are trees where a new node does not hang as a leaf, but stops
+    before, above the first node that it beats: one of more priority in a
+    treap, or one chosen at random. There it is the root of the subtree,
+    which is split between its two sides.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p` if it was inserted; otherwise, the node of the tree that has
+    its key
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @see search_or_insert_above_xt() for a tree with counters
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Goes_Above>
+inline Node *search_or_insert_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto place = search_key_until(root, KEY(p), cmp, goes_above, [] (Node *) noexcept {});
+  if (place.has_key)
+    return place.link;
+
+  Node *l = Node::NullPtr, *r = Node::NullPtr;
+  if (not split_key_rec(place.link, KEY(p), l, r, cmp)) // the key is below
+    return link_of_key(place.link, KEY(p), cmp);
+
+  LLINK(p) = l;
+  RLINK(p) = r;
+  return place.link = p;
+}
+
+/** Insert a node that may go above others, and whose key may be repeated.
+
+    As search_or_insert_above(), but it always inserts. The node goes after
+    those that have its same key.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p`
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @see insert_dup_above_xt() for a tree with counters
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Goes_Above>
+inline Node *insert_dup_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto &key = KEY(p);
+  Node *&link = search_dup_key_until(root, key, cmp, goes_above, [] (Node *) noexcept {});
+
+  Split_Plan<Node> plan(LLINK(p), RLINK(p));
+  Node *q = link;
+  while (q != Node::NullPtr)
+    if (cmp(key, KEY(q)))
+      q = plan.to_tg(q);
+    else
+      q = plan.to_ts(q); // also if the keys are equal
+
+  plan.apply();
+  return link = p;
+}
+
+/** Take a tree apart, node by node, in preorder.
+
+    @param[in] root of the tree, which is lost
+    @param[in] receive called as `receive(p)` with each node, already
+    without links, which it may put in another tree
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` subtrees wait
+    at once, which only a deep tree may need, and there is no memory for
+    them; and anything that `receive` throws. Then nodes are lost.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Receive>
+inline void take_apart(Node *root, Receive &&receive)
+{
+  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+  tasks.append(root);
+
+  while (not tasks.is_empty())
+    {
+      Node *p = tasks.remove_last();
+      if (p == Node::NullPtr)
+        continue;
+
+      // its subtrees are noted down before it moves, since it leaves them
+      tasks.append(RLINK(p));
+      tasks.append(LLINK(p));
+      p->reset();
+
+      receive(p);
+    }
+}
+
 /** Union of two binary search trees
 
     \warning This union is \f$O(n \lg m)\f$ where n and m are the sizes
@@ -2940,27 +3129,15 @@ inline Node *insert_dup_root(Node *&root, Node *p, const Compare &cmp = Compare(
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline Node *join_preorder(Node *t1, Node *t2, Node *&dup, const Compare &cmp = Compare()) noexcept
 {
-  // Each task is a subtree of t2 whose nodes are to be moved, in preorder
-  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
-  tasks.append(t2);
-
-  while (not tasks.is_empty())
-    {
-      Node *p = tasks.remove_last();
-      if (p == Node::NullPtr)
-        continue;
-
-      // its subtrees are noted down before it moves, since it leaves them
-      tasks.append(RLINK(p));
-      tasks.append(LLINK(p));
-      p->reset();
-
-      if (insert_in_bst(t1, p, cmp) == Node::NullPtr)
-        insert_in_bst(dup, p, cmp); // its key was already in t1
-    }
+  take_apart(t2, [&] (Node *p)
+             {
+               if (insert_in_bst(t1, p, cmp) == Node::NullPtr)
+                 insert_in_bst(dup, p, cmp); // its key was already in t1
+             });
 
   return t1;
 }
+
 
 
 /** Fast union of two binary search trees
