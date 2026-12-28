@@ -501,10 +501,7 @@ namespace
         it.reset_first();
         for (size_t i = 0; i < n; ++i)
           it.next();
-        if (n > 0)
-          EXPECT_EQ(it.get_pos(), n) << "past the last key with next()";
-        else
-          EXPECT_EQ(it.get_pos(), 0u) << "with next() never called";
+        EXPECT_EQ(it.get_pos(), n) << "past the last key with next()";
 
         auto cit = std::as_const(set).get_it();
         cit.end();
@@ -592,8 +589,8 @@ namespace
   }
 }
 
-// The position at the last node and at the end takes to count the tree, by
-// a recursion that exhausted the call stack on a tree as deep as a list
+// The position at the last node and at the end takes to count the tree, with
+// size(), whose recursion exhausted the call stack on a tree as deep as a list
 TEST(InfixIterator, CountsATreeAsDeepAsAList)
 {
   using Node = BinNode<int>;
