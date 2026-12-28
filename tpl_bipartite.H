@@ -40,9 +40,14 @@
  *  - Detect odd cycles (non-bipartite proof)
  *
  *  The graph must not be a digraph, not even with all its arcs from one set
- *  to the other: from its target an arc is not seen, so that a bipartite one
- *  may be rejected, and compute_maximum_cardinality_bipartite_matching() may
- *  crash. Use a `List_Graph`.
+ *  to the other: a node of a digraph does not see the arcs that arrive, so
+ *  that the sets would depend on the order in which the nodes were inserted.
+ *  The bipartitions and the matchings, compute_bipartite(),
+ *  compute_bipartite_all_components(),
+ *  compute_maximum_cardinality_bipartite_matching() and
+ *  hopcroft_karp_matching(), with their classes, throw `std::domain_error`
+ *  for one, before they touch it or the lists of the result.
+ *  Use a `List_Graph`, which also keeps the source and the target of each arc.
  *
  *  ## Complexity: O(V + E)
  *
@@ -105,6 +110,8 @@ static void reset_but_arc_cookies(const GT &g)
 }
 
 /** The partition sets of compute_bipartite(), on a graph that is reset.
+
+Internal: it does not look whether g is a digraph, which its callers reject.
 
 @param[in] g the bipartite graph, with the counter of each node and of
 each arc in zero.
@@ -197,8 +204,8 @@ order of the nodes of g, goes to l.
 @param[out] l one partition set.
 @param[out] r the other partition set.
 @param[in] sa the filter of the arcs, which each iterator copies.
-@exception domain_error if during computation it is determined that
-the graph is not bipartite.
+@exception domain_error if g is a digraph, or if during computation it is
+determined that the graph is not bipartite.
 @exception bad_alloc if there is not enough memory.
  @note The filter must not read the marks, the counters or the cookies of
       the nodes and of the arcs: all of them are cleared before it is asked.
@@ -209,6 +216,8 @@ template <AlephGraph GT, ArcFilter<GT> SA = Dft_Show_Arc<GT>>
 void compute_bipartite(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<typename GT::Node *> &r,
                        SA sa = SA())
 {
+  ah_domain_error_if(g.is_digraph()) << "compute_bipartite(): g is a digraph";
+
   g.reset_nodes();  // initialize counters to White
   g.reset_arcs();
   bipartite_sets<GT, SA>(g, l, r, sa);
@@ -239,8 +248,8 @@ public:
 @param[in] g the bipartite graph.
 @param[out] l one partition set.
 @param[out] r the other partition set.
-@exception domain_error if during computation it is determined that
-the graph is not bipartite.
+@exception domain_error if g is a digraph, or if during computation it is
+determined that the graph is not bipartite.
 @exception bad_alloc if there is not enough memory.
   */
   void operator()(const GT &g, DynDlist<typename GT::Node *> &l, DynDlist<typename GT::Node *> &r)
@@ -285,7 +294,7 @@ asked. See "What a filter may read" in ITERATOR_FILTERS.md.
 @param[in] g the bipartite graph.
 @param[out] matching list of arcs that form the matching.
 @param[in] sa the filter of the arcs, which each iterator copies.
-@exception domain_error if the graph is not bipartite.
+@exception domain_error if g is a digraph or is not bipartite.
 @exception bad_alloc if there is not enough memory.
 
 @ingroup Graphs
@@ -295,6 +304,8 @@ void compute_maximum_cardinality_bipartite_matching(const GT &g,
                                                     DynDlist<typename GT::Arc *> &matching,
                                                     SA sa = SA())
 {
+  ah_domain_error_if(g.is_digraph()) << "compute_maximum_cardinality_bipartite_matching(): g is a digraph";
+
   if (g.get_num_nodes() == 0)
     return;
 
@@ -422,7 +433,7 @@ public:
 
       @param[in] g the bipartite graph.
       @param[out] matching list of arcs that form the matching.
-      @exception domain_error if the graph is not bipartite.
+      @exception domain_error if g is a digraph or is not bipartite.
       @exception bad_alloc if there is not enough memory.
    */
   void operator()(const GT &g, DynDlist<typename GT::Arc *> &matching)
@@ -433,6 +444,8 @@ public:
 
 /** The partition sets of compute_bipartite_all_components(), on a graph
     that is reset.
+
+Internal: it does not look whether g is a digraph, which its callers reject.
 
 @param[in] g the graph to test, with the counter of each node in zero.
 @param[out] l one partition set (red nodes).
@@ -497,6 +510,8 @@ instead of throwing.
 @param[out] r the other partition set (blue nodes).
 @param[in] sa the filter of the arcs, which each iterator copies.
 @return true if the graph is bipartite, false otherwise.
+@exception domain_error if g is a digraph.
+@exception bad_alloc if there is not enough memory.
  @note The filter must not read the marks, the counters or the cookies of
       the nodes and of the arcs: all of them are cleared before it is asked.
       See "What a filter may read" in ITERATOR_FILTERS.md.
@@ -508,6 +523,8 @@ bool compute_bipartite_all_components(const GT &g,
                                       DynDlist<typename GT::Node *> &r,
                                       SA sa = SA())
 {
+  ah_domain_error_if(g.is_digraph()) << "compute_bipartite_all_components(): g is a digraph";
+
   g.reset_nodes();
   g.reset_arcs();
   return bipartite_sets_all_components<GT, SA>(g, l, r, sa);
@@ -673,7 +690,7 @@ asked. See "What a filter may read" in ITERATOR_FILTERS.md.
 @param[out] matching list of arcs forming the maximum matching.
 @param[in] sa the filter of the arcs, which each iterator and each frame
 of the search copy.
-@exception domain_error if the graph is not bipartite.
+@exception domain_error if g is a digraph or is not bipartite.
 @exception bad_alloc if there is not enough memory.
 @ingroup Graphs
  */
@@ -685,6 +702,8 @@ void hopcroft_karp_matching(const GT &g, DynDlist<typename GT::Arc *> &matching,
   using Arc = typename GT::Arc;
 
   constexpr long INF = std::numeric_limits<long>::max();
+
+  ah_domain_error_if(g.is_digraph()) << "hopcroft_karp_matching(): g is a digraph";
 
   if (g.get_num_nodes() == 0)
     return;
@@ -806,7 +825,7 @@ public:
 
   @param[in] g the bipartite graph.
   @param[out] matching list of arcs forming the maximum matching.
-  @exception domain_error if the graph is not bipartite.
+  @exception domain_error if g is a digraph or is not bipartite.
   @exception bad_alloc if there is not enough memory.
    */
   void operator()(const GT &g, DynDlist<typename GT::Arc *> &matching)
