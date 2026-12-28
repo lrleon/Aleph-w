@@ -29,7 +29,6 @@
   SOFTWARE.
 */
 
-
 /** @file tpl_balanceXt.H
  *  @brief Tree balancing with extended nodes.
  *
@@ -40,46 +39,44 @@
  *  @author Leandro Rabindranath León
  */
 
-# ifndef TPL_BALANCEXT_H
-# define TPL_BALANCEXT_H
+#ifndef TPL_BALANCEXT_H
+#define TPL_BALANCEXT_H
 
-# include <tpl_binNodeXt.H>
- # include <ah-errors.H>
+#include <tpl_binNodeXt.H>
+#include <ah-errors.H>
 
 using namespace Aleph;
 
 namespace Aleph {
 
-    /** Select a node of a binary tree by its inorder position and make it
-        the root.
+/** Select a node of a binary tree by its inorder position and make it
+    the root.
 
-        select_gotoup_root(r,i) selects the node at inorder position i and
-        rotates it up until it becomes the root.
+    select_gotoup_root(r,i) selects the node at inorder position i and
+    rotates it up until it becomes the root.
 
-        This selection algorithm is recursive.
+    This selection algorithm is recursive.
 
-        @param[in] root root of the binary tree with subtree counts.
-        @param[in] i inorder position to access.
-        @return pointer to the node at inorder position i, which is the
-        root of the binary tree after the call.
-        @throw out_of_range if i is greater than or equal to the number of
-        nodes of the binary tree.
-        @see select() select_rec()
+    @param[in] root root of the binary tree with subtree counts.
+    @param[in] i inorder position to access.
+    @return pointer to the node at inorder position i, which is the
+    root of the binary tree after the call.
+    @throw out_of_range if i is greater than or equal to the number of
+    nodes of the binary tree.
+    @see select() select_rec()
 
-        @ingroup Trees
-     */
-    template <class Node> inline
-Node * select_gotoup_root(Node * root, const size_t & i) 
+    @ingroup Trees
+ */
+template <class Node>
+inline Node *select_gotoup_root(Node *root, const size_t &i)
 {
   assert(root not_eq Node::NullPtr);
   assert(COUNT(Node::NullPtr) == 0);
 
-  if (i >= COUNT(root))
-    {
-      ah_out_of_range_error_if(true) << "";
-    }
+  ah_out_of_range_error_if(i >= COUNT(root))
+    << "select_gotoup_root: i=" << i << " exceeds tree size=" << COUNT(root);
 
-  if (i == COUNT(LLINK(root))) 
+  if (i == COUNT(LLINK(root)))
     return root;
 
   if (i < COUNT(LLINK(root)))
@@ -89,36 +86,36 @@ Node * select_gotoup_root(Node * root, const size_t & i)
     }
   else
     {
-      RLINK(root) = select_gotoup_root(RLINK(root), 
-                                       i - COUNT(LLINK(root)) - 1);
+      RLINK(root) = select_gotoup_root(RLINK(root), i - COUNT(LLINK(root)) - 1);
       root = rotate_to_left_xt(root);
     }
   return root;
 }
 
-    /** Rebalance a binary search tree.
+/** Rebalance a binary search tree.
 
-        balance_tree(root) takes the binary search tree rooted at root and
-        rebalances it "perfectly", in the sense that, for every node, the
-        sizes of its two subtrees differ by at most one.
+    balance_tree(root) takes the binary search tree rooted at root and
+    rebalances it "perfectly", in the sense that, for every node, the
+    sizes of its two subtrees differ by at most one.
 
-        The operation takes \f$O(n\; \lg n)\f$ time.
+    The operation takes \f$O(n\; \lg n)\f$ time.
 
-        @param[in] root the root of the binary search tree to rebalance.
-        @return the root of the rebalanced binary search tree.
-     */
-template <class Node> inline Node * balance_tree(Node * root)
+    @param[in] root the root of the binary search tree to rebalance.
+    @return the root of the rebalanced binary search tree.
+ */
+template <class Node>
+inline Node *balance_tree(Node *root)
 {
-  if (COUNT(root) <= 1) 
+  if (COUNT(root) <= 1)
     return root;
 
-  root        = select_gotoup_root(root, COUNT(root) / 2);
+  root = select_gotoup_root(root, COUNT(root) / 2);
   LLINK(root) = balance_tree(LLINK(root));
   RLINK(root) = balance_tree(RLINK(root));
 
   return root;
 }
 
-} // end namespace Aleph
+}  // end namespace Aleph
 
-# endif // TPL_BALANCEXT_H
+#endif  // TPL_BALANCEXT_H
