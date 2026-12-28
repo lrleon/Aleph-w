@@ -1448,8 +1448,7 @@ namespace Aleph
         << "Invalid interval: low > high";
       std::unique_ptr<Node> p(new Node(iv));
       Node *result = tree.insert(p.get());
-      if (result == nullptr)
-        ah_domain_error() << "Duplicate interval";
+      ah_domain_error_if(result == nullptr) << "Duplicate interval";
       
       p.release();
       return KEY(result);
@@ -1483,8 +1482,7 @@ namespace Aleph
       } guard{new Node(std::move(iv))};
 
       Node *result = tree.insert(guard.p);
-      if (result == nullptr)
-        ah_domain_error() << "Duplicate interval";
+      ah_domain_error_if(result == nullptr) << "Duplicate interval";
 
       guard.p = nullptr;  // the tree took it
       return KEY(result);

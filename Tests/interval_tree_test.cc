@@ -510,6 +510,19 @@ TEST_F(DynIntervalTreeTest, InvalidIntervalThrows)
   EXPECT_TRUE(tree.is_empty());
 }
 
+// A duplicate interval is refused, by the insert that copies and by the one
+// that moves, and the tree stays as it was
+TEST_F(DynIntervalTreeTest, DuplicateIntervalThrows)
+{
+  tree.insert(Key(1, 5));
+  const Key copy(1, 5);
+  EXPECT_THROW(tree.insert(copy), std::domain_error);
+  EXPECT_THROW(tree.insert(Key(1, 5)), std::domain_error);
+  EXPECT_EQ(tree.size(), 1u);
+  tree.insert(Key(1, 6));
+  EXPECT_EQ(tree.size(), 2u);
+}
+
 TEST_F(DynIntervalTreeTest, OverlapSearch)
 {
   tree.insert(Key(1, 5));

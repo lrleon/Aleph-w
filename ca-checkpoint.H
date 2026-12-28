@@ -1385,7 +1385,7 @@ public:
       {
         const std::string msg = std::move(*worker_error_);
         worker_error_.reset();
-        ah_runtime_error_if(true) << msg;
+        ah_runtime_error() << msg;
       }
   }
 
