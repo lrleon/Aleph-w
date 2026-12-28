@@ -204,13 +204,18 @@ struct Tag_Data
 };
 
 
+/* A traversal names each node with a number, which may be its address: it
+   takes 64 bits, and on 64-bit Windows a long has 32 */
+using Node_Id = long long;
+
+
 template <class Key>
 class EepicNode; /* Necessary for extra pointers
 					 inside EepicNode_Data */
 
 struct Arc_Desc
 {
-  EepicNode<long> *target_node = nullptr;
+  EepicNode<Node_Id> *target_node = nullptr;
   bool is_dashed = false;
 
   Arc_Desc() = default;
@@ -228,7 +233,7 @@ struct Arc_Data
 
 struct Thread_Desc
 {
-  EepicNode<long> *target_node = nullptr;
+  EepicNode<Node_Id> *target_node = nullptr;
   bool is_dashed = false;
 
   Thread_Desc() = default;
@@ -253,10 +258,10 @@ struct Split_Data
 
 struct Line_Distance_Data
 {
-  string str;
-  Token_Type orientation;
-  long double xoffset;
-  long double yoffset;
+  string str; // empty if the node has no distance line
+  Token_Type orientation = INVALID;
+  long double xoffset = 0;
+  long double yoffset = 0;
 
   [[nodiscard]] bool is_left() const { return orientation == LEFT; }
 };
@@ -290,8 +295,8 @@ class EepicNode_Data
   bool dash_llink;
   bool dash_rlink;
 
-  EepicNode<long> *prev;
-  EepicNode<long> *succ;
+  EepicNode<Node_Id> *prev;
+  EepicNode<Node_Id> *succ;
 
   Line_Distance_Data line_distance_data;
 
@@ -357,9 +362,9 @@ public:
 
   bool &get_dash_rlink() { return dash_rlink; }
 
-  EepicNode<long> *&get_prev() { return prev; };
+  EepicNode<Node_Id> *&get_prev() { return prev; };
 
-  EepicNode<long> *&get_succ() { return succ; }
+  EepicNode<Node_Id> *&get_succ() { return succ; }
 
   DynDlist<Tag_Data> &get_tag_list() { return tag_list; }
 
@@ -382,7 +387,7 @@ public:
 # define ISTRIANGLE(p)  ((p)->is_triangle())
 # define DSTRING(p)     ((p)->get_distance_string())
 # define LDISTANCE(p)   ((p)->get_line_distance_data())
-# define ISDISTANCE(p)  ((p)->get_line_distance_data().str.empty())
+# define ISDISTANCE(p)  (not (p)->get_line_distance_data().str.empty())
 # define ISRECTANGLE(p) ((p)->is_rectangle())
 # define STRING(p)      ((p)->get_key_string())
 # define AUX(p)         ((p)->get_aux_string())
@@ -451,8 +456,8 @@ void read_parameters()
 }
 
 
-DynArray<long> prefix_dynarray; // preorder traversal
-DynArray<long> infix_dynarray; // inorder traversal
+DynArray<Node_Id> prefix_dynarray; // preorder traversal
+DynArray<Node_Id> infix_dynarray; // inorder traversal
 DynArray<string> key_print_dynarray; // keys as strings in inorder
 DynArray<string> aux_print_dynarray; // auxiliary strings in inorder
 DynArray<long> shadow_dynarray; /* sequential list of inorder positions
@@ -837,17 +842,17 @@ enum Parsing_State
   WITHOUT /* Do not draw ellipse */
 };
 
-void assign_key(EepicNode<long> *p, int, const int position)
+void assign_key(EepicNode<Node_Id> *p, int, const int position)
 {
   STRING(p) = key_print_dynarray[position];
 }
 
-void assign_aux(EepicNode<long> *p, int, const int position)
+void assign_aux(EepicNode<Node_Id> *p, int, const int position)
 {
   AUX(p) = aux_print_dynarray[position];
 }
 
-void assign_shadow(EepicNode<long> *p, int, const int position)
+void assign_shadow(EepicNode<Node_Id> *p, int, const int position)
 {
   if (sequential_search<long>(shadow_dynarray, position,
                               0, shadow_dynarray.size() - 1) >= 0)
@@ -857,7 +862,7 @@ void assign_shadow(EepicNode<long> *p, int, const int position)
     }
 }
 
-void reassign_key(EepicNode<long> *p, int, const int position)
+void reassign_key(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(key_pos_dynarray, position,
@@ -866,14 +871,14 @@ void reassign_key(EepicNode<long> *p, int, const int position)
     STRING(p) = key_string_dynarray[found_index];
 }
 
-void assign_without_node(EepicNode<long> *p, int, const int position)
+void assign_without_node(EepicNode<Node_Id> *p, int, const int position)
 {
   if (sequential_search<long>(without_node_dynarray, position,
                               0, without_node_dynarray.size() - 1) >= 0)
     WITHOUT(p) = true;
 }
 
-void assign_tag(EepicNode<long> *p, int, const int position)
+void assign_tag(EepicNode<Node_Id> *p, int, const int position)
 {
   int low_index = 0;
   int found_index;
@@ -917,7 +922,7 @@ Node * select(Node *root, const int & i)
 /* traverses the tree in preorder and assigns the arcs stored in the
    arrays source_arc_dynarray and target_arc_dynarray */
 inline
-void assign_arcs(EepicNode<long> *root, EepicNode<long> *p)
+void assign_arcs(EepicNode<Node_Id> *root, EepicNode<Node_Id> *p)
 {
   if (p == nullptr)
     return;
@@ -967,33 +972,33 @@ void assign_arcs(EepicNode<long> *root, EepicNode<long> *p)
   assign_arcs(root, RLINK(p));
 }
 
-void assign_external_nodes(EepicNode<long> *p)
+void assign_external_nodes(EepicNode<Node_Id> *p)
 {
-  if (EepicNode<long> *& l = LLINK(p); l == nullptr)
+  if (EepicNode<Node_Id> *& l = LLINK(p); l == nullptr)
     {
-      l = new EepicNode<long>;
+      l = new EepicNode<Node_Id>;
       EXTERNAL(l) = true;
     }
   else
     assign_external_nodes(l);
 
-  if (EepicNode<long> *& r = RLINK(p); r == nullptr)
+  if (EepicNode<Node_Id> *& r = RLINK(p); r == nullptr)
     {
-      r = new EepicNode<long>;
+      r = new EepicNode<Node_Id>;
       EXTERNAL(r) = true;
     }
   else
     assign_external_nodes(r);
 }
 
-void assign_scratch(EepicNode<long> *p, int, const int position)
+void assign_scratch(EepicNode<Node_Id> *p, int, const int position)
 {
   if (sequential_search<long>(scratch_dynarray, position,
                               0, scratch_dynarray.size() - 1) >= 0)
     SCRATCH(p) = true;
 }
 
-void assign_xoffset(EepicNode<long> *p, int, const int position)
+void assign_xoffset(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_xoffset_dynarray, position,
@@ -1002,7 +1007,7 @@ void assign_xoffset(EepicNode<long> *p, int, const int position)
     XOFFSET(p) = xoffset_dynarray[found_index];
 }
 
-void assign_yoffset(EepicNode<long> *p, int, const int position)
+void assign_yoffset(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_yoffset_dynarray, position,
@@ -1011,7 +1016,7 @@ void assign_yoffset(EepicNode<long> *p, int, const int position)
     YOFFSET(p) = yoffset_dynarray[found_index];
 }
 
-void assign_triangle(EepicNode<long> *p, int, const int position)
+void assign_triangle(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_triangle_dynarray, position,
@@ -1025,7 +1030,7 @@ void assign_triangle(EepicNode<long> *p, int, const int position)
     }
 }
 
-void assign_rectangle(EepicNode<long> *p, int, const int position)
+void assign_rectangle(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_rectangle_dynarray, position,
@@ -1039,7 +1044,7 @@ void assign_rectangle(EepicNode<long> *p, int, const int position)
     }
 }
 
-void assign_parrectangle(EepicNode<long> *p, int, const int position)
+void assign_parrectangle(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_parrectangle_dynarray, position,
@@ -1054,7 +1059,7 @@ void assign_parrectangle(EepicNode<long> *p, int, const int position)
     }
 }
 
-void assign_distance(EepicNode<long> *p, int, const int position)
+void assign_distance(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(pos_distance_dynarray, position,
@@ -1073,7 +1078,7 @@ void assign_distance(EepicNode<long> *p, int, const int position)
     }
 }
 
-void assign_without_arc(EepicNode<long> *p, int, const int position)
+void assign_without_arc(EepicNode<Node_Id> *p, int, const int position)
 {
   const int found_index =
       sequential_search<long>(without_arc_dynarray, position,
@@ -1087,7 +1092,7 @@ void assign_without_arc(EepicNode<long> *p, int, const int position)
   routine, and it must be ensured that node_index is initialized to zero
   before calling inOrderRec
 */
-void assign_pos_and_level(EepicNode<long> *p, const int level, const int position)
+void assign_pos_and_level(EepicNode<Node_Id> *p, const int level, const int position)
 {
   INFIXPOS(p) = position;
   X(p) = hr + position * w;
@@ -1096,9 +1101,9 @@ void assign_pos_and_level(EepicNode<long> *p, const int level, const int positio
 }
 
 inline
-void thread_tree(EepicNode<long> *p)
+void thread_tree(EepicNode<Node_Id> *p)
 {
-  if (EepicNode<long> *prev = LLINK(p); prev != nullptr)
+  if (EepicNode<Node_Id> *prev = LLINK(p); prev != nullptr)
     {
       while (RLINK(prev) != nullptr)
         prev = RLINK(prev);
@@ -1108,7 +1113,7 @@ void thread_tree(EepicNode<long> *p)
       thread_tree(LLINK(p));
     }
 
-  if (EepicNode<long> *succ = RLINK(p); succ != nullptr)
+  if (EepicNode<Node_Id> *succ = RLINK(p); succ != nullptr)
     {
       while (LLINK(succ) != nullptr)
         succ = LLINK(succ);
@@ -1165,11 +1170,11 @@ void file_to_dynarrays(const char *file_name)
                 case PREFIX:
                   DYNARRAY_APPEND(key_print_dynarray, token_instance);
                   DYNARRAY_APPEND(prefix_dynarray,
-                                  atoi(token_instance.c_str()));
+                                  strtoll(token_instance.c_str(), nullptr, 10));
                   break;
                 case INFIX:
                   DYNARRAY_APPEND(infix_dynarray,
-                                  atoi(token_instance.c_str()));
+                                  strtoll(token_instance.c_str(), nullptr, 10));
                   break;
                 case KEYS:
                   DYNARRAY_APPEND(key_print_dynarray, token_instance);
@@ -1290,7 +1295,7 @@ void file_to_dynarrays(const char *file_name)
     }
 }
 
-inline bool north_offset(EepicNode<long> *p)
+inline bool north_offset(EepicNode<Node_Id> *p)
 {
   if (TAGLIST(p).is_empty())
     return false;
@@ -1308,9 +1313,9 @@ inline bool north_offset(EepicNode<long> *p)
   return false;
 }
 
-inline bool east_offset(EepicNode<long> *root)
+inline bool east_offset(EepicNode<Node_Id> *root)
 {
-  EepicNode<long> *p = find_max(root);
+  EepicNode<Node_Id> *p = find_max(root);
 
   if (TAGLIST(p).is_empty())
     return false;
@@ -1328,9 +1333,9 @@ inline bool east_offset(EepicNode<long> *root)
   return false;
 }
 
-inline bool west_offset(EepicNode<long> *root)
+inline bool west_offset(EepicNode<Node_Id> *root)
 {
-  EepicNode<long> *p = find_min(root);
+  EepicNode<Node_Id> *p = find_min(root);
 
   if (TAGLIST(p).is_empty())
     return false;
@@ -1348,15 +1353,15 @@ inline bool west_offset(EepicNode<long> *root)
   return false;
 }
 
-inline bool south_offset(EepicNode<long> *root,
+inline bool south_offset(EepicNode<Node_Id> *root,
                          const size_t & level)
 {
-  const DynDlist<EepicNode<long> *> deepest_nodes =
+  const DynDlist<EepicNode<Node_Id> *> deepest_nodes =
       compute_nodes_in_level(root, level);
 
   for (auto it = deepest_nodes.get_it(); it.has_curr(); it.next())
     {
-      EepicNode<long> *p = it.get_curr();
+      EepicNode<Node_Id> *p = it.get_curr();
 
       if (TAGLIST(p).is_empty())
         continue;
@@ -1374,7 +1379,7 @@ inline bool south_offset(EepicNode<long> *root,
   return false;
 }
 
-void adjust_size_by_tags(EepicNode<long> *root, const size_t & height)
+void adjust_size_by_tags(EepicNode<Node_Id> *root, const size_t & height)
 {
   const long double r = std::max(hr, vr) + 2.0 / resolution; // 2mm
 
@@ -1392,7 +1397,7 @@ void adjust_size_by_tags(EepicNode<long> *root, const size_t & height)
 }
 
 inline
-void set_picture_size(EepicNode<long> *p)
+void set_picture_size(EepicNode<Node_Id> *p)
 {
   const int height = computeHeightRec(p);
 
@@ -1417,7 +1422,7 @@ void set_picture_size(EepicNode<long> *p)
 }
 
 inline
-void compute_picture_size(EepicNode<long> *p)
+void compute_picture_size(EepicNode<Node_Id> *p)
 {
   const int height = computeHeightRec(p);
 
@@ -1431,17 +1436,17 @@ void compute_picture_size(EepicNode<long> *p)
   vd = 2 * vr;
 }
 
-EepicNode<long> * build_tree()
+EepicNode<Node_Id> * build_tree()
 {
   try
     {
       num_nodes = prefix_dynarray.size();
 
-      EepicNode<long> *root = nullptr;
+      EepicNode<Node_Id> *root = nullptr;
 
       /* initial construction of the tree according to input traversals */
       if (infix_dynarray.size() == 0)
-        root = preorder_to_bst<EepicNode<long>>
+        root = preorder_to_bst<EepicNode<Node_Id>>
             (prefix_dynarray, 0, num_nodes - 1); /* only preorder traversal */
       else
         { /* input with two traversals */
@@ -1449,8 +1454,8 @@ EepicNode<long> * build_tree()
             AH_ERROR("Sizes of traversals differ");
 
           root =
-              build_tree<EepicNode, long>(prefix_dynarray, 0, num_nodes - 1,
-                                          infix_dynarray, 0, num_nodes - 1);
+              build_tree<EepicNode, Node_Id>(prefix_dynarray, 0, num_nodes - 1,
+                                             infix_dynarray, 0, num_nodes - 1);
           infix_dynarray.cut();
         }
 
@@ -1668,7 +1673,7 @@ void generate_epilogue(ofstream & output)
         << "\\end{document}" << endl;
 }
 
-void generate_tree(ofstream & output, EepicNode<long> *p)
+void generate_tree(ofstream & output, EepicNode<Node_Id> *p)
 {
   if (p == nullptr)
     return;
@@ -1934,8 +1939,8 @@ void generate_tree(ofstream & output, EepicNode<long> *p)
           << "(" << x - dr << "," << YPIC(y + dr) << ")";
     }
 
-  EepicNode<long> *l = LLINK(p);
-  EepicNode<long> *r = RLINK(p);
+  EepicNode<Node_Id> *l = LLINK(p);
+  EepicNode<Node_Id> *r = RLINK(p);
 
   /* draw additional node arcs */
   for (DynDlist<Arc_Desc>::Iterator itor(ARCLIST(p)); itor.has_curr();
@@ -2021,7 +2026,7 @@ void generate_tree(ofstream & output, EepicNode<long> *p)
     }
   else if (PREV(p) != nullptr and not ISTRIANGLE(p) and not ISRECTANGLE(p))
     { /* draw thread to predecessor */
-      EepicNode<long> *prev = PREV(p);
+      EepicNode<Node_Id> *prev = PREV(p);
       long double px = X(prev);
       long double py = Y(prev);
       long double dx, dy;
@@ -2058,7 +2063,7 @@ void generate_tree(ofstream & output, EepicNode<long> *p)
     }
   else if (SUCC(p) != nullptr and not ISTRIANGLE(p) and not ISRECTANGLE(p))
     { /* draw thread to successor */
-      EepicNode<long> *succ = SUCC(p);
+      EepicNode<Node_Id> *succ = SUCC(p);
       long double px = X(succ);
       long double py = Y(succ);
       long double dx, dy;
@@ -2081,7 +2086,7 @@ void generate_tree(ofstream & output, EepicNode<long> *p)
 }
 
 inline
-void generate_split_lines(ofstream & output, EepicNode<long> *root)
+void generate_split_lines(ofstream & output, EepicNode<Node_Id> *root)
 {
   if (split_dynarray.size() > num_nodes)
     PRINT_ERROR("Number of split points is greater than total of nodes");
@@ -2092,7 +2097,7 @@ void generate_split_lines(ofstream & output, EepicNode<long> *root)
       if (pos >= num_nodes - 1)
         PRINT_ERROR("Split position (%d) out of range", pos);
 
-      EepicNode<long> *src = select(root, pos);
+      EepicNode<Node_Id> *src = select(root, pos);
 
       const long double x = X(src);
       const long double line_space = 1.0 / resolution; // 1mm
@@ -2471,7 +2476,7 @@ int main(int argc, char *argv[])
 
   file_to_dynarrays(input_file_name.c_str());
 
-  EepicNode<long> *root = build_tree();
+  EepicNode<Node_Id> *root = build_tree();
 
   if (output_file_name.empty())
     {
@@ -2494,4 +2499,5 @@ int main(int argc, char *argv[])
   output.close();
 
   save_parameters();
+  destroyRec(root);
 }
