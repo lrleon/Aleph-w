@@ -55,7 +55,9 @@ namespace Aleph {
     select_gotoup_root(r,i) selects the node at inorder position i and
     rotates it up until it becomes the root.
 
-    This selection algorithm is recursive.
+    This selection algorithm is recursive: it takes one frame of the stack
+    for each level down to the node, \f$O(h)\f$ in a tree of height h, which
+    may have as many levels as nodes.
 
     @param[in] root root of the binary tree with subtree counts.
     @param[in] i inorder position to access.
@@ -98,7 +100,9 @@ inline Node *select_gotoup_root(Node *root, const size_t &i)
     rebalances it "perfectly", in the sense that, for every node, the
     sizes of its two subtrees differ by at most one.
 
-    The operation takes \f$O(n\; \lg n)\f$ time.
+    The operation takes \f$O(n\; \lg n)\f$ time, and \f$O(h)\f$ frames of the
+    stack, where h is the height of the tree that it is given: see
+    select_gotoup_root().
 
     @param[in] root the root of the binary search tree to rebalance.
     @return the root of the rebalanced binary search tree.

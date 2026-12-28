@@ -1521,6 +1521,7 @@ public:
       @return a pointer to the i-th node inorder sense
       @throw out_of_range if i is greater or equal than the number
       of nodes of tree
+      @note It takes \f$O(\lg n)\f$ time, where n is the number of nodes.
   */
   Node *select(const size_t i) const
   {
@@ -1534,6 +1535,7 @@ public:
       If the key is not found, the position is -1.
       @throws anything that the comparison or its copy throws; the search
       does not modify the tree, so it is left as it was.
+      @note It takes \f$O(\lg n)\f$ time, where n is the number of nodes.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
       @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
@@ -1568,6 +1570,7 @@ public:
       @return a pair with the position and the node pointer
       @throws anything that the comparison or its copy throws; the search
       does not modify the tree, so it is left as it was.
+      @note It takes \f$O(\lg n)\f$ time, where n is the number of nodes.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
       @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit

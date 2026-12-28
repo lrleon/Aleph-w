@@ -116,8 +116,11 @@ namespace Aleph
       constructor or of set_seed(), it draws them from a
       Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the numbers
       of the one of GSL, which it used before: for a seed, the trees are
-      the same. random_source() gives the source, which can be asked for
-      a SplitMix64 with a seed.
+      the same, up to the first insertion that is refused because its key
+      is already there. It draws also for the nodes below that key, which
+      it did not before 7.12.0, and the insertions that come next give
+      other trees, as random as those. random_source() gives the source,
+      which can be asked for a SplitMix64 with a seed.
 
       @par Example:
       @code
