@@ -772,12 +772,55 @@ public:
       pos++;
     }
 
+    /** @brief Moves the iterator to the previous bucket.
+
+        @throw std::underflow_error if there is no current bucket.
+    */
     void prev()
     {
       this->Dlink::Iterator::prev();
       pos--;
     }
 
+    /** @brief Moves the iterator to the previous bucket, without checking
+        that there is a current one.
+
+        @pre has_curr().
+    */
+    void prev_ne() noexcept
+    {
+      this->Dlink::Iterator::prev_ne();
+      pos--;
+    }
+
+    /// Puts the iterator on the first bucket, at the position zero.
+    void reset_first() noexcept
+    {
+      this->Dlink::Iterator::reset_first();
+      pos = 0;
+    }
+
+    /// Puts the iterator on the last bucket, at the position of the count
+    /// of buckets minus one, which is -1 in an empty table.
+    void reset_last() noexcept
+    {
+      this->Dlink::Iterator::reset_last();
+      pos = static_cast<long>(hash_table->size()) - 1;
+    }
+
+    /// Puts the iterator past the last bucket, at the position of the
+    /// count of buckets.
+    void end() noexcept
+    {
+      this->Dlink::Iterator::end();
+      pos = static_cast<long>(hash_table->size());
+    }
+
+    /** @brief Returns the position of the current bucket.
+
+        @return the count of buckets before the current one; -1 before
+        the first bucket and the count of buckets past the last one.
+    */
     long get_pos() const noexcept { return pos; }
   };
 };

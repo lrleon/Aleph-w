@@ -605,7 +605,7 @@ public:
   class Iterator : public Dnode<T>::Iterator
   {
     DynDlist *list_ptr;  // Pointer to list
-    long pos;            // Position of the current element in the sequence
+    long pos = 0;        // Position of the current element in the sequence
 
     using Base = typename Dnode<T>::Iterator;
 
@@ -616,7 +616,9 @@ public:
     /// The type of element stored in the container
     using Item_Type = T;
 
-    /// Return the ordinal position of the current item
+    /// Return the ordinal position of the current item: the count of
+    /// items before it; -1 before the first item and the count of items
+    /// of the list past the last one
     [[nodiscard]] long get_pos() const noexcept
     {
       return pos;
@@ -646,6 +648,14 @@ public:
       pos--;
     }
 
+    /// Move the iterator one position backward guaranteeing no
+    /// exception. Be careful: there must be a current item.
+    void prev_ne() noexcept
+    {
+      Dnode<T>::Iterator::prev_ne();
+      pos--;
+    }
+
     /// Reset the iterator to the first item
     void reset_first() noexcept
     {
@@ -660,10 +670,12 @@ public:
       pos = list_ptr->num_elem - 1;
     }
 
-    /// Put the iterator at the end state (where there is no current item)
+    /// Put the iterator at the end state (where there is no current
+    /// item), whose position is the count of items of the list
     void end() noexcept
     {
-      put_itor_at_the_end(*this);
+      Dnode<T>::Iterator::end();
+      pos = static_cast<long>(list_ptr->num_elem);
     }
 
     /// Iterator on the first item of the modifiable list `list`.
@@ -742,7 +754,8 @@ public:
     /** Append by copy an item before the current item.
 
         This method appends a copy of `item` before the current item
-        of iterator. The current item is not moved.
+        of iterator. The iterator stays on the current item, whose
+        position grows by one.
 
         @param[in] item the item to append
         \throw bad_alloc if there is no enough memory
@@ -754,6 +767,7 @@ public:
 
       Dnode<T>::Iterator::get_curr()->append(new Dnode<T>(item));
       ++list_ptr->num_elem;
+      ++pos; // the current item has one more before it
     }
 
     /** Append by movement an item after the current item.
@@ -772,6 +786,7 @@ public:
 
       Dnode<T>::Iterator::get_curr()->append(new Dnode<T>(std::forward<T>(item)));
       ++list_ptr->num_elem;
+      ++pos; // the current item has one more before it
     }
 
     /** Move and insert all elements of `list` after the current item of
@@ -821,6 +836,7 @@ public:
 
       Dnode<T>::Iterator::get_curr()->append_list(&list);
       list_ptr->num_elem += list.num_elem;
+      pos += static_cast<long>(list.num_elem); // they all go before the current item
       list.num_elem = 0;
 
       assert(list.is_empty());

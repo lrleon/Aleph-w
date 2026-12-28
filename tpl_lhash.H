@@ -884,9 +884,17 @@ namespace Aleph
         locate_prev_available_entry();
       }
 
+      /** @brief Puts the iterator past the last bucket.
+
+          After it has_curr() is false and get_pos() is the count of
+          buckets of the table, zero in an empty one.
+      */
       void end() noexcept
       {
-        put_itor_at_the_end(*this);
+        if (hash_table->is_empty())
+          reset_first(); // the first position of an empty table is its end
+        else
+          put_itor_at_the_end(*this);
       }
 
       /** @brief Returns true if the iterator has a current bucket. */
@@ -923,6 +931,11 @@ namespace Aleph
         return static_cast<Bucket *>(curr_itor.get_curr());
       }
 
+      /** @brief Returns the position of the current bucket.
+
+          @return the count of buckets before the current one; -1 before
+          the first bucket and the count of buckets past the last one.
+      */
       long get_pos() const noexcept { return curr_pos; }
 
       /// Advances the iterator by one bucket.
@@ -931,9 +944,13 @@ namespace Aleph
         locate_next_available_bucket_ne();
       }
 
+      /** @brief Advances the iterator by one bucket.
+
+          @throw std::overflow_error if there is no current bucket.
+      */
       void next()
       {
-        ah_overflow_error_if(curr_index == hash_table->len)
+        ah_overflow_error_if(not has_curr())
           << "hash table iterator overflow";
         next_ne();
       }
@@ -944,18 +961,31 @@ namespace Aleph
         locate_prev_available_bucket_ne();
       }
 
+      /** @brief Moves the iterator back by one bucket.
+
+          @throw std::underflow_error if there is no current bucket.
+      */
       void prev()
       {
-        ah_underflow_error_if(curr_index == -1)
+        ah_underflow_error_if(not has_curr())
           << "hash table iterator underflow";
         locate_prev_available_bucket();
       }
 
+      /** @brief Removes the current bucket from the table and goes to the
+          next one, which takes its position.
+
+          @return the removed bucket, which the caller owns.
+          @throw std::underflow_error if the iterator is before the first
+          bucket.
+          @throw std::overflow_error if the iterator is past the last one.
+      */
       Bucket * del()
       {
         Bucket *ret_val = get_curr();
         next();
         hash_table->remove_bucket(ret_val);
+        --curr_pos; // the next bucket takes the position of the removed one
         return ret_val;
       }
     };
