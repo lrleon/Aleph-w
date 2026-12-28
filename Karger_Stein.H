@@ -55,8 +55,9 @@
  *
  *  ## Time Complexity
  *
- *  - **Karger basic**: O(n² m) per iteration × O(n²) iterations = O(n⁴ m)
- *  - **Karger-Stein**: O(n² log³ n) total
+ *  - **Karger basic**: O(n²) iterations of O(m) at least each
+ *  - **Karger-Stein**: O(n² log³ n) total without parallel arcs, and never
+ *    less than O(m)
  *
  *  ## Usage
  *

@@ -71,17 +71,18 @@
  *  ## Usage Example
  *
  *  ```cpp
- *  List_Graph<Node, Arc> g;
+ *  List_Graph<Graph_Node<int>, Graph_Arc<int>> g;
  *  // ... build graph ...
  *
+ *  // The constructor computes the distances
  *  Floyd_All_Shortest_Paths<decltype(g)> floyd(g);
- *  floyd.compute();
  *
  *  // Get distance between nodes i and j
- *  auto dist = floyd.get_dist(node_i, node_j);
+ *  auto dist = floyd.get_dist_mat()(floyd.index_node(node_i),
+ *                                   floyd.index_node(node_j));
  *
  *  // Reconstruct path
- *  Path<Graph> path = floyd.get_min_path(node_i, node_j);
+ *  Path<decltype(g)> path = floyd.get_min_path(node_i, node_j);
  *  ```
  *
  *  @see Dijkstra.H For single-source shortest paths
@@ -136,6 +137,16 @@ namespace Aleph
       then a negative cycle. In a graph that is not directed, each arc
       counts in both directions.
 
+      The matrices are those of the graph that the constructor read. After
+      a change of an arc or of a weight, build another solver:
+      get_min_path() reads the weights again to choose among parallel arcs,
+      and gives then a path that was the shortest neither before nor after.
+
+      A sum above the maximum of an integer type is no path, also that of
+      the beginning of a path whose whole cost fits: then the distance may
+      come out infinite, or be that of another path. Use a wider type if the
+      sum of the positive weights of a path may not fit.
+
       The solver keeps copies of the distance accessor and of the arc
       filter. A distance passed to the constructor may have state, or no
       default constructor; the constructors that do not take one build it
@@ -150,9 +161,10 @@ namespace Aleph
          -# `Distance<GT>::Distance_Type`: the weight type.
          -# `Distance_Type operator()(typename GT::Arc *a)`: returns the
             weight of arc `a`.
-         -# `Distance<GT>::Max_Distance`: a sentinel maximum value that is
-            treated as infinity.
-         -# `Distance<GT>::Zero_Distance`: additive identity (usually 0).
+         .
+         The distance of two nodes without a path is the `max()` of
+         `std::numeric_limits` for that type; a member `Max_Distance` or
+         `Zero_Distance` is not read.
       -# `SA`: arc filter.
 
       @see dijkstra_min_spanning_tree() dijkstra_min_path()

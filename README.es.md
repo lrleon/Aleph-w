@@ -2126,6 +2126,66 @@ int main() {
 }
 ```
 
+<a id="readme-es-grafo-como-digrafo"></a>
+#### Un grafo corriente leído como digrafo
+
+Un arco de un `List_Graph` también recuerda cuál de sus extremos se dio primero: `get_src_node()` y `get_tgt_node()` responden lo mismo que en un `List_Digraph`. La diferencia está en lo que sabe un nodo. En un digrafo, un arco solo está en la lista de su origen, así que un nodo no ve los arcos que le entran. En un grafo está en las listas de los dos extremos, así que **cada nodo ve lo que entra y lo que sale**.
+
+Eso hace de un grafo corriente un digrafo en el que es barato preguntar «¿quién depende de esto?», «¿quién enlaza aquí?» o «¿qué vuelos llegan?», y también quitar un nodo. El precio es la memoria.
+
+```cpp
+#include <tpl_graph.H>
+#include <tpl_graph_utils.H>
+#include <Dijkstra.H>
+#include <tpl_find_path.H>
+
+using Flights = List_Graph<Graph_Node<std::string>, Graph_Arc<int>>;
+
+int main() {
+    Flights g;                              // no es un List_Digraph
+    auto* a = g.insert_node("A");
+    auto* b = g.insert_node("B");
+    auto* c = g.insert_node("C");
+    g.insert_arc(a, b, 1);                  // A → B
+    g.insert_arc(b, c, 1);                  // B → C
+    g.insert_arc(c, a, 5);                  // C → A
+
+    // Lo que entra a B, sin mirar el resto del grafo
+    for (In_Iterator<Flights> it(b); it.has_curr(); it.next_ne())
+        std::cout << g.get_src_node(it.get_curr_ne())->get_info() << " → B\n";
+    std::cout << in_degree<Flights>(b) << " in, " << out_degree<Flights>(b) << " out, "
+              << g.get_num_arcs(b) << " in all\n";              // 1 in, 1 out, 2 in all
+
+    // Según el sentido de los arcos, C → A cuesta 5; sin Out_Iterator, 2
+    Path<Flights> path(g);
+    std::cout << Dijkstra_Min_Paths<Flights, Dft_Dist<Flights>, Out_Iterator>()
+                   .find_min_path(g, c, a, path) << "\n";       // 5
+
+    return 0;
+}
+```
+
+
+| Pregunta | En un `List_Graph` | En un `List_Digraph` |
+|----------|--------------------|----------------------|
+| ¿Cuántos arcos tiene `p`? `g.get_num_arcs(p)` | O(1): los que entran **y** los que salen, un lazo una vez | O(1): solo los que salen |
+| ¿Cuántos entran? `in_degree(g, p)` | O(arcos de `p`) | O(arcos del grafo) |
+| ¿Cuáles entran? `In_Iterator` | O(arcos de `p`) | O(arcos del grafo); para muchos nodos, construir una vez un `In_Arcs_Index` |
+| ¿Cuántos salen? `out_degree<GT>(p)` | O(arcos de `p`) | O(arcos de `p`) |
+| Quitar un nodo | O(arcos de `p`) | O(arcos del grafo) |
+| Memoria de un arco que no es un lazo, en 64 bits | 24 bytes más, y lo que añada el asignador | |
+
+El grafo sigue siendo no dirigido, `is_digraph()` da `false`, y **un algoritmo recorre sus arcos en los dos sentidos si no se le dice otra cosa**:
+
+| Qué hace el algoritmo con un grafo corriente | Algoritmos |
+|----------------------------------------------|------------|
+| Sigue el sentido por sí solo | `Bellman_Ford`, `Directed_Find_Path`, `Tarjan_Connected_Components`, `Compute_Cycle_In_Digraph`, `Topological_Sort`, `Q_Topological_Sort`, `Lengauer_Tarjan_Dominators` |
+| Lo sigue con `Out_Iterator` como iterador | `Dijkstra_Min_Paths`, `AStar_Min_Path`, `Dial_Min_Paths`, `Zero_One_BFS`, `IDA_Star`, `Find_Path_Breadth_First`, `Find_Path_Depth_First`, `Graph_Traverse`; `Bidirectional_BFS` con `Out_Iterator` e `In_Iterator` |
+| Va en los dos sentidos: usar un `List_Digraph` | `Floyd_All_Shortest_Paths`, `Johnson`, `yen_k_shortest_paths()`, `eppstein_k_shortest_paths()`, la clausura transitiva, `Test_For_Path`, `Test_For_Cycle`, `Test_Eulerian`, `Find_Eulerian_Path` |
+| Lo rechaza con `std::domain_error` | `kosaraju_connected_components()`, `karp_minimum_mean_cycle()`, `howard_minimum_mean_cycle()`, `Invert_Digraph`, `Lengauer_Tarjan_Post_Dominators` |
+
+Al revés no funciona: a un `List_Digraph` dado a un algoritmo de grafos no dirigidos, como los puntos de corte o los árboles abarcadores, le falta la mitad de lo que el algoritmo lee. Muchos de ellos lanzan `std::domain_error`.
+
 ---
 <a id="readme-es-algoritmos"></a>
 ## Algoritmos

@@ -111,6 +111,9 @@ enum class Traverse_State : unsigned char
  *  @tparam Show_Arc Arc filter functor; arcs for which it returns `false`
  *          are skipped, exactly as in `Graph_Traverse`.
  *
+ *  @note The filter must not read the marks, the counters or the cookies of
+ *        the nodes and of the arcs: all of them are cleared before it is
+ *        asked. See "What a filter may read" in ITERATOR_FILTERS.md.
  *  @note Thread safety / reentrancy: `traverse()` is neither reentrant nor
  *        thread-safe on a shared `GT`. It mutates the bound graph directly
  *        (`g_.reset_nodes()`, `g_.reset_arcs()`, and per-node/per-arc
@@ -179,8 +182,9 @@ public:
    *  @param start Starting node for the traversal.
    *  @return A lazy sequence of `GT::Node *`, one per visited node, in the
    *          order determined by `Q` (stack ⇒ DFS, queue ⇒ BFS).
-   *  @note Complexity: O(1) amortized per yielded node — same total O(V+E)
-   *        work as the eager traversal, just spread across resumes.
+   *  @note Complexity: the same total O(V+E) work as the eager traversal,
+   *        spread across resumes: that for a node goes through its arcs.
+   *        The first one clears the attributes of the whole graph.
    *  @throws std::invalid_argument if `start == nullptr`. Like every
    *          `Aleph::Generator`-returning function, the body doesn't run
    *          until the first resume (`initial_suspend`), so this check

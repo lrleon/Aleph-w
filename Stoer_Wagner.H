@@ -154,10 +154,12 @@ namespace Aleph
       ## Template Parameters
 
       - **GT**: Graph type (must be based on List_Graph)
-      - **Distance**: Functor to extract edge weight. Must provide
-                      `Weight operator()(Arc*)`. Defaults to extracting
+      - **Distance**: Functor to extract edge weight. Must provide the type
+                      `Distance_Type`, that of the weights, and
+                      `Distance_Type operator()(Arc*)`. Defaults to extracting
                       `arc->get_info()` as the weight.
-      - **SA**: Arc filter functor. Defaults to showing all arcs.
+      - **SA**: Arc filter functor. Defaults to showing all arcs. It must not
+                read the counters of the nodes, which hold their indexes.
 
       ## Weight Type
 
@@ -211,6 +213,7 @@ namespace Aleph
       @code
       // For unweighted graphs, use a constant distance functor
       struct UnitWeight {
+        using Distance_Type = int;
         int operator()(GT::Arc*) const { return 1; }
       };
 

@@ -140,6 +140,10 @@ inline constexpr bool marks_when_found<FixedQueue> = true;
              matching fix applied there too; it will not pick it up
              automatically. See its own class-level `@see` back to here.
 
+    @note The filter must not read the marks, the counters or the cookies of
+          the nodes and of the arcs: all of them are cleared before it is
+          asked. See "What a filter may read" in ITERATOR_FILTERS.md.
+
     @ingroup Graphs
  */
 template <AlephGraph GT, class Itor, template <typename T> class Q = ArrayStack,

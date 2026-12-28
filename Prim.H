@@ -204,14 +204,18 @@ namespace Aleph
         corresponding to the neutral element of the sum. Traditionally,
         in the vast majority of cases, this will be zero.
         .
-      -# Compare<GT>: class that compares two
-         weights and whose prototype is:
-         - bool operator () (const typename
-           Distance<GT>::Distance_Type & op1,
-           const typename Distance<GT>::Distance_Type & op2) const
-         . By default, this class implements the less-than relational
-         operator.
       -# SA: arc filter
+      .
+      The weights are compared with the operator `<` of their type, and read
+      through a `const` object of Distance, whose call operator must be
+      `const`.
+
+      @note The filter must not read the marks, the counters or the cookies
+            of the arcs, nor the cookies and the mark `Spanning_Tree` of the
+            nodes, as the images that Kruskal leaves in them: they are
+            cleared before it is asked. The version that only paints the
+            tree clears also the other marks and the counters of the nodes.
+            See "What a filter may read" in ITERATOR_FILTERS.md.
 
       @see Kruskal_Min_Spanning_Tree
       @ingroup Graphs

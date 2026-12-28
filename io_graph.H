@@ -99,6 +99,14 @@
  *  io2.load_in_text_mode(tin);
  *  @endcode
  *
+ *  The default functors of the text mode write an info with `<<`, in a line,
+ *  and read it with `>>`, which skips blanks and ends at the next one. So
+ *  they take back only infos that are one word: numbers, or a string that is
+ *  not empty and has no blanks. With `New York`, an empty string, or a
+ *  `char` that is a blank, the load goes out of place: it gives other infos,
+ *  or takes a piece of what follows the graph, and may not say so. For those,
+ *  give functors that read the whole line, as in the next section.
+ *
  *  ## Custom Serializers
  *
  *  The default functors of the binary mode copy the bytes of the infos, so
@@ -884,6 +892,18 @@ public:
    *  The numbers are those of the classic locale, whatever that of the
    *  stream, and each one ends in a blank or at the end of the text: `8x`
    *  or `12.5` are no integers.
+   *
+   *  A loader of the user finds the stream where the last read left it. That
+   *  of the first node starts at the beginning of its line, and so do those
+   *  of the others if the loader takes the end of its line, as
+   *  std::getline() does: `>>` leaves it there, and the next call starts at
+   *  it. That of an arc starts right after the second index, at the blank
+   *  that separates it from the info: one that reads with std::getline()
+   *  gets that blank, unless it drops it first with `input.ignore()`. Not
+   *  with `input >> std::ws`, which takes also the blanks that start the
+   *  info and, if this is empty, the end of its line. Such loaders do not
+   *  suit a text whose lines end as in Windows: the carriage return is part
+   *  of what they read.
    *
    *  @param input Text input stream
    *  @throw std::runtime_error If read operations fail or stream is corrupted

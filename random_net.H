@@ -168,10 +168,11 @@ private:
   }
 
   /// After created ranks and their nodes, this routine creates the
-  /// arcs. Forward arcs between a rank and another are randomly
-  /// generated according an exponential with parameter
-  /// forward_density*total_nodes. The arc capacity is generated
-  /// according to a normal with mean cap_mean and deviation cap_sigma
+  /// arcs. How many go forward from a node to the next rank is drawn from
+  /// an exponential with mean forward_density times the nodes of that
+  /// rank, without its fraction and at most as many as those nodes; and
+  /// fewer go if the node was joined to all of them. The arc capacity is
+  /// drawn from a normal with mean cap_mean and deviation cap_sigma
   void create_arcs(const double & cap_mean,
                    const double & cap_sigma,
                    const double & forward_density,
@@ -202,8 +203,8 @@ private:
 public:
   /**
 
-    The number of nodes per rank is determined by a distribution
-     normal with half num_nodes_by_rank and sigma deviation. The
+    The number of nodes per rank is determined by a normal
+     distribution with mean num_nodes_by_rank and sigma deviation. The
      sigma deviation should be a value between 0 and 1. The value of sigma
      that joins for normal distribution will be
      rank_sigma*num_nodes_by_rank. A rank for which it gives a number
@@ -213,9 +214,13 @@ public:
      Normal distribution with mean cap_mean and deviation cap_sigma. One
      below 0 is 0; before 7.11.2 it threw, as no arc has it.
 
-     The arcs of advancement between one rank and another correspond to a
-     Exponential distribution with parameter
-     forward_density*num_nodes_by_rank.
+     The number of arcs of advancement of a node to the next rank is drawn
+     from an Exponential distribution, whose mean is forward_density times
+     the nodes that the rank of the targets has, which rank_sigma makes
+     differ from num_nodes_by_rank. The number drawn loses its fraction, and
+     is at most that of those nodes, so that the arcs are fewer on average
+     than that mean; and they are fewer too if the node was joined to all of
+     them. Those back have backward_density in its place.
 
 
      @param[in] num_ranks Number of ranks in the network

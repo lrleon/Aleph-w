@@ -62,8 +62,10 @@ namespace Aleph
       on Filter_Iterator) to traverse each node's arcs. SA is the class
       that decides whether an arc is included in the traversal.
 
-      The class uses the Test_Cycle bit and resets it at the beginning
-      of the algorithm to mark already visited nodes and arcs.
+      The class uses the Test_Cycle bit to mark already visited nodes and
+      arcs, and resets it before it searches. If the number of arcs alone
+      says that there is a cycle, it does not search, and the bits are as
+      they were.
 
       @ingroup Graphs
    */

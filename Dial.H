@@ -114,6 +114,10 @@ namespace Aleph
    *           `Distance_Type` must be an integral type.
    *
    *  @note This algorithm works for both directed and undirected graphs.
+   *  @note The filter must not read the cookies of the nodes, nor the
+   *        `Spanning_Tree` mark of the nodes and of the arcs, which the
+   *        algorithm uses. See "What a filter may read" in
+   *        ITERATOR_FILTERS.md.
    *
    *  @see Dijkstra_Min_Paths For general non-negative weights.
    *  @see Zero_One_BFS For 0/1 weights.

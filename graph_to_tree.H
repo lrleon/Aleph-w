@@ -52,7 +52,7 @@
  *  - Key type may differ from the graph's node type
  *  - Requires a Convert class to map graph nodes to tree keys
  *
- *  @par Example: Converting graph to DFS tree
+ *  @par Example: Converting a DFS tree of a graph
  *  @code
  *  using GT = List_Graph<Graph_Node<string>, Graph_Arc<int>>;
  *  GT g;
@@ -70,20 +70,18 @@
  *    }
  *  };
  *  
- *  Tree_Node<string> tree_root;
- *  DynMapTree<GT::Node*, Tree_Node<string>*> node_map;
+ *  // The graph may have cycles: take first one of its spanning trees
+ *  GT tree;
+ *  Find_Depth_First_Spanning_Tree<GT>()(g, a, tree); // tpl_spanning_tree.H
  *  
- *  build_tree_dfs<GT, Tree_Node<string>, CopyInfo>(g, a, tree_root, node_map);
- *  // tree_root now contains the DFS spanning tree
+ *  // Its root is the image of a, which the search mapped
+ *  Tree_Node<string> * root =
+ *    graph_to_tree_node<GT, string, CopyInfo>(tree, mapped_node<GT>(a));
+ *  // ...
+ *  destroy_tree(root);
  *  @endcode
  *
- *  @par Example: BFS tree with node mapping
- *  @code
- *  build_tree_bfs<GT, Tree_Node<string>, CopyInfo>(g, a, tree_root, node_map);
- *  
- *  // Use mapping to find tree node from graph node
- *  auto tree_node = node_map[b];  // Get tree node for graph node b
- *  @endcode
+ *  With `Find_Breadth_First_Spanning_Tree` in its place, it is a BFS tree.
  *
  *  @see Tree_Node For the target tree structure
  *  @see generate_tree.H For tree visualization
@@ -245,9 +243,11 @@ void __graph_to_tree_node(GT & g, typename GT::Node * groot,
  *  @throw anything that Convert throws. If something throws, the tree
  *  that was built is freed.
  *
- *  @note The arcs are not marked: the search does not go back through the
- *  arc by which it reached a node, which is enough in a tree. So the
- *  graph can be converted again.
+ *  @note The conversion does not mark the arcs: the search does not go back
+ *  through the arc by which it reached a node, which is enough in a tree.
+ *  The acyclicity check leaves the `Test_Cycle` mark in the nodes and in the
+ *  arcs that it visited, and clears it when it starts: the graph can be
+ *  converted again.
  *  @note Performs an acyclicity check which adds O(V+E) overhead.
  *
  *  @see Tree_Node Target tree structure

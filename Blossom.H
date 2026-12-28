@@ -424,6 +424,9 @@ public:
  *
  *  @note Self-loops and parallel arcs are handled correctly. Self-loops are
  *        ignored as they cannot participate in a matching.
+ *  @note The filter must not read the cookies of the nodes, which hold
+ *        their indexes when it is asked; they are given back at the end.
+ *        See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  *  @par **Complexity**: Time @f$O(V^2 * E)@f$, Space @f$O(V + E)@f$.
  *

@@ -276,7 +276,10 @@ public:
  * assignment through a reference to Net_Graph, leaves it without its
  * network: update() then throws `std::domain_error`, and the auxiliary
  * network stays as it is, for free_aux_net(). A change of the order of
- * the nodes or of the arcs, as sort_nodes(), is not one.
+ * the nodes or of the arcs, as sort_nodes(), is not one. update() does not
+ * see a change of a capacity: it copies the flow of the auxiliary network,
+ * which kept the capacities of compute_aux_net(), and which may be above a
+ * capacity lowered since.
  *
  * @tparam NodeT Node type (must derive from Net_Cap_Node).
  * @tparam ArcT Arc type (must derive from Net_Arc).
@@ -381,6 +384,11 @@ public:
   }
 
   /** @brief Insert a new node with default info and specified capacity.
+   *
+   * If the information of the nodes has the type of the flows, as `int` and
+   * `int`, a call with a single number is ambiguous, for the number may be
+   * the information or the capacity: give the two, as in
+   * `insert_node(0, 7)`.
    *
    * @param cap Maximum flow capacity for this node.
    * @return Pointer to the newly created and inserted node.
@@ -651,7 +659,10 @@ public:
    *
    * @note Call update() after running max flow on the auxiliary network
    *       to transfer flow values back to this network, before any
-   *       change of this network: after one, update() refuses it.
+   *       change of this network. update() refuses it after a change of
+   *       the nodes or of the arcs that there are, but it does not see one
+   *       of a capacity, after which the flow that it copies may be above
+   *       the new capacity.
    */
   Aux_Net* compute_aux_net()
   {
@@ -759,6 +770,10 @@ public:
    *        its nodes and arcs were exchanged through a reference to
    *        Net_Graph: the auxiliary network, which points to them, no
    *        longer maps to it. Nothing is written then.
+   *
+   * @note A capacity of a node or of an arc that changed after
+   *       compute_aux_net() is not seen: free the auxiliary network and
+   *       compute it again after one.
    */
   void update()
   {

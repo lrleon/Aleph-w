@@ -433,7 +433,7 @@ namespace Aleph
    *  @throw std::bad_alloc if there is not enough memory
    *
    *  On an exception, nothing is left allocated and @p non_tree_arcs is
-   *  empty.
+   *  empty; but if @p g is a digraph or @p src is null, it is as it was.
    *
    *  @note O((V + E) log V) time for the V nodes and E arcs that @p src
    *        reaches. The traversal does not recurse, so that the tree can

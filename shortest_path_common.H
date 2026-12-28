@@ -724,7 +724,9 @@ public:
    *  @throw domain_error If the graph has not been painted or if node
    *         is not reachable from the start node.
    *
-   *  @note Time complexity: O(path_length)
+   *  @note Time complexity: that of the arcs of the nodes of the path, among
+   *        which the painted one is searched: O(E) for a path through nodes
+   *        of many arcs
    */
   typename Distance::Distance_Type
   get_distance(typename GT::Node* node)

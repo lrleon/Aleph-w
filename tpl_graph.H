@@ -383,14 +383,33 @@ namespace Aleph
         Probably `List_Graph` is the more versatile graph class of
         `Aleph-w` (\f$\aleph_\omega\f$). However, its versatility is at
         the expense of highest memory consumption. First, the internal
-        lists are double, not single. Second, for each arc, there is a
-        double linked list of arc references. This implicates that the
-        same arc information is duplicated in each involved node, the
-        source and the target one.
+        lists are double, not single. Second, each arc has a reference in
+        the list of each one of its nodes, the source and the target.
 
         At the contrary, in `List_Digraph` the arc references are not
-        stored in the target node. This fact could considerably save
-        memory.
+        stored in the target node, which saves 24 bytes for each arc that is
+        not a loop, where a pointer has 8, and what the allocator adds to them.
+
+        A graph read as a digraph
+        -------------------------
+
+        An arc of a `List_Graph` keeps its source and its target, as they
+        were given to `insert_arc()`. So a `List_Graph` also serves as a
+        digraph in which each node sees the arcs that arrive, which a
+        `List_Digraph` finds only among all its arcs:
+
+        - `get_num_arcs(p)` counts in \f$O(1)\f$ those that arrive and
+          those that leave together, a loop once;
+        - `In_Iterator<GT>(p)` and `in_degree<GT>(p)` give those that
+          arrive, and `Out_Iterator<GT>(p)` and `out_degree<GT>(p)` those
+          that leave, all through the arcs of `p` alone.
+
+        The drawback is the memory said above, and that the graph is still
+        not directed: an algorithm goes through its arcs in both directions,
+        unless it is one of digraphs, as `Bellman_Ford`, or it is given
+        `Out_Iterator` as its iterator, as `Dijkstra_Min_Paths` can. See "A
+        Graph Read as a Digraph" in README.md for what each algorithm does.
+        On the contrary, a `List_Digraph` does not serve as a graph.
 
         Performance
         -----------
@@ -551,7 +570,8 @@ namespace Aleph
           node from the graph and frees its memory. All the memory occupied
           by the arcs related to the node and the node itself is freed.
 
-          The method takes \f$O(1)\f$ on `List_Graph` objects and
+          The method takes \f$O(1 + d)\f$ on `List_Graph` objects, where
+          \f$d\f$ is the number of arcs of the node, and
           **\f$O(E)\f$ on `List_Digraph` objects**.
 
           @param[in] node to be removed and freed
@@ -1767,6 +1787,11 @@ namespace Aleph
       all the directed graph functionality through the generic Digraph
       template wrapper defined in graph-dry.H.
 
+      A node has only the arcs that leave it: those that arrive are found
+      among all the arcs, or with an `In_Arcs_Index`. If they are asked
+      often while the graph changes, a `List_Graph` read as a digraph gives
+      them at once, with more memory (see `List_Graph`).
+
       @tparam __Graph_Node The node type. Must be defined from
       the Graph_Node class, either by attribute inclusion,
       by derivation, or by a combination of both.
@@ -1932,6 +1957,17 @@ namespace Aleph
     auto get_current_arc() const
     {
       return get_curr();
+    }
+
+    /// get_current_arc() without its check: the current arc must exist. The
+    /// searches of shortest paths, as Dijkstra_Min_Paths, ask for it.
+    ///
+    /// \note Before 7.11.2 it was missing, and Dijkstra_Min_Paths and
+    /// AStar_Min_Path did not compile with Out_Iterator nor In_Iterator. The
+    /// second one takes only a graph of a type that is not directed.
+    typename GT::Arc * get_current_arc_ne() const noexcept
+    {
+      return get_curr_ne();
     }
 
     /// Return the connected node to `arc`. The result depends on iterator
@@ -2119,7 +2155,9 @@ namespace Aleph
       The functions on the arcs into a node that take the graph, as
       `in_arcs(g, p)` and `in_degree(g, p)`, tell a digraph at run time,
       also of an undirected type. To go through the arcs into many nodes
-      of a digraph, build an `In_Arcs_Index` once, in \f$O(V + E)\f$.
+      of a digraph, build an `In_Arcs_Index` once, in \f$O(V + E)\f$, or
+      use a graph that is not directed, whose nodes have them at hand (see
+      "A graph read as a digraph" in `List_Graph`).
 
       prev() and reset_last() exist only where the iterators of the graph
       move back: not on `List_SGraph` and `List_SDigraph`.
@@ -2740,10 +2778,11 @@ namespace Aleph
     return ret;
   }
 
-  /** Return the filtered incoming arcs of `p`.
+  /** Return the filtered arcs that go out of `p`.
 
         @param[in] p node pointer
         @param[in] sa arc filter
+        @return the arcs whose source is `p` that `sa` shows
 
         @ingroup Graphs
     */
@@ -3915,9 +3954,14 @@ namespace Aleph
         Paths on explict directed graphs
         --------------------------------
 
-        If the graph is directed (`List`Digraph`, `List_`SGraph` or
-        `Array_Graph`), then the class operates transparently and
-        equivalently than on non-directed graphs.
+        If the graph is directed (`List_Digraph`, `List_SDigraph` or
+        `Array_Digraph`), then the class operates as on non-directed
+        graphs. The methods that take a node search an arc from the last one
+        to it, and so follow the direction. Those that take an arc only ask
+        that it touches the end of the path: `append(arc)` with an arc that
+        arrives at the last node walks it backwards. Use
+        `append_directed()` and `insert_directed()` with the arcs that may
+        do so.
 
         Paths on implicit directed graphs
         ---------------------------------
@@ -4233,8 +4277,8 @@ namespace Aleph
           this, the outcoming arcs of the last node of path are examined
           until finding an arc linking `node`.
 
-          \note This method is exclusively for graphs non-directed treated
-          as directed.
+          \note It is for graphs non-directed treated as directed: on a
+          digraph, the methods without `directed` do the same.
 
           If the path is empty, the `node` becomes its first node.
 
@@ -4275,8 +4319,8 @@ namespace Aleph
           the source node of `arc` must match the current last node of
           a directed path.
 
-          \note This method is exclusively for graphs non-directed treated
-          as directed.
+          \note The method without `directed` takes also an arc that arrives at
+          the last node, and walks it backwards, on a digraph too.
 
           If the operation is successful, then `node` becomes the last node
           of the path.
@@ -4375,8 +4419,8 @@ namespace Aleph
           this, the outcoming arcs of `p` are examined until finding an arc
           `p --> first`, where `first` is the first node of the path.
 
-          \note This method is exclusively for graphs non-directed treated
-          as directed.
+          \note It is for graphs non-directed treated as directed: on a
+          digraph, the methods without `directed` do the same.
 
           If the path is empty, `p` becomes its first node.
 
@@ -4413,8 +4457,8 @@ namespace Aleph
           this, the target node of `arc` must be the current first node of
           a directed path.
 
-          \note This method is exclusively for graphs non-directed treated
-          as directed.
+          \note The method without `directed` takes also an arc that leaves the
+          first node, and walks it backwards, on a digraph too.
 
           @param[in] arc pointer
           @throw bad_alloc if there is no enough memory
@@ -4437,14 +4481,14 @@ namespace Aleph
       list.insert(Path_Desc(static_cast<Node *>(arc->src_node), arc));
     }
 
-    /// Return the first node of path; throws `overflow_error` if path
+    /// Return the first node of path; throws `underflow_error` if path
     /// is empty
     Node * get_first_node() const
     {
       return list.get_first().node;
     }
 
-    /// Return the last node of path; throws `overflow_error` if path
+    /// Return the last node of path; throws `underflow_error` if path
     /// is empty
     Node * get_last_node() const
     {
@@ -4453,14 +4497,14 @@ namespace Aleph
       return last_path_desc.node;
     }
 
-    /// Return the first arc of path; throws `overflow_error` if path
+    /// Return the first arc of path; throws `underflow_error` if path
     /// is empty
     Arc * get_first_arc() const
     {
       return list.get_first().arc;
     }
 
-    /// Return the last arc of a path; throws `overflow_error` if the path
+    /// Return the last arc of a path; throws `underflow_error` if the path
     /// is empty
     Arc * get_last_arc() const
     {
@@ -4473,7 +4517,14 @@ namespace Aleph
       return it.get_curr().arc;
     }
 
-    /// Return `true` if `this` is a cycle; throws if path is empty
+    /** @brief Whether the path ends where it starts.
+
+        So is that of a node alone, without any arc, and that which goes and
+        comes back by the same edge, which are no cycles of the graph.
+
+        @return `true` if the first node and the last one are the same.
+        @throw underflow_error if the path is empty
+    */
     [[nodiscard]] bool is_cycle() const
     {
       return get_first_node() == get_last_node();
@@ -4497,7 +4548,7 @@ namespace Aleph
     /** Remove the first node of a path
 
           \return pointer to the extracted node
-          \throw overflow_error if the path is empty
+          \throw underflow_error if the path is empty
       */
     Node * remove_first_node()
     {
@@ -5280,6 +5331,12 @@ namespace Aleph
         shows, and the arcs that the arc filter shows between two of
         them.
 
+        The filter of the arcs is asked after the nodes are copied. If the
+        copy maps the graphs (`cookie_map`), it finds in the cookies of the
+        nodes that were copied their images, not what they had: a filter
+        that reads the cookies of the ends of an arc must take them from
+        another place, or the copy be made without the mapping.
+
         The template parameters are:
         - `GT`: the graph type
         - `SN`: node filter
@@ -5443,8 +5500,9 @@ namespace Aleph
         Two graphs are equal if their nodes have the same infos and, between
         the nodes of each two infos, the arcs have the same infos, each one
         as many times, whatever the order in which the nodes and the arcs
-        went in. The infos of the nodes must be sortable, and those of the
-        arcs comparable with `==`. It takes
+        went in. In a graph that is not directed, the direction in which an
+        arc was inserted does not count either. The infos of the nodes must
+        be sortable, and those of the arcs comparable with `==`. It takes
         \f$O(V \lg V + E \lg V + E \lg E)\f$, and, for \f$k\f$ parallel arcs
         between two nodes, \f$O(k^2)\f$ comparisons of their infos.
 
@@ -5807,7 +5865,9 @@ namespace Aleph
      *  Removes all nodes and arcs from the copied graph and clears the mapping.
      *
      *  @throws none
-     *  @note Complexity: O(V + E)
+     *  @note Complexity: O(V + E) with lists of arcs. In an Array_Graph the
+     *        removal of an arc searches it in the arrays of its two nodes, so
+     *        that a node of d arcs may take O(d^2).
      *  @note Exception safety: noexcept.
      */
     void clear()

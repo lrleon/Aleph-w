@@ -100,6 +100,9 @@ namespace Aleph {
  *
  * @note The algorithm uses the `Spanning_Tree` control bit on nodes and arcs.
  *       These bits are reset at the beginning of the algorithm.
+ * @note The filter must not read the marks, the counters or the cookies of
+ *       the nodes and of the arcs: all of them are cleared before it is
+ *       asked. See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  * @note After execution, nodes and arcs in `tree` are mapped to their
  *       corresponding elements in `g` via cookies.
@@ -379,7 +382,7 @@ public:
  *       the search, the filter sees in the items that the tree does not have
  *       yet the cookies that they had before; or `nullptr` if the target was
  *       not empty, as what it had, to which they may point, is freed before
- *       the search.
+ *       the search: with a filter that reads the cookies, give a new target.
  * @note If the search throws, the target keeps the part of the tree that was
  *       built, which the cookies of the items that the search had taken lead
  *       to; those of the others are `nullptr`.

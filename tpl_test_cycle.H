@@ -47,14 +47,14 @@
 
 namespace Aleph {
 
-/** @brief Test whether a cycle is reachable from a given node.
+/** @brief Test whether a given node is in a cycle.
  *
  * The `Test_For_Cycle` class performs a depth-first search starting from a
  * specified source node to detect whether there exists any path that returns
  * to that source, forming a cycle.
  *
  * This is a *single-source* cycle detection algorithm. It only checks for
- * cycles reachable from the specified node. If the node is not part of any
+ * cycles that contain the specified node. If the node is not part of any
  * cycle, the algorithm returns `false`, even if the graph contains cycles
  * elsewhere.
  *
@@ -68,8 +68,9 @@ namespace Aleph {
  *
  * ## Complexity:
  *
- * - **Time:** O(V + E) where V is the number of nodes and E is the number
- *   of arcs reachable from the source node.
+ * - **Time:** O(V + E), for all the nodes and the arcs of the graph: the
+ *   search takes only those reachable from the source node, but the
+ *   `Test_Cycle` bit is cleared in all of them first.
  * - **Space:** O(V) for the stack of the search in the worst case; the
  *   search does not recurse, so that a long path does not overflow the
  *   call stack.
@@ -215,7 +216,7 @@ public:
    */
   Test_For_Cycle(SA arc_filter = SA()) : sa(arc_filter) { /* empty */ }
 
-  /** @brief Test whether a cycle is reachable from the given source node.
+  /** @brief Test whether the given source node is in a cycle.
    *
    * Performs a depth-first search starting from `src_node` to detect whether
    * there exists any path that returns to `src_node`, forming a cycle.
@@ -223,13 +224,14 @@ public:
    * @param[in] g Graph to search (not modified, but control bits are used).
    * @param[in] src_node Source node to start the search from.
    *
-   * @return `true` if a cycle reachable from `src_node` is found;
+   * @return `true` if a cycle that contains `src_node` is found, and not if
+   *         one is only reachable from it;
    *         `false` otherwise.
    *
    * @throw std::invalid_argument if `src_node` is `nullptr`.
    *
-   * @note This algorithm only verifies the *existence* of a cycle reachable
-   *       from `src_node`. It does not return the cycle itself or any
+   * @note This algorithm only verifies the *existence* of a cycle that
+   *       contains `src_node`. It does not return the cycle itself or any
    *       information about its composition.
    *
    * @note The algorithm uses the `Test_Cycle` control bit on both nodes and

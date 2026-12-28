@@ -1838,8 +1838,8 @@ struct FlowStatistics
 {
   Flow_Type total_flow{0};       ///< Total flow value
   Flow_Type total_capacity{0};   ///< Sum of all capacities
-  size_t num_saturated_arcs{0};  ///< Arcs with flow = capacity
-  size_t num_empty_arcs{0};      ///< Arcs with flow = 0
+  size_t num_saturated_arcs{0};  ///< Arcs with flow = capacity, also those of capacity 0
+  size_t num_empty_arcs{0};      ///< Arcs with flow = 0 and capacity > 0
   size_t num_partial_arcs{0};    ///< Arcs with 0 < flow < capacity
   double utilization{0.0};       ///< flow / capacity ratio
 
@@ -1887,7 +1887,9 @@ struct FlowStatistics
  *  @param net Network with flow values.
  *  @return FlowStatistics structure.
  *  @throws none
- *  @note Complexity: O(E) where E is the number of arcs.
+ *  @note Complexity: O(E), and O(S + E) in a network of several sources or
+ *        sinks, whose flow is that out of its S sources: an isolated node
+ *        is one of them.
  *  @note Thread safety: Thread-safe for read-only access.
  *  @note Exception safety: Basic guarantee.
  *

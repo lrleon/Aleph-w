@@ -78,9 +78,14 @@ namespace Aleph
             `bool operator()(Arc*)` returning true if the arc should be
             included. Defaults to `Dft_Show_Arc<GT>` which includes all arcs.
 
-      Time complexity:
-      - Standard version: O(n^2 * m) per iteration, O(n^4) for n^2 iterations
-      - Fast version (Karger-Stein): O(n^2 log^3 n)
+      Time complexity, for n nodes and m arcs:
+      - Standard version: each of the n - 2 contractions of an iteration
+        moves the arcs of the two nodes that it joins, all of them in the
+        worst case: from O(m) to O(n m) per iteration, of which there are
+        1.05 n^2 if their number is not given
+      - Fast version (Karger-Stein): O(n^2 log^3 n) if the contractions down
+        to n / sqrt(2) nodes cost O(n^2), as its authors take them, and never
+        less than O(m)
 
       Features:
       - Early termination when a cut of size 1 is found
@@ -99,7 +104,10 @@ namespace Aleph
       node and each arc has the cookie that it had on entry. The control
       bits, the states and the counters are not given back: each
       contraction resets them. The filter must not change a cookie, since
-      what it writes may not be given back, nor depend on one.
+      what it writes may not be given back, nor depend on one, nor on a
+      mark or a counter: the check that the graph is connected would see
+      other arcs than the contractions (see "What a filter may read" in
+      ITERATOR_FILTERS.md).
 
       @par Example: Finding minimum cut
       @code
@@ -638,7 +646,8 @@ namespace Aleph
     /** Compute minimum cut using Karger-Stein fast algorithm.
 
         This version uses the recursive Karger-Stein algorithm which has
-        better time complexity: O(n^2 log^3 n) vs O(n^4) for the standard.
+        better time complexity, since its iterations share the first
+        contractions, and few of them are enough: see the class.
 
         The algorithm is run O(log^2 n) times to achieve high probability
         of finding the true minimum cut.

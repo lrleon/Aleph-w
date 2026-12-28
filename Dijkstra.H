@@ -92,6 +92,11 @@ namespace Aleph
           `Min` the arcs to which it gives a cookie, and frees them by that
           mark, without calling the filter again; the mark stays.
 
+    @note The filter must not read the cookies of the nodes and of the arcs,
+          nor their `Spanning_Tree` mark, nor the `Min` mark of the arcs,
+          which the algorithm uses. See "What a filter may read" in
+          ITERATOR_FILTERS.md.
+
     @note With an integral `Distance_Type`, a tentative sum beyond `max()`
           does not throw by itself, since no distance that fits goes
           through it: `std::overflow_error` comes only when the distance

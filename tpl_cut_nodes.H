@@ -71,12 +71,24 @@
  *  ### Biconnected components
  *
  *  After calling `Compute_Cut_Nodes::cut_nodes()`, call `paint_subgraphs()`
- *  to colour each biconnected block, then `map_subgraph()` or
- *  `compute_blocks()` to extract mapped copies.
+ *  to colour what is left of the graph without its cut nodes, a colour
+ *  for each component, then `map_subgraph()` or `compute_blocks()` to
+ *  extract mapped copies. A component is a biconnected block without its cut
+ *  nodes, or a part of one, and may have cut nodes of its own: that of the
+ *  cycle 0-1-2-3 with a leaf at 0 is the path 1-2-3.
  *
- *  @note Both algorithms require an **undirected**, **connected** graph.
- *        A `std::domain_error` is thrown for digraphs.
- *  @note Complexity: O(V + E) time and O(V) extra space.
+ *  @note Both algorithms require an **undirected** graph. That of the
+ *        bridges throws `std::domain_error` for a digraph; that of the cut
+ *        nodes does not look, and what it finds in one means nothing. The
+ *        second one goes only through the component of the start; the first
+ *        one, through all of them.
+ *  @note Complexity: O(V + E) time and O(V) extra space to find the cut nodes
+ *        or the bridges. The copies of `map_subgraph()` and
+ *        `compute_blocks()` go again through the arcs of the end of each arc
+ *        that they copy: O(m^2) for m parallel arcs between two nodes.
+ *  @note The filter must not read the marks, the counters or the cookies of
+ *        the nodes and of the arcs: they are cleared, or used, while it is
+ *        asked. See "What a filter may read" in ITERATOR_FILTERS.md.
  *
  *  @see tpl_components.H Connected components
  *  @see tpl_graph_utils.H Low-level graph utilities (df<GT>, low<GT>)
@@ -125,19 +137,15 @@ The class template parameters are:
 - GT: the graph type.
 - SA: the arc filter for arc iterators.
 
-\note If you need to compute the cut graph using the
-map_cut_graph() method, then the arc filter class must
-overload the operator () (GT&, GT::Arc*).
-
 This class exports several operations with sequential
 dependencies:
 -# cut_nodes(): computes the cut nodes and inserts them into a
 list. The operator () on the class is a synonym for this method.
 -# paint_subgraphs(): "paints" the different components of the
 graph around the previously computed cut nodes. The routine
-returns the number of colors, one per component, that the graph
-has. The colors are placed in the counters associated with each
-node.
+returns the next free color: the colors go from 1 to the one before,
+one per component. They are placed in the counters associated with
+each node.
 -# map_subgraph(): obtains a mapped copy of a connected component
 associated with a given color.
 -# map_cut_graph(): obtains a mapped copy of the "cut graph";
@@ -145,10 +153,10 @@ that is, the one composed only of the cut nodes of the graph.
 This method also computes the cross arcs (those connecting a cut
 node with a connected block).
 
-If you want to execute everything at once, the compute_blocks()
-method is provided, which computes the cut nodes, paints the
-components, and calculates the mapped copies of the connected
-components as well as the cross arcs.
+After cut_nodes(), the compute_blocks() method does the others at
+once: it paints the components, if they are not, and calculates the
+mapped copies of the connected components and of the cut graph, as
+well as the cross arcs.
 
       @ingroup Graphs
    */
@@ -976,7 +984,7 @@ components as well as the cross arcs.
   public:
     /** @brief Constructor.
      *
-     *  @param[in] g   Undirected connected graph.
+     *  @param[in] g   Undirected graph, connected or not.
      *  @param[in] sa  Arc filter.
      */
     Compute_Bridges(const GT & g, SA sa = SA())
@@ -1065,10 +1073,10 @@ components as well as the cross arcs.
     }
   };
 
-  /** @brief Find all bridge edges in a connected undirected graph.
+  /** @brief Find all bridge edges in an undirected graph.
    *
    *  Convenience free function wrapping `Compute_Bridges<GT, SA>`.
-   *  A **bridge** is an arc whose removal disconnects the graph.
+   *  A **bridge** is an arc whose removal leaves one component more.
    *
    *  @code
    *  auto bridges = find_bridges(g, start_node);
@@ -1078,7 +1086,7 @@ components as well as the cross arcs.
    *
    *  @tparam GT   Graph type.
    *  @tparam SA   Arc filter.
-   *  @param[in] g      Undirected connected graph.
+   *  @param[in] g      Undirected graph, connected or not.
    *  @param[in] start  Starting node for the DFS.
    *  @param[in] sa     Arc filter.
    *  @return `DynList` of pointers to bridge arcs.

@@ -637,6 +637,7 @@ namespace Aleph {
    * @param[in] end End node (must be non-null and belong to `g`).
    * @return A `Path<GT>` describing the found path; an empty path if no path exists.
    * @throw bad_alloc If there is not enough memory.
+   * @note If `start` is `end`, the path is that node, and nothing is reset.
    *
    * @ingroup Graphs
    * @see find_path_depth_first(), test_for_path()
@@ -1821,7 +1822,18 @@ namespace Aleph {
     return list;
   }
 
-  /// @brief See `compute_cut_nodes(const GT & g, typename GT::Node * start)`.
+  /** @brief The cut nodes, from the first node of the graph.
+   *
+   * See `compute_cut_nodes(const GT & g, typename GT::Node * start)`.
+   *
+   * @tparam GT the graph type.
+   * @param[in] g the graph, which must have some node.
+   * @return the cut nodes.
+   * @throw range_error if the graph has no nodes, or `domain_error` if it is
+   *        a `List_SGraph`: it asks for the first one. Test the number of
+   *        nodes before, if it can be zero.
+   * @throw domain_error if `g` is a digraph.
+   */
   template <AlephGraph GT>
   DynList<typename GT::Node*> compute_cut_nodes(const GT & g)
   {
@@ -2073,8 +2085,12 @@ namespace Aleph {
   /** @brief Paint connected blocks around articulation points.
    *
    * Given a list of cut nodes (typically computed with compute_cut_nodes()),
-   * paints the graph so that each biconnected block around the cut nodes gets
-   * a distinct positive "color".
+   * paints with a distinct positive "color" each of the components that are
+   * left without all the cut nodes and that were joined to one of the list.
+   * The others keep color `0`, as a whole triangle, which has no cut nodes,
+   * or a component apart without them. A biconnected block of several cut nodes
+   * may be split among several colors: in the cycle 0-1-2-3 with a leaf at 0
+   * and another at 2, the nodes 1 and 3 have different ones.
    *
    * Color storage:
    * - Node colors are stored in `NODE_COUNTER(node)`.
@@ -2357,6 +2373,11 @@ namespace Aleph {
    * Builds a new digraph containing the same nodes as `g` and every arc
    * reversed.
    *
+   * The result is of the type `GT`, and it is directed also if that is a
+   * type of graph, as `List_Graph`, with a digraph behind it, or a graph that
+   * set_digraph() says to be one: each node has in its list only the arcs
+   * that leave it.
+   *
    * Side effects:
    * - Resets all node and arc control attributes via `g.reset_nodes()` and
    *   `g.reset_arcs()`.
@@ -2417,6 +2438,11 @@ namespace Aleph {
    * `SA`.
    *
    * Nodes are always preserved (including isolated nodes).
+   *
+   * The attributes of the nodes and of the arcs are reset, and the nodes
+   * mapped, before the filter is asked, as invert_digraph() says: a filter
+   * must not read a control bit, a counter or a cookie. The type of the
+   * result is as there too.
    *
    * @ingroup Graphs
    */
