@@ -2620,7 +2620,7 @@ private:
   /// Update neighbor n of the old triangle ot to point to a new triangle nt.
   static void remap_adj(Array<Tri> &tris, const size_t ot, const size_t nt)
   {
-    for (const unsigned long nb : tris(ot).adj)
+    for (const size_t nb : tris(ot).adj)
       {
         if (nb == NONE)
           continue;
@@ -2750,7 +2750,7 @@ public:
         FixedQueue<size_t> frontier(ntris_before + 1);
         frontier.put(ti);
         while (not frontier.is_empty())
-          for (const size_t ct = frontier.get(); unsigned long nb : tris(ct).adj)
+          for (const size_t ct = frontier.get(); const size_t nb : tris(ct).adj)
             {
               if (nb == NONE or nb >= ntris_before or not tris(nb).alive or is_bad(nb))
                 continue;
@@ -7185,8 +7185,8 @@ private:
         sx += v(i).get_x();
         sy += v(i).get_y();
       }
-    return {sx / Geom_Number(static_cast<long>(v.size())),
-            sy / Geom_Number(static_cast<long>(v.size()))};
+    return {sx / Geom_Number(static_cast<long>(v.size())), // long-interop: mpq_class takes one
+            sy / Geom_Number(static_cast<long>(v.size()))}; // long-interop: mpq_class takes one
   }
 
   [[nodiscard]] static SupportPoint support(const Array<Point> &p,
@@ -9738,7 +9738,7 @@ class ShortestPathInPolygon
         const size_t cur = queue.remove_first();
         if (cur == dst)
           break;
-        for (unsigned long nb : tris(cur).adj)
+        for (const size_t nb : tris(cur).adj)
           if (nb != NONE and parent(nb) == NONE)
             {
               parent(nb) = cur;
@@ -9874,7 +9874,7 @@ public:
           int sc = 0;
           bool found[3] = {false, false, false};
           for (int a = 0; a < 3; ++a)
-            for (unsigned long b : tris(sleeve(i + 1)).v)
+            for (const size_t b : tris(sleeve(i + 1)).v)
               if (tris(sleeve(i)).v[a] == b)
                 {
                   found[a] = true;
@@ -10809,7 +10809,7 @@ public:
     pts.reserve(n + 1);
     for (size_t i = 0; i <= n; ++i)
       pts.append(quadratic(p0, p1, p2,
-                           Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n))));
+                           Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n)))); // long-interop: mpq_class takes one
     return pts;
   }
 
@@ -10825,7 +10825,7 @@ public:
     pts.reserve(n + 1);
     for (size_t i = 0; i <= n; ++i)
       pts.append(cubic(p0, p1, p2, p3,
-                       Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n))));
+                       Geom_Number(static_cast<long>(i)) / Geom_Number(static_cast<long>(n)))); // long-interop: mpq_class takes one
     return pts;
   }
 

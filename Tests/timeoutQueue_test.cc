@@ -9,6 +9,9 @@
  */
 
 # include <gtest/gtest.h>
+# include <algorithm>
+# include <cstdint>
+# include <limits>
 # include <stdexcept>
 # include <atomic>
 # include <chrono>
@@ -89,6 +92,7 @@ public:
 
   TestEvent(const Time& t) : Event(t) {}
   TestEvent(const Time& t, function<void()> cb) : Event(t), callback(move(cb)) {}
+  TestEvent(const time_t sec, const long nsec, const string& name) : Event(sec, nsec, name) {}
 
   void EventFct() override
   {
@@ -314,6 +318,40 @@ TEST(TimeoutQueueTest, GetAbsoluteTime)
   EXPECT_EQ(event_time.tv_nsec, t.tv_nsec);
 
   delete event;
+}
+
+// An event may also be built with the seconds and the nanoseconds of its
+// time. The seconds are a time_t, as in a timespec: in a long of 32 bits,
+// those from 2038 on did not fit
+TEST(TimeoutQueueTest, EventFromSecondsAndNanoseconds)
+{
+  constexpr time_t Max = numeric_limits<time_t>::max();
+  for (const time_t sec : {time_t(0), time_t(1), time_t(0x7fffffff),
+                           static_cast<time_t>(min<int64_t>(Max, 0x80000000ll)),
+                           static_cast<time_t>(min<int64_t>(Max, 4102444800ll)), Max})
+    for (const long nsec : {0l, 1l, NSEC - 1l})
+      {
+        TestEvent event(sec, nsec, "from seconds");
+        EXPECT_EQ(event.getAbsoluteTime().tv_sec, sec);
+        EXPECT_EQ(event.getAbsoluteTime().tv_nsec, nsec);
+        EXPECT_EQ(event.get_name(), "from seconds");
+        EXPECT_EQ(event.get_execution_status(), TimeoutQueue::Event::Out_Queue);
+      }
+}
+
+// The milliseconds that time_plus_msec() adds carry to the seconds
+TEST(TimeoutQueueTest, TimePlusMillisecondsCarriesToTheSeconds)
+{
+  const Time start = {100, 999'000'000};
+  const struct { int msec; time_t sec; long nsec; } cases[] =
+    {{0, 100, 999'000'000}, {1, 101, 0}, {999, 101, 998'000'000}, {1000, 101, 999'000'000},
+     {1001, 102, 0}, {2'147'483'647, 100 + 2'147'483 + 1, 646'000'000}};
+  for (const auto & [msec, sec, nsec] : cases)
+    {
+      const Time end = time_plus_msec(start, msec);
+      EXPECT_EQ(end.tv_sec, sec) << msec;
+      EXPECT_EQ(end.tv_nsec, nsec) << msec;
+    }
 }
 
 // =============================================================================

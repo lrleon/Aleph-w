@@ -50,10 +50,13 @@
 # ifndef TPL_TREAPRK_H
 # define TPL_TREAPRK_H
 
+# include <cstddef>
 # include <limits>
 # include <type_traits>
 # include <ah-random.H>
 # include <ahFunction.H>
+# include <tpl_binNodeUtils.H>
+# include <tpl_binNodeXt.H>
 # include <tpl_binTreeOps.H>
 # include <treapNode.H>
 # include <ah-errors.H>
@@ -67,7 +70,7 @@ class TreapRkNode_Data
 {
   unsigned long priority;
 
-  unsigned long count;
+  size_t count;
 
 public:
 
@@ -83,7 +86,7 @@ public:
 
   unsigned long & getPriority() noexcept { return priority; }
 
-  unsigned long & getCount() noexcept { return count; }
+  size_t & getCount() noexcept { return count; }
 
   void reset() noexcept { count = 1; }
 };
@@ -382,115 +385,18 @@ public:
 
 private:
 
-  // The insertions and the removal compare on the way down and link,
-  // count or rotate on the way back, so a comparison that throws leaves
-  // the tree as it was
-  bool insert(Node *& root, Node * p) noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    if (root == Node::NullPtr)
-      {
-        root = p;
-        return true;
-      }
+  // If a comparison of these throws, the tree is left as it was
 
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        if (insert(LLINK(root), p))
-          {
-            ++COUNT(root);
-            if (PRIO(LLINK(root)) < PRIO(root) )
-              root = rotate_to_right_xt(root);
-
-            return true;
-          }
-      }
-    else if (cmp(rk, pk))
-      {
-        if (insert(RLINK(root), p))
-          {
-            ++COUNT(root);
-            if (PRIO(RLINK(root)) < PRIO(root) )
-              root = rotate_to_left_xt(root);
-
-            return true;
-          }
-      }
-
-    return false;
-  }
-
-  // Search or insert p. Return p if KEY(p) is not in the tree;
-  // otherwise, it returns a pointer to a node containing KEY(p)
+  // Insert p, or give the node that already has its key
   Node * search_or_insert(Node *& root, Node * p)
     noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return root = p;
-
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        Node * ret = search_or_insert(LLINK(root), p);
-        if (ret == p) // insertion done?
-          { // yes ==> increase counter and perhaps rotate
-            ++COUNT(root);
-            if (PRIO(LLINK(root)) < PRIO(root))
-              root = rotate_to_right_xt(root);
-
-            assert(PRIO(root) <= PRIO(LLINK(root)) and
-                   PRIO(root) <= PRIO(LLINK(root)));
-          }
-
-        return ret;
-      }
-    if (cmp(rk, pk))
-      {
-        Node * ret = search_or_insert(RLINK(root), p);
-        if (ret == p) // insertion done?
-          { // yes ==> increase counter and perhaps rotate
-            ++COUNT(root);
-            if (PRIO(RLINK(root)) < PRIO(root))
-              root = rotate_to_left_xt(root);
-
-            assert(PRIO(root) <= PRIO(LLINK(root)) and
-                   PRIO(root) <= PRIO(LLINK(root)));
-          }
-
-        return ret;
-      }
-
-    assert(PRIO(root) <= PRIO(LLINK(root)) and PRIO(root) <= PRIO(LLINK(root)));
-
-    return root;
+    return search_or_insert_above_xt(root, p, cmp, goes_above_by_priority(p));
   }
 
-  // Return p; root could be modified
   Node * insert_dup(Node *& root, Node * p) noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return root = p;
-
-    const Key & pk = KEY(p);
-    const Key & rk = KEY(root);
-    if (cmp(pk, rk))
-      {
-        insert_dup(LLINK(root), p);
-        ++COUNT(root);
-        if (PRIO(LLINK(root)) < PRIO(root))
-          root = rotate_to_right_xt(root);
-      }
-    else
-      {
-        insert_dup(RLINK(root), p);
-        ++COUNT(root);
-        if (PRIO(RLINK(root)) < PRIO(root))
-          root = rotate_to_left_xt(root);
-      }
-
-    return p;
+    return insert_dup_above_xt(root, p, cmp, goes_above_by_priority(p));
   }
 
 public:
@@ -516,7 +422,7 @@ public:
 
     PRIO(p) = r.get();
 
-    return insert(tree_root, p) ? p : nullptr;
+    return search_or_insert(tree_root, p) == p ? p : nullptr;
   }
 
   /** @brief Insert a node in the tree.
@@ -577,51 +483,17 @@ public:
 
 private:
 
-  static Node * join_exclusive(Node * t1, Node * t2) noexcept
+  static Node * join_subtrees(Node * t1, Node * t2) noexcept
   {
-    if (t1 == Node::NullPtr)
-      return t2;
-
-    if (t2 == Node::NullPtr)
-      return t1;
-
-    if (PRIO(t1) < PRIO(t2))
-      {
-        COUNT(t1) += COUNT(t2);
-        RLINK(t1) = join_exclusive(RLINK(t1), t2);
-        return t1;
-      }
-    COUNT(t2) += COUNT(t1);
-    LLINK(t2) = join_exclusive(t1, LLINK(t2) );
-    return t2;
+    return join_by_priority(t1, t2, count_absorbed<Node>);
   }
+
 
   Node * remove(Node *& root, const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
   {
-    if (root == Node::NullPtr)
-      return Node::NullPtr;
-
-    Node * ret_val;
-    const Key & rk = KEY(root);
-    if (cmp(key, rk))
-      ret_val = remove(LLINK(root), key);
-    else if (cmp(rk, key))
-      ret_val = remove(RLINK(root), key);
-    else
-      {
-        ret_val = root;
-        root = join_exclusive(LLINK(root), RLINK(root) );
-
-        return ret_val;
-      }
-
-    if (ret_val == Node::NullPtr)
-      return Node::NullPtr;
-
-    --COUNT(root);
-
-    return ret_val;
+    return take_out_key_xt(root, key, cmp, join_subtrees);
   }
+
 
 public:
 
@@ -638,25 +510,22 @@ public:
   Node * remove(const Key & key) noexcept(nothrow_compare_v<Compare, Key>)
   {
     Node * ret_val = remove(tree_root, key);
-    if (ret_val == Node::NullPtr)
-      return nullptr;
-
-    ret_val->reset();
-
-    return ret_val;
+    return ret_val == Node::NullPtr ? nullptr : ret_val;
   }
 
   /** Remove from the treap all the keys between  inorder position `beg`
       and `end`.
 
-      @param[in] beg beggining inorder position
-      @param[in] end ending inorder position
+      @param[in] beg inorder position of the first key to remove
+      @param[in] end inorder position of the last one, which is removed
+      too
       @return a pointer to a tree root containing all the removed nodes
-      @throw range_error if the range is invalid
+      @throw range_error if `beg > end`, or if `end` is not the position of
+      a key; then the treap is left as it was
   */
   Node * remove(const size_t beg, const size_t end)
   {
-    ah_range_error_if(beg > end or end > COUNT(tree_root)) << "remove of TreapRk out of range";
+    ah_range_error_if(beg > end or end >= COUNT(tree_root)) << "remove of TreapRk out of range";
 
     Node * before_beg, * after_end, * aux;
 
@@ -665,7 +534,7 @@ public:
     split_pos_rec(ret_val, end + 1, aux, after_end);
     split_pos_rec(aux, beg, before_beg, ret_val);
 
-    tree_root = join_exclusive(before_beg, after_end);
+    tree_root = join_subtrees(before_beg, after_end);
 
     return ret_val;
   }
@@ -674,18 +543,9 @@ private:
 
   static Node * remove_pos(Node *& root, const size_t pos) noexcept
   {
-    if (pos == COUNT(LLINK(root)))
-      {
-        Node * ret_val = root;
-        root = join_exclusive(LLINK(ret_val), RLINK(ret_val));
-        return ret_val;
-      }
-
-    --COUNT(root);
-    if (pos < COUNT(LLINK(root)))
-      return remove_pos(LLINK(root), pos);
-    return remove_pos(RLINK(root), pos - COUNT(LLINK(root)) - 1);
+    return take_out_pos_xt(root, pos, join_subtrees);
   }
+
 
 public:
 
@@ -730,13 +590,17 @@ public:
       does not modify the tree, so it is left as it was.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
+      Up to 7.11 it was an `int`.
 
       @ingroup Trees
    */
-  std::pair<int, Node*> position(const Key & key) const
+  std::pair<std::ptrdiff_t, Node*> position(const Key & key) const
     noexcept(nothrow_compare_copy_v<Compare, Key>)
   {
-    std::pair<int, Node*> ret_val;
+    std::pair<std::ptrdiff_t, Node*> ret_val;
 
     ret_val.first = BinTreeXt_Operation<Node, Compare>(cmp).
       inorder_position(tree_root, key, ret_val.second);
@@ -776,11 +640,15 @@ public:
       does not modify the tree, so it is left as it was.
       @note It is `noexcept` only if the comparison and its copy cannot
       throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
+      Up to 7.11 it was an `int`.
      */
-  std::pair<int, Node*> find_position(const Key & key) const
+  std::pair<std::ptrdiff_t, Node*> find_position(const Key & key) const
     noexcept(nothrow_compare_copy_v<Compare, Key>)
   {
-    std::pair<int, Node*> r(-2, nullptr);
+    std::pair<std::ptrdiff_t, Node*> r(-2, nullptr);
 
     r.first = BinTreeXt_Operation <Node, Compare>(cmp) .
       find_position(tree_root, key, r.second);
@@ -799,8 +667,8 @@ public:
       @param[out] t2 tree with keys greater than `key`
       @return `true` if tree was split; that is if `key` is not in the
       tree. Otherwise, if `key` is in the tree, `false` is returned
-      @throws anything that the comparison throws; every comparison comes
-      before the first change, so the three trees are left as they were.
+      @throws anything that the comparison throws; then the three trees
+      are left as they were.
       @note It is `noexcept` only if the comparison cannot throw, so that
       what it throws reaches the caller.
   */
@@ -812,18 +680,18 @@ public:
 
    /** @brief Split the tree according to a key that could be in the tree
 
-      `split_dup(key, t1, t2)` splits the tree according to `key` in two
-      trees `t1` which contains the key lesser than `key` and `t2` which
-      contains the keys greater or equal than `key`. It splits with the
-      comparison criteria of the tree, which links the nodes of `t1` and
-      `t2` in its order: their criteria must order as it does, or their
-      searches may not find the keys that they hold.
+      `split_key_dup(key, t1, t2)` splits the tree according to `key` in
+      two trees `t1` which contains the keys lesser or equal than `key`
+      and `t2` which contains the keys greater than `key`. It splits with
+      the comparison criteria of the tree, which links the nodes of `t1`
+      and `t2` in its order: their criteria must order as it does, or
+      their searches may not find the keys that they hold.
 
       @param[in] key for splitting
-      @param[out] t1 resulting tree with the keys lesser than `key`
-      @param[out] t2 resulting tree with the keys greater or equal than `key`
-      @throws anything that the comparison throws; every comparison comes
-      before the first change, so the three trees are left as they were.
+      @param[out] t1 resulting tree with the keys lesser or equal than `key`
+      @param[out] t2 resulting tree with the keys greater than `key`
+      @throws anything that the comparison throws; then the three trees
+      are left as they were.
       @note It is `noexcept` only if the comparison cannot throw, so that
       what it throws reaches the caller.
   */
@@ -849,35 +717,20 @@ private:
 
   void join_dup(Node *& t1, Node * t2) noexcept
   {
-    if (t2 == Node::NullPtr)
-      return;
-
-    Node * l = LLINK(t2), * r = RLINK(t2);
-    t2->reset();
-    insert_dup(t1, t2);  // insert_dup modifies t1 by reference
-    join_dup(t1, l);
-    join_dup(t1, r);
+    take_apart(t2, [&] (Node * p) { insert_dup(t1, p); });
   }
+
 
   void join(Node *& t1, Node * t2, Node *& dup) noexcept
   {
-    if (t2 == Node::NullPtr)
-      return;
-
-    Node * l = LLINK(t2), * r = RLINK(t2);
-    t2->reset();
-  ins:
-    const bool inserted = insert(t1, t2);
-    if (not inserted)
-      {
-        Node * removed = remove(t1, KEY(t2));
-        removed->reset();
-        insert_dup(dup, removed);
-        goto ins;
-      }
-    join(t1, l, dup);
-    join(t1, r, dup);
+    // if a key is in both trees, that of t2 stays and that of t1 goes to dup
+    take_apart(t2, [&] (Node * p)
+               {
+                 while (search_or_insert(t1, p) != p)
+                   insert_dup(dup, remove(t1, KEY(p)));
+               });
   }
+
 
 public:
 
@@ -937,7 +790,7 @@ public:
   */
   void join_exclusive(Gen_Treap_Rk & t) noexcept
   {
-    tree_root = join_exclusive(tree_root, t.tree_root);
+    tree_root = join_subtrees(tree_root, t.tree_root);
     t.tree_root = Node::NullPtr;
   }
 
@@ -953,12 +806,14 @@ public:
 
     mutable Gen_Treap_Rk * tree_ptr;
     mutable Node *         curr;
-    mutable int            curr_pos;
+    mutable std::ptrdiff_t curr_pos;
 
-    static constexpr int Pos_Not_Current     = -1;
-    static constexpr int Pos_Empty_Container = -2;
-    static constexpr int Pos_Not_Updated     = -3;
-    static constexpr int Pos_Out_Of_Range    = std::numeric_limits<int>::min();
+    static constexpr std::ptrdiff_t Pos_Not_Current     = -1;
+    static constexpr std::ptrdiff_t Pos_Before_First    = -1;
+    static constexpr std::ptrdiff_t Pos_Empty_Container = -2;
+    static constexpr std::ptrdiff_t Pos_Not_Updated     = -3;
+    static constexpr std::ptrdiff_t Pos_Out_Of_Range    =
+      std::numeric_limits<std::ptrdiff_t>::min();
 
   private:
 
@@ -992,17 +847,18 @@ public:
                                                  tree_ptr->cmp);
     }
 
-    // A position that an int cannot hold is past the end of every tree
-    // whose positions it holds: it is kept as Pos_Out_Of_Range, the least
-    // int, a negative position, which has no node either, and from which
-    // next_ne() would take some 2^31 steps to leave the negative ones, as
-    // next_ne() goes to it from the greatest int. Converting it would drop
-    // its high bits and could give a position with a node
-    static int saturated_pos(const size_t pos) noexcept
+    // A position that a std::ptrdiff_t cannot hold is past the end of
+    // every tree: it is kept as Pos_Out_Of_Range, the least
+    // std::ptrdiff_t, a negative position, which has no node either, and
+    // from which next_ne() would take some 2^63 steps to leave the
+    // negative ones, as next_ne() goes to it from the greatest
+    // std::ptrdiff_t. Converting it would give a negative position, or
+    // with a size_t wider than it a position with a node
+    static std::ptrdiff_t saturated_pos(const size_t pos) noexcept
     {
       constexpr auto max_pos =
-        static_cast<size_t>(std::numeric_limits<int>::max());
-      return pos < max_pos ? static_cast<int>(pos) : Pos_Out_Of_Range;
+        static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+      return pos < max_pos ? static_cast<std::ptrdiff_t>(pos) : Pos_Out_Of_Range;
     }
 
     // A position outside [0, size()) has no node: past the end it comes
@@ -1057,8 +913,8 @@ public:
 
         @param[in] __tree the tree to iterate
         @param[in] pos inorder position; at size() or past it, the
-        iterator is at the end, without current node, even if an int
-        cannot hold it.
+        iterator is at the end, without current node, even if a
+        std::ptrdiff_t cannot hold it.
     */
     Iterator(const Gen_Treap_Rk & __tree, const size_t pos) noexcept
       : tree_ptr(&const_cast<Gen_Treap_Rk&>(__tree)),
@@ -1097,7 +953,7 @@ public:
     {
       curr = nullptr;
       curr_pos = (is_container_empty() ? Pos_Empty_Container :
-                  COUNT(tree_ptr->getRoot()) - 1);
+                  static_cast<std::ptrdiff_t>(COUNT(tree_ptr->getRoot())) - 1);
     }
 
     /// Put the iterator in the end state
@@ -1120,7 +976,7 @@ public:
     void reset_to_key(const Key & key)
       noexcept(noexcept(tree_ptr->find_position(key)))
     {
-      std::pair<int, Node*> p = tree_ptr->find_position(key);
+      const auto p = tree_ptr->find_position(key);
       curr = nullptr;
       curr_pos = p.first;
     }
@@ -1143,8 +999,8 @@ public:
     /** Put the iterator on the inorder position `pos`.
 
         @param[in] pos inorder position; at size() or past it, the
-        iterator is at the end, without current node, even if an int
-        cannot hold it.
+        iterator is at the end, without current node, even if a
+        std::ptrdiff_t cannot hold it.
     */
     void reset_to_pos(const size_t pos) noexcept
     {
@@ -1182,22 +1038,37 @@ public:
       return get_curr_ne();
     }
 
-    /** return the position of current node
+    /** Return the inorder position of the iterator.
 
-	    @return current position
-	    @throw underflow_error if the iterator has not current node
-	    after a `prev()` operation
-	    @throw overflow_error if the iterator has not current node
-	    after a `next()` operation
-	 */
+        At the end, after the last key, it is the number of keys of the
+        tree: 0 in an empty tree, as in an iterator built by default,
+        which has no tree.
+
+        @return the position, from 0 to the number of keys.
+        @throws std::underflow_error if the iterator is before the first
+        key, where prev() from the first key leaves it.
+        @throws std::range_error if the iterator is past the end, where
+        next_ne() from the end or reset_to_pos() past it leave it.
+        @throws anything that the comparison throws while it computes the
+        position of a node that the iterator was put on, as reset_to_node()
+        does.
+    */
     size_t get_current_position() const
     {
+      if (tree_ptr == nullptr)
+        return 0;
+
       if (not pos_updated())
         update_pos();
 
-      ah_range_error_if(curr_pos < -1) << "TreapRk iterator has not current";
+      if (curr_pos == Pos_Empty_Container)
+        return 0;
 
-      ah_range_error_if(curr_pos > COUNT(tree_ptr->getRoot())) << "TreapRk iterator has not current";
+      ah_underflow_error_if(curr_pos == Pos_Before_First)
+        << "TreapRk iterator is before the first key";
+      ah_range_error_if(curr_pos < 0 or
+                        curr_pos > static_cast<std::ptrdiff_t>(COUNT(tree_ptr->getRoot())))
+        << "TreapRk iterator is past the end";
 
       return curr_pos;
     }
@@ -1234,14 +1105,16 @@ public:
     /** Move the iterator one position forward, without the check of
         next().
 
-        Past the end it goes on to positions without node. It adds 1 as an
-        unsigned: from the greatest int, which a position given near it
-        reaches past the end, it goes to Pos_Out_Of_Range, the least int,
-        instead of overflowing.
+        Past the end it goes on to positions without node; from the end of
+        an empty tree, to 1. It adds 1 as an unsigned: from the greatest
+        std::ptrdiff_t, which a position given near it reaches past the end,
+        it goes to Pos_Out_Of_Range, the least std::ptrdiff_t, instead of
+        overflowing.
     */
     void next_ne() noexcept
     {
-      curr_pos = static_cast<int>(static_cast<unsigned>(curr_pos) + 1u);
+      curr_pos = curr_pos == Pos_Empty_Container ? 1 :
+        static_cast<std::ptrdiff_t>(static_cast<size_t>(curr_pos) + 1u);
       curr = nullptr;
     }
 

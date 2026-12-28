@@ -50,12 +50,15 @@
 
 # include <ctime>
 # include <climits>
+# include <cstddef>
 # include <type_traits>
 # include <utility>
 # include <ah-random.H>
 # include <ahUtils.H>
 # include <ahFunction.H>
 # include <tpl_randNode.H>
+# include <tpl_binNodeUtils.H>
+# include <tpl_binNodeXt.H>
 # include <tpl_binTreeOps.H>
 # include <ah-errors.H>
 # include <ah-concepts.H>
@@ -113,8 +116,11 @@ namespace Aleph
       constructor or of set_seed(), it draws them from a
       Gsl_Compatible_Rng, the Mersenne Twister (mt19937) with the numbers
       of the one of GSL, which it used before: for a seed, the trees are
-      the same. random_source() gives the source, which can be asked for
-      a SplitMix64 with a seed.
+      the same, up to the first insertion that is refused because its key
+      is already there. It draws also for the nodes below that key, which
+      it did not before 7.12.0, and the insertions that come next give
+      other trees, as random as those. random_source() gives the source,
+      which can be asked for a SplitMix64 with a seed.
 
       @par Example:
       @code
@@ -168,117 +174,30 @@ namespace Aleph
     Random_Source r;
     Compare cmp;
 
-    // The insertions and the removal compare on the way down, the split of
-    // an insertion at the root included, and link or count on the way
-    // back, so a comparison that throws leaves the tree as it was
-    Node * random_insert(Node *root, Node *p)
-      noexcept(nothrow_compare_copy_v<Compare, Key>)
+    // A new node takes the root of a tree of n nodes with probability
+    // 1/(n + 1), as any other of the n + 1 that there will be
+    auto goes_above_at_random() noexcept
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      // Prefetch children to reduce memory latency
-      __builtin_prefetch(LLINK(root));
-      __builtin_prefetch(RLINK(root));
-
-      const size_t n = COUNT(root); // a long has 32 bits on Windows
-      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
-          return BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p);
-
-      Node *result;
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      if (cmp(pk, rk)) // KEY(p) < KEY(root)
+      return [this] (Node *q) noexcept
         {
-          result = random_insert(LLINK(root), p);
-          if (result != Node::NullPtr) // p was inserted
-            {
-              LLINK(root) = result;
-              ++COUNT(root);
-              return root;
-            }
-        }
-      else if (cmp(rk, pk)) // KEY(p) > KEY(root)
-        {
-          result = random_insert(RLINK(root), p);
-          if (result != Node::NullPtr) // p was inserted
-            {
-              RLINK(root) = result;
-              ++COUNT(root);
-              return root;
-            }
-        }
-
-      return Node::NullPtr; // duplicated key ==> no insertion
+          const size_t n = COUNT(q); // a long has 32 bits on Windows
+          return r.uniform_int_ne(n + 1) == n;
+        };
     }
 
-    Node * random_insert_dup(Node *root, Node *p)
-      noexcept(nothrow_compare_copy_v<Compare, Key>)
-    {
-      if (root == Node::NullPtr)
-        return p;
+    // If a comparison of these throws, the tree is left as it was
 
-      // Prefetch children to reduce memory latency
-      __builtin_prefetch(LLINK(root));
-      __builtin_prefetch(RLINK(root));
-
-      const size_t n = COUNT(root); // a long has 32 bits on Windows
-      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
-          return BinTreeXt_Operation<Node, Compare>(cmp).insert_dup_root(root, p);
-
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      if (cmp(pk, rk)) // KEY(p) < KEY(root)
-        LLINK(root) = random_insert_dup(LLINK(root), p);
-      else
-        RLINK(root) = random_insert_dup(RLINK(root), p);
-
-      ++COUNT(root);
-
-      return root;
-    }
-
+    // Insert p, or give the node that already has its key
     Node * random_search_or_insert(Node *& root, Node *p)
       noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
-      if (root == Node::NullPtr)
-        return root = p;
+      return search_or_insert_above_xt(root, p, cmp, goes_above_at_random());
+    }
 
-      // Prefetch children to reduce memory latency
-      if (LLINK(root) != Node::NullPtr)
-        __builtin_prefetch(LLINK(root));
-      if (RLINK(root) != Node::NullPtr)
-        __builtin_prefetch(RLINK(root));
-
-      const size_t n = COUNT(root); // a long has 32 bits on Windows
-      if (const size_t rn = r.uniform_int_ne(n + 1); rn == n) [[unlikely]]
-        {
-          if (BinTreeXt_Operation<Node, Compare>(cmp).insert_root(root, p) != Node::NullPtr)
-            return p;
-
-          return searchInBinTree<Node, Compare>(root, KEY(p), cmp);
-        }
-
-      const Key & pk = KEY(p);
-      const Key & rk = KEY(root);
-      if (cmp(pk, rk))
-        {
-          Node *ret = random_search_or_insert(LLINK(root), p);
-          if (ret == p)
-            ++COUNT(root);
-
-          return ret;
-        }
-      if (cmp(rk, pk))
-        {
-          Node *ret = random_search_or_insert(RLINK(root), p);
-          if (ret == p)
-            ++COUNT(root);
-
-          return ret;
-        }
-
-      return root; // key == root: found existing
+    Node * random_insert_dup(Node *& root, Node *p)
+      noexcept(nothrow_compare_copy_v<Compare, Key>)
+    {
+      return insert_dup_above_xt(root, p, cmp, goes_above_at_random());
     }
 
   public:
@@ -480,16 +399,10 @@ namespace Aleph
     Node * insert(Node *p) noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
       assert(p != Node::NullPtr);
-      assert((LLINK(p) == Node::NullPtr) and (RLINK(p) == Node::NullPtr));
+      assert(LLINK(p) == Node::NullPtr and (RLINK(p) == Node::NullPtr));
       assert(COUNT(p) == 1);
 
-      Node *result = random_insert(tree_root, p);
-      if (result == Node::NullPtr)
-        return nullptr;
-
-      tree_root = result; // the new root, which is p only now and then
-
-      return p;
+      return random_search_or_insert(tree_root, p) == p ? p : nullptr;
     }
 
     /** @brief Insert a node in the tree.
@@ -508,68 +421,34 @@ namespace Aleph
     Node * insert_dup(Node *p) noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
       assert(p != Node::NullPtr);
-      assert((LLINK(p) == Node::NullPtr) and (RLINK(p) == Node::NullPtr));
+      assert((LLINK(p) == Node::NullPtr) and RLINK(p) == Node::NullPtr);
       assert(COUNT(p) == 1);
 
-      tree_root = random_insert_dup(tree_root, p);
-
-      return p;
+      return random_insert_dup(tree_root, p);
     }
 
   private:
     Node * random_join_exclusive(Node *tl, Node *tr) noexcept
     {
-      if (tl == Node::NullPtr)
-        return tr;
-
-      if (tr == Node::NullPtr)
-        return tl;
-
-      const size_t & m = COUNT(tl);
-      const size_t & n = COUNT(tr);
-      if (const size_t rn = 1 + r.uniform_int_ne(m + n); rn <= m)
-        { // left subtree wins
-          COUNT(tl) += COUNT(tr);
-          RLINK(tl) = random_join_exclusive(RLINK(tl), tr);
-          return tl;
-        }
-      COUNT(tr) += COUNT(tl);
-      LLINK(tr) = random_join_exclusive(tl, LLINK(tr));
-      return tr;
+      // each root is chosen in proportion to the nodes of its tree
+      return join_choosing(tl, tr, [this] (Node *s, Node *g) noexcept
+                           { return 1 + r.uniform_int_ne(COUNT(s) + COUNT(g)) <= COUNT(s); },
+                           count_absorbed<Node>);
     }
+
+    // To take out a node, whose subtrees are then joined at random
+    auto join_at_random() noexcept
+    {
+      return [this] (Node *tl, Node *tr) noexcept { return random_join_exclusive(tl, tr); };
+    }
+
 
     Node * random_remove(Node *& root, const Key & key)
       noexcept(nothrow_compare_v<Compare, Key>)
     {
-      if (root == Node::NullPtr)
-        return Node::NullPtr;
-
-      Node *ret_val;
-      const Key & rk = KEY(root);
-      if (cmp(key, rk))
-        {
-          ret_val = random_remove(LLINK(root), key);
-          if (ret_val != Node::NullPtr)
-            --COUNT(root);
-
-          return ret_val;
-        }
-      if (cmp(rk, key))
-        {
-          ret_val = random_remove(RLINK(root), key);
-          if (ret_val != Node::NullPtr)
-            --COUNT(root);
-
-          return ret_val;
-        }
-
-      // key was found
-      ret_val = root;
-      root = random_join_exclusive(LLINK(root), RLINK(root));
-      ret_val->reset();
-
-      return ret_val;
+      return take_out_key_xt(root, key, cmp, join_at_random());
     }
+
 
   public:
     /** @brief Remove a key from the tree
@@ -669,13 +548,16 @@ namespace Aleph
         does not modify the tree, so it is left as it was.
         @note It is `noexcept` only if the comparison and its copy cannot
         throw, so that what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
 
         @ingroup Trees
     */
-    std::pair<long, Node *> position(const Key & key) const
+    std::pair<std::ptrdiff_t, Node *> position(const Key & key) const
       noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
-      std::pair<long, Node *> ret_val;
+      std::pair<std::ptrdiff_t, Node *> ret_val;
       ret_val.first = BinTreeXt_Operation<Node, Compare>(cmp).
           inorder_position(tree_root, key, ret_val.second);
 
@@ -714,11 +596,14 @@ namespace Aleph
         does not modify the tree, so it is left as it was.
         @note It is `noexcept` only if the comparison and its copy cannot
         throw, so that what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    std::pair<long, Node *> find_position(const Key & key) const
+    std::pair<std::ptrdiff_t, Node *> find_position(const Key & key) const
       noexcept(nothrow_compare_copy_v<Compare, Key>)
     {
-      std::pair<long, Node *> r(-2, nullptr);
+      std::pair<std::ptrdiff_t, Node *> r(-2, nullptr);
 
       r.first = BinTreeXt_Operation<Node, Compare>(cmp).
           find_position(tree_root, key, r.second);
@@ -729,19 +614,9 @@ namespace Aleph
   private:
     Node * remove_pos(Node *& root, const size_t pos) noexcept
     {
-      if (pos == COUNT(LLINK(root)))
-        {
-          Node *ret_val = root;
-          root = random_join_exclusive(LLINK(ret_val), RLINK(ret_val));
-          return ret_val;
-        }
-
-      --COUNT(root);
-      if (pos < COUNT(LLINK(root)))
-        return remove_pos(LLINK(root), pos);
-      else
-        return remove_pos(RLINK(root), pos - COUNT(LLINK(root)) - 1);
+      return take_out_pos_xt(root, pos, join_at_random());
     }
+
 
   public:
     /** Remove the key at inorder position `i`
@@ -767,8 +642,8 @@ namespace Aleph
         @param[out] t2 tree with keys greater than `key`
         @return `true` if tree was split; that is if `key` is not in the
         tree. Otherwise, if `key` is in the tree, `false` is returned
-        @throws anything that the comparison throws; every comparison comes
-        before the first change, so the three trees are left as they were.
+        @throws anything that the comparison throws; then the three trees
+        are left as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
@@ -780,16 +655,16 @@ namespace Aleph
 
     /** @brief Split the tree according to a key that could be in the tree
 
-        `split_dup(key, t1, t2)` splits the tree according to `key` in
-        two trees `t1` which contains the key lesser than `key` and
-        `t2` which contains the keys greater or equal than `key`. It
+        `split_key_dup(key, t1, t2)` splits the tree according to `key` in
+        two trees `t1` which contains the keys lesser or equal than `key` and
+        `t2` which contains the keys greater than `key`. It
         splits with the comparison criteria of the tree.
 
         @param[in] key for splitting
-        @param[out] t1 resulting tree with the keys lesser than `key`
-        @param[out] t2 resulting tree with the keys greater or equal than `key`
-        @throws anything that the comparison throws; every comparison comes
-        before the first change, so the three trees are left as they were.
+        @param[out] t1 resulting tree with the keys lesser or equal than `key`
+        @param[out] t2 resulting tree with the keys greater than `key`
+        @throws anything that the comparison throws; then the three trees
+        are left as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
@@ -820,88 +695,82 @@ namespace Aleph
     }
 
   private:
-    Node * random_join(Node *t1, Node *t2, Node *& dup)
+    // Put p as the root of a tree. If dup is not null, a key cannot be
+    // repeated: the node of the tree that has that of p goes to dup
+    void put_as_root(Node *& root, Node *p, Node **dup)
     {
-      if (t1 == Node::NullPtr)
-        return t2;
-
-      if (t2 == Node::NullPtr)
-        return t1;
-
-      Node *ret = Node::NullPtr;
-      const size_t m = COUNT(t1);
-      const size_t n = COUNT(t2);
-      if (const size_t rn = 1 + r.uniform_int_ne(m + n); rn <= m)
-        { // root of t1 wins
-          Node *l = LLINK(t1), *r = RLINK(t1);
-          t1->reset();
-        t1_wins:
-          ret = insert_root_xt(t2, t1, cmp);
-          if (ret != Node::NullPtr)
-            {
-              LLINK(ret) = random_join(LLINK(ret), l, dup);
-              RLINK(ret) = random_join(RLINK(ret), r, dup);
-              COUNT(ret) = COUNT(LLINK(ret)) + 1 + COUNT(RLINK(ret));
-            }
-          else
-            {
-              dup = random_insert_dup(dup, random_remove(t2, KEY(t1)));
-              goto t1_wins;
-            }
-        }
+      if (dup == nullptr)
+        insert_dup_root_xt(root, p, cmp);
       else
-        { // root of t2 wins
-          Node *l = LLINK(t2), *r = RLINK(t2);
-          t2->reset();
-        t2_wins:
-          ret = insert_root_xt(t1, t2, cmp);
-          if (ret != Node::NullPtr)
-            {
-              LLINK(ret) = random_join(l, LLINK(ret), dup);
-              RLINK(ret) = random_join(r, RLINK(ret), dup);
-              COUNT(ret) = COUNT(LLINK(ret)) + 1 + COUNT(RLINK(ret));
-            }
-          else
-            {
-              dup = random_insert_dup(dup, random_remove(t1, KEY(t2)));
-              goto t2_wins;
-            }
-        }
-
-      return ret;
+        while (insert_root_xt(root, p, cmp) == Node::NullPtr)
+          random_insert_dup(*dup, random_remove(root, KEY(p)));
     }
 
-    Node * random_join(Node *t1, Node *t2)
+    /* Join t1 and t2, whose keys may be mixed, in a random tree.
+
+       The root is that of one of the two trees, chosen at random in
+       proportion to their nodes. The other tree is split by its key, and
+       then two smaller joins are left: that of what both trees have before
+       the root, and that of what they have after it.
+
+       Each task is one of those joins, and the link where it hangs. The
+       count of a node is not known until its two joins are made, because
+       repeated keys leave the tree. So a node is also a task: to be counted.
+       It waits under its joins, since the last task noted down is the first
+       one made.
+    */
+    Node * random_join(Node *t1, Node *t2, Node **dup)
     {
-      if (t1 == Node::NullPtr)
-        return t2;
+      struct Task
+      {
+        Node *t1; // join it with t2 ...
+        Node *t2;
+        Node **link; // ... and hang it here; if null, count t1
+      };
 
-      if (t2 == Node::NullPtr)
-        return t1;
+      Node *root = Node::NullPtr;
+      SmallVector<Task, Bin_Tree_Depth_Bound> tasks;
+      tasks.append({t1, t2, &root});
 
-      Node *ret = Node::NullPtr;
-      const size_t & m = COUNT(t1);
-      const size_t & n = COUNT(t2);
-      const size_t total = m + n;
-      if (const size_t rn = 1 + r.uniform_int_ne(total); rn <= m)
-        { // root of t1 wins
-          Node *l = LLINK(t1), *r = RLINK(t1);
-          t1->reset();
-          ret = insert_dup_root_xt(t2, t1, cmp);
-          LLINK(ret) = random_join(LLINK(ret), l);
-          RLINK(ret) = random_join(RLINK(ret), r);
+      while (not tasks.is_empty())
+        {
+          const auto [a, b, link] = tasks.remove_last();
+          if (link == nullptr)
+            {
+              COUNT(a) = COUNT(LLINK(a)) + 1 + COUNT(RLINK(a));
+              continue;
+            }
+
+          if (a == Node::NullPtr or b == Node::NullPtr)
+            {
+              *link = a == Node::NullPtr ? b : a;
+              continue;
+            }
+
+          const size_t m = COUNT(a), n = COUNT(b);
+          const bool a_wins = 1 + r.uniform_int_ne(m + n) <= m;
+          Node *top = a_wins ? a : b;
+          Node *other = a_wins ? b : a;
+
+          Node *l = LLINK(top), *g = RLINK(top);
+          top->reset();
+          put_as_root(other, top, dup); // now top has the two parts of other
+          *link = top;
+
+          tasks.append({top, Node::NullPtr, nullptr});
+          if (a_wins)
+            {
+              tasks.append({RLINK(top), g, &RLINK(top)});
+              tasks.append({LLINK(top), l, &LLINK(top)});
+            }
+          else
+            {
+              tasks.append({g, RLINK(top), &RLINK(top)});
+              tasks.append({l, LLINK(top), &LLINK(top)});
+            }
         }
-      else
-        { // root of t2 wins
-          Node *l = LLINK(t2), *r = RLINK(t2);
-          t2->reset();
-          ret = insert_dup_root_xt(t1, t2, cmp);
-          LLINK(ret) = random_join(l, LLINK(ret));
-          RLINK(ret) = random_join(r, RLINK(ret));
-        }
 
-      COUNT(ret) = total;
-      return ret;
+      return root;
     }
 
   public:
@@ -924,7 +793,7 @@ namespace Aleph
     */
     void join(Gen_Rand_Tree & t, Gen_Rand_Tree & dup) noexcept
     {
-      tree_root = random_join(tree_root, t.tree_root, dup.tree_root);
+      tree_root = random_join(tree_root, t.tree_root, &dup.tree_root);
       t.tree_root = Node::NullPtr;
     }
 
@@ -944,7 +813,7 @@ namespace Aleph
     */
     void join_dup(Gen_Rand_Tree & t) noexcept
     {
-      tree_root = random_join(tree_root, t.tree_root);
+      tree_root = random_join(tree_root, t.tree_root, nullptr);
       t.tree_root = Node::NullPtr;
     }
 

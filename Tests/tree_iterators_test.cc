@@ -474,6 +474,85 @@ namespace
       }
   }
 
+  /// get_pos() of the iterator of a set of `T` with `Compare` where it has
+  /// no current key: at the end it is the number of keys, also 0 in an
+  /// empty set; before the first key, where prev() leaves it, it throws
+  /// underflow_error; and past the end, where next_ne() from the end
+  /// leaves it, range_error. Only the iterators with prev() go to those two
+  /// places.
+  template <class T, class Compare>
+  void expect_the_position_without_current_key()
+  {
+    using Set = typename T::template Set_With<Compare>;
+
+    for (const size_t n : {0, 1, 3})
+      {
+        SCOPED_TRACE("a set of " + std::to_string(n) + " keys");
+        Set set;
+        for (size_t i = 0; i < n; ++i)
+          set.insert(static_cast<int>(i));
+
+        typename Set::Iterator it(set);
+        EXPECT_EQ(it.get_pos(), 0u) << "built on the set";
+        it.reset_first();
+        EXPECT_EQ(it.get_pos(), 0u) << "with reset_first()";
+        it.reset_last();
+        EXPECT_EQ(it.get_pos(), n == 0 ? 0 : n - 1) << "with reset_last()";
+        it.reset_first();
+        for (size_t i = 0; i < n; ++i)
+          it.next();
+        EXPECT_EQ(it.get_pos(), n) << "past the last key with next()";
+
+        auto cit = std::as_const(set).get_it();
+        cit.end();
+        EXPECT_EQ(cit.get_pos(), n) << "the constant set, with end()";
+
+        it.end();
+        EXPECT_FALSE(it.has_curr());
+        const typename Set::Iterator copy = it; // before any get_pos()
+        EXPECT_EQ(it.get_pos(), n) << "with end()";
+        EXPECT_EQ(it.get_pos(), n) << "with end(), asked again";
+        EXPECT_EQ(copy.get_pos(), n) << "a copy made at the end";
+        it.reset_first();
+        EXPECT_EQ(it.get_pos(), 0u) << "with reset_first() from the end";
+
+        if (n > 0)
+          {
+            it.reset_last();
+            it.next(); // without asking for the position of the last key
+            EXPECT_EQ(it.get_pos(), n) << "with next() from the last key";
+          }
+
+        if constexpr (requires { it.prev(); })
+          {
+            it.end();
+            it.next_ne();
+            EXPECT_FALSE(it.has_curr());
+            EXPECT_THROW((void) it.get_pos(), std::range_error)
+              << "past the end with next_ne()";
+
+            if (n > 0)
+              {
+                it.reset_first();
+                it.prev();
+                EXPECT_FALSE(it.has_curr());
+                EXPECT_THROW((void) it.get_pos(), std::underflow_error)
+                  << "before the first key with prev()";
+                EXPECT_THROW(it.prev(), std::underflow_error);
+                it.next_ne();
+                EXPECT_EQ(it.get_pos(), 0u) << "back from before the first";
+                EXPECT_TRUE(it.has_curr());
+              }
+          }
+
+        if constexpr (std::is_default_constructible_v<typename Set::Iterator>)
+          {
+            typename Set::Iterator none;
+            EXPECT_EQ(none.get_pos(), 0u) << "built by default";
+          }
+      }
+  }
+
   /// A set of the type `Set` gives its keys in order through its iterator
   /// and through a range for, also as a constant.
   template <class Set>
@@ -510,6 +589,54 @@ namespace
   }
 }
 
+// The position at the last node and at the end takes to count the tree, with
+// size(), whose recursion exhausted the call stack on a tree as deep as a list
+TEST(InfixIterator, CountsATreeAsDeepAsAList)
+{
+  using Node = BinNode<int>;
+  constexpr size_t n = 1000000;
+  enum class Shape { Left, Right, Zigzag, Left_With_Leaves };
+
+  for (const Shape shape : {Shape::Left, Shape::Right, Shape::Zigzag,
+                            Shape::Left_With_Leaves})
+    {
+      SCOPED_TRACE("shape " + std::to_string(static_cast<int>(shape)));
+      Node_Pool<Node> pool;
+      Node * leaf = Node::NullPtr;
+      Node * root = Node::NullPtr;
+      for (size_t i = 0; i < n; ++i)
+        {
+          Node * p = pool.make(static_cast<int>(i));
+          if (shape == Shape::Left_With_Leaves)
+            {
+              if (i % 2 == 1) // the next node takes it
+                {
+                  leaf = p;
+                  continue;
+                }
+              LLINK(p) = root;
+              RLINK(p) = leaf;
+            }
+          else if (shape == Shape::Left or (shape == Shape::Zigzag and i % 2))
+            LLINK(p) = root;
+          else
+            RLINK(p) = root;
+          root = p;
+        }
+      // the last leaf hangs from no node
+      const size_t count = shape == Shape::Left_With_Leaves ? n - 1 : n;
+
+      BinNodeInfixIterator<Node> it(root);
+      it.end();
+      EXPECT_EQ(it.get_pos(), count) << "at the end";
+      it.reset_last();
+      EXPECT_EQ(it.get_pos(), count - 1) << "at the last node";
+      it.next();
+      EXPECT_FALSE(it.has_curr());
+      EXPECT_EQ(it.get_pos(), count) << "past the last node";
+    }
+}
+
 // With greater, the iterator of Splay_Tree_Rk visited 1 node of 5; with
 // the keys 1, 2, 2, 2 and 3, it visited 3
 TYPED_TEST(TreeIterators, VisitsEveryNodeOnceInTheOrderOfTheComparison)
@@ -544,6 +671,16 @@ TYPED_TEST(TreeIterators, TheIteratorOfTheSetThrowsWithoutCurrentKey)
 {
   expect_no_current_key_throws<TypeParam, Aleph::less<int>>();
   expect_no_current_key_throws<TypeParam, Aleph::greater<int>>();
+}
+
+// Over Avl_Tree_Rk, Rb_Tree_Rk and Treap_Rk, get_pos() threw range_error at
+// the end of an empty set, where the others give 0, and before the first
+// key Avl_Tree_Rk and Rb_Tree_Rk gave the greatest size_t. After end(), the
+// trees without rank gave 0 with any number of keys
+TYPED_TEST(TreeIterators, TheSetGivesItsPositionWithoutCurrentKey)
+{
+  expect_the_position_without_current_key<TypeParam, Aleph::less<int>>();
+  expect_the_position_without_current_key<TypeParam, Aleph::greater<int>>();
 }
 
 // The iterator finds its node by its inorder position, which a search does

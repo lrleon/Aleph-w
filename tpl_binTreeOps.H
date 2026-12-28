@@ -42,6 +42,7 @@
 # ifndef TPL_BINTREEOPS_H
 # define TPL_BINTREEOPS_H
 
+# include <cstddef>
 # include <tpl_binNodeUtils.H>
 # include <tpl_binNodeXt.H>
 # include <ah-concepts.H>
@@ -170,24 +171,13 @@ namespace Aleph
     [[nodiscard]] Node * insert(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return root = p;
+      Node *&link = Aleph::link_of_key(root, KEY(p), cmp);
+      if (link != Node::NullPtr)
+        return Node::NullPtr; // the key is already in the tree
 
-      if (cmp(KEY(p), KEY(root))) // p < root
-        {
-          if (LLINK(root) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(LLINK(root));
-          return insert(LLINK(root), p);
-        }
-      if (cmp(KEY(root), KEY(p))) // p > root
-        {
-          if (RLINK(root) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(RLINK(root));
-          return insert(RLINK(root), p);
-        }
-
-      return Node::NullPtr; // Repeated key ==> no insertion
+      return link = p;
     }
+
 
     /** @brief Insert a node `p` in a binary search tree
 
@@ -206,20 +196,9 @@ namespace Aleph
     Node * insert_dup(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return root = p;
-
-      if (cmp(KEY(p), KEY(root))) // p < root
-        {
-          if (LLINK(root) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(LLINK(root));
-          return insert_dup(LLINK(root), p);
-        }
-
-      if (RLINK(root) != Node::NullPtr) [[likely]]
-        __builtin_prefetch(RLINK(root));
-      return insert_dup(RLINK(root), p);
+      return Aleph::link_for_dup_key(root, KEY(p), cmp) = p;
     }
+
 
     /** @brief Search or insert a node in a binary search tree.
 
@@ -239,59 +218,15 @@ namespace Aleph
     Node * search_or_insert(Node *& r, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (r == Node::NullPtr)
-        return r = p;
+      Node *&link = Aleph::link_of_key(r, KEY(p), cmp);
+      if (link == Node::NullPtr)
+        link = p;
 
-      if (cmp(KEY(p), KEY(r))) // p < root
-        {
-          if (LLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(LLINK(r));
-          return search_or_insert(LLINK(r), p);
-        }
-      if (cmp(KEY(r), KEY(p))) // p > root
-        {
-          if (RLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(RLINK(r));
-          return search_or_insert(RLINK(r), p);
-        }
-
-      return r; // key found
+      return link; // p, or the node that already had its key
     }
 
-  private:
-    // It compares on the way down and links on the way back, so a
-    // comparison that throws leaves the tree as it was
-    bool split_key_rec_helper(Node *root, const Key & key, Node *& ts, Node *& tg)
-      noexcept(nothrow_compare_v<Cmp, Key>)
-    {
-      if (root == Node::NullPtr)
-        {
-          ts = tg = Node::NullPtr;
-          return true;
-        }
 
-      if (cmp(key, KEY(root))) // ¿key < KEY(root)?
-        {
-          if (split_key_rec_helper(LLINK(root), key, ts, LLINK(root)))
-            {
-              tg = root;
-              return true;
-            }
-          return false;
-        }
-
-      if (cmp(KEY(root), key)) // ¿key > KEY(root)?
-        if (split_key_rec_helper(RLINK(root), key, RLINK(root), tg))
-          {
-            ts = root;
-            return true;
-          }
-
-      return false;
-    }
-
-  public:
-    /** @brief Split recursively according to a key.
+    /** @brief Split according to a key.
 
         `split_key_rec(root, key, ts, tg)` splits the tree with `root` in
         two trees `t1` which contain the keys lesser than `key` and `t2`
@@ -314,40 +249,12 @@ namespace Aleph
     bool split_key_rec(Node *& root, const Key & key, Node *& ts, Node *& tg)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      const bool ret = split_key_rec_helper(root, key, ts, tg);
+      const bool ret = Aleph::split_key_rec_helper(root, key, ts, tg, cmp);
       if (ret)
         root = Node::NullPtr;
       return ret;
     }
 
-  private:
-    // It compares on the way down and links on the way back, so a
-    // comparison that throws leaves the tree as it was
-    void split_key_dup_rec_helper(Node *root, const typename Node::key_type & key,
-                             Node *& ts, Node *& tg)
-      noexcept(nothrow_compare_v<Cmp, Key>)
-    {
-      if (root == Node::NullPtr)
-        { // Key is not in tree ==> split will succeed
-          ts = tg = Node::NullPtr;
-          return;
-        }
-
-      // root goes to the tree of its side, over the split of its child that
-      // can hold keys of both sides
-      if (cmp(KEY(root), key)) // KEY(root) < key: root goes to ts
-        {
-          split_key_dup_rec_helper(RLINK(root), key, RLINK(root), tg);
-          ts = root;
-        }
-      else // key <= KEY(root): root goes to tg
-        {
-          split_key_dup_rec_helper(LLINK(root), key, ts, LLINK(root));
-          tg = root;
-        }
-    }
-
-  public:
     /** @brief Split a tree according to a key value
 
         `split_key_dup_rec(root, key, ts, tg)` splits according to `key
@@ -368,7 +275,7 @@ namespace Aleph
                            Node *& ts, Node *& tg)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      split_key_dup_rec_helper(root, key, ts, tg);
+      Aleph::split_key_dup_rec_helper(root, key, ts, tg, cmp);
       root = Node::NullPtr;
     }
 
@@ -386,21 +293,19 @@ namespace Aleph
     [[nodiscard]] Node * remove(Node *& root, const Key & key)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return Node::NullPtr;
+      Node *&link = Aleph::link_of_key(root, key, cmp);
+      if (link == Node::NullPtr)
+        return Node::NullPtr; // the key is not in the tree
 
-      if (cmp(key, KEY(root))) // ¿key < KEY(root)?
-        return remove(LLINK(root), key);
-      if (cmp(KEY(root), key)) // ¿key > KEY(root)?
-        return remove(RLINK(root), key);
+      // what stays of the subtree hangs in the place of the removed node
+      Node *removed = link;
+      link = Aleph::join_exclusive(LLINK(removed), RLINK(removed));
 
-      Node *ret_val = root;
-      root = join_exclusive(LLINK(root), RLINK(root));
+      removed->reset();
 
-      ret_val->reset();
-
-      return ret_val;
+      return removed;
     }
+
 
     /** @brief Insert the node `p` as the root of a binary search tree
 
@@ -458,7 +363,8 @@ namespace Aleph
 
         @param[in] t1 root of first tree
         @param[in] t2 root of second tree
-        @param[out] dup root of tree where the duplicated keys will be put
+        @param[in,out] dup root of tree where the duplicated keys will be
+        put, also those that it already has
         @return a pointer to the resulting root of tree
         @pre The comparison does not throw; if it does, the program ends
         (`std::terminate()`).
@@ -468,30 +374,39 @@ namespace Aleph
     */
     [[nodiscard]] Node * join_preorder(Node *t1, Node *t2, Node *& dup) noexcept
     {
-      if (t2 == Node::NullPtr)
-        return t1;
+      // Each task is a subtree of t2 whose nodes are to be moved, in preorder
+      SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+      tasks.append(t2);
 
-      Node *l = LLINK(t2);
-      Node *r = RLINK(t2);
+      while (not tasks.is_empty())
+        {
+          Node *p = tasks.remove_last();
+          if (p == Node::NullPtr)
+            continue;
 
-      if (insert(t1, t2) == Node::NullPtr)
-        insert(dup, t2);
+          // its subtrees are noted down before it moves, since it leaves them
+          tasks.append(RLINK(p));
+          tasks.append(LLINK(p));
+          p->reset();
 
-      join_preorder(t1, l, dup);
-      join_preorder(t1, r, dup);
+          if (insert(t1, p) == Node::NullPtr)
+            (void) insert_dup(dup, p); // its key was already in t1
+        }
 
       return t1;
     }
 
+
     /** @brief Fast union of two binary search trees
 
         `join(t1, t2, dup)` joins the nodes of `t1` with the nodes
-        of `t2`. The duplicated keys of `t2` are copied in the binary
-        search tree `dup`.
+        of `t2`. If a key is in both trees, its node of `t2` goes to the
+        binary search tree `dup`.
 
         @param[in] t1 root of first tree
         @param[in] t2 root of second tree
-        @param[out] dup tree where the duplicated keys of t2 are put
+        @param[in,out] dup tree where the duplicated keys of t2 are put,
+        also those that it already has
         @return pointer to the root of resulting join
         @pre The comparison does not throw; if it does, the program ends
         (`std::terminate()`).
@@ -501,31 +416,50 @@ namespace Aleph
     */
     [[nodiscard]] Node * join(Node *t1, Node *t2, Node *& dup) noexcept
     {
-      if (t1 == Node::NullPtr)
-        return t2;
+      // Each task is a subtree of t1 and the link of the result that has the
+      // subtree with which it is joined. Its root becomes the root there, over
+      // what that link had, split by its key; and its two subtrees are two new
+      // tasks, each one with the side of the split that has its range of keys.
+      struct Task
+      {
+        Node *source;
+        Node **link;
+      };
 
-      if (t2 == Node::NullPtr)
-        return t1;
+      Node *root = t2;
+      SmallVector<Task, Bin_Tree_Depth_Bound> tasks;
+      tasks.append({t1, &root});
 
-      Node *l = LLINK(t1);
-      Node *r = RLINK(t1);
-
-      t1->reset();
-
-      while (insert_root(t2, t1) == Node::NullPtr)
+      while (not tasks.is_empty())
         {
-          Node *p = remove(t1, KEY(t1));
+          const auto [p, link] = tasks.remove_last();
+          if (p == Node::NullPtr)
+            continue; // nothing to join: what the link had stays
 
-          assert(p != Node::NullPtr);
+          Node *&target = *link;
+          if (target == Node::NullPtr)
+            {
+              target = p; // the whole subtree goes there as it is
+              continue;
+            }
 
-          insert(dup, p);  // Insert the removed node, not t1
+          Node *l = LLINK(p);
+          Node *r = RLINK(p);
+          p->reset();
+
+          // If the key is also in the other tree, its nodes there go to dup,
+          // and p takes their place: with that key in the root, l and r go
+          // each to its side
+          while (insert_root(target, p) == Node::NullPtr)
+            (void) insert_dup(dup, remove(target, KEY(p)));
+
+          tasks.append({r, &RLINK(target)});
+          tasks.append({l, &LLINK(target)});
         }
 
-      LLINK(t2) = join(l, LLINK(t2), dup);
-      RLINK(t2) = join(r, RLINK(t2), dup);
-
-      return t2;
+      return root;
     }
+
 
     /** @brief Split a binary search tree according to a key.
 
@@ -601,47 +535,26 @@ namespace Aleph
 
     /** @brief Insert a node as root in a binary search tree.
 
-        This version first inserts `p` as a leaf of a tree. Then `p` is rotated
-        until the root.
+        The result is that of inserting `p` as a leaf and rotating it up to the
+        root.
 
         @param[in] root of tree
         @param[in] p pointer to the node to insert
         @return pointer to `p` if `p->get_key()` is not in the
         tree. Otherwise the function returns `Node::NullPtr`
-        @throws anything that the comparison throws; it compares on the way
-        down and rotates on the way back, so the tree is left as it was.
+        @throws anything that the comparison throws; the split compares
+        before it changes the tree, so the tree is left as it was.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     Node * insert_root_rec(Node *root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p; /* insertion in an empty tree */
-
-      if (cmp(KEY(p), KEY(root)))
-        { /* insert in the left subtree */
-          Node *left_branch = insert_root_rec(LLINK(root), p);
-          if (left_branch == Node::NullPtr)
-            return Node::NullPtr;
-
-          LLINK(root) = left_branch;
-          root = rotate_to_right(root);
-        }
-      else if (cmp(KEY(root), KEY(p)))
-        { /* insert in the right subtree */
-          Node *right_branch = insert_root_rec(RLINK(root), p);
-          if (right_branch == Node::NullPtr)
-            return Node::NullPtr;
-
-          RLINK(root) = right_branch;
-          root = rotate_to_left(root);
-        }
-      else
-        return Node::NullPtr; /* duplicated key */
-
-      return root;
+      // To insert p as a leaf and to rotate it up to the root gives the same
+      // tree as to split by its key and to put p over both parts
+      return insert_root(root, p);
     }
+
 
     /** @brief Search and eventually insert `p` as root in a binary search
         tree
@@ -650,46 +563,20 @@ namespace Aleph
         @param[in] p pointer to the node to eventually insert
         @return if `p` is inserted, then it returns `p`; otherwise, it
         returns a pointer to the tree node containing to `p->get_key()`
-        @throws anything that the comparison throws; it compares on the way
-        down and rotates on the way back, so the tree is left as it was.
+        @throws anything that the comparison throws; the split compares
+        before it changes the tree, so the tree is left as it was.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     Node * search_or_insert_root_rec(Node *root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p; // insertion in an empty tree
+      if (insert_root(root, p) != Node::NullPtr)
+        return p;
 
-      if (cmp(KEY(p), KEY(root)))
-        { // insert in the left subtree
-          Node *left_branch = search_or_insert_root_rec(LLINK(root), p);
-          if (left_branch == p) // Was there insertion?
-            {
-              LLINK(root) = left_branch;
-              root = rotate_to_right(root);
-
-              return p;
-            }
-
-          return left_branch; // no la hubo
-        }
-      if (cmp(KEY(root), KEY(p)))
-        { // insert in the right subtree
-          Node *right_branch = search_or_insert_root_rec(RLINK(root), p);
-          if (right_branch == p) //Was there insertion?
-            {
-              RLINK(root) = right_branch;
-              root = rotate_to_left(root);
-
-              return p;
-            }
-
-          return right_branch; // no la hubo
-        }
-
-      return root;
+      return searchInBinTree(root, KEY(p), cmp); // the node that has the key
     }
+
   };
 
 
@@ -734,35 +621,18 @@ namespace Aleph
         modify the tree, and `p` is written only when `key` is found.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on
+        64-bit Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
 
         @ingroup Trees
     */
-    long inorder_position(Node *r, const Key & key, Node *& p)
+    std::ptrdiff_t inorder_position(Node *r, const Key & key, Node *& p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      assert(COUNT(Node::NullPtr) == 0);
-
-      if (r == Node::NullPtr)
-        return -1;
-
-      if (this->cmp(key, KEY(r)))
-        {
-          if (LLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(LLINK(r));
-          return inorder_position(LLINK(r), key, p);
-        }
-      if (this->cmp(KEY(r), key))
-        {
-          if (RLINK(r) != Node::NullPtr) [[likely]]
-            __builtin_prefetch(RLINK(r));
-          long ret = inorder_position(RLINK(r), key, p);
-          if (ret != -1)
-            return ret + COUNT(LLINK(r)) + 1;
-          return ret;
-        }
-      p = r;
-      return COUNT(LLINK(r));
+      return Aleph::inorder_position(r, key, p, this->cmp);
     }
+
 
     /** Find the inorder position of a key in an extended binary search
         tree.
@@ -795,8 +665,11 @@ namespace Aleph
         modify the tree, and `p` is written only at the end.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on
+        64-bit Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    long find_position(Node *r, const Key & key, Node *& p)
+    std::ptrdiff_t find_position(Node *r, const Key & key, Node *& p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
       assert(COUNT(Node::NullPtr) == 0);
@@ -809,7 +682,7 @@ namespace Aleph
       // the answer must not.
       Node *next = nullptr;
       Node *prev = nullptr;
-      long less = 0;
+      std::ptrdiff_t less = 0;
 
       while (r != Node::NullPtr)
         if (const auto & kr = KEY(r); this->cmp(key, kr)) // key < KEY(r): go left
@@ -854,42 +727,17 @@ namespace Aleph
         @param[out] r tree with keys greater than `key`
         @return `true` if tree was split; that is if `key` is not in the
         tree. Otherwise, if `key` is in the tree, `false` is returned
-        @throws anything that the comparison throws; it compares on the way
-        down and links and counts on the way back, so the tree, `l` and `r`
-        are left as they were.
+        @throws anything that the comparison throws; then the tree, `l` and
+        `r` are put back as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     bool split_key_rec(Node *root, const Key & key, Node *& l, Node *& r)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        {
-          l = r = Node::NullPtr;
-          return true;
-        }
-
-      if (this->cmp(key, KEY(root)))
-        {
-          if (not split_key_rec(LLINK(root), key, l, LLINK(root)))
-            return false;
-
-          r = root;
-          COUNT(r) -= COUNT(l);
-        }
-      else if (this->cmp(KEY(root), key))
-        {
-          if (not split_key_rec(RLINK(root), key, RLINK(root), r))
-            return false;
-
-          l = root;
-          COUNT(l) -= COUNT(r);
-        }
-      else
-        return false; // Duplicate Key
-
-      return true;
+      return Aleph::split_key_rec_xt(root, key, l, r, this->cmp);
     }
+
 
     /** @brief Split an extended binary search tree according to a key which
         can be in the tree.
@@ -899,36 +747,19 @@ namespace Aleph
 
         @param[in,out] root pointer to tree root
         @param[in] key for splitting
-        @param[out] l tree with keys lesser than `key`
+        @param[out] l tree with keys lesser or equal than `key`
         @param[out] r tree with keys greater than `key`
-        @throws anything that the comparison throws; it compares on the way
-        down and links and counts on the way back, so the tree, `l` and `r`
-        are left as they were.
+        @throws anything that the comparison throws; then the tree, `l` and
+        `r` are put back as they were.
         @note It is `noexcept` only if the comparison cannot throw, so that
         what it throws reaches the caller.
     */
     void split_key_dup_rec(Node *root, const Key & key, Node *& l, Node *& r)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        {
-          l = r = Node::NullPtr;
-          return;
-        }
-
-      if (this->cmp(key, KEY(root)))
-        {
-          split_key_dup_rec(LLINK(root), key, l, LLINK(root));
-          r = root;
-          COUNT(r) -= COUNT(l);
-        }
-      else
-        {
-          split_key_dup_rec(RLINK(root), key, RLINK(root), r);
-          l = root;
-          COUNT(l) -= COUNT(r);
-        }
+      Aleph::split_key_dup_rec_xt(root, key, l, r, this->cmp);
     }
+
 
     /** Insert a node `p` as root of an extended binary search tree.
 
@@ -951,17 +782,9 @@ namespace Aleph
     Node * insert_root(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      if (not split_key_rec(root, KEY(p), LLINK(p), RLINK(p)))
-        return Node::NullPtr;
-
-      COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-      root = p;
-
-      return p;
+      return Aleph::insert_root_xt(root, p, this->cmp);
     }
+
 
     /** Insert a node as root of an extended binary search tree.
 
@@ -981,15 +804,9 @@ namespace Aleph
     Node * insert_dup_root(Node *& root, Node *p)
       noexcept(nothrow_compare_v<Cmp, Key>)
     {
-      if (root == Node::NullPtr)
-        return p;
-
-      split_key_dup_rec(root, KEY(p), LLINK(p), RLINK(p));
-
-      COUNT(p) = COUNT(LLINK(p)) + COUNT(RLINK(p)) + 1;
-
-      return root = p;
+      return Aleph::insert_dup_root_xt(root, p, this->cmp);
     }
+
   };
 } // end namespace Aleph
 

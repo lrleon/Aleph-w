@@ -413,8 +413,8 @@ public:
 	  in `dup` parameter.
 
           @param[in,out] tree to join with `this`
-          @param[out] dup tree where the duplicated key belonging to
-          `tree` are put.
+          @param[in,out] dup tree where the duplicated key belonging to
+          `tree` are put, also those that `dup` already has.
           @pre The comparison does not throw; if it does, the program ends
           (`std::terminate()`).
           @note It stays `noexcept` because it moves the nodes one by one:
@@ -427,7 +427,7 @@ public:
     move_all(tree.root, [&] (Node * n) noexcept
              {
                if (op.insert(root, n) == Node::NullPtr)
-                 op.insert(dup.root, n);
+                 op.insert_dup(dup.root, n);
              });
   }
 

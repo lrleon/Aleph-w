@@ -698,7 +698,7 @@ public:
       cells.append(std::pair{y, x});
     });
     if (cells.size() > 1)
-      quicksort(&cells.base(), 0, static_cast<long>(cells.size()) - 1);
+      quicksort(&cells.base(), 0, static_cast<std::ptrdiff_t>(cells.size()) - 1);
 
     out << "x = " << bb.width() << ", y = " << bb.height() << ", rule = " << format_rule(rule_)
         << '\n';

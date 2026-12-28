@@ -54,6 +54,7 @@
 #include <tpl_binNode.H>
 #include <ah-errors.H>
 # include <cassert>
+# include <cstddef>
 # include <type_traits>
 # include <utility>
 
@@ -158,22 +159,182 @@ inline void assert_valid_tree_root([[maybe_unused]] const Node *root) noexcept
   assert((Node::NullPtr == nullptr or root != nullptr) and
          "nullptr is not an empty tree for a node type with a sentinel; use Node::NullPtr");
 }
-template <BinNodeLike Node>
-inline void inorder_rec_helper(Node *node, const int &level, int &position,
-                                      void (*visitFct)(Node *, int, int))
+/** Depth up to which some traversals below work inside the call stack.
+
+    A balanced tree is not taller than this, so these traversals handle it
+    as they always did. Below this depth they switch to a method whose use
+    of the call stack does not depend on the height of the tree, so that a
+    degenerate tree does not exhaust it.
+
+    @ingroup Trees
+ */
+inline constexpr size_t Bin_Tree_Depth_Bound = 128;
+
+/** @brief A node that a traversal has to visit later, and its level.
+
+    @ingroup Trees
+ */
+template <class Node>
+struct Pending_Node
 {
-  if (node == Node::NullPtr)
-    return;
+  Node *node;   ///< the node, or the root of a subtree to visit
+  size_t level; ///< its level; that of the root of the tree is 0
+};
 
-  inorder_rec_helper(LLINK(node), level + 1, position, visitFct);
+/** Visit the nodes of a tree in preorder: the root, its left subtree and
+    its right subtree.
 
-  (*visitFct)(node, level, position);
-  ++position;
+    The definition calls itself twice. Here a list of tasks takes the place
+    of those calls, so that a tree as deep as a list does not exhaust the
+    call stack. A task is a subtree to visit, and the last one noted down
+    is the first one done:
 
-  inorder_rec_helper(RLINK(node), level + 1, position, visitFct);
+    -# Take the last task, and go down its subtree by the left.
+    -# Visit each node on the way, and note down its right subtree for
+       later.
+
+    At the bottom, the last task is the right subtree of the deepest node
+    that has one, which is just what comes next in preorder.
+
+    For example, with the root 2 and its children 1 and 3, the way down
+    visits 2, notes down the subtree of 3, and visits 1; then the task of 3
+    visits it.
+
+    @param[in] root of tree
+    @param[in] visit called as `visit(p, level)` with each node and its
+    level, which is 0 for the root
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` tasks wait at
+    once, which only a deep tree may need, and there is no memory for them;
+    and anything that `visit` throws
+    @ingroup Trees
+ */
+template <class Node, class Visit>
+inline void visit_in_preorder(Node *root, Visit &&visit)
+{
+  SmallVector<Pending_Node<Node>, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({root, 0}); // the first task is the whole tree
+
+  while (not tasks.is_empty())
+    {
+      auto [p, level] = tasks.remove_last();
+
+      // go down by the left, and leave the right subtrees for later
+      for (; p != Node::NullPtr; p = LLINK(p), ++level)
+        {
+          visit(p, level);
+
+          if (RLINK(p) != Node::NullPtr)
+            tasks.append({RLINK(p), level + 1});
+        }
+    }
 }
 
-/** Traverse recursively inorder a binary tree.
+/** Visit the nodes of a tree in order: the left subtree, the root and the
+    right subtree.
+
+    A node cannot be visited when it is reached, since its left subtree goes
+    before. So it waits:
+
+    -# Go down by the left as far as possible. Each node on the way waits
+       for its left subtree.
+    -# At the bottom, the last node that waits has no left subtree left to
+       visit: it is its turn. Visit it.
+    -# Go to its right subtree and start again.
+
+    For example, with the root 2 and its children 1 and 3, the way down
+    leaves [2, 1] waiting; the visit to 1 leaves [2]; that to 2 leaves none
+    and goes to the right, where 3 waits and is visited.
+
+    @param[in] root of tree
+    @param[in] visit called as `visit(p, level)` with each node and its
+    level, which is 0 for the root
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` nodes wait at
+    once, which only a deep tree may need, and there is no memory for them;
+    and anything that `visit` throws
+    @ingroup Trees
+ */
+template <class Node, class Visit>
+inline void visit_in_order(Node *root, Visit &&visit)
+{
+  SmallVector<Pending_Node<Node>, Bin_Tree_Depth_Bound> waiting;
+  Node *p = root;
+  size_t level = 0;
+
+  while (p != Node::NullPtr or not waiting.is_empty())
+    {
+      // go down by the left; the nodes on the way wait for their turn
+      for (; p != Node::NullPtr; p = LLINK(p), ++level)
+        waiting.append({p, level});
+
+      const auto [node, node_level] = waiting.remove_last();
+      visit(node, node_level);
+
+      p = RLINK(node);
+      level = node_level + 1;
+    }
+}
+
+/** Visit the nodes of a tree in postorder: the left subtree, the right
+    subtree and the root.
+
+    A node waits for its two subtrees, first for the left one and then for
+    the right one:
+
+    -# Go down by the left as far as possible. Each node on the way waits.
+    -# At the bottom, look at the last node that waits, whose left subtree
+       is done. If its right subtree is not done yet, mark it as done, go to
+       it and start again: the node goes on waiting meanwhile.
+    -# If it is, both subtrees are done and it is the turn of the node: it
+       waits no more, and is visited.
+
+    For example, with the root 2 and its children 1 and 3, the way down
+    leaves [2, 1] waiting. 1 has nothing on its right, and is visited. 2
+    waits for its right subtree, where 3 is visited, and then comes 2.
+
+    @param[in] root of tree
+    @param[in] visit called as `visit(p, level)` with each node and its
+    level, which is 0 for the root. It may free the node, which is not read
+    after its visit
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` nodes wait at
+    once, which only a deep tree may need, and there is no memory for them;
+    and anything that `visit` throws
+    @ingroup Trees
+ */
+template <class Node, class Visit>
+inline void visit_in_postorder(Node *root, Visit &&visit)
+{
+  struct Waiting_Node
+  {
+    Node *node;
+    size_t level;
+    bool right_done; // whether its right subtree has been gone through
+  };
+
+  SmallVector<Waiting_Node, Bin_Tree_Depth_Bound> waiting;
+  Node *p = root;
+  size_t level = 0;
+
+  while (p != Node::NullPtr or not waiting.is_empty())
+    {
+      // go down by the left; the nodes on the way wait for their turn
+      for (; p != Node::NullPtr; p = LLINK(p), ++level)
+        waiting.append({p, level, false});
+
+      auto &last = waiting.get_last();
+      if (not last.right_done and RLINK(last.node) != Node::NullPtr)
+        {
+          last.right_done = true;
+          p = RLINK(last.node);
+          level = last.level + 1;
+          continue;
+        }
+
+      const auto [node, node_level, done] = waiting.remove_last();
+      visit(node, node_level);
+    }
+}
+
+/** Traverse inorder a binary tree.
 
     `inOrderRec(root,visit)` performs an inorder traversal of tree
     rooted by `root` and on each node executes a visit function with
@@ -200,25 +361,15 @@ inline int inOrderRec(Node *root, void (*visitFct)(Node *, int, int))
 {
   assert_valid_tree_root(root);
   int position = 0;
-  inorder_rec_helper(root, 0, position, visitFct);
+  visit_in_order(root, [&] (Node *p, const size_t level)
+    {
+      visitFct(p, static_cast<int>(level), position++);
+    });
   return position;
 }
 
-template <BinNodeLike Node>
-inline void preorder_rec_helper(Node *p, const int &level, int &position,
-                                       void (*visitFct)(Node *, int, int))
-{
-  if (p == Node::NullPtr)
-    return;
 
-  (*visitFct)(p, level, position);
-  ++position;
-
-  preorder_rec_helper(LLINK(p), level + 1, position, visitFct);
-  preorder_rec_helper(RLINK(p), level + 1, position, visitFct);
-}
-
-/** Traverse recursively in preorder a binary tree.
+/** Traverse in preorder a binary tree.
 
     `preOrderRec(root,visit)` performs a preorder traversal of tree
     rooted by `root` and on each node executes a visit function with
@@ -245,25 +396,15 @@ inline int preOrderRec(Node *root, void (*visitFct)(Node *, int, int))
 {
   assert_valid_tree_root(root);
   int position = 0;
-  preorder_rec_helper(root, 0, position, visitFct);
+  visit_in_preorder(root, [&] (Node *p, const size_t level)
+    {
+      visitFct(p, static_cast<int>(level), position++);
+    });
   return position;
 }
 
-template <BinNodeLike Node>
-inline void postorder_rec_helper(Node *node, const int &level, int &position,
-                                        void (*visitFct)(Node *, int, int))
-{
-  if (node == Node::NullPtr)
-    return;
 
-  postorder_rec_helper(LLINK(node), level + 1, position, visitFct);
-  postorder_rec_helper(RLINK(node), level + 1, position, visitFct);
-
-  (*visitFct)(node, level, position);
-  ++position;
-}
-
-/** Traverse recursively in postorder a binary tree.
+/** Traverse in postorder a binary tree.
 
     `postOrderRec(root,visit)` performs an inorder traversal of tree
     rooted by `root` and on each node executes a visit function with
@@ -290,9 +431,13 @@ inline int postOrderRec(Node *root, void (*visitFct)(Node *, int, int))
 {
   assert_valid_tree_root(root);
   int position = 0;
-  postorder_rec_helper(root, 0, position, visitFct);
+  visit_in_postorder(root, [&] (Node *p, const size_t level)
+    {
+      visitFct(p, static_cast<int>(level), position++);
+    });
   return position;
 }
+
 
 /** Generic inorder traversal of a binary tree
 
@@ -315,13 +460,9 @@ class For_Each_In_Order
   template <class Op>
   static void for_each_inorder(Node *root, Op &&op)
   {
-    if (root == Node::NullPtr)
-      return;
-
-    for_each_inorder(LLINK(root), std::forward<Op>(op));
-    op(root);
-    for_each_inorder(RLINK(root), std::forward<Op>(op));
+    visit_in_order(root, [&op] (Node *p, size_t) { op(p); });
   }
+
 
 public:
   /// Invoke to traversal from root node
@@ -380,13 +521,9 @@ class For_Each_Preorder
   template <class Op>
   static void preorder(Node *root, Op &&op)
   {
-    if (root == Node::NullPtr)
-      return;
-
-    op(root);
-    preorder(LLINK(root), std::forward<Op>(op));
-    preorder(RLINK(root), std::forward<Op>(op));
+    visit_in_preorder(root, [&op] (Node *p, size_t) { op(p); });
   }
+
 
 public:
   /// Invoke the traversal
@@ -444,13 +581,9 @@ class For_Each_Postorder
   template <class Op>
   static void postorder(Node *root, Op &&op)
   {
-    if (root == Node::NullPtr)
-      return;
-
-    postorder(LLINK(root), std::forward<Op>(op));
-    postorder(RLINK(root), std::forward<Op>(op));
-    op(root);
+    visit_in_postorder(root, [&op] (Node *p, size_t) { op(p); });
   }
+
 
 public:
   /// Invoke the traversal
@@ -487,38 +620,29 @@ void for_each_postorder(Node *root, Op &&op)
   For_Each_Postorder<Node>().traverse(root, std::forward<Op>(op));
 }
 
+/// @brief Append to `acc` the nodes of the tree `root` in preorder.
 template <BinNodeLike Node>
 static void prefix(Node *root, DynList<Node *> &acc)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  acc.append(root);
-  prefix(LLINK(root), acc);
-  prefix(RLINK(root), acc);
+  visit_in_preorder(root, [&acc] (Node *p, size_t) { acc.append(p); });
 }
 
+
+/// @brief Append to `acc` the nodes of the tree `root` in inorder.
 template <BinNodeLike Node>
 static void infix(Node *root, DynList<Node *> &acc)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  infix(LLINK(root), acc);
-  acc.append(root);
-  infix(RLINK(root), acc);
+  visit_in_order(root, [&acc] (Node *p, size_t) { acc.append(p); });
 }
 
+
+/// @brief Append to `acc` the nodes of the tree `root` in postorder.
 template <BinNodeLike Node>
 static void suffix(Node *root, DynList<Node *> &acc)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  suffix(LLINK(root), acc);
-  suffix(RLINK(root), acc);
-  acc.append(root);
+  visit_in_postorder(root, [&acc] (Node *p, size_t) { acc.append(p); });
 }
+
 
 /** Return a list with preorder traversal of a tree
 
@@ -567,18 +691,65 @@ DynList<Node *> suffix(Node *root)
 
 /** Count the number of nodes of a binary tree
 
+    The definition is recursive: a tree has one node, its root, and those
+    of its left and right subtrees. A function that calls itself says just
+    that, but its calls nest as deep as the tree, and a tree of a million
+    nodes as deep as a list exhausts the call stack.
+
+    So the tree is counted as one would do it by hand. Start at the root
+    and go down by the left, counting each node on the way. A node with a
+    right subtree leaves a task for later: to count that subtree. At the
+    bottom, take the last task noted down and do the same from the root of
+    its subtree. When no task is left, the tree is counted: each node was
+    reached once, either by going down from its parent or as a task.
+
+    For example, in this tree the way down counts 4, 2 and 1, and notes
+    down the subtrees of 6 and 3. Then the task of 3 counts it, and that of
+    6 counts 6 and 5, and notes down 7, the last one.
+
+    @verbatim
+            4
+          /   \
+         2     6
+        / \   / \
+       1   3 5   7
+    @endverbatim
+
     @param[in] root of tree
     @return the number of nodes
+    @note The name is that of its first version, which was recursive.
+    @note The tasks only take memory from the heap if more than
+    `Bin_Tree_Depth_Bound` are pending at once, which only a tree deeper
+    than that may need; a failure of that allocation terminates the program,
+    since the function is `noexcept`.
     @ingroup Trees
  */
 template <BinNodeLike Node>
 inline size_t compute_cardinality_rec(Node *root) noexcept
 {
   assert_valid_tree_root(root);
-  if (root == Node::NullPtr)
-    return 0;
 
-  return compute_cardinality_rec(LLINK(root)) + 1 + compute_cardinality_rec(RLINK(root));
+  size_t count = 0;
+  SmallVector<Node *, Bin_Tree_Depth_Bound> subtrees_to_count;
+  subtrees_to_count.append(root); // the first task is the whole tree
+
+  while (not subtrees_to_count.is_empty())
+    {
+      Node *p = subtrees_to_count.remove_last();
+
+      // go down by the left, and leave the right subtrees for later
+      while (p != Node::NullPtr)
+        {
+          ++count;
+
+          if (RLINK(p) != Node::NullPtr)
+            subtrees_to_count.append(RLINK(p));
+
+          p = LLINK(p);
+        }
+    }
+
+  return count;
 }
 
 /// @brief See `compute_cardinality_rec(Node * root)`.
@@ -587,17 +758,6 @@ inline size_t size(Node *root) noexcept
 {
   return compute_cardinality_rec(root);
 }
-
-/** Depth up to which the traversals below work inside the call stack.
-
-    A balanced tree is not taller than this, so these traversals handle it
-    as they always did. Below this depth they switch to a method whose use
-    of the call stack does not depend on the height of the tree, so that a
-    degenerate tree does not exhaust it.
-
-    @ingroup Trees
- */
-inline constexpr size_t Bin_Tree_Depth_Bound = 128;
 
 /** Compute the height of a tree with an explicit stack of pending subtrees.
 
@@ -898,6 +1058,39 @@ template <BinNodeLike Node>
   return tgt_root;
 }
 
+/** Return `true` if a condition holds for every node of a tree.
+
+    It goes through the tree in preorder, as visit_in_preorder(), and stops
+    at the first node that does not meet the condition.
+
+    @param[in] root of tree
+    @param[in] holds called as `holds(p)` with each node
+    @return `true` if `holds` gives `true` for every node
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` subtrees wait
+    at once, which only a deep tree may need, and there is no memory for
+    them; and anything that `holds` throws
+    @ingroup Trees
+ */
+template <class Node, class Holds>
+[[nodiscard]] inline bool holds_for_every_node(Node *root, Holds &&holds)
+{
+  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+  tasks.append(root); // the first task is the whole tree
+
+  while (not tasks.is_empty())
+    // go down by the left, and leave the right subtrees for later
+    for (Node *p = tasks.remove_last(); p != Node::NullPtr; p = LLINK(p))
+      {
+        if (not holds(p))
+          return false;
+
+        if (RLINK(p) != Node::NullPtr)
+          tasks.append(RLINK(p));
+      }
+
+  return true;
+}
+
 /** Return `true` if both trees are similar
 
     Two binary tree are similar if they have the same topological
@@ -906,20 +1099,35 @@ template <BinNodeLike Node>
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
     @return `true` if `t1` and `t2` are similar; `false` otherwise
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` pairs
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
     @see areEquivalents()
  */
 template <BinNodeLike Node>
 inline bool areSimilar(Node *t1, Node *t2) noexcept
 {
-  if (t1 == t2)  // that include the case when t1 and t2 are the same
-    // or both are Node::NullPtr
-    return true;
+  // Each task is a pair of subtrees, one of each tree and in the same place,
+  // to compare. The trees are similar if no pair tells them apart.
+  SmallVector<std::pair<Node *, Node *>, Bin_Tree_Depth_Bound> pairs;
+  pairs.append({t1, t2});
 
-  if (t1 == Node::NullPtr or t2 == Node::NullPtr)
-    return false;
+  while (not pairs.is_empty())
+    {
+      const auto [p, q] = pairs.remove_last();
+      if (p == q) // the same subtree, or both empty
+        continue;
 
-  return areSimilar(LLINK(t1), LLINK(t2)) and areSimilar(RLINK(t1), RLINK(t2));
+      if (p == Node::NullPtr or q == Node::NullPtr)
+        return false;
+
+      pairs.append({RLINK(p), RLINK(q)});
+      pairs.append({LLINK(p), LLINK(q)}); // the last one is done first
+    }
+
+  return true;
 }
+
 
 /** Return `true` if trees are equivalents
 
@@ -930,22 +1138,34 @@ inline bool areSimilar(Node *t1, Node *t2) noexcept
     @param[in] t2 root of second tree
     @param[in] op comparison operation
     @return `true` t1 and t2 are equivalents; `false` otherwise
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` pairs
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
     @see areEquivalents()
   */
 template <BinNodeLike Node, class Equal>
 inline bool areEquivalents(Node *t1, Node *t2, Equal &op) noexcept
 {
-  if (t1 == t2)
-    return true;
+  // As areSimilar(), and the roots of each pair must have equal keys too
+  SmallVector<std::pair<Node *, Node *>, Bin_Tree_Depth_Bound> pairs;
+  pairs.append({t1, t2});
 
-  if (t1 == Node::NullPtr or t2 == Node::NullPtr)
-    return false;
+  while (not pairs.is_empty())
+    {
+      const auto [p, q] = pairs.remove_last();
+      if (p == q) // the same subtree, or both empty
+        continue;
 
-  if (not op(KEY(t1), KEY(t2)))
-    return false;
+      if (p == Node::NullPtr or q == Node::NullPtr or not op(KEY(p), KEY(q)))
+        return false;
 
-  return areEquivalents(LLINK(t1), LLINK(t2), op) and areEquivalents(RLINK(t1), RLINK(t2), op);
+      pairs.append({RLINK(p), RLINK(q)});
+      pairs.append({LLINK(p), LLINK(q)}); // the last one is done first
+    }
+
+  return true;
 }
+
 
 /// @brief See `areEquivalents(Node * t1, Node * t2, Equal & op)`.
 template <BinNodeLike Node, class Equal = std::equal_to<typename Node::key_type>>
@@ -1039,6 +1259,44 @@ inline bool level_traverse(Node *root, Operation &&operation)
   return level_traverse<Node, Operation>(root, operation);
 }
 
+/** @brief A subtree to build from its preorder or postorder traversal and
+    its inorder one: its range in each one, and the link where it hangs.
+
+    @ingroup Trees
+ */
+template <class Node>
+struct Subtree_To_Build
+{
+  std::ptrdiff_t first;    ///< its first key in the preorder or postorder
+  std::ptrdiff_t last;     ///< its last key there
+  std::ptrdiff_t in_first; ///< its first key in the inorder
+  std::ptrdiff_t in_last;  ///< its last key there
+  Node **link;             ///< the link where its root hangs
+};
+
+/** Find the key of a root in its range of an inorder traversal.
+
+    @param[in] inorder array with the inorder traversal
+    @param[in] first index of the range
+    @param[in] last index of the range
+    @param[in] key to find
+    @return the index of `key`
+    @throws std::domain_error if `key` is not in the range
+    @ingroup Trees
+ */
+template <typename Key>
+inline std::ptrdiff_t find_in_inorder(const DynArray<Key> &inorder, const std::ptrdiff_t first,
+                                      const std::ptrdiff_t last, const Key &key)
+{
+  std::ptrdiff_t i = first;
+  while (i <= last and not (inorder[i] == key))
+    ++i;
+
+  ah_domain_error_if(i > last) << "root key not found in inorder array (corrupted input)";
+
+  return i;
+}
+
 /** Build a binary tree form its preorder and inorder traversals
 
     `build_tree()` takes two dynamic arrays with the preorder and
@@ -1051,89 +1309,166 @@ inline bool level_traverse(Node *root, Operation &&operation)
     @param[in] l_i first index in `inorder`
     @param[in] r_i last index in `inorder`
     @return the root of built tree
-    \throw bad_alloc if there is no enough memory
+    @throws std::bad_alloc if there is not enough memory
+    @throws std::domain_error if the key of a root, that of a leaf included,
+    is not in its range of `inorder`: if the keys are different, no tree has
+    the two traversals
+    @note If a key is repeated, its first place in the range of `inorder` is
+    taken for the root. The tree has the two traversals, but others may have
+    them too; and it may throw although one has them.
+    @note If it throws, the nodes already built are freed.
+    @note The indexes are `std::ptrdiff_t`: signed, since an empty range
+    has its last index before its first, and of 64 bits also on 64-bit
+    Windows, where a `long` has 32.
     @ingroup Trees
  */
 template <template <class> class Node, typename Key>
-inline Node<Key> *build_tree(const DynArray<Key> &preorder, long l_p, long r_p,
-                             const DynArray<Key> &inorder, long l_i, long r_i)
+inline Node<Key> *build_tree(const DynArray<Key> &preorder,
+                             std::ptrdiff_t l_p, std::ptrdiff_t r_p,
+                             const DynArray<Key> &inorder,
+                             std::ptrdiff_t l_i, std::ptrdiff_t r_i)
 {
-  if (l_p > r_p)
-    {
-      assert(l_i > r_i);
-      return Node<Key>::NullPtr;
-    }
-
   assert(r_p - l_p == r_i - l_i);
 
-  auto *root = new Node<Key>(preorder[l_p]);
-  if (r_p == l_p)
-    return root;
+  // Each task is a subtree to build. The first one is the whole tree
+  Node<Key> *root = Node<Key>::NullPtr;
+  SmallVector<Subtree_To_Build<Node<Key>>, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({l_p, r_p, l_i, r_i, &root});
 
-  assert(l_i <= r_i);
-
-  // Find root key position in inorder array
-  int i = -1;
-  for (int j = l_i; j <= r_i; ++j)
-    if (inorder[j] == preorder[l_p])
-      {
-        i = j - l_i;
-        break;
-      }
-
-  // Validate that root key was found in inorder array
-  ah_domain_error_if(i < 0) << "build_tree: root key not found in inorder array (corrupted input)";
-
-  assert(i <= r_i - l_i);
-
-  LLINK(root) = build_tree<Node, Key>(preorder, l_p + 1, l_p + i, inorder, l_i, l_i + (i - 1));
-  RLINK(root) = build_tree<Node, Key>(preorder, l_p + i + 1, r_p, inorder, l_i + i + 1, r_i);
-  return root;
-}
-
-template <template <class> class Node, typename Key>
-inline Node<Key> *build_postorder(const DynArray<Key> &post, long lp, long rp,
-                                  const DynArray<Key> &in, long li, long ri)
-{
-  assert(rp - lp == ri - li);
-  if (lp > rp)
-    return Node<Key>::NullPtr;
-
-  auto *root = new Node<Key>(post[rp]);
-
-  // Search in inorder array the index of root
-  int i = li;
-  for (; i <= ri; ++i)
-    if (in[i] == post[rp])
-      break;
-
-  // Validate that root key was found in inorder array
-  ah_domain_error_if(i > ri)
-    << "build_postorder: root key not found in inorder array (corrupted input)";
-
-  assert(i <= ri);
-
-  LLINK(root) = build_postorder<Node, Key>(post, lp, lp + (i - li) - 1, in, li, i - 1);
-  RLINK(root) = build_postorder<Node, Key>(post, rp - (ri - i), rp - 1, in, i + 1, ri);
-  return root;
-}
-
-template <BinNodeLike Node>
-inline void compute_nodes_in_level_helper(Node *root, long level, const long current_level,
-                                                 DynDlist<Node *> &level_list)
-{
-  if (root == Node::NullPtr)
-    return;
-
-  if (current_level == level)
+  try
     {
-      level_list.append(root);
-      return;  // it is not worth descending further
+      while (not tasks.is_empty())
+        {
+          const auto [first, last, in_first, in_last, link] = tasks.remove_last();
+          if (first > last) // an empty subtree
+            continue;
+
+          // the preorder has the root, the left subtree and the right one
+          const Key &key = preorder[first];
+          auto *p = *link = new Node<Key>(key);
+
+          // In the inorder, the keys before that of the root are those
+          // of its left subtree, and the ones after it, of the right one
+          const std::ptrdiff_t i = find_in_inorder(inorder, in_first, in_last, key);
+          const std::ptrdiff_t num_left = i - in_first;
+
+          tasks.append({first + num_left + 1, last, i + 1, in_last, &RLINK(p)});
+          tasks.append({first + 1, first + num_left, in_first, i - 1, &LLINK(p)});
+        }
+    }
+  catch (...)
+    {
+      destroyRec(root); // every node built hangs from it
+      throw;
     }
 
-  compute_nodes_in_level_helper(LLINK(root), level, current_level + 1, level_list);
-  compute_nodes_in_level_helper(RLINK(root), level, current_level + 1, level_list);
+  return root;
 }
+
+
+/** Build a binary tree from its postorder and inorder traversals
+
+    `build_postorder()` takes two dynamic arrays with the postorder and
+    inorder traversal of keys and builds the correspondent tree.
+
+    @param[in] post array with the postorder traversal
+    @param[in] lp first index in `post`
+    @param[in] rp last index in `post`
+    @param[in] in array with the inorder traversal
+    @param[in] li first index in `in`
+    @param[in] ri last index in `in`
+    @return the root of built tree
+    @throws std::bad_alloc if there is not enough memory
+    @throws std::domain_error if the key of a root, that of a leaf included,
+    is not in its range of `in`: if the keys are different, no tree has
+    the two traversals
+    @note If a key is repeated, its first place in the range of `in` is
+    taken for the root. The tree has the two traversals, but others may have
+    them too; and it may throw although one has them.
+    @note If it throws, the nodes already built are freed.
+    @note The indexes are `std::ptrdiff_t`: signed, since an empty range
+    has its last index before its first, and of 64 bits also on 64-bit
+    Windows, where a `long` has 32.
+    @ingroup Trees
+ */
+template <template <class> class Node, typename Key>
+inline Node<Key> *build_postorder(const DynArray<Key> &post,
+                                  std::ptrdiff_t lp, std::ptrdiff_t rp,
+                                  const DynArray<Key> &in,
+                                  std::ptrdiff_t li, std::ptrdiff_t ri)
+{
+  assert(rp - lp == ri - li);
+
+  // Each task is a subtree to build. The first one is the whole tree
+  Node<Key> *root = Node<Key>::NullPtr;
+  SmallVector<Subtree_To_Build<Node<Key>>, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({lp, rp, li, ri, &root});
+
+  try
+    {
+      while (not tasks.is_empty())
+        {
+          const auto [first, last, in_first, in_last, link] = tasks.remove_last();
+          if (first > last) // an empty subtree
+            continue;
+
+          // the postorder has the left subtree, the right one and the root
+          const Key &key = post[last];
+          auto *p = *link = new Node<Key>(key);
+
+          // In the inorder, the keys before that of the root are those
+          // of its left subtree, and the ones after it, of the right one
+          const std::ptrdiff_t i = find_in_inorder(in, in_first, in_last, key);
+          const std::ptrdiff_t num_left = i - in_first;
+
+          tasks.append({first + num_left, last - 1, i + 1, in_last, &RLINK(p)});
+          tasks.append({first, first + num_left - 1, in_first, i - 1, &LLINK(p)});
+        }
+    }
+  catch (...)
+    {
+      destroyRec(root); // every node built hangs from it
+      throw;
+    }
+
+  return root;
+}
+
+
+/** Append to a list the nodes of a level of a binary tree.
+
+    @param[in] root of the tree
+    @param[in] level of the nodes
+    @param[in] current_level level of `root`
+    @param[in,out] level_list the list
+    \throw bad_alloc if there is no enough memory
+ */
+template <BinNodeLike Node>
+inline void compute_nodes_in_level_helper(Node *root, const int level, const int current_level,
+                                          DynDlist<Node *> &level_list)
+{
+  // Each task is a subtree to go through and the level of its root. The
+  // left subtree is noted down last, so the nodes come from left to right
+  SmallVector<std::pair<Node *, int>, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({root, current_level});
+
+  while (not tasks.is_empty())
+    {
+      const auto [p, p_level] = tasks.remove_last();
+      if (p == Node::NullPtr)
+        continue;
+
+      if (p_level == level)
+        {
+          level_list.append(p);
+          continue; // it is not worth descending further
+        }
+
+      tasks.append({RLINK(p), p_level + 1});
+      tasks.append({LLINK(p), p_level + 1});
+    }
+}
+
 
 /** Count the number of nodes in a specific tree level
 
@@ -1265,29 +1600,24 @@ inline void preOrderThreaded(Node *node, void (*visitFct)(Node *))
     }
 }
 
-template <BinNodeLike Node>
-inline size_t internal_path_length_helper(Node *p, const size_t &level) noexcept
-{
-  if (p == Node::NullPtr)
-    return 0;
-
-  return level + internal_path_length_helper(LLINK(p), level + 1) +
-    internal_path_length_helper(RLINK(p), level + 1);
-}
-
 /** Compute the internal path length
 
     @param[in] p root of tree
-    @return the internal path length
-
+    @return the internal path length: the sum of the levels of the nodes
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
     @ingroup Trees
  */
 template <BinNodeLike Node>
 inline size_t internal_path_length(Node *p) noexcept
 {
   assert_valid_tree_root(p);
-  return internal_path_length_helper(p, 0);
+  size_t length = 0;
+  visit_in_preorder(p, [&length] (Node *, const size_t level) { length += level; });
+  return length;
 }
+
 
 /** Compute a bit code for the binary tree
 
@@ -1305,16 +1635,27 @@ inline size_t internal_path_length(Node *p) noexcept
 template <BinNodeLike Node>
 inline void tree_to_bits(Node *root, BitArray &array)
 {
-  if (root == Node::NullPtr)
-    {
-      array.push(1);
-      return;
-    }
+  // Each task is a subtree to write, which may be empty: the code has a 0
+  // per node, followed by its left subtree and its right one, and a 1 per
+  // empty subtree. The left subtree is noted down last, so it is done first
+  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+  tasks.append(root);
 
-  array.push(0);
-  tree_to_bits(LLINK(root), array);
-  tree_to_bits(RLINK(root), array);
+  while (not tasks.is_empty())
+    {
+      Node *p = tasks.remove_last();
+      if (p == Node::NullPtr)
+        {
+          array.push(1);
+          continue;
+        }
+
+      array.push(0);
+      tasks.append(RLINK(p));
+      tasks.append(LLINK(p));
+    }
 }
+
 
 /** Compute a bit code for the binary tree
 
@@ -1357,38 +1698,6 @@ inline std::string code(Node *root)
   return str;
 }
 
-template <BinNodeLike Node>
-inline Node *bits_to_tree_helper(const BitArray &array, int &i)
-{
-  // Bounds check: ensure we don't read past the end of the bit array
-  ah_domain_error_if(i >= static_cast<int>(array.size()))
-    << "bits_to_tree_helper: bit array index out of bounds (malformed input)";
-
-  if (const int bit = array.read_bit(i++); bit == 1)
-    return Node::NullPtr;
-
-  Node *p = new Node;
-  Node *left = Node::NullPtr;
-  Node *right = Node::NullPtr;
-  try
-    {
-      left = bits_to_tree_helper<Node>(array, i);
-      right = bits_to_tree_helper<Node>(array, i);
-    }
-  catch (...)
-    {
-      destroyRec(left);
-      destroyRec(right);
-      delete p;
-      throw;
-    }
-
-  LLINK(p) = left;
-  RLINK(p) = right;
-
-  return p;
-}
-
 /** Build a binary tree given its bits code.
 
     `bits_to_tree(array, idx)` takes a bit array and from the
@@ -1397,7 +1706,9 @@ inline Node *bits_to_tree_helper(const BitArray &array, int &i)
     @param[in] array bits array
     @param[in] idx starting index
     @return the root of equivalent binary tree
-    \throw bad_alloc if there is no enough memory
+    @throws std::bad_alloc if there is not enough memory
+    @throws std::domain_error if the code ends before the tree does
+    @note If it throws, the nodes already built are freed.
 
     @see tree_to_bits() BitArray save_tree_keys_in_prefix() load_tree_keys_in_prefix()
     @ingroup Trees
@@ -1405,12 +1716,45 @@ inline Node *bits_to_tree_helper(const BitArray &array, int &i)
 template <BinNodeLike Node>
 inline Node *bits_to_tree(const BitArray &array, int idx = 0)
 {
-  return bits_to_tree_helper<Node>(array, idx);
+  // Each task is a link whose subtree is the next one in the code. A bit in
+  // 0 is a node, followed by its left subtree and its right one, so its left
+  // link is noted down last, to be the next one done. A bit in 1 is an empty
+  // subtree, and its link stays empty.
+  Node *root = Node::NullPtr;
+  SmallVector<Node **, Bin_Tree_Depth_Bound> links;
+  links.append(&root);
+
+  try
+    {
+      while (not links.is_empty())
+        {
+          Node **link = links.remove_last();
+
+          ah_domain_error_if(idx >= static_cast<int>(array.size()))
+            << "bits_to_tree: bit array index out of bounds (malformed input)";
+
+          if (array.read_bit(idx++) == 1)
+            continue;
+
+          Node *p = *link = new Node;
+          LLINK(p) = RLINK(p) = Node::NullPtr;
+          links.append(&RLINK(p));
+          links.append(&LLINK(p));
+        }
+    }
+  catch (...)
+    {
+      destroyRec(root); // every node built hangs from it
+      throw;
+    }
+
+  return root;
 }
+
 
 /** Store in output stream the tree keys in preorder
 
-    `save_tree_keys_in_prefix(root, output)` traverses recursively
+    `save_tree_keys_in_prefix(root, output)` traverses
     the tree in preorder. For each node, it saves in the stream its
     key.
 
@@ -1428,19 +1772,14 @@ inline Node *bits_to_tree(const BitArray &array, int idx = 0)
 template <BinNodeLike Node>
 inline void save_tree_keys_in_prefix(Node *root, std::ostream &output)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  output << root->get_key() << " ";
-
-  save_tree_keys_in_prefix(LLINK(root), output);
-  save_tree_keys_in_prefix(RLINK(root), output);
+  visit_in_preorder(root, [&output] (Node *p, size_t) { output << p->get_key() << " "; });
 }
+
 
 /** Load the keys stored in preorder from an input stream.
 
-    `load_tree_keys_in_prefix(root, input)` traverses recursively
-    the tree `root`. For each visited node a key is loaded from the stream
+    `load_tree_keys_in_prefix(root, input)` traverses
+    the tree `root` in preorder. For each visited node a key is loaded from the stream
 
     @param[in] root of tree
     @param[in] input stream where are the keys in preorder
@@ -1450,15 +1789,13 @@ inline void save_tree_keys_in_prefix(Node *root, std::ostream &output)
 template <BinNodeLike Node>
 inline void load_tree_keys_in_prefix(Node *root, std::istream &input)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  input >> root->get_key();
-  ah_runtime_error_if(not input) << "load_tree_keys_in_prefix: input stream error";
-
-  load_tree_keys_in_prefix(LLINK(root), input);
-  load_tree_keys_in_prefix(RLINK(root), input);
+  visit_in_preorder(root, [&input] (Node *p, size_t)
+    {
+      input >> p->get_key();
+      ah_runtime_error_if(not input) << "load_tree_keys_in_prefix: input stream error";
+    });
 }
+
 
 /** Store a binary tree in a stream
 
@@ -1515,50 +1852,46 @@ inline Node *load_tree(std::istream &input)
 template <BinNodeLike Node, class Get_Key>
 inline void put_tree_keys_in_array(Node *root, std::ostream &out)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  const std::string str = Get_Key()(root);
-  out << "\"";
-  for (const char ch : str)
+  visit_in_preorder(root, [&out] (Node *p, size_t)
     {
-      switch (ch)
+      const std::string str = Get_Key()(p);
+      out << "\"";
+      for (const char ch : str)
         {
-        case '\n':
-          out << "\\n";
-          break;
-        case '\t':
-          out << "\\t";
-          break;
-        case '\\':
-          out << "\\\\";
-          break;
-        case '"':
-          out << "\\\"";
-          break;
-        default:
-          out << ch;
-          break;
+          switch (ch)
+            {
+            case '\n':
+              out << "\\n";
+              break;
+            case '\t':
+              out << "\\t";
+              break;
+            case '\\':
+              out << "\\\\";
+              break;
+            case '"':
+              out << "\\\"";
+              break;
+            default:
+              out << ch;
+              break;
+            }
         }
-    }
-  out << "\", ";
-
-  put_tree_keys_in_array<Node, Get_Key>(LLINK(root), out);
-  put_tree_keys_in_array<Node, Get_Key>(RLINK(root), out);
+      out << "\", ";
+    });
 }
+
 
 template <BinNodeLike Node, class Load_Key>
 inline void load_tree_keys_from_array(Node *root, const char *keys[], int &idx)
 {
-  if (root == Node::NullPtr)
-    return;
-
-  if (Load_Key()(root, keys[idx]))
-    ++idx;
-
-  load_tree_keys_from_array<Node, Load_Key>(LLINK(root), keys, idx);
-  load_tree_keys_from_array<Node, Load_Key>(RLINK(root), keys, idx);
+  visit_in_preorder(root, [&] (Node *p, size_t)
+    {
+      if (Load_Key()(p, keys[idx]))
+        ++idx;
+    });
 }
+
 
 /** Generate C++ array declarations for a binary tree.
 
@@ -1645,18 +1978,44 @@ template <BinNodeLike Node, class Compare>
 inline bool check_bst_range(Node *p, const typename Node::key_type *min_key,
                                    const typename Node::key_type *max_key, const Compare &cmp)
 {
-  if (p == Node::NullPtr)
-    return true;
+  // Each task is a subtree and the keys between which its own must be; a
+  // null pointer is a side without a limit. The key of a node is the upper
+  // limit of its left subtree and the lower one of its right subtree.
+  using Key = typename Node::key_type;
+  struct Range
+  {
+    Node *subtree;
+    const Key *min_key;
+    const Key *max_key;
+  };
 
-  const auto &key = KEY(p);
-  if (min_key != nullptr and not less_or_equal_than(*min_key, key, cmp))
-    return false;
-  if (max_key != nullptr and not less_or_equal_than(key, *max_key, cmp))
-    return false;
+  SmallVector<Range, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({p, min_key, max_key});
 
-  return check_bst_range<Node, Compare>(LLINK(p), min_key, &key, cmp) and
-    check_bst_range<Node, Compare>(RLINK(p), &key, max_key, cmp);
+  while (not tasks.is_empty())
+    {
+      auto [q, min, max] = tasks.remove_last();
+
+      // go down by the left, and leave the right subtrees for later
+      while (q != Node::NullPtr)
+        {
+          const Key &key = KEY(q);
+          if (min != nullptr and not less_or_equal_than(*min, key, cmp))
+            return false;
+          if (max != nullptr and not less_or_equal_than(key, *max, cmp))
+            return false;
+
+          if (RLINK(q) != Node::NullPtr)
+            tasks.append({RLINK(q), &key, max});
+
+          q = LLINK(q);
+          max = &key;
+        }
+    }
+
+  return true;
 }
+
 
 /** Return `true` if `p` is a binary search tree
 
@@ -1682,30 +2041,58 @@ inline bool check_bst(Node *p, const Compare &cmp = Compare())
     @param[in] r upper index
     @param cmp comparison criteria
     @return root of the resulting tree
-    \throw bad_alloc if there is no enough memory
+    @throws std::bad_alloc if there is not enough memory, and anything that
+    `cmp` throws; the nodes already built are freed
     @ingroup Trees
  */
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline Node *preorder_to_bst(DynArray<typename Node::key_type> &preorder, int l, int r,
                              const Compare &cmp = Compare())
 {
-  if (l > r)
-    return Node::NullPtr;
+  // Each task is a subtree to build: the range of its keys in the preorder
+  // and the link where it hangs
+  struct Subtree
+  {
+    int first;
+    int last;
+    Node **link;
+  };
 
-  Node *root = new Node(preorder[l]);
+  Node *root = Node::NullPtr;
+  SmallVector<Subtree, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({l, r, &root});
 
-  if (l == r)
-    return root;
+  try
+    {
+      while (not tasks.is_empty())
+        {
+          const auto [first, last, link] = tasks.remove_last();
+          if (first > last) // an empty subtree
+            continue;
 
-  int first_greater = l + 1;
-  while ((first_greater <= r) and cmp(preorder[first_greater], preorder[l]))
-    ++first_greater;
+          Node *p = *link = new Node(preorder[first]);
+          if (first == last)
+            continue;
 
-  LLINK(root) = preorder_to_bst<Node, Compare>(preorder, l + 1, first_greater - 1, cmp);
-  RLINK(root) = preorder_to_bst<Node, Compare>(preorder, first_greater, r, cmp);
+          // after the root come the keys lesser than it, which are those of
+          // its left subtree, and then those of the right one
+          int first_greater = first + 1;
+          while (first_greater <= last and cmp(preorder[first_greater], preorder[first]))
+            ++first_greater;
+
+          tasks.append({first_greater, last, &RLINK(p)});
+          tasks.append({first + 1, first_greater - 1, &LLINK(p)});
+        }
+    }
+  catch (...)
+    {
+      destroyRec(root); // every node built hangs from it
+      throw;
+    }
 
   return root;
 }
+
 
 /// Constants for three-way comparison results
 enum ThreeWayCmp : int
@@ -1972,6 +2359,138 @@ inline Node *search_rank_parent(Node *root, const typename Node::key_type &key,
       return root;
 }
 
+/** @brief The place where the search of a key stopped.
+
+    @ingroup Trees
+ */
+template <class Node>
+struct Key_Place
+{
+  Node *&link;  ///< the link where it stopped
+  bool has_key; ///< whether the node of that link has the key
+};
+
+/** Search a key until a node stops the search.
+
+    It is the search of link_of_key(), which asks at each node, before it
+    compares, whether to stop there.
+
+    @param[in] root of tree
+    @param[in] key to search
+    @param[in] cmp comparison criteria
+    @param[in] stop called as `stop(p)` with each node; if it gives `true`,
+    the search stops at the link of `p`
+    @return the link where the search stopped, and whether it was because
+    its node has the key
+    @throws anything that `cmp` or `stop` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Stop>
+[[nodiscard]] inline Key_Place<Node>
+search_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and noexcept(stop(root)))
+{
+  Node **link = &root;
+  while (*link != Node::NullPtr and not stop(*link))
+    {
+      Node *p = *link;
+      if (cmp(key, KEY(p)))
+        link = &LLINK(p);
+      else if (cmp(KEY(p), key))
+        link = &RLINK(p);
+      else
+        return {*link, true};
+    }
+
+  return {*link, false};
+}
+
+/** Find the link of a search tree where a key hangs, or would hang.
+
+    A link is a place where a subtree hangs: the root of the tree, or the
+    left or right link of a node. The search starts at the root and goes
+    down, by the left if the key is lesser than that of the node and by the
+    right if it is greater. It stops at the link of the node with the key;
+    or, if the key is not in the tree, at the empty link where a node with
+    it would hang.
+
+    So the caller only has to look at that link: to insert, put the node in
+    it if it is empty; to remove, put in it what stays of the subtree.
+
+    @param[in] root of tree
+    @param[in] key to search
+    @param[in] cmp comparison criteria
+    @return a reference to the link, which is empty (`Node::NullPtr`) if
+    `key` is not in the tree
+    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
+    cannot throw, so that what a comparison throws reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare>
+[[nodiscard]] inline Node *&link_of_key(Node *&root, const typename Node::key_type &key,
+                                        Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_key_until(root, key, cmp, never).link;
+}
+
+
+/** Go down to where a key that may be repeated hangs, until a node stops.
+
+    As search_key_until(), but it does not stop at a node with the key: it
+    goes on by its right.
+
+    @param[in] root of tree
+    @param[in] key to hang
+    @param[in] cmp comparison criteria
+    @param[in] stop called as `stop(p)` with each node; if it gives `true`,
+    the search stops at the link of `p`
+    @return a reference to the link where the search stopped
+    @throws anything that `cmp` or `stop` throw; it is `noexcept` only if
+    neither can throw, so that what they throw reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Stop>
+[[nodiscard]] inline Node *&
+search_dup_key_until(Node *&root, const typename Node::key_type &key, Compare &cmp, Stop &&stop)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type> and noexcept(stop(root)))
+{
+  Node **link = &root;
+  while (*link != Node::NullPtr and not stop(*link))
+    {
+      Node *p = *link;
+      link = cmp(key, KEY(p)) ? &LLINK(p) : &RLINK(p);
+    }
+
+  return *link;
+}
+
+/** Find the empty link of a search tree where to hang a key that may be
+    repeated.
+
+    As link_of_key(), but it does not stop at a node with the key: it goes
+    on by its right.
+
+    @param[in] root of tree
+    @param[in] key to hang
+    @param[in] cmp comparison criteria
+    @return a reference to the link, which is empty (`Node::NullPtr`)
+    @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
+    cannot throw, so that what a comparison throws reaches the caller.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare>
+[[nodiscard]] inline Node *&link_for_dup_key(Node *&root, const typename Node::key_type &key,
+                                             Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto never = [] (Node *) noexcept { return false; };
+  return search_dup_key_until(root, key, cmp, never);
+}
+
+
 /** Insert a node `p` in a binary search tree
 
     `insert_in_bst(root, p)` inserts the node `p` in
@@ -1988,19 +2507,13 @@ template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>
 inline Node *insert_in_bst(Node *&r, Node *p, const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(r);
-  if (r == Node::NullPtr) [[unlikely]]
-    return r = p;
+  Node *&link = link_of_key(r, KEY(p), cmp);
+  if (link != Node::NullPtr)
+    return Node::NullPtr; // the key is already in the tree
 
-  const auto &pk = KEY(p);
-  const auto &rk = KEY(r);
-
-  if (cmp(pk, rk))
-    return insert_in_bst<Node, Compare>(LLINK(r), p, cmp);
-  if (cmp(rk, pk))
-    return insert_in_bst<Node, Compare>(RLINK(r), p, cmp);
-
-  [[unlikely]] return Node::NullPtr;
+  return link = p;
 }
+
 
 /** Insert a node `p` in a binary search tree
 
@@ -2018,17 +2531,9 @@ template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>
 inline Node *insert_dup_in_bst(Node *&root, Node *p, const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(root);
-  if (root == Node::NullPtr) [[unlikely]]
-    return root = p;
-
-  const auto &pk = KEY(p);
-  const auto &rk = KEY(root);
-
-  if (cmp(pk, rk))
-    return insert_dup_in_bst(LLINK(root), p, cmp);
-
-  return insert_dup_in_bst(RLINK(root), p, cmp);
+  return link_for_dup_key(root, KEY(p), cmp) = p;
 }
+
 
 /** Search or insert a node in a binary search tree.
 
@@ -2048,24 +2553,108 @@ template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>
 inline Node *search_or_insert_in_bst(Node *&r, Node *p, const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(r);
-  if (r == Node::NullPtr) [[unlikely]]
-    return r = p;
+  Node *&link = link_of_key(r, KEY(p), cmp);
+  if (link == Node::NullPtr)
+    link = p;
 
-  const auto &pk = KEY(p);
-  const auto &rk = KEY(r);
-
-  if (cmp(pk, rk))
-    return search_or_insert_in_bst<Node, Compare>(LLINK(r), p, cmp);
-  if (cmp(rk, pk))
-    return search_or_insert_in_bst<Node, Compare>(RLINK(r), p, cmp);
-
-  [[unlikely]] return r;
+  return link; // p, or the node that already had its key
 }
 
-/** @brief The recursion of split_key_rec().
 
-    It compares on the way down and links on the way back, so a comparison
-    that throws leaves the tree as it was.
+/** The changes that split a search tree in two by a key.
+
+    The search of the key goes down the tree and tells the side of each
+    node on the way. If the key is lesser than that of the node, the node
+    and its right subtree have greater keys, and go to `tg`; if it is
+    greater, the node and its left subtree go to `ts`.
+
+    The nodes of each side hang one below the other, in the order in which
+    the search met them. So each side has a loose link, where its next node
+    hangs. At the beginning it is the root of its tree; after a node of
+    `tg`, its left link, since what comes next is lesser; and after one of
+    `ts`, its right link.
+
+    For example, the search of 5 goes through 8, 3, 6 and 4:
+
+    @verbatim
+            8              ts:  3        tg:     8
+          /   \                / \              / \
+         3     9              1   4            6   9
+        / \                                     \
+       1   6                                     7
+          / \
+         4   7
+    @endverbatim
+
+    8 and 6 are greater than 5: 8 is the root of `tg`, and 6 hangs from its
+    left. 3 and 4 are lesser: 3 is the root of `ts`, and 4 hangs from its
+    right.
+
+    Nothing is changed on the way down: the changes are noted down, and
+    apply() makes them when the search has ended. So a search that finds the
+    key, or whose comparison throws, leaves the tree as it was. And if a node
+    already hangs from the loose link of its side, there is nothing to note
+    down: only where the way crosses from one side to the other a link
+    changes.
+
+    @ingroup Trees
+ */
+template <class Node>
+class Split_Plan
+{
+  struct Change
+  {
+    Node **link; // the link to change
+    Node *node;  // the node that will hang from it
+  };
+
+  Node **const ts_root;
+  Node **const tg_root;
+  Node **loose_in_ts;
+  Node **loose_in_tg;
+  SmallVector<Change, Bin_Tree_Depth_Bound> changes;
+
+public:
+  /// @brief Plan a split that leaves its trees in `ts` and `tg`.
+  Split_Plan(Node *&ts, Node *&tg) noexcept
+    : ts_root(&ts), tg_root(&tg), loose_in_ts(&ts), loose_in_tg(&tg) {}
+
+  /// @brief `p` and its left subtree go to `ts`. Return the next node of the search.
+  Node *to_ts(Node *p)
+  {
+    // the root of a side may have no value yet, so it is not read
+    if (loose_in_ts == ts_root or *loose_in_ts != p)
+      changes.append({loose_in_ts, p});
+
+    loose_in_ts = &RLINK(p);
+    return RLINK(p);
+  }
+
+  /// @brief `p` and its right subtree go to `tg`. Return the next node of the search.
+  Node *to_tg(Node *p)
+  {
+    if (loose_in_tg == tg_root or *loose_in_tg != p)
+      changes.append({loose_in_tg, p});
+
+    loose_in_tg = &LLINK(p);
+    return LLINK(p);
+  }
+
+  /// @brief Make the changes, once the search has got to an empty link.
+  void apply() noexcept
+  {
+    for (const auto &[link, node] : changes)
+      *link = node;
+
+    *loose_in_ts = *loose_in_tg = Node::NullPtr; // nothing else hangs there
+  }
+};
+
+/** @brief The work of split_key_rec().
+
+    It goes down the tree, comparing, and leaves the links to change in a
+    Split_Plan, which changes them at the end. So a comparison that throws
+    leaves the tree as it was.
 
     @param[in] root of the subtree to split
     @param[in] key for splitting
@@ -2075,6 +2664,9 @@ inline Node *search_or_insert_in_bst(Node *&r, Node *p, const Compare &cmp = Com
     @return `true` if `key` is not in the subtree, which is then split
     @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
     cannot throw, so that what a comparison throws reaches the caller.
+    @note Only a plan of more than `Bin_Tree_Depth_Bound` changes takes
+    memory from the heap. If there is none, `std::bad_alloc` leaves the tree
+    as it was; if the function is `noexcept`, it terminates the program.
     @ingroup Trees
  */
 template <BinNodeLike Node, class Compare>
@@ -2082,33 +2674,23 @@ inline bool split_key_rec_helper(Node *root, const typename Node::key_type &key,
                                         Node *&tg, Compare &cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  if (root == Node::NullPtr)
-    {  // key is not in the tree ==> split will succeed
-      ts = tg = Node::NullPtr;
-      return true;
-    }
+  Split_Plan<Node> plan(ts, tg);
+  Node *p = root;
+  while (p != Node::NullPtr)
+    if (cmp(key, KEY(p)))
+      p = plan.to_tg(p);
+    else if (cmp(KEY(p), key))
+      p = plan.to_ts(p);
+    else
+      return false; // the key is in the tree, which has not been touched
 
-  if (cmp(key, KEY(root)))
-    {
-      if (split_key_rec_helper(LLINK(root), key, ts, LLINK(root), cmp))
-        {
-          tg = root;
-          return true;
-        }
-      return false;
-    }
-
-  if (cmp(KEY(root), key))
-    if (split_key_rec_helper(RLINK(root), key, RLINK(root), tg, cmp))
-      {
-        ts = root;
-        return true;
-      }
-
-  return false;  // key exists in the tree
+  plan.apply();
+  return true;
 }
 
-/** @brief Split recursively according to a key.
+
+
+/** @brief Split according to a key.
 
     `split_key_rec(root, key, ts, tg, cmp)` splits the tree with `root`
     in two trees `t1` which contain the keys lesser than `key` and `t2`
@@ -2143,43 +2725,47 @@ inline bool split_key_rec(Node *&root, const typename Node::key_type &key, Node 
   return ret;
 }
 
-/** @brief The recursion of split_key_dup_rec().
+/** @brief The work of split_key_dup_rec().
 
-    It compares on the way down and links on the way back, so a comparison
-    that throws leaves the tree as it was.
+    It goes down the tree, comparing, and leaves the links to change in a
+    Split_Plan, which changes them at the end. So a comparison that throws
+    leaves the tree as it was.
 
+    @tparam Equal_Goes_To_Ts where the keys equal to `key` go: to `ts`, or else
+    to `tg`
     @param[in] root of the subtree to split
     @param[in] key for splitting
     @param[out] ts where the subtree with the keys lesser than `key` goes
-    @param[out] tg where the subtree with the keys greater or equal than
-    `key` goes
+    @param[out] tg where the subtree with the keys greater than `key` goes
     @param[in] cmp comparison criteria
     @throws anything that `cmp` throws; it is `noexcept` only if `cmp`
     cannot throw, so that what a comparison throws reaches the caller.
+    @note Only a plan of more than `Bin_Tree_Depth_Bound` changes takes
+    memory from the heap. If there is none, `std::bad_alloc` leaves the tree
+    as it was; if the function is `noexcept`, it terminates the program.
     @ingroup Trees
  */
-template <BinNodeLike Node, class Compare>
+template <bool Equal_Goes_To_Ts = false, BinNodeLike Node, class Compare>
 inline void split_key_dup_rec_helper(Node *root, const typename Node::key_type &key,
-                                            Node *&ts, Node *&tg, Compare &cmp)
+                                     Node *&ts, Node *&tg, Compare &cmp)
   noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
 {
-  if (root == Node::NullPtr)
+  Split_Plan<Node> plan(ts, tg);
+  Node *p = root;
+  while (p != Node::NullPtr)
     {
-      ts = tg = Node::NullPtr;
-      return;
+      bool goes_to_ts;
+      if constexpr (Equal_Goes_To_Ts)
+        goes_to_ts = not static_cast<bool>(cmp(key, KEY(p))); // KEY(p) <= key
+      else
+        goes_to_ts = cmp(KEY(p), key);
+
+      p = goes_to_ts ? plan.to_ts(p) : plan.to_tg(p);
     }
 
-  if (cmp(KEY(root), key))
-    {
-      split_key_dup_rec_helper(RLINK(root), key, RLINK(root), tg, cmp);
-      ts = root;
-    }
-  else
-    {
-      split_key_dup_rec_helper(LLINK(root), key, ts, LLINK(root), cmp);
-      tg = root;
-    }
+  plan.apply();
 }
+
 
 /** @brief Split a tree according to a key value
 
@@ -2209,6 +2795,56 @@ inline void split_key_dup_rec(Node *&root, const typename Node::key_type &key, N
   root = Node::NullPtr;
 }
 
+/** Join two trees whose keys do not overlap, choosing each root.
+
+    Every key of `s` goes before every one of `g`. The root of the union is
+    that of one of the two: if it is that of `s`, its left subtree stays, and
+    on its right goes the union of what it had there with `g`; if it is that
+    of `g`, on its left goes the union of `s` with what it had there. So each
+    choice hangs one node and leaves a smaller union, in the link where the
+    next node hangs. When one of the trees ends, what is left of the other
+    hangs there.
+
+    What tells a kind of tree from another is who is chosen: that of less
+    priority in a treap, one at random in a randomized tree.
+
+    @param[in] s root of the tree with the lesser keys
+    @param[in] g root of the tree with the greater keys
+    @param[in] s_wins called as `s_wins(s, g)` with the two roots, which are
+    not empty; it tells whether that of `s` is chosen
+    @param[in] absorb called as `absorb(winner, loser)` before the winner
+    hangs: the whole subtree `loser` will be below it, which a tree with
+    counters adds to its count
+    @return the root of the union
+    @throws anything that `s_wins` or `absorb` throw, and then nodes are lost
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class S_Wins, class Absorb>
+[[nodiscard]] inline Node *join_choosing(Node *s, Node *g, S_Wins &&s_wins, Absorb &&absorb)
+{
+  Node *root = Node::NullPtr;
+  Node **link = &root;
+  while (s != Node::NullPtr and g != Node::NullPtr)
+    if (s_wins(s, g))
+      {
+        absorb(s, g);
+        *link = s;
+        link = &RLINK(s);
+        s = *link; // what was on its right is still to be joined
+      }
+    else
+      {
+        absorb(g, s);
+        *link = g;
+        link = &LLINK(g);
+        g = *link; // what was on its left is still to be joined
+      }
+
+  *link = s != Node::NullPtr ? s : g; // what is left of the other tree
+
+  return root;
+}
+
 /** Exclusive join of two binary trees
 
     `join_exclusive(ts, tg)` joins `ts` and `ts`. The exclusive sense
@@ -2231,13 +2867,38 @@ inline Node *join_exclusive(Node *&ts, Node *&tg) noexcept
   if (tg == Node::NullPtr)
     return ts;
 
-  LLINK(tg) = join_exclusive(RLINK(ts), LLINK(tg));
+  // the roots are taken by turns, first that of ts
+  bool turn_of_ts = false;
+  Node *root = join_choosing(ts, tg, [&turn_of_ts] (Node *, Node *) noexcept
+                             { return turn_of_ts = not turn_of_ts; },
+                             [] (Node *, Node *) noexcept {});
 
-  RLINK(ts) = tg;
-  Node *ret_val = ts;
-  ts = tg = Node::NullPtr;  // empty the trees
+  ts = tg = Node::NullPtr; // empty the trees
 
-  return ret_val;
+  return root;
+}
+
+
+
+/** Take out of a tree the node of a link.
+
+    What stays of its subtree, its two subtrees joined, hangs in its place.
+
+    @param[in,out] link where the node hangs, which is not empty
+    @param[in] join called as `join(l, r)` with the subtrees of the node,
+    where every key of `l` goes before those of `r`; it gives their union
+    @return the node, already without links to the tree
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Join>
+inline Node *take_out(Node *&link, Join &&join)
+{
+  Node *removed = link;
+  link = join(LLINK(removed), RLINK(removed));
+
+  removed->reset();
+
+  return removed;
 }
 
 /** Remove a key from a binary search tree
@@ -2256,21 +2917,13 @@ inline Node *remove_from_bst(Node *&root, const typename Node::key_type &key,
                              const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(root);
-  if (root == Node::NullPtr)
-    return Node::NullPtr;
+  Node *&link = link_of_key(root, key, cmp);
+  if (link == Node::NullPtr)
+    return Node::NullPtr; // the key is not in the tree
 
-  if (cmp(key, KEY(root)))
-    return remove_from_bst(LLINK(root), key, cmp);
-  if (cmp(KEY(root), key))
-    return remove_from_bst(RLINK(root), key, cmp);
-
-  Node *ret_val = root;  // save root that is going to be removed
-  root = join_exclusive(LLINK(root), RLINK(root));
-
-  ret_val->reset();
-
-  return ret_val;
+  return take_out(link, join_exclusive<Node>);
 }
+
 
 /** Insert the node `p` as root of a binary search tree
 
@@ -2320,6 +2973,110 @@ inline Node *insert_dup_root(Node *&root, Node *p, const Compare &cmp = Compare(
   return root = p;
 }
 
+/** Search or insert a node that may go above others.
+
+    There are trees where a new node does not hang as a leaf, but stops
+    before, above the first node that it beats: one of more priority in a
+    treap, or one chosen at random. There it is the root of the subtree,
+    which is split between its two sides.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p` if it was inserted; otherwise, the node of the tree that has
+    its key
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @see search_or_insert_above_xt() for a tree with counters
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Goes_Above>
+inline Node *search_or_insert_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto place = search_key_until(root, KEY(p), cmp, goes_above);
+  if (place.has_key)
+    return place.link;
+
+  Node *l = Node::NullPtr, *r = Node::NullPtr;
+  if (not split_key_rec(place.link, KEY(p), l, r, cmp)) // the key is below
+    return link_of_key(place.link, KEY(p), cmp);
+
+  LLINK(p) = l;
+  RLINK(p) = r;
+  return place.link = p;
+}
+
+/** Insert a node that may go above others, and whose key may be repeated.
+
+    As search_or_insert_above(), but it always inserts. The node goes after
+    those that have its same key.
+
+    @param[in,out] root of tree
+    @param[in] p node to insert, without links
+    @param[in] cmp comparison criteria
+    @param[in] goes_above called as `goes_above(q)` with each node on the
+    way down, from the root; `true` if `p` goes above `q`
+    @return `p`
+    @throws anything that `cmp` throws; every comparison comes before the
+    first change, so the tree is left as it was. It is `noexcept` only if
+    `cmp` cannot throw.
+    @see insert_dup_above_xt() for a tree with counters
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Compare, class Goes_Above>
+inline Node *insert_dup_above(Node *&root, Node *p, Compare &cmp, Goes_Above &&goes_above)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  const auto &key = KEY(p);
+  Node *&link = search_dup_key_until(root, key, cmp, goes_above);
+
+  Split_Plan<Node> plan(LLINK(p), RLINK(p));
+  Node *q = link;
+  while (q != Node::NullPtr)
+    if (cmp(key, KEY(q)))
+      q = plan.to_tg(q);
+    else
+      q = plan.to_ts(q); // also if the keys are equal
+
+  plan.apply();
+  return link = p;
+}
+
+/** Take a tree apart, node by node, in preorder.
+
+    @param[in] root of the tree, which is lost
+    @param[in] receive called as `receive(p)` with each node, already
+    without links, which it may put in another tree
+    @throws std::bad_alloc if more than `Bin_Tree_Depth_Bound` subtrees wait
+    at once, which only a deep tree may need, and there is no memory for
+    them; and anything that `receive` throws. Then nodes are lost.
+    @ingroup Trees
+ */
+template <BinNodeLike Node, class Receive>
+inline void take_apart(Node *root, Receive &&receive)
+{
+  SmallVector<Node *, Bin_Tree_Depth_Bound> tasks;
+  tasks.append(root);
+
+  while (not tasks.is_empty())
+    {
+      Node *p = tasks.remove_last();
+      if (p == Node::NullPtr)
+        continue;
+
+      // its subtrees are noted down before it moves, since it leaves them
+      tasks.append(RLINK(p));
+      tasks.append(LLINK(p));
+      p->reset();
+
+      receive(p);
+    }
+}
+
 /** Union of two binary search trees
 
     \warning This union is \f$O(n \lg m)\f$ where n and m are the sizes
@@ -2327,74 +3084,95 @@ inline Node *insert_dup_root(Node *&root, Node *p, const Compare &cmp = Compare(
 
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
-    @param[out] dup root of tree where the duplicated keys will be put
+    @param[in,out] dup root of tree where the duplicated keys will be put,
+    also those that it already has
     @param[in] cmp comparison criteria
     @return a pointer to the resulting root of tree
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
     @see join()
     @ingroup Trees
 */
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline Node *join_preorder(Node *t1, Node *t2, Node *&dup, const Compare &cmp = Compare()) noexcept
 {
-  if (t2 == Node::NullPtr)
-    return t1;
-
-  Node *l = LLINK(t2);
-  Node *r = RLINK(t2);
-
-  t2->reset();
-
-  if (insert_in_bst(t1, t2, cmp) == Node::NullPtr)
-    insert_in_bst(dup, t2, cmp);  // insertion has failed
-
-  join_preorder(t1, l, dup, cmp);
-  join_preorder(t1, r, dup, cmp);
+  take_apart(t2, [&] (Node *p)
+             {
+               if (insert_in_bst(t1, p, cmp) == Node::NullPtr)
+                 insert_dup_in_bst(dup, p, cmp); // its key was already in t1
+             });
 
   return t1;
 }
 
+
+
 /** Fast union of two binary search trees
 
     `join(t1, t2, dup, cmp)` joins the nodes of `t1` with the nodes
-    of `t2`. The duplicated keys of `t2` are copied in the binary
-    search tree `dup`.
+    of `t2`. If a key is in both trees, its node of `t2` goes to the
+    binary search tree `dup`.
 
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
-    @param[out] dup tree where the duplicated keys of t2 are put
+    @param[in,out] dup tree where the duplicated keys of t2 are put, also
+    those that it already has
     @param[in] cmp comparison criteria
     @return pointer to the root of resulting join
+    @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
+    waiting at once, takes memory from the heap; a failure of that
+    allocation terminates the program, since the function is `noexcept`.
     @see join_preorder()
     @ingroup Trees
  */
 template <BinNodeLike Node, class Compare = Aleph::less<typename Node::key_type>>
 inline Node *join(Node *t1, Node *t2, Node *&dup, const Compare &cmp = Compare()) noexcept
 {
-  if (t1 == Node::NullPtr)
-    return t2;
+  // Each task is a subtree of t1 and the link of the result that has the
+  // subtree with which it is joined. Its root becomes the root there, over
+  // what that link had, split by its key; and its two subtrees are two new
+  // tasks, each one with the side of the split that has its range of keys.
+  struct Task
+  {
+    Node *source;
+    Node **link;
+  };
 
-  if (t2 == Node::NullPtr)
-    return t1;
+  Node *root = t2;
+  SmallVector<Task, Bin_Tree_Depth_Bound> tasks;
+  tasks.append({t1, &root});
 
-  Node *l = LLINK(t1);
-  Node *r = RLINK(t1);
-
-  t1->reset();
-
-  while (t1 != Node::NullPtr and insert_root(t2, t1, cmp) == Node::NullPtr)
+  while (not tasks.is_empty())
     {
-      Node *p = remove_from_bst(t1, KEY(t1), cmp);
+      const auto [p, link] = tasks.remove_last();
+      if (p == Node::NullPtr)
+        continue; // nothing to join: what the link had stays
 
-      assert(p != Node::NullPtr);
+      Node *&target = *link;
+      if (target == Node::NullPtr)
+        {
+          target = p; // the whole subtree goes there as it is
+          continue;
+        }
 
-      insert_in_bst(dup, p, cmp);
+      Node *l = LLINK(p);
+      Node *r = RLINK(p);
+      p->reset();
+
+      // If the key is also in the other tree, its nodes there go to dup, and
+      // p takes their place: with that key in the root, l and r go each to
+      // its side
+      while (insert_root(target, p, cmp) == Node::NullPtr)
+        insert_dup_in_bst(dup, remove_from_bst(target, KEY(p), cmp), cmp);
+
+      tasks.append({r, &RLINK(target)});
+      tasks.append({l, &LLINK(target)});
     }
 
-  LLINK(t2) = join(l, LLINK(t2), dup, cmp);
-  RLINK(t2) = join(r, RLINK(t2), dup, cmp);
-
-  return t2;
+  return root;
 }
+
 
 /** Rotate to the right the tree with root `p`
 
@@ -2658,8 +3436,8 @@ inline void swap_node_with_predecessor(Node *p,    // Node for swapping
 
 /** Insert a node as root in a binary search tree.
 
-    This version first inserts `p` as a leaf of a tree. Then `p` is rotated
-    until the root.
+    The result is that of inserting `p` as a leaf and rotating it up to the
+    root.
 
     @param[in] root of tree
     @param[in] p pointer to the node to insert
@@ -2674,32 +3452,11 @@ template <BinNodeLike Node, class Key = typename Node::key_type,
 inline Node *insert_root_rec(Node *root, Node *p, const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(root);
-  if (root == Node::NullPtr)
-    return p; /* insertion in an empty tree */
-
-  if (cmp(KEY(p), KEY(root)))
-    { /* insert in the left subtree */
-      Node *left_branch = insert_root_rec(LLINK(root), p, cmp);
-      if (left_branch == Node::NullPtr)
-        return Node::NullPtr;
-
-      LLINK(root) = left_branch;
-      root = rotate_to_right(root);
-    }
-  else if (cmp(KEY(root), KEY(p)))
-    { /* insert in the right subtree */
-      Node *right_branch = insert_root_rec(RLINK(root), p, cmp);
-      if (right_branch == Node::NullPtr)
-        return Node::NullPtr;
-
-      RLINK(root) = right_branch;
-      root = rotate_to_left(root);
-    }
-  else
-    return Node::NullPtr; /* duplicated key */
-
-  return root;
+  // To insert p as a leaf and to rotate it up to the root gives the same
+  // tree as to split by its key and to put p over both parts
+  return insert_root(root, p, cmp);
 }
+
 
 /** Search and eventually insert `p` as root in a binary search tree
 
@@ -2716,36 +3473,12 @@ template <BinNodeLike Node, class Key = typename Node::key_type,
 inline Node *search_or_insert_root_rec(Node *root, Node *p, const Compare &cmp = Compare()) noexcept
 {
   assert_valid_tree_root(root);
-  if (root == Node::NullPtr)
-    return p;  // insertion in empty tree
+  if (insert_root(root, p, cmp) != Node::NullPtr)
+    return p;
 
-  if (cmp(KEY(p), KEY(root)))
-    {  // insert in left subtree
-      Node *left_branch = search_or_insert_root_rec(LLINK(root), p, cmp);
-      if (left_branch == p)
-        {
-          LLINK(root) = left_branch;
-          root = rotate_to_right(root);
-          return p;
-        }
-
-      return left_branch;
-    }
-  if (cmp(KEY(root), KEY(p)))
-    {  // insert in right subtree
-      Node *right_branch = search_or_insert_root_rec(RLINK(root), p, cmp);
-      if (right_branch == p)
-        {
-          RLINK(root) = right_branch;
-          root = rotate_to_left(root);
-          return p;
-        }
-
-      return right_branch;
-    }
-
-  return root;
+  return searchInBinTree(root, KEY(p), cmp); // the node that has the key
 }
+
 
 /** Preorder iterator on the nodes of a binary tree.
 
@@ -2978,7 +3711,7 @@ class BinNodeInfixIterator
 {
   mutable Node *root = Node::NullPtr;
   Node *curr = Node::NullPtr;
-  mutable long pos = 0;
+  mutable std::ptrdiff_t pos = 0;
 
   // Pending nodes. Up to Inline_Depth of them live inside the iterator, so
   // iterating a tree that is not deeper never allocates; a deeper tree moves
@@ -2997,6 +3730,20 @@ class BinNodeInfixIterator
         r = LLINK(r);
       }
     return r;
+  }
+
+  // Marks of a position that is known without its number, which takes to
+  // count the tree: resolve_pos() counts it the first time it is asked for
+  static constexpr int Pos_On_Last = -1; // left by reset_last()
+  static constexpr int Pos_At_End = -2;  // left by end()
+
+  void resolve_pos() const
+  {
+    if (pos >= 0)
+      return;
+
+    const size_t n = size(root);
+    pos = static_cast<std::ptrdiff_t>(pos == Pos_On_Last ? n - 1 : n);
   }
 
   static Node *advance_to_max(Node *r) noexcept
@@ -3077,14 +3824,19 @@ public:
       }
 
     curr = advance_to_max(root);
-    pos = -1;  // pending: computed lazily by get_pos()
+    pos = Pos_On_Last;
   }
 
+  /** Put the iterator at the end, past the last node, without current node.
+
+      It takes constant time: the nodes are counted only if get_pos() is
+      called there.
+  */
   void end() noexcept
   {
     s.empty();
     curr = Node::NullPtr;
-    pos = 0;
+    pos = Pos_At_End;
   }
 
   BinNodeInfixIterator &operator = (const BinNodeInfixIterator &it)
@@ -3124,11 +3876,23 @@ public:
     return curr;
   }
 
-  /// Return the current position of iterator. Only valid if has_curr() == true
+  /** Return the inorder position of the iterator.
+
+      At the end, after the last node, it is the number of nodes of the
+      tree: 0 in an empty one, as in an iterator built by default.
+
+      It takes constant time, but for the first call after reset_last() or
+      end(), which counts the nodes of the tree. That call reads the tree,
+      which must be the one that the iterator was built on, without changes.
+
+      @return the position, from 0 to the number of nodes.
+      @note As size(), which counts them, it terminates the program if that
+      count needs memory from the heap, which only a deep tree may, and there
+      is none.
+  */
   size_t get_pos() const
   {
-    if (pos < 0)
-      pos = static_cast<long>(size(root)) - 1;
+    resolve_pos();
     return pos;
   }
 
@@ -3136,9 +3900,7 @@ public:
   /// as the constructor does.
   void next_ne()
   {
-    if (pos < 0)  // resolve the position left pending by reset_last()
-      pos = static_cast<long>(size(root)) - 1;
-
+    resolve_pos();
     ++pos;
     curr = RLINK(curr);
     if (curr != Node::NullPtr)

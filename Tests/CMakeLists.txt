@@ -228,6 +228,7 @@ endif()
 set(TEST_PROGRAMS
     array
     array_utils
+    array_table_64_test
     array-it
     bitarray
     packed_matrix_test
@@ -260,6 +261,10 @@ set(TEST_PROGRAMS
     dynlistqueue
     bin-node
     bin-node-utils
+    ranked_tree_without_recursion_test
+    treap_without_recursion_test
+    balanced_split_join_test
+    tree_without_recursion_test
     bin-node-xt
     splay-tree
     splay-tree-rk
@@ -269,6 +274,7 @@ set(TEST_PROGRAMS
     dynsettree
     dynsethash
     rand-tree
+    ranked_tree_position_64_test
     lin-hash
     bintree
     avl
@@ -377,6 +383,7 @@ set(TEST_PROGRAMS
     mat_latex_path_test
     io_graph_test
     huffman_btreepic_test
+    btreepic_avl_test
     stat_utils_test
     ah_parallel_test
     topological_sort_test
@@ -438,6 +445,7 @@ set(TEST_PROGRAMS
     tdrbtree_test
     tdrbtreerk_test
     htdrbtreerk_test
+    hash_call_forms_test
     hash_equal_keys_test
     hash_fct_test
     hash_key_length_test

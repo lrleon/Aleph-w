@@ -79,6 +79,15 @@ if(BUILD_TESTS)
                  COMMAND $<TARGET_FILE:packed_matrix_example>)
     endif()
 
+    # The files of avl_to_btreepic() name each node with its address
+    if(TARGET btreepic)
+        add_test(NAME BtreepicExample.WideNodeNumbers
+                 COMMAND ${CMAKE_COMMAND}
+                         -DEXAMPLE_PATH=$<TARGET_FILE:btreepic>
+                         -DOUTPUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/btreepic_nodes
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/verify_btreepic.cmake)
+    endif()
+
     set(_VERIFY_REFERENCE_EXAMPLE
         ${CMAKE_CURRENT_SOURCE_DIR}/verify_reference_example.cmake)
 

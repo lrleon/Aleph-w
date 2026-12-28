@@ -63,7 +63,11 @@ typedef struct timespec Time;
 # define EVENT_NSEC(e) (EVENT_TIME(e).tv_nsec)
 
 
-inline long msec_to_nsec(const long & msec)
+/** @brief Converts the milliseconds of a fraction of a second to nanoseconds.
+    @param[in] msec the milliseconds, from 0 to 999.
+    @return the same time in nanoseconds, less than a second.
+*/
+inline long msec_to_nsec(const long & msec) // long-interop: the type of tv_nsec
 {
   assert(msec >= 0 and msec < MSEC);
 
@@ -71,7 +75,11 @@ inline long msec_to_nsec(const long & msec)
 }
 
 
-inline long usec_to_nsec(const long & usec)
+/** @brief Converts the microseconds of a fraction of a second to nanoseconds.
+    @param[in] usec the microseconds, from 0 to 999,999.
+    @return the same time in nanoseconds, less than a second.
+*/
+inline long usec_to_nsec(const long & usec) // long-interop: the type of tv_nsec
 {
   assert(usec >= 0 and usec < USEC);
 
@@ -115,11 +123,11 @@ inline Time time_plus_msec(const Time & current_time,
 {
   assert(current_time.tv_nsec >= 0 and current_time.tv_nsec < NSEC);
 
-  const long sec = msec/MSEC; /* compute seconds inside msec */
+  const int sec = msec/MSEC; /* compute seconds inside msec */
 
-  const long remain = msec % MSEC;
+  const int remain = msec % MSEC;
 
-  const long total_nsec = current_time.tv_nsec + msec_to_nsec(remain);
+  const long total_nsec = current_time.tv_nsec + msec_to_nsec(remain); // long-interop: the type of tv_nsec
 
   Time _t;
   _t.tv_sec  = current_time.tv_sec + sec + total_nsec/NSEC;

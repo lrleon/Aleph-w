@@ -50,6 +50,7 @@
 # ifndef TPL_LINHASH_H
 # define TPL_LINHASH_H
 
+# include <cstddef>
 # include <iostream>
 # include <new>
 # include <primes.H>
@@ -237,7 +238,7 @@ private:
 
   void expand()
   { // expand the table until load is below upper_alpha
-    for (float alpha = 1.0*N/MP; alpha >= upper_alpha; alpha = 1.0*N/MP)
+    for (float alpha = current_alpha(); alpha >= upper_alpha; alpha = current_alpha())
       {
         BucketList * src_list_ptr = table.test(p);
         if (src_list_ptr != nullptr) // is table[p] written?
@@ -291,8 +292,8 @@ private:
   // the end of a step copies no key: the header of a list holds none.
   void contract()
   { // contract the table until load is below lower_alpha
-    for (float alpha = (1.0*N)/MP; alpha <= lower_alpha and MP > len;
-         alpha = (1.0*N)/MP)
+    for (float alpha = current_alpha(); alpha <= lower_alpha and MP > len;
+         alpha = current_alpha())
       {
         // the last list, table[MP - 1], goes into table[new_p]
         const size_t new_p = p == 0 ? divide_by_two(M) - 1 : p - 1;
@@ -360,7 +361,7 @@ public:
   const Cmp & get_compare() const noexcept { return cmp; }
 
   /// return the current table load
-  float current_alpha() const noexcept { return 1.0*N/MP; }
+  float current_alpha() const noexcept { return static_cast<float>(1.0*N/MP); }
 
  protected:
 
@@ -722,7 +723,7 @@ public:
   private:
 
     GenLinearHashTable * hash_table = nullptr;
-    long pos = 0;
+    std::ptrdiff_t pos = 0;
 
   public:
 
@@ -772,13 +773,62 @@ public:
       pos++;
     }
 
+    /** @brief Moves the iterator to the previous bucket.
+
+        @throw std::underflow_error if there is no current bucket.
+    */
     void prev()
     {
       this->Dlink::Iterator::prev();
       pos--;
     }
 
-    long get_pos() const noexcept { return pos; }
+    /** @brief Moves the iterator to the previous bucket, without checking
+        that there is a current one.
+
+        @pre has_curr().
+    */
+    void prev_ne() noexcept
+    {
+      this->Dlink::Iterator::prev_ne();
+      pos--;
+    }
+
+    /// Puts the iterator on the first bucket, at the position zero.
+    void reset_first() noexcept
+    {
+      this->Dlink::Iterator::reset_first();
+      pos = 0;
+    }
+
+    /// Puts the iterator on the last bucket, at the position of the count
+    /// of buckets minus one, which is -1 in an empty table.
+    void reset_last() noexcept
+    {
+      this->Dlink::Iterator::reset_last();
+      pos = static_cast<std::ptrdiff_t>(hash_table->size()) - 1;
+    }
+
+    /// Puts the iterator past the last bucket, at the position of the
+    /// count of buckets.
+    void end() noexcept
+    {
+      this->Dlink::Iterator::end();
+      pos = static_cast<std::ptrdiff_t>(hash_table->size());
+    }
+
+    /** @brief Returns the position of the current bucket.
+
+        @return the count of buckets before the current one; -1 before
+        the first bucket and the count of buckets past the last one.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first bucket, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
+    */
+    std::ptrdiff_t get_pos() const noexcept { return pos; }
   };
 };
 

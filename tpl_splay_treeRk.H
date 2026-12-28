@@ -48,6 +48,7 @@
 # ifndef TPL_SPLAY_TREE_RK_H
 # define TPL_SPLAY_TREE_RK_H
 
+# include <cstddef>
 # include <type_traits>
 # include <utility>
 # include <tpl_binNodeXt.H>
@@ -618,15 +619,18 @@ public:
       @pre The comparison does not throw; if it does, the program ends
       (`std::terminate()`), since the splay is `noexcept`: it relinks the
       tree as it compares.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
    */
-  std::pair<long, Node *> position(const Key & key)
+  std::pair<std::ptrdiff_t, Node *> position(const Key & key)
   {
     if (root == Node::NullPtr)
       return {-1, nullptr};
 
     const signed char cmp_result = splay_impl(key);
     if (cmp_result == CmpEqual)
-      return {static_cast<long>(COUNT(LLINK(root))), root};
+      return {static_cast<std::ptrdiff_t>(COUNT(LLINK(root))), root};
 
     return {-1, nullptr};
   }
@@ -639,7 +643,7 @@ public:
       key is not in the tree, `find_position(key)` returns the position
       where it would be if key belonged to the tree.
 
-      The return value is a `pair<long, Node*>`. The first component is
+      The return value is a `pair<std::ptrdiff_t, Node*>`. The first component is
       the inorder position and the second is the node.
 
       If key is not found in the tree, three cases can be distinguished:
@@ -661,14 +665,17 @@ public:
       @pre The comparison does not throw; if it does, the program ends
       (`std::terminate()`), since the splay is `noexcept`: it relinks the
       tree as it compares.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
    */
-  std::pair<long, Node *> find_position(const Key & key)
+  std::pair<std::ptrdiff_t, Node *> find_position(const Key & key)
   {
     if (root == Node::NullPtr)
       return {-1, nullptr};
 
     const signed char cmp_result = splay_impl(key);
-    const auto pos = static_cast<long>(COUNT(LLINK(root)));
+    const auto pos = static_cast<std::ptrdiff_t>(COUNT(LLINK(root)));
     if (cmp_result == CmpEqual)
       return {pos, root};
 

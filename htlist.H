@@ -46,6 +46,7 @@
 
 #include <type_traits>
 #include <cassert>
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
 #include <ahFunction.H>
@@ -921,13 +922,21 @@ public:
     Slinknc *curr = nullptr;
     Slinknc *prev = nullptr;
 
-    long pos = 0;
+    std::ptrdiff_t pos = 0;
 
   protected:
     /// The list of the iterator, for the iterators of the derived lists.
     HTList *get_list_ptr() const noexcept
     {
       return lptr;
+    }
+
+    /// Puts the iterator past the last item, at the position `n`: the
+    /// count of items of the list, for the derived lists that keep it.
+    void put_at_end(const std::ptrdiff_t n) noexcept
+    {
+      curr = nullptr;
+      pos = n;
     }
 
   public:
@@ -949,7 +958,20 @@ public:
       pos = 0;
     }
 
-    long get_pos() const noexcept
+    /** Return the position of the current item: the count of items
+        before it.
+
+        Past the last item it is the count of items of the list, but
+        after end(), which leaves it as it was. After reset_last() on an
+        empty list it is -1.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first item, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
+    */
+    std::ptrdiff_t get_pos() const noexcept
     {
       return pos;
     }
@@ -960,12 +982,16 @@ public:
       reset();
     }
 
-    /// It has O(n) of performance
+    /// It has O(n) of performance. In an empty list there is no last
+    /// item: the iterator has no current item and its position is -1
     void reset_last()
     {
       reset();
       if (lptr->is_empty())
-        return;
+        {
+          pos = -1;
+          return;
+        }
 
       while (NEXT(curr))
         {
@@ -975,8 +1001,12 @@ public:
         }
     }
 
-    //! Set the iterator to its end position, which has not
+    /** Set the iterator to its end position, which has no current item.
 
+        @note get_pos() does not change: HTList keeps no count of its
+        items, and counting them would take linear time. The iterator
+        of DynList, which keeps the count, gives it.
+    */
     void end() noexcept
     {
       curr = nullptr;
@@ -1693,6 +1723,14 @@ public:
 
     /// A constant list is iterated through Const_Iterator.
     Iterator(const DynList &) = delete;
+
+    /// Set the iterator to its end position, which has no current item
+    /// and whose position is the count of items of the list.
+    void end() noexcept
+    {
+      const DynList *list = list_ptr();
+      this->put_at_end(list == nullptr ? 0 : static_cast<std::ptrdiff_t>(list->num_items));
+    }
 
     /// Return the current link guaranteeing no exception. Be careful.
     T &get_curr_ne() const noexcept

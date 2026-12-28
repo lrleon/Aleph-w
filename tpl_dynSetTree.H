@@ -47,6 +47,7 @@
 
 # include <cassert>
 # include <concepts>
+# include <cstddef>
 # include <typeinfo>
 # include <type_traits>
 # include <utility>
@@ -394,7 +395,7 @@ namespace Aleph
     // tree as `T &`, since the member `tree` is `mutable`, and are chosen
     // by their last argument, `0`: the overload with `int` calls the const
     // member of the tree (RB, AVL, etc.), and is the first choice; the one
-    // with `long`, the member that is not const (the splay tree, whose
+    // with `unsigned`, the member that is not const (the splay tree, whose
     // lookups restructure it); the one with `...` throws.
 
     /// Calls the const `select()` of the tree.
@@ -407,7 +408,7 @@ namespace Aleph
 
     /// Calls the `select()` of the tree that is not const (the splay tree).
     template <typename T>
-    static auto call_select(T & t, const size_t i, long)
+    static auto call_select(T & t, const size_t i, unsigned)
       -> decltype(t.select(i))
     {
       return t.select(i);
@@ -474,7 +475,7 @@ namespace Aleph
     /// Calls the `position()` of the tree that is not const (the splay
     /// tree).
     template <typename T>
-    static auto call_position(T & t, const Key & key, long)
+    static auto call_position(T & t, const Key & key, unsigned)
       -> decltype(t.position(key))
     {
       return t.position(key);
@@ -482,10 +483,10 @@ namespace Aleph
 
     /// Throws `std::domain_error`: the tree has no `position()`.
     template <typename T>
-    static std::pair<long, Node *> call_position(T &, const Key &, ...)
+    static std::pair<std::ptrdiff_t, Node *> call_position(T &, const Key &, ...)
     {
       ah_domain_error() << "position is not supported by underlying tree";
-      return std::pair<long, Node *>(0, nullptr);
+      return std::pair<std::ptrdiff_t, Node *>(0, nullptr);
     }
 
     /// Calls the const `find_position()` of the tree.
@@ -499,7 +500,7 @@ namespace Aleph
     /// Calls the `find_position()` of the tree that is not const (the
     /// splay tree).
     template <typename T>
-    static auto call_find_position(T & t, const Key & key, long)
+    static auto call_find_position(T & t, const Key & key, unsigned)
       -> decltype(t.find_position(key))
     {
       return t.find_position(key);
@@ -507,10 +508,10 @@ namespace Aleph
 
     /// Throws `std::domain_error`: the tree has no `find_position()`.
     template <typename T>
-    static std::pair<long, Node *> call_find_position(T &, const Key &, ...)
+    static std::pair<std::ptrdiff_t, Node *> call_find_position(T &, const Key &, ...)
     {
       ah_domain_error() << "find_position is not supported by underlying tree";
-      return std::pair<long, Node *>(0, nullptr);
+      return std::pair<std::ptrdiff_t, Node *>(0, nullptr);
     }
 
     static constexpr size_t dim = 13;
@@ -539,6 +540,31 @@ namespace Aleph
         arena_allocator->unalloc(p);
       else
         delete p;
+    }
+
+    /// The number of nodes of `t`: the counter of its root, in constant time,
+    /// if its nodes have one. Otherwise it goes through the whole tree.
+    [[nodiscard]] static size_t count_nodes(Tree_Type & t) noexcept
+    {
+      if constexpr (RankedBinNodeLike<Node>)
+        return COUNT(t.getRoot());
+      else
+        return compute_cardinality_rec(t.getRoot());
+    }
+
+    /** Sets the sizes of the two parts of a split of `total` nodes.
+
+        Without counters, only the nodes of `l` are counted: `r` has the others.
+        But if the parts had nodes before the split, what is left of them
+        depends on the tree, and both are counted; and so they are if they
+        are the same set, which holds then what the tree left in it.
+    */
+    static void size_the_parts(DynSetTree & l, DynSetTree & r, const size_t total) noexcept
+    {
+      const bool were_empty = &l != &r and l.num_nodes == 0 and r.num_nodes == 0;
+      l.num_nodes = count_nodes(l.tree);
+      r.num_nodes = were_empty ? total - l.num_nodes : count_nodes(r.tree);
+      assert(r.num_nodes == compute_cardinality_rec(r.tree.getRoot()));
     }
 
     /// Pin the arena, if any: nodes of this set are going to another one
@@ -1176,21 +1202,25 @@ namespace Aleph
         @note Over a splay tree it splays the tree, as search() does, also
         on a constant set; and a comparison that throws ends the program,
         since the splay is `noexcept`.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    std::pair<long, Key *> find_position(const Key & key) const
+    std::pair<std::ptrdiff_t, Key *> find_position(const Key & key) const
     {
       ah_domain_error_if_constexpr(not Has_Range_Methods<Tree_Type>::has_find_position)
         << "find_position is not supported by underlying tree";
 
       if (num_nodes == 0)
-        return std::pair<long, Key *>(0, nullptr);
+        return std::pair<std::ptrdiff_t, Key *>(0, nullptr);
 
       auto p = call_find_position(tree, key, 0);
       if (p.second == nullptr)
-        return std::pair<long, Key *>(static_cast<long>(p.first), nullptr);
+        return std::pair<std::ptrdiff_t, Key *>(static_cast<std::ptrdiff_t>(p.first),
+                                                nullptr);
 
-      return std::pair<long, Key *>(static_cast<long>(p.first),
-                                    &p.second->get_key());
+      return std::pair<std::ptrdiff_t, Key *>(static_cast<std::ptrdiff_t>(p.first),
+                                              &p.second->get_key());
     }
 
     /** Find an element in the set.
@@ -1327,14 +1357,17 @@ namespace Aleph
         @note Over a splay tree it splays the tree, as search() does, also
         on a constant set; and a comparison that throws ends the program,
         since the splay is `noexcept`.
+        @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+        Windows, where a `long` has 32: see
+        @ref ranked_tree_positions "the type of the positions".
     */
-    long position(const Key & key) const
+    std::ptrdiff_t position(const Key & key) const
     {
       ah_domain_error_if_constexpr(not Has_Range_Methods<Tree_Type>::has_position)
         << "position is not supported by underlying tree";
 
       auto p = call_position(tree, key, 0);
-      return static_cast<long>(p.first);
+      return static_cast<std::ptrdiff_t>(p.first);
     }
 
     /** Returns the ith node in infix position
@@ -1571,7 +1604,8 @@ namespace Aleph
         union of this with t. Duplicate keys are inserted in dup.
 
         @param[in] t binary search tree to join with this.
-        @param[out] dup binary search tree with duplicate keys from t.
+        @param[in,out] dup binary search tree where the duplicate keys go,
+        also those that it already has.
         @note After the calls, tree t becomes empty and this becomes
         the union of both trees.
         @note With arenas, the arena of t is pinned, since its nodes go
@@ -1585,11 +1619,13 @@ namespace Aleph
     {
       t.pin_arena(); // its nodes go to this, and maybe to dup
       const size_t dup_before = dup.num_nodes;
+      const size_t total = num_nodes + t.num_nodes + dup_before;
       tree.join(t.tree, dup.tree);
       t.tree.getRoot() = Node::NullPtr;
       t.num_nodes = 0;
-      num_nodes = compute_cardinality_rec(tree.getRoot());
-      dup.num_nodes = compute_cardinality_rec(dup.tree.getRoot());
+      dup.num_nodes = count_nodes(dup.tree);
+      num_nodes = total - dup.num_nodes; // no node is lost
+      assert(num_nodes == compute_cardinality_rec(tree.getRoot()));
       if (dup.num_nodes != dup_before)
         pin_arena(); // the node that went to dup may be one of this
       return *this;
@@ -1625,9 +1661,10 @@ namespace Aleph
     {
       t.pin_arena(); // its nodes come to this
       tree.join_dup(t.tree);
+      num_nodes += t.num_nodes; // every node comes, also with repeated keys
       t.num_nodes = 0;
       t.tree.getRoot() = Node::NullPtr;
-      num_nodes = compute_cardinality_rec(tree.getRoot());
+      assert(num_nodes == compute_cardinality_rec(tree.getRoot()));
       return *this;
     }
 
@@ -1641,21 +1678,31 @@ namespace Aleph
         @param[in] key partition key.
         @param[out] l tree with keys less than key.
         @param[out] r tree with keys greater than key.
+        @pre `l` and `r` are two sets: a part is lost in most trees if they
+        are the same one.
         @return true if key is not inside the binary tree; in which
-        case the partition was done successfully. Otherwise, yes
+        case the partition was done successfully. Otherwise, if
         key is located inside the tree, the tree is not partitioned and the
         result is false.
     */
     bool split_key(const Key & key, DynSetTree & l, DynSetTree & r)
     {
-      if (not tree.split_key(key, l.tree, r.tree))
-        return false;
+      if constexpr (std::is_same_v<decltype(tree.split_key(key, l.tree, r.tree)), bool>)
+        {
+          if (not tree.split_key(key, l.tree, r.tree))
+            return false;
+        }
+      else  // the tree always splits, and takes out the node of the key
+        {
+          if (tree.search(key) != nullptr)
+            return false;
+          (void) tree.split_key(key, l.tree, r.tree);
+        }
 
       pin_arena();
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
 
       return true;
     }
@@ -1671,6 +1718,7 @@ namespace Aleph
         @param[out] l tree with keys in interval [0,pos]
         @param[out] r tree with keys in interval (pos,N),
         where N is the number of keys
+        @pre `l` and `r` are two sets, as in split_key().
     */
     void split_pos(const size_t pos, DynSetTree & l, DynSetTree & r)
     {
@@ -1686,9 +1734,8 @@ namespace Aleph
         pin_arena();
       call_split_pos(tree, pos + 1, l.tree, r.tree, 0);
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
     }
 
     /** Partitions the binary search tree based on a key that
@@ -1697,20 +1744,20 @@ namespace Aleph
         split_key_dup(key,l,r) partitions, according to key, the
         binary search tree this into two trees l and r. After the
         operation, tree this becomes empty, l contains all keys
-        less than key and r contains keys greater than or equal to key.
+        less than or equal to key and r contains keys greater than key.
 
         @param[in] key partition key.
-        @param[out] l tree with keys less than key.
-        @param[out] r tree with keys greater than or equal to key.
+        @param[out] l tree with keys less than or equal to key.
+        @param[out] r tree with keys greater than key.
+        @pre `l` and `r` are two sets, as in split_key().
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {
       pin_arena();
       tree.split_key_dup(key, l.tree, r.tree);
       tree.getRoot() = Node::NullPtr;
+      size_the_parts(l, r, num_nodes);
       num_nodes = 0;
-      l.num_nodes = compute_cardinality_rec(l.tree.getRoot());
-      r.num_nodes = compute_cardinality_rec(r.tree.getRoot());
     }
 
     struct Iterator : public Tree_Type::Iterator

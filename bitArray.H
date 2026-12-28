@@ -99,6 +99,7 @@
 
 # include <atomic>
 # include <bit>
+# include <cstddef>
 # include <cstdint>
 # include <iostream>
 # include <fstream>
@@ -242,14 +243,14 @@ namespace Aleph
     class BitProxy
     {
       const size_t index;
-      const size_t bit_index;
+      const unsigned int bit_index; // in its byte, from 0 to 7
       const size_t byte_index;
       BitArray *array;
       Byte *byte_ptr;
 
     public:
       BitProxy(BitArray & a, const size_t i) noexcept
-        : index(i), bit_index(i % 8), byte_index(i / 8), array(&a)
+        : index(i), bit_index(static_cast<unsigned int>(i % 8)), byte_index(i / 8), array(&a)
       {
         if (array->array_of_bytes.exist(byte_index))
           byte_ptr = &array->array_of_bytes.access(byte_index);
@@ -275,7 +276,7 @@ namespace Aleph
         if (grew)
           array->current_size = index + 1;
 
-        byte_ptr->write_bit(bit_index, value);
+        byte_ptr->write_bit(bit_index, static_cast<unsigned int>(value));
 
         if (grew)
           array->clear_unused_bits_in_last_byte();
@@ -684,7 +685,7 @@ namespace Aleph
 
       for (size_t i = 0; i < num_bytes; ++i)
         {
-          long v = 0;
+          long long v = 0;
           ah_runtime_error_if(not (input >> v)) << "BitArray::load: read failed (payload)";
           ah_runtime_error_if(v < 0 or v > 255) << "BitArray::load: byte value out of range";
 
@@ -1135,7 +1136,7 @@ namespace Aleph
     class Iterator
     {
       BitArray *array_ptr = nullptr;
-      long curr_idx = 0;
+      std::ptrdiff_t curr_idx = 0;
 
     public:
       Iterator() = default;
@@ -1164,14 +1165,22 @@ namespace Aleph
         return array_ptr->read_bit(static_cast<size_t>(curr_idx));
       }
 
-      [[nodiscard]] long get_pos() const noexcept { return curr_idx; }
+      /// The position of the current bit: the count of bits before it; -1
+      /// before the first bit and the count of bits past the last one.
+      ///
+      /// The position is a `std::ptrdiff_t`: signed, for the -1 before the
+      /// first bit, and of 64 bits on every 64-bit system. It was a `long`,
+      /// which has 32 bits on 64-bit Windows, where a container may hold
+      /// 2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+      /// `long` itself, so nothing changes there.
+      [[nodiscard]] std::ptrdiff_t get_pos() const noexcept { return curr_idx; }
 
       void next_ne() noexcept { ++curr_idx; }
 
       void next()
       {
         ah_overflow_error_if(array_ptr == nullptr) << "Iterator is not bound to any BitArray";
-        ah_overflow_error_if(curr_idx == static_cast<long>(array_ptr->size()))
+        ah_overflow_error_if(curr_idx == static_cast<std::ptrdiff_t>(array_ptr->size()))
           << "not current item in iterator";
         next_ne();
       }
@@ -1190,7 +1199,7 @@ namespace Aleph
         if (array_ptr == nullptr or array_ptr->size() == 0)
           curr_idx = -1;
         else
-          curr_idx = static_cast<long>(array_ptr->size()) - 1;
+          curr_idx = static_cast<std::ptrdiff_t>(array_ptr->size()) - 1;
       }
 
       void end() noexcept
@@ -1200,7 +1209,7 @@ namespace Aleph
             curr_idx = 0;
             return;
           }
-        curr_idx = static_cast<long>(array_ptr->size());
+        curr_idx = static_cast<std::ptrdiff_t>(array_ptr->size());
       }
 
       void reset_first() noexcept { curr_idx = 0; }

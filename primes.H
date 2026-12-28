@@ -55,8 +55,17 @@
  *  size_t table_size = Primes::next_prime(1000);  // Returns 1009
  *
  *  // Get next prime greater than n
- *  unsigned long p = Primes::next_prime_number_greater_than(100);  // 101
+ *  size_t p = Primes::next_prime_number_greater_than(100);  // 101
  *  ```
+ *
+ *  @section primes_size_t Why the numbers are size_t
+ *  Every number that these functions take or give, and every entry of
+ *  `primeList`, is a `size_t`, as the length of a hash table is. Up to
+ *  7.11 they were `unsigned long`, which has 32 bits on 64-bit Windows:
+ *  there `next_prime()` of the length of a table of 2^32 entries or more
+ *  lost its high bits without an error, and gave a prime of a few digits.
+ *  On Linux and on macOS `size_t` is `unsigned long` itself, so nothing
+ *  changes there.
  *
  *  @see tpl_lhash.H Separate chaining hash tables
  *  @see tpl_odhash.H Open-addressed hash tables
@@ -69,6 +78,8 @@
 # define PRIMES_H
 
 # include <cmath>
+# include <cstddef>
+# include <limits>
 # include <ahDefs.H>
 # include <ah-errors.H>
 
@@ -76,13 +87,13 @@ namespace Primes
 {
 
   /// Default prime number used when no specific size is requested
-  extern const unsigned long DefaultPrime;
+  extern const size_t DefaultPrime;
 
   /// Number of primes in the pre-computed database
   extern const size_t numPrimes;
 
-  /// Pre-computed array of prime numbers for fast lookup
-  extern const unsigned long primeList[];
+  /// Pre-computed array of prime numbers for fast lookup; see @ref primes_size_t
+  extern const size_t primeList[];
 
   /**
    * @brief Find a prime >= n in the database, for hash table sizing.
@@ -97,12 +108,13 @@ namespace Primes
    * @return The first prime of the database that is >= n; below or
    *         above the database, the smallest prime p such that p >= n
    *
-   * @throw std::domain_error if no prime >= n fits in an unsigned long
+   * @throw std::domain_error if no prime >= n fits in a size_t
    *
    * @note Uses pre-computed database, O(log numPrimes) complexity;
    *       above it, the prime is found by trial division
+   * @note `n` and the result are `size_t`: see @ref primes_size_t.
    */
-  extern unsigned long next_prime(unsigned long n);
+  extern size_t next_prime(size_t n);
 
   /**
    * @brief Verify the order of the prime database.
@@ -124,6 +136,7 @@ namespace Primes
    * @return true if n is prime, false otherwise
    *
    * @note O(sqrt(n)) complexity - use next_prime() for hash table sizing
+   * @note `n` is a `size_t`: see @ref primes_size_t.
    *
    * @par Example
    * @code
@@ -133,14 +146,14 @@ namespace Primes
    * Primes::is_prime(1);   // false
    * @endcode
    */
-  inline bool is_prime(unsigned long n)
+  inline bool is_prime(size_t n)
   {
     if (n <= 1) 
       return false;
     
     // i <= n / i is i * i <= n without overflow. i goes up to sqrt(n),
     // which for a 64-bit n does not fit in an int
-    for (unsigned long i = 2; i <= n / i; i++)
+    for (size_t i = 2; i <= n / i; i++)
       if (n % i == 0) 
         return false;
     
@@ -160,6 +173,7 @@ namespace Primes
    * @throw std::domain_error if n is too large (would overflow)
    *
    * @note O(sqrt(p) * (p-n)/2) worst case - slower than next_prime()
+   * @note `n` and the result are `size_t`: see @ref primes_size_t.
    *
    * @par Example
    * @code
@@ -168,7 +182,7 @@ namespace Primes
    * next_prime_number_greater_than(100);  // 101
    * @endcode
    */
-  inline unsigned long next_prime_number_greater_than(unsigned long n)
+  inline size_t next_prime_number_greater_than(size_t n)
   {
     if (n <= 1)
       return 2;
@@ -176,7 +190,7 @@ namespace Primes
     if (n == 2)
       return 3;
 
-    const unsigned long max = std::numeric_limits<unsigned long>::max();
+    const size_t max = std::numeric_limits<size_t>::max();
 
     // max - 1 is even and max (2^32 - 1 or 2^64 - 1) is not prime, so no
     // prime greater than max - 2 fits
@@ -184,7 +198,7 @@ namespace Primes
       << "next_prime_number_greater_than: overflow error";
 
     // the first odd number greater than n
-    unsigned long p = n % 2 == 0 ? n + 1 : n + 2;
+    size_t p = n % 2 == 0 ? n + 1 : n + 2;
     while (not is_prime(p))
       {
         ah_domain_error_if(p + 1 == max or p + 2 == max)

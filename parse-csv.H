@@ -544,28 +544,60 @@ template <typename T>
   return value;
 }
 
-// Template specialization for int (uses std::stoi for better error handling)
+/** @brief Converts a field to `int`, as `std::stoi()` does.
+ *
+ *  What follows the number in the field is ignored.
+ *
+ *  @param field The string to convert.
+ *  @return The number at the beginning of the field.
+ *  @throws std::invalid_argument If the field does not begin with a number.
+ *  @throws std::out_of_range If the number does not fit in an `int`.
+ */
 template <>
 [[nodiscard]] inline int csv_to_number<int>(const std::string & field)
 {
   return std::stoi(field);
 }
 
-// Template specialization for long (uses std::stol for better error handling)
+/** @brief Converts a field to `long`, as `std::stol()` does.
+ *
+ *  What follows the number in the field is ignored.
+ *
+ *  @param field The string to convert.
+ *  @return The number at the beginning of the field.
+ *  @throws std::invalid_argument If the field does not begin with a number.
+ *  @throws std::out_of_range If the number does not fit in a `long`.
+ */
 template <>
-[[nodiscard]] inline long csv_to_number<long>(const std::string & field)
+[[nodiscard]] inline long csv_to_number<long>(const std::string & field) // long-interop: the type itself
 {
   return std::stol(field);
 }
 
-// Template specialization for double (uses std::stod for better error handling)
+/** @brief Converts a field to `double`, as `std::stod()` does.
+ *
+ *  What follows the number in the field is ignored.
+ *
+ *  @param field The string to convert.
+ *  @return The number at the beginning of the field.
+ *  @throws std::invalid_argument If the field does not begin with a number.
+ *  @throws std::out_of_range If the number does not fit in a `double`.
+ */
 template <>
 [[nodiscard]] inline double csv_to_number<double>(const std::string & field)
 {
   return std::stod(field);
 }
 
-// Template specialization for float (uses std::stof for better error handling)
+/** @brief Converts a field to `float`, as `std::stof()` does.
+ *
+ *  What follows the number in the field is ignored.
+ *
+ *  @param field The string to convert.
+ *  @return The number at the beginning of the field.
+ *  @throws std::invalid_argument If the field does not begin with a number.
+ *  @throws std::out_of_range If the number does not fit in a `float`.
+ */
 template <>
 [[nodiscard]] inline float csv_to_number<float>(const std::string & field)
 {

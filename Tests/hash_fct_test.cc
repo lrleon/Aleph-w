@@ -922,8 +922,8 @@ TEST_F(HashAvalancheTest, SingleBitChangeSipHash)
   unsigned char data2[16] = {0};
   data2[0] = 1;
 
-  auto h1 = siphash24_hash(data1, 16);
-  auto h2 = siphash24_hash(data2, 16);
+  auto h1 = siphash24_hash(static_cast<const void *>(data1), 16);
+  auto h2 = siphash24_hash(static_cast<const void *>(data2), 16);
 
   int bit_diff = bitDifference(h1, h2);
   EXPECT_GT(bit_diff, (int)(sizeof(size_t) * 8 * 0.2))

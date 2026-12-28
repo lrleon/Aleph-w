@@ -576,12 +576,12 @@ namespace Aleph
     class Iterator
     {
       const DynArrayHeap *heap_ptr = nullptr; ///< The heap; none in an iterator built without one.
-      long curr_idx = 0; ///< The position of the current item, from 0.
+      std::ptrdiff_t curr_idx = 0; ///< The position of the current item, from 0.
 
       /// The number of items of the heap; none without a heap.
-      [[nodiscard]] long items() const noexcept
+      [[nodiscard]] std::ptrdiff_t items() const noexcept
       {
-        return heap_ptr == nullptr ? 0 : static_cast<long>(heap_ptr->num_items);
+        return heap_ptr == nullptr ? 0 : static_cast<std::ptrdiff_t>(heap_ptr->num_items);
       }
 
     public:
@@ -624,10 +624,16 @@ namespace Aleph
       }
 
       /// The position of the current item among those of the heap, from 0.
-      [[nodiscard]] long get_pos() const noexcept { return curr_idx; }
+      ///
+      /// The position is a `std::ptrdiff_t`: signed, for the -1 before the
+      /// first item, and of 64 bits on every 64-bit system. It was a `long`,
+      /// which has 32 bits on 64-bit Windows, where a container may hold
+      /// 2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+      /// `long` itself, so nothing changes there.
+      [[nodiscard]] std::ptrdiff_t get_pos() const noexcept { return curr_idx; }
 
       /// Put the iterator on the position `pos`, without checking it.
-      void set_pos(const long pos) noexcept { curr_idx = pos; }
+      void set_pos(const std::ptrdiff_t pos) noexcept { curr_idx = pos; }
 
       /// Move one position forward, without checking.
       void next_ne() noexcept { ++curr_idx; }

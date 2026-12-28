@@ -39,11 +39,16 @@
 # ifndef HASHPARS_H
 # define HASHPARS_H
 
+# include <cstddef>
+
 namespace HashParameters
 {
   const unsigned int numPrimes = 28;
 
-  const unsigned long primeList[ /* numPrimes */ ] =
+  // size_t, as the length of a table is: an unsigned long has 32 bits on
+  // 64-bit Windows, where nextPrimeIndex() of a length of 2^32 or more
+  // took only its low bits
+  const size_t primeList[ /* numPrimes */ ] =
   {
     53,         97,           193,       389,       769,
     1543,       3079,         6151,      12289,     24593,
@@ -55,32 +60,38 @@ namespace HashParameters
 
   const unsigned int DefaultIndex = 0; 
 
-  const unsigned long DefaultPrime = primeList[DefaultIndex];
+  const size_t DefaultPrime = primeList[DefaultIndex];
 
-  /* 
-     Searches the next prime number immediately greater than
-     n. Returns -1 if not found. Otherwise, returns the index within
-     primeList 
+  /** @brief Index in `primeList` of the least prime of the table that is
+      greater than `n`.
+
+      @param[in] n a length.
+      @return the index, or -1 if no prime of the table is greater than
+      `n`: from its last one, 4294967291, on.
   */
-  inline int nextPrimeIndex(unsigned long n)
+  inline int nextPrimeIndex(size_t n)
     {
-      int i;
-
-      for (i = 0; i < numPrimes; i++)
+      for (int i = 0; i < static_cast<int>(numPrimes); i++)
 	if (primeList[i] > n)
 	  return i;
       return -1;
     }
 
 
-  /* 
-     Analogous to nextPrimeIndex but the immediately lesser than n 
-  */
-  inline int prevPrimeIndex(unsigned long n)
-    {
-      int i;
+  /** @brief Index in `primeList` of the prime of the table that comes
+      right before the least one greater than `n`.
 
-      for (i = 1; i < numPrimes; i++)
+      That is the greatest prime of the table that is not greater than
+      `n`, but where `n` is less than 97, the second prime: there it gives
+      0, the index of 53, also if `n` is less than 53.
+
+      @param[in] n a length.
+      @return the index, or -1 if no prime of the table is greater than
+      `n`: from its last one, 4294967291, on.
+  */
+  inline int prevPrimeIndex(size_t n)
+    {
+      for (int i = 1; i < static_cast<int>(numPrimes); i++)
 	if (primeList[i] > n)
 	  return i - 1;
             

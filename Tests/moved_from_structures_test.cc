@@ -773,12 +773,12 @@ template <> struct Moved_From_Case<Pointer_Table>
   }
   static void use(Pointer_Table & t)
   {
-    for (long i = 0; i < t.get_heap_index(); ++i)
+    for (std::ptrdiff_t i = 0; i < t.get_heap_index(); ++i)
       if (void * p = t.get_pointer(i); p != nullptr)
         {
           EXPECT_EQ(t.verify_pointer(i, p), p);
         }
-    const long i = t.insert_pointer(pointer_cell(0));
+    const std::ptrdiff_t i = t.insert_pointer(pointer_cell(0));
     EXPECT_EQ(t.get_pointer(i), pointer_cell(0));
     t.remove_pointer(i);
     t.clear();

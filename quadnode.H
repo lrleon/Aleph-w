@@ -150,7 +150,7 @@ private:
   QuadNode * se_child; ///< Southeast child
 
   Color color;         ///< Node state (White/Gray/Black)
-  unsigned long level; ///< Depth in the tree (0 for root)
+  size_t level;        ///< Depth in the tree (0 for root)
 
   // Region boundaries
   Geom_Number min_x;   ///< Minimum X coordinate
@@ -279,7 +279,7 @@ private:
         get_neighbors_by_side(SE_CHILD(node), side, neighbors);
         break;
       default:
-        ah_domain_error_if(true) << "Invalid side value";
+        ah_domain_error() << "Invalid side value";
     }
 }
 
@@ -379,7 +379,7 @@ public:
   [[nodiscard]] Color & getColor() noexcept { return color; }
 
   /// @brief Get reference to level (for reading/writing via LEVEL macro).
-  [[nodiscard]] unsigned long & get_level() noexcept { return level; }
+  [[nodiscard]] size_t & get_level() noexcept { return level; }
 
   /// @brief Check if this node is a leaf (has no children).
   [[nodiscard]] bool is_leaf() const noexcept { return color != Color::Gray; }

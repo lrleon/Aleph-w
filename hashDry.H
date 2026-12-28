@@ -54,6 +54,7 @@
  *  @author Leandro Rabindranath León
 */
 
+# include <cstddef>
 # include <limits>
 # include <type_traits>
 # include <utility>
@@ -413,7 +414,7 @@ public:
   void copy_from_table(const HashTbl & other)
   {
     assert(me()->N == 0 and me()->len >= other.N);
-    for (long i = 0, c = 0; c < other.N; ++i)
+    for (size_t i = 0, c = 0; c < other.N; ++i)
       {
         auto & bucket = other.table[i];
         if (bucket.status != HashTbl::BUSY)
@@ -435,7 +436,7 @@ public:
   */
   void clean_table()
   {
-    for (long i = 0; i < me()->len; ++i)
+    for (size_t i = 0; i < me()->len; ++i)
       me()->table[i].reset();
     me()->N = 0;
     me()->deleted_buckets = 0;
@@ -988,8 +989,12 @@ public:
   class Iterator
   {
     HashTbl * table_ptr = nullptr;  ///< Pointer to the hash table being iterated.
-    long curr_idx          = 0;     ///< Current bucket index.
-    long ordinal           = 0;     ///< Logical position (0-based count of visited entries).
+    /// Index of the bucket of the current entry; -1 before the first
+    /// entry and the capacity of the table past the last one.
+    std::ptrdiff_t curr_idx = 0;
+    /// Logical position: the count of entries before the current one; -1
+    /// before the first entry and the count of entries past the last one.
+    std::ptrdiff_t ordinal = 0;
 
     /** @brief Validates iterator state (debug only).
         @return true if iterator state is consistent.
@@ -997,30 +1002,49 @@ public:
     [[nodiscard]] bool check() const noexcept
     {
       assert(table_ptr != nullptr);
-      return curr_idx >= 0 and curr_idx < static_cast<long>(table_ptr->len) and
-        ordinal >= -1 and ordinal <= static_cast<long>(table_ptr->size());
+      const auto len = static_cast<std::ptrdiff_t>(table_ptr->len);
+      const auto n = static_cast<std::ptrdiff_t>(table_ptr->size());
+      if (ordinal == -1)
+        return curr_idx == -1;
+      if (ordinal == n)
+        return curr_idx == len;
+      return ordinal > -1 and ordinal < n and curr_idx >= 0 and curr_idx < len;
     }
 
     /** @brief Advances to next entry without bounds checking.
-        @pre Iterator must be at a valid position.
+
+        From before the first entry it goes to the first one.
+
+        @pre The iterator is not past the last entry.
     */
     void locate_next_available_entry_ne() noexcept
     {
       assert(check());
-      if (++ordinal == table_ptr->size())
-        return;
+      assert(ordinal < static_cast<std::ptrdiff_t>(table_ptr->size()));
+      if (++ordinal == static_cast<std::ptrdiff_t>(table_ptr->size()))
+        { // past the last entry: prev() looks from the end of the table
+          curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
+          return;
+        }
 
       while (table_ptr->table[++curr_idx].status != HashTbl::BUSY);
     }
 
     /** @brief Moves to previous entry without bounds checking.
-        @pre Iterator must be at a valid position.
+
+        From past the last entry it goes to the last one.
+
+        @pre The iterator is not before the first entry.
     */
-    void locate_prev_available_entry_ne()
+    void locate_prev_available_entry_ne() noexcept
     {
       assert(check());
+      assert(ordinal > -1);
       if (--ordinal == -1)
-        return;
+        { // before the first entry: next() looks from the start of the table
+          curr_idx = -1;
+          return;
+        }
 
       while (table_ptr->table[--curr_idx].status != HashTbl::BUSY);
     }
@@ -1030,7 +1054,7 @@ public:
     */
     void locate_next_available_entry()
     {
-      ah_overflow_error_if(ordinal >= table_ptr->size())
+      ah_overflow_error_if(ordinal >= static_cast<std::ptrdiff_t>(table_ptr->size()))
         << "Iterator next() overflow";
       locate_next_available_entry_ne();
     }
@@ -1095,18 +1119,28 @@ public:
     }
 
     /** @brief Positions the iterator at the end (past-the-last element).
-        
-        After calling this, has_curr() will return false.
+
+        After calling this, has_curr() will return false, and get_pos()
+        the count of entries of the table. It takes constant time.
     */
     void end() noexcept
     {
-      put_itor_at_the_end(*this);
+      assert(table_ptr != nullptr);
+      curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
+      ordinal = static_cast<std::ptrdiff_t>(table_ptr->size());
     }
 
     /** @brief Returns the current logical position.
-        @return The 0-based ordinal position of the current entry.
+        @return The 0-based ordinal position of the current entry; -1
+        before the first entry and the count of entries past the last one.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first entry, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
     */
-    [[nodiscard]] constexpr long get_pos() const noexcept { return ordinal; }
+    [[nodiscard]] constexpr std::ptrdiff_t get_pos() const noexcept { return ordinal; }
 
     /** @brief Returns a reference to the current entry without checking.
         @return Reference to the current key.
@@ -1163,30 +1197,43 @@ public:
       assert(table_ptr != nullptr);
       if (table_ptr->is_empty())
         return false;
-      return ordinal >= 0 and ordinal < table_ptr->size();
+      return ordinal >= 0 and static_cast<size_t>(ordinal) < table_ptr->size();
     }
 
     /** @brief Checks if the iterator is at the last entry.
-        @return true if at the last entry, false otherwise.
+        @return true only if there is a current entry and it is the last
+        one; false in an empty table.
     */
-    [[nodiscard]] constexpr bool is_last() const noexcept { return ordinal == table_ptr->size() - 1; }
+    [[nodiscard]] constexpr bool is_last() const noexcept
+    {
+      return ordinal >= 0 and static_cast<size_t>(ordinal) == table_ptr->size() - 1;
+    }
 
     /** @brief Advances to the next entry with bounds checking.
+
+        From before the first entry it goes to the first one.
+
         @throw std::overflow_error If already at end.
     */
     void next() { locate_next_available_entry(); }
 
     /** @brief Advances to the next entry without bounds checking.
-        @pre has_curr() must be true.
+        @pre The iterator is not past the last entry.
     */
     void next_ne() noexcept { locate_next_available_entry_ne(); }
 
     /** @brief Moves to the previous entry without bounds checking.
-        @pre ordinal > 0.
+
+        From the first entry it goes before it, where has_curr() is false.
+
+        @pre The iterator is not before the first entry.
     */
-    void prev_ne() { locate_prev_available_entry_ne(); }
+    void prev_ne() noexcept { locate_prev_available_entry_ne(); }
 
     /** @brief Moves to the previous entry with bounds checking.
+
+        From past the last entry it goes to the last one.
+
         @throw std::underflow_error If already at beginning.
     */
     void prev() { locate_prev_available_entry(); }
@@ -1225,8 +1272,11 @@ public:
 
       table_ptr->deallocate_bucket(&table_ptr->table[curr_idx]);
       // the last entry has no next one: looking for it went past the end
-      if (ordinal == static_cast<long>(table_ptr->size()))
-        return;
+      if (ordinal == static_cast<std::ptrdiff_t>(table_ptr->size()))
+        {
+          curr_idx = static_cast<std::ptrdiff_t>(table_ptr->len);
+          return;
+        }
 
       while (table_ptr->table[++curr_idx].status != HashTbl::BUSY);
     }

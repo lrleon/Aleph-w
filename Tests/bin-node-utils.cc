@@ -36,6 +36,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <functional>
 #include <new>
@@ -50,6 +51,7 @@
 
 #include <tpl_binNode.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_binTreeOps.H>
 #include <tpl_dynArray.H>
 
 using namespace Aleph;
@@ -606,6 +608,324 @@ TEST(BinNodeUtils, JoinStoresDuplicates)
   EXPECT_EQ(inorder(dup), (std::vector<int>{2}));
 }
 
+namespace
+{
+  // The keys of a small set, as the bits of a number: key k is the bit k.
+  constexpr int num_keys = 4;
+
+  // Every sequence of different keys in 0..num_keys-1, which gives every
+  // search tree with those keys. A sequence has a digit k + 1 per key k.
+  void for_each_sequence(const std::function<void(unsigned)> & visit, const unsigned digits = 0,
+                         const unsigned used = 0)
+  {
+    visit(digits);
+    for (unsigned k = 0; k < num_keys; ++k)
+      if (not (used & (1u << k)))
+        for_each_sequence(visit, digits * 8 + k + 1, used | (1u << k));
+  }
+
+  // Insert in `root` the keys of a sequence with nodes of `pool`, and
+  // return the set of the keys
+  unsigned insert_sequence(unsigned digits, BinNode<int> * pool, BinNode<int> *& root)
+  {
+    unsigned keys = 0;
+    for (; digits != 0; digits /= 8)
+      {
+        const int k = static_cast<int>(digits % 8) - 1;
+        KEY(&pool[k]) = k;
+        pool[k].reset();
+        insert_in_bst(root, &pool[k]);
+        keys |= 1u << k;
+      }
+    return keys;
+  }
+
+  // The set of the keys of a tree if its nodes come in ascending order and
+  // `right_node` holds for each one; otherwise, all the bits
+  unsigned keys_from(BinNode<int> * root, const std::function<bool(BinNode<int> *)> & right_node)
+  {
+    unsigned keys = 0;
+    int last = -1;
+    bool valid = true;
+    for_each_in_order(root, [&] (BinNode<int> * p)
+                      {
+                        valid = valid and KEY(p) > last and right_node(p);
+                        last = KEY(p);
+                        keys |= 1u << KEY(p);
+                      });
+    return valid ? keys : ~0u;
+  }
+} // namespace
+
+// The four unions of two search trees, over every pair of trees with keys in
+// 0..3: 65 * 65 pairs. The union has each key once, and dup the node of the
+// second tree of each key that both had.
+TEST(BinNodeUtils, UnionsOfEveryPairOfSmallTreesAreSearchTrees)
+{
+  using Node = BinNode<int>;
+  using Union = std::function<Node *(Node *, Node *, Node *&)>;
+  const std::pair<const char *, Union> unions[] =
+    {
+      {"join", [] (Node * a, Node * b, Node *& dup) { return join(a, b, dup); }},
+      {"join_preorder",
+       [] (Node * a, Node * b, Node *& dup) { return join_preorder(a, b, dup); }},
+      {"BinTree_Operation::join", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join(a, b, dup); }},
+      {"BinTree_Operation::join_preorder", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join_preorder(a, b, dup); }}
+    };
+
+  Node first[num_keys], second[num_keys];
+  const auto is_of = [] (Node * pool, Node * p) { return p == &pool[KEY(p)]; };
+
+  for (const auto & entry : unions)
+    {
+      const auto & name = entry.first; // Clang 14 does not capture a
+      const auto & unite = entry.second; // structured binding in a lambda
+      size_t pairs = 0, wrong = 0;
+      for_each_sequence([&] (const unsigned a)
+        {
+          for_each_sequence([&] (const unsigned b)
+            {
+              Node * t1 = Node::NullPtr, * t2 = Node::NullPtr, * dup = Node::NullPtr;
+              const unsigned keys1 = insert_sequence(a, first, t1);
+              const unsigned keys2 = insert_sequence(b, second, t2);
+
+              Node * all = unite(t1, t2, dup);
+
+              const bool good =
+                keys_from(all, [&] (Node * p) { return is_of(first, p) or is_of(second, p); }) ==
+                  (keys1 | keys2) and
+                keys_from(dup, [&] (Node * p) { return is_of(second, p); }) == (keys1 & keys2);
+              if (not good)
+                ++wrong;
+              ++pairs;
+            });
+        });
+      EXPECT_EQ(pairs, 65u * 65u) << name;
+      EXPECT_EQ(wrong, 0u) << name;
+    }
+}
+
+// No union loses a node, also if dup already has its key or if a tree has
+// repeated keys: a node that dup refused was in no tree. Over every sequence
+// of up to three insertions in each tree, and of up to two in dup, with the
+// keys 0..2: 40 * 40 * 13 cases.
+TEST(BinNodeUtils, UnionsLoseNoNodeWithRepeatedKeys)
+{
+  using Node = BinNode<int>;
+  using Union = Node * (*)(Node *, Node *, Node *&);
+  const std::pair<const char *, Union> unions[] =
+    {
+      {"join", [] (Node * a, Node * b, Node *& dup) { return join(a, b, dup); }},
+      {"join_preorder",
+       [] (Node * a, Node * b, Node *& dup) { return join_preorder(a, b, dup); }},
+      {"BinTree_Operation::join", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join(a, b, dup); }},
+      {"BinTree_Operation::join_preorder", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join_preorder(a, b, dup); }}
+    };
+
+  // The sequences of n keys are the numbers of n digits in base 3
+  struct Sequence { int length, digits; };
+  DynArray<Sequence> sequences;
+  size_t up_to_two = 0;
+  for (int n = 0, how_many = 1; n <= 3; ++n, how_many *= 3)
+    {
+      for (int digits = 0; digits < how_many; ++digits)
+        sequences.append(Sequence{n, digits});
+      if (n == 2)
+        up_to_two = sequences.size();
+    }
+  ASSERT_EQ(sequences.size(), 40u);
+  ASSERT_EQ(up_to_two, 13u);
+
+  // How many nodes of each key a tree has; negative if they are out of order
+  struct Keys
+  {
+    int times[3] = {0, 0, 0};
+
+    void see(Node * root)
+    {
+      int last = 0;
+      for_each_in_order(root, [&] (Node * p)
+                        {
+                          if (KEY(p) < last)
+                            times[0] = times[1] = times[2] = -100;
+                          last = KEY(p);
+                          ++times[KEY(p)];
+                        });
+    }
+  };
+
+  const auto grow = [] (Sequence s, Node * pool, Keys & keys)
+  {
+    Node * root = Node::NullPtr;
+    for (int i = 0; i < s.length; ++i, s.digits /= 3)
+      {
+        pool[i].reset();
+        KEY(&pool[i]) = s.digits % 3;
+        ++keys.times[s.digits % 3];
+        insert_dup_in_bst(root, &pool[i]);
+      }
+    return root;
+  };
+
+  Node first[3], second[3], third[2];
+  for (const auto & [name, unite] : unions)
+    {
+      size_t wrong = 0;
+      for (size_t a = 0; a < sequences.size(); ++a)
+        for (size_t b = 0; b < sequences.size(); ++b)
+          for (size_t d = 0; d < up_to_two; ++d)
+            {
+              Keys united, all;
+              Node * t1 = grow(sequences(a), first, united);
+              Node * t2 = grow(sequences(b), second, united);
+              all = united;
+              Node * dup = grow(sequences(d), third, all);
+
+              Keys joined, left;
+              joined.see(unite(t1, t2, dup));
+              left.see(dup);
+
+              bool good = true;
+              for (int k = 0; k < 3; ++k)
+                good = good and joined.times[k] + left.times[k] == all.times[k] and
+                  (joined.times[k] > 0) == (united.times[k] > 0);
+              wrong += not good;
+            }
+      EXPECT_EQ(wrong, 0u) << name;
+    }
+}
+
+// What build_tree() and build_postorder() give has the two traversals that
+// they took, and if no tree has them both throw: they took a leaf without
+// looking for its key in the inorder. Over every pair of arrays of up to three
+// keys in 0..2, and every array of four in 0..3 with the inorder 0 1 2 3: with
+// different keys in the inorder, another order only gives them other names,
+// and the preorders and the postorders that a tree has are the Catalan
+// numbers. With repeated keys the builders look only at the first place where
+// the root may be, so that they refuse some traversals that a tree has: 6 of
+// the 87 of three keys.
+TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
+{
+  using Node = BinNode<int>;
+  using Builder = Node * (*)(const DynArray<int> &, const DynArray<int> &);
+  using Visit = void (*)(Node *, DynArray<int> &);
+  struct Order
+  {
+    static void pre(Node * p, DynArray<int> & keys)
+    {
+      if (p == Node::NullPtr)
+        return;
+      keys.append(KEY(p));
+      pre(LLINK(p), keys);
+      pre(RLINK(p), keys);
+    }
+
+    static void post(Node * p, DynArray<int> & keys)
+    {
+      if (p == Node::NullPtr)
+        return;
+      post(LLINK(p), keys);
+      post(RLINK(p), keys);
+      keys.append(KEY(p));
+    }
+
+    // Whether a tree has the n keys of `keys` from `first` on as its preorder,
+    // or postorder, and those of `in` from `first_in` on as its inorder: it
+    // tries the root in every place
+    static bool admits(const bool is_pre, const DynArray<int> & keys, const int first,
+                       const DynArray<int> & in, const int first_in, const int n)
+    {
+      if (n == 0)
+        return true;
+      const int root = is_pre ? first : first + n - 1;
+      const int left = is_pre ? first + 1 : first;
+      for (int k = 0; k < n; ++k)
+        if (in(size_t(first_in + k)) == keys(size_t(root)) and
+            admits(is_pre, keys, left, in, first_in, k) and
+            admits(is_pre, keys, left + k, in, first_in + k + 1, n - k - 1))
+          return true;
+      return false;
+    }
+  };
+
+  struct Case { const char * name; Builder build; Visit visit; };
+  const Case cases[] =
+    {
+      {"build_tree", [] (const DynArray<int> & a, const DynArray<int> & in)
+       {
+         const std::ptrdiff_t last = static_cast<std::ptrdiff_t>(in.size()) - 1;
+         return build_tree<BinNode, int>(a, 0, last, in, 0, last);
+       }, &Order::pre},
+      {"build_postorder", [] (const DynArray<int> & a, const DynArray<int> & in)
+       {
+         const std::ptrdiff_t last = static_cast<std::ptrdiff_t>(in.size()) - 1;
+         return build_postorder<BinNode, int>(a, 0, last, in, 0, last);
+       }, &Order::post}
+    };
+
+  // The n keys that are the digits in the given base of a number
+  const auto keys_of = [] (int digits, int n, const int base)
+  {
+    DynArray<int> keys;
+    for (; n > 0; --n, digits /= base)
+      keys.append(digits % base);
+    return keys;
+  };
+  const auto same = [] (const DynArray<int> & a, const DynArray<int> & b)
+  {
+    bool equal = a.size() == b.size();
+    for (size_t i = 0; equal and i < a.size(); ++i)
+      equal = a(i) == b(i);
+    return equal;
+  };
+
+  constexpr size_t catalan[] = {1, 1, 2, 5, 14};
+  for (const auto & [name, build, visit] : cases)
+    for (int n = 0; n <= 4; ++n)
+      {
+        const int base = n < 4 ? 3 : 4;
+        int how_many = 1;
+        for (int k = 0; k < n; ++k)
+          how_many *= base;
+
+        size_t wrong = 0, refused = 0, built_from_ascending = 0;
+        for (int j = 0; j < how_many; ++j)
+          {
+            const DynArray<int> in = keys_of(j, n, base);
+            bool ascending = true;
+            for (int k = 0; k < n; ++k)
+              ascending = ascending and in(static_cast<size_t>(k)) == k;
+            if (n == 4 and not ascending)
+              continue;
+
+            DynArray<int> other;
+            for (int i = 0; i < how_many; ++i)
+              try
+                {
+                  other = keys_of(i, n, base);
+                  Node * root = build(other, in);
+                  DynArray<int> inorder_keys, other_keys;
+                  for_each_in_order(root, [&] (Node * p) { inorder_keys.append(KEY(p)); });
+                  visit(root, other_keys);
+                  wrong += not (same(inorder_keys, in) and same(other_keys, other));
+                  built_from_ascending += ascending;
+                  destroyRec(root);
+                }
+              catch (const std::domain_error &)
+                {
+                  refused += Order::admits(visit == &Order::pre, other, 0, in, 0, n);
+                }
+          }
+        EXPECT_EQ(wrong, 0u) << name << " with " << n << " keys";
+        EXPECT_LE(refused, n == 3 ? 6u : 0u) << name << " with " << n << " keys";
+        EXPECT_EQ(built_from_ascending, catalan[n]) << name << " with " << n << " keys";
+      }
+}
+
 TEST(BinNodeUtils, SplitKeyRecOnlySplitsWhenKeyAbsent)
 {
   NodePool pool;
@@ -1064,6 +1384,7 @@ TEST(BinNodeUtils, DegenerateTreesAreMeasuredCopiedAndDestroyedWithoutRecursion)
   for (const auto & goes_left : shapes)
     {
       auto * root = build_chain(n, goes_left);
+      EXPECT_EQ(size(root), static_cast<size_t>(n));
       EXPECT_EQ(computeHeightRec(root), static_cast<size_t>(n));
 
       auto * copy = copyRec(root);
@@ -1098,6 +1419,7 @@ TEST(BinNodeUtils, CombTreeIsTallerThanTheBoundOfTheRecursions)
         }
     }
 
+  EXPECT_EQ(size(root), 2 * static_cast<size_t>(levels));
   EXPECT_EQ(computeHeightRec(root), static_cast<size_t>(levels) + 1);
 
   auto * copy = copyRec(root);
@@ -1119,6 +1441,72 @@ TEST(BinNodeUtils, CombTreeIsTallerThanTheBoundOfTheRecursions)
   destroyRec(root);
   EXPECT_EQ(copy, BinNode<int>::NullPtr);
   EXPECT_EQ(root, BinNode<int>::NullPtr);
+}
+
+namespace
+{
+  // Build the tree whose links, in preorder, are the bits of `links` from
+  // the lowest one: a 1 is a link to a node and a 0 an empty link. `length`
+  // counts the bits that were read.
+  BinNode<int> * tree_of_links(const unsigned links, int & length)
+  {
+    const bool is_node = (links >> length) & 1u;
+    ++length;
+    if (not is_node)
+      return BinNode<int>::NullPtr;
+
+    auto * p = new BinNode<int>(length);
+    LLINK(p) = tree_of_links(links, length);
+    RLINK(p) = tree_of_links(links, length);
+    return p;
+  }
+} // namespace
+
+// Every shape of up to 8 nodes. A tree of n nodes has 2n + 1 links in
+// preorder, counting that to its root; a number whose bits are not the
+// links of one tree gives, with fewer bits, one that was already counted
+TEST(BinNodeUtils, SizeCountsEveryShapeOfUpToEightNodes)
+{
+  const size_t shapes_of[] = {1, 1, 2, 5, 14, 42, 132, 429, 1430}; // Catalan
+  for (int n = 0; n <= 8; ++n)
+    {
+      size_t shapes = 0;
+      for (unsigned links = 0; links < (1u << (2 * n + 1)); ++links)
+        {
+          if (std::popcount(links) != n)
+            continue;
+
+          int length = 0;
+          auto * root = tree_of_links(links, length);
+          if (length == 2 * n + 1)
+            {
+              ++shapes;
+              EXPECT_EQ(size(root), static_cast<size_t>(n)) << "links " << links;
+            }
+          destroyRec(root);
+        }
+      EXPECT_EQ(shapes, shapes_of[n]) << n << " nodes";
+    }
+}
+
+// A left spine with a leaf on the right of every node leaves one subtree
+// pending per level: these are around the number that needs no heap
+TEST(BinNodeUtils, SizeCountsAroundTheSubtreesThatItKeepsInline)
+{
+  constexpr int bound = static_cast<int>(Bin_Tree_Depth_Bound);
+  for (int levels = bound - 2; levels <= 2 * bound + 2; ++levels)
+    {
+      auto * root = BinNode<int>::NullPtr;
+      for (int i = 0; i < levels; ++i)
+        {
+          auto * p = new BinNode<int>(i);
+          LLINK(p) = root;
+          RLINK(p) = new BinNode<int>(-i);
+          root = p;
+        }
+      EXPECT_EQ(size(root), 2 * static_cast<size_t>(levels));
+      destroyRec(root);
+    }
 }
 
 TEST(BinNodeUtils, CopyAndDestroyAccountForEveryNode)

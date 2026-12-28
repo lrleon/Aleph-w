@@ -228,9 +228,9 @@ make_tmp_path(const std::filesystem::path &target)
                         reinterpret_cast<std::uintptr_t>(&target)));
   const std::uint64_t r = rng();
 #if defined(_WIN32)
-  const long pid = static_cast<long>(::GetCurrentProcessId());
+  const auto pid = ::GetCurrentProcessId();
 #else
-  const long pid = static_cast<long>(::getpid());
+  const auto pid = ::getpid();
 #endif
   std::string suffix = ".tmp." + std::to_string(pid) + "." + std::to_string(r);
   std::filesystem::path tmp = target;
@@ -1385,7 +1385,7 @@ public:
       {
         const std::string msg = std::move(*worker_error_);
         worker_error_.reset();
-        ah_runtime_error_if(true) << msg;
+        ah_runtime_error() << msg;
       }
   }
 

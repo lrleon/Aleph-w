@@ -122,13 +122,13 @@ class RandTree
    * @param n Number of nodes in the subtree
    * @return Root of the generated subtree, or nullptr if n=0
    */
-  BinNode<T> * random(unsigned long n)
+  BinNode<T> * random(size_t n)
   {
     if (n == 0)
       return nullptr;
 
     // inorder position of the root (random choice)
-    unsigned long i = r->uniform_int(n);
+    const size_t i = r->uniform_int(static_cast<unsigned long>(n)); // long-interop: uniform_int() takes one
     BinNode<T> * root = new BinNode<T>();
     LLINK(root) = random(i);
     RLINK(root) = random(n - i - 1);
@@ -171,6 +171,8 @@ public:
    * @return Pointer to root of newly allocated tree
    *
    * @pre n > 0
+   * @throw std::domain_error if `n` is greater than 2^32, the most nodes
+   * among which the generator can choose a root
    * @note Caller is responsible for freeing the returned tree
    *
    * @par Example
@@ -184,6 +186,9 @@ public:
   Tree_Node<T> * operator () (size_t n)
   {
     assert(n != 0);
+    ah_domain_error_if(n - 1 > Gsl_Compatible_Rng::max())
+      << "RandTree: " << n << " nodes are more than 2^32";
+
     BinNode<T> * l = random(n - 1); // only left side
     BinNode<T> broot;
     broot.getL() = l;

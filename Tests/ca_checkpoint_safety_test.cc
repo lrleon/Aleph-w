@@ -206,6 +206,24 @@ TEST(CACheckpointSafety, CompressedRoundTripMatchesRaw)
   std::filesystem::remove_all(dir);
 }
 
+// The temporary name of a file is next to it, with the number of the
+// process and a random one
+TEST(CACheckpointSafety, TheTemporaryNameHasTheNumberOfTheProcess)
+{
+  using Aleph::CA::ca_checkpoint_detail::make_tmp_path;
+#if defined(_WIN32)
+  const auto pid = ::GetCurrentProcessId();
+#else
+  const auto pid = ::getpid();
+#endif
+  const std::filesystem::path target = std::filesystem::path("some") / "snap.bin";
+  const std::string first = make_tmp_path(target).string();
+  const std::string prefix = target.string() + ".tmp." + std::to_string(pid) + ".";
+  EXPECT_EQ(first.substr(0, prefix.size()), prefix);
+  EXPECT_GT(first.size(), prefix.size());
+  EXPECT_EQ(first.find_first_not_of("0123456789", prefix.size()), std::string::npos) << first;
+}
+
 // =====================================================================
 // Atomic-rename: a crash between fsync and rename leaves any
 // pre-existing target intact and never publishes a partial file.
@@ -333,6 +351,26 @@ TEST(CACheckpointSafety, AsyncWriterPersistsAllSubmitted)
   // No leftover temp siblings.
   for (const auto &p : paths)
     EXPECT_EQ(count_tmp_siblings(p), 0u);
+
+  std::filesystem::remove_all(dir);
+}
+
+// =====================================================================
+// flush() throws the first write failure of the worker, and only once
+// =====================================================================
+
+TEST(CACheckpointSafety, AsyncWriterFlushThrowsAWriteFailureOnce)
+{
+  const auto dir = tmp_dir("async_failure");
+  const auto plain = dir / "plain";
+  std::ofstream(plain) << "a file, not a directory";
+
+  Engine eng(random_grid(8, 3), make_game_of_life_rule(), Moore<2, 1>{});
+  Async_Checkpoint_Writer<Engine> writer;
+  writer.submit(eng, plain / "never.bin"); // its directory is a file
+  EXPECT_THROW(writer.flush(), std::runtime_error);
+  EXPECT_NO_THROW(writer.flush());
+  EXPECT_EQ(writer.total_written(), 0u);
 
   std::filesystem::remove_all(dir);
 }
