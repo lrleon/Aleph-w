@@ -583,9 +583,10 @@ well as the cross arcs.
      *  Compute cut nodes starting from the first node of the graph.
      *
      *  @param[out] list Output list of cut nodes.
-     *  @throws std::domain_error If the graph is a digraph.
-     *  @note If the graph has no nodes, it throws what `get_first_node()`
-     *        throws for one of its kind.
+     *  @throws std::domain_error If the graph is a digraph, with nodes or
+     *          without them.
+     *  @note If a graph that is not a digraph has no nodes, it throws what
+     *        `get_first_node()` throws for one of its kind.
      */
     void operator ()(DynDlist<typename GT::Node *> & list)
     {
