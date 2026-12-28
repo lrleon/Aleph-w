@@ -363,7 +363,8 @@ namespace Aleph
 
         @param[in] t1 root of first tree
         @param[in] t2 root of second tree
-        @param[out] dup root of tree where the duplicated keys will be put
+        @param[in,out] dup root of tree where the duplicated keys will be
+        put, also those that it already has
         @return a pointer to the resulting root of tree
         @pre The comparison does not throw; if it does, the program ends
         (`std::terminate()`).
@@ -389,7 +390,7 @@ namespace Aleph
           p->reset();
 
           if (insert(t1, p) == Node::NullPtr)
-            (void) insert(dup, p); // its key was already in t1
+            (void) insert_dup(dup, p); // its key was already in t1
         }
 
       return t1;
@@ -404,7 +405,8 @@ namespace Aleph
 
         @param[in] t1 root of first tree
         @param[in] t2 root of second tree
-        @param[out] dup tree where the duplicated keys of t2 are put
+        @param[in,out] dup tree where the duplicated keys of t2 are put,
+        also those that it already has
         @return pointer to the root of resulting join
         @pre The comparison does not throw; if it does, the program ends
         (`std::terminate()`).
@@ -445,14 +447,11 @@ namespace Aleph
           Node *r = RLINK(p);
           p->reset();
 
-          if (insert_root(target, p) == Node::NullPtr)
-            {
-              // The key is also in the other tree. Its node there goes to dup,
-              // and p takes its place: with that key in the root, l and r go
-              // each to its side
-              (void) insert(dup, remove(target, KEY(p)));
-              insert_root(target, p);
-            }
+          // If the key is also in the other tree, its nodes there go to dup,
+          // and p takes their place: with that key in the root, l and r go
+          // each to its side
+          while (insert_root(target, p) == Node::NullPtr)
+            (void) insert_dup(dup, remove(target, KEY(p)));
 
           tasks.append({r, &RLINK(target)});
           tasks.append({l, &LLINK(target)});

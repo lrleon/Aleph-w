@@ -3076,7 +3076,8 @@ inline void take_apart(Node *root, Receive &&receive)
 
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
-    @param[out] dup root of tree where the duplicated keys will be put
+    @param[in,out] dup root of tree where the duplicated keys will be put,
+    also those that it already has
     @param[in] cmp comparison criteria
     @return a pointer to the resulting root of tree
     @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
@@ -3091,7 +3092,7 @@ inline Node *join_preorder(Node *t1, Node *t2, Node *&dup, const Compare &cmp = 
   take_apart(t2, [&] (Node *p)
              {
                if (insert_in_bst(t1, p, cmp) == Node::NullPtr)
-                 insert_in_bst(dup, p, cmp); // its key was already in t1
+                 insert_dup_in_bst(dup, p, cmp); // its key was already in t1
              });
 
   return t1;
@@ -3107,7 +3108,8 @@ inline Node *join_preorder(Node *t1, Node *t2, Node *&dup, const Compare &cmp = 
 
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
-    @param[out] dup tree where the duplicated keys of t2 are put
+    @param[in,out] dup tree where the duplicated keys of t2 are put, also
+    those that it already has
     @param[in] cmp comparison criteria
     @return pointer to the root of resulting join
     @note Only a deep tree, with more than `Bin_Tree_Depth_Bound` subtrees
@@ -3150,14 +3152,11 @@ inline Node *join(Node *t1, Node *t2, Node *&dup, const Compare &cmp = Compare()
       Node *r = RLINK(p);
       p->reset();
 
-      if (insert_root(target, p, cmp) == Node::NullPtr)
-        {
-          // The key is also in the other tree. Its node there goes to dup,
-          // and p takes its place: with that key in the root, l and r go
-          // each to its side
-          insert_in_bst(dup, remove_from_bst(target, KEY(p), cmp), cmp);
-          insert_root(target, p, cmp);
-        }
+      // If the key is also in the other tree, its nodes there go to dup, and
+      // p takes their place: with that key in the root, l and r go each to
+      // its side
+      while (insert_root(target, p, cmp) == Node::NullPtr)
+        insert_dup_in_bst(dup, remove_from_bst(target, KEY(p), cmp), cmp);
 
       tasks.append({r, &RLINK(target)});
       tasks.append({l, &LLINK(target)});

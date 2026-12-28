@@ -920,20 +920,36 @@ TEST(DeepTrees, Join)
     }
 }
 
-// Every key of the second tree is in the first one, of one node, so that
-// each insertion ends at once
+// The second tree is a list, and has each key twice in a row in its preorder:
+// one of the two nodes goes to the first tree, and the other one to `dup`.
+// The keys are the numbers with their bits in the opposite order, so that
+// both trees grow balanced and each insertion ends soon
 TEST(DeepTrees, JoinPreorder)
 {
+  constexpr int num_keys = deep / 2;
+  constexpr int bits = 19;
+  static_assert(num_keys <= 1 << bits);
+  const auto reversed = [] (int number)
+  {
+    int key = 0;
+    for (int bit = 0; bit < bits; ++bit, number /= 2)
+      key = 2 * key + number % 2;
+    return key;
+  };
+
   for (const bool with_op : {false, true})
     {
       Pool pool;
       Node * t2 = list_tree(pool, Left), * dup = nil;
       for (int i = 0; i < deep; ++i)
-        KEY(&pool[i]) = 7;
-      Node one(7);
+        KEY(&pool[i]) = reversed(i / 2);
+      Node one(-1);
       Node * all = with_op ? Op().join_preorder(&one, t2, dup) : join_preorder(&one, t2, dup);
       EXPECT_EQ(all, &one);
-      EXPECT_EQ(dup, &pool[0]);
+      EXPECT_EQ(size(all), size_t(num_keys) + 1);
+      EXPECT_EQ(size(dup), size_t(num_keys));
+      EXPECT_TRUE(check_bst(all));
+      EXPECT_TRUE(check_bst(dup));
     }
 }
 

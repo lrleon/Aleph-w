@@ -1603,7 +1603,8 @@ namespace Aleph
         union of this with t. Duplicate keys are inserted in dup.
 
         @param[in] t binary search tree to join with this.
-        @param[out] dup binary search tree with duplicate keys from t.
+        @param[in,out] dup binary search tree where the duplicate keys go,
+        also those that it already has.
         @note After the calls, tree t becomes empty and this becomes
         the union of both trees.
         @note With arenas, the arena of t is pinned, since its nodes go

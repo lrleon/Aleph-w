@@ -707,6 +707,98 @@ TEST(BinNodeUtils, UnionsOfEveryPairOfSmallTreesAreSearchTrees)
     }
 }
 
+// No union loses a node, also if dup already has its key or if a tree has
+// repeated keys: a node that dup refused was in no tree. Over every sequence
+// of up to three insertions in each tree, and of up to two in dup, with the
+// keys 0..2: 40 * 40 * 13 cases.
+TEST(BinNodeUtils, UnionsLoseNoNodeWithRepeatedKeys)
+{
+  using Node = BinNode<int>;
+  using Union = Node * (*)(Node *, Node *, Node *&);
+  const std::pair<const char *, Union> unions[] =
+    {
+      {"join", [] (Node * a, Node * b, Node *& dup) { return join(a, b, dup); }},
+      {"join_preorder",
+       [] (Node * a, Node * b, Node *& dup) { return join_preorder(a, b, dup); }},
+      {"BinTree_Operation::join", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join(a, b, dup); }},
+      {"BinTree_Operation::join_preorder", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join_preorder(a, b, dup); }}
+    };
+
+  // The sequences of n keys are the numbers of n digits in base 3
+  struct Sequence { int length, digits; };
+  DynArray<Sequence> sequences;
+  size_t up_to_two = 0;
+  for (int n = 0, how_many = 1; n <= 3; ++n, how_many *= 3)
+    {
+      for (int digits = 0; digits < how_many; ++digits)
+        sequences.append(Sequence{n, digits});
+      if (n == 2)
+        up_to_two = sequences.size();
+    }
+  ASSERT_EQ(sequences.size(), 40u);
+  ASSERT_EQ(up_to_two, 13u);
+
+  // How many nodes of each key a tree has; negative if they are out of order
+  struct Keys
+  {
+    int times[3] = {0, 0, 0};
+
+    void see(Node * root)
+    {
+      int last = 0;
+      for_each_in_order(root, [&] (Node * p)
+                        {
+                          if (KEY(p) < last)
+                            times[0] = times[1] = times[2] = -100;
+                          last = KEY(p);
+                          ++times[KEY(p)];
+                        });
+    }
+  };
+
+  const auto grow = [] (Sequence s, Node * pool, Keys & keys)
+  {
+    Node * root = Node::NullPtr;
+    for (int i = 0; i < s.length; ++i, s.digits /= 3)
+      {
+        pool[i].reset();
+        KEY(&pool[i]) = s.digits % 3;
+        ++keys.times[s.digits % 3];
+        insert_dup_in_bst(root, &pool[i]);
+      }
+    return root;
+  };
+
+  Node first[3], second[3], third[2];
+  for (const auto & [name, unite] : unions)
+    {
+      size_t wrong = 0;
+      for (size_t a = 0; a < sequences.size(); ++a)
+        for (size_t b = 0; b < sequences.size(); ++b)
+          for (size_t d = 0; d < up_to_two; ++d)
+            {
+              Keys united, all;
+              Node * t1 = grow(sequences(a), first, united);
+              Node * t2 = grow(sequences(b), second, united);
+              all = united;
+              Node * dup = grow(sequences(d), third, all);
+
+              Keys joined, left;
+              joined.see(unite(t1, t2, dup));
+              left.see(dup);
+
+              bool good = true;
+              for (int k = 0; k < 3; ++k)
+                good = good and joined.times[k] + left.times[k] == all.times[k] and
+                  (joined.times[k] > 0) == (united.times[k] > 0);
+              wrong += not good;
+            }
+      EXPECT_EQ(wrong, 0u) << name;
+    }
+}
+
 // What build_tree() and build_postorder() give has the two traversals that
 // they took, and if no tree has them both throw: they took a leaf without
 // looking for its key in the inorder. Over every pair of arrays of up to three

@@ -40,6 +40,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 #include <string>
 #include <gtest/gtest.h>
@@ -2896,6 +2897,68 @@ TEST(DynSetTreeArenaSplitPos, AReceiverDoesNotBuildInTheArenaOfAnother)
   for (int i = 0; i < 20; ++i)
     EXPECT_TRUE(first.contains(100 + i));
   EXPECT_TRUE(first.verify());
+}
+
+// A join keeps every node and counts them right, also if dup already has a
+// key that both sets hold, or if a set has it twice: with BinTree the node was
+// lost, and the size counted it. Over every sequence of up to two insertions
+// of the keys 0..2 in each of the three sets: 13 * 13 * 13 cases.
+template <class Set>
+class DynSetTreeJoins : public ::testing::Test {};
+
+using JoinableTreeTypes = ::testing::Types<
+  DynSetTree<int, BinTree>, DynSetTree<int, Treap>, DynSetTree<int, Treap_Rk>,
+  DynSetTree<int, Rand_Tree>>;
+
+TYPED_TEST_SUITE(DynSetTreeJoins, JoinableTreeTypes);
+
+TYPED_TEST(DynSetTreeJoins, NoNodeIsLostWithRepeatedKeys)
+{
+  // the sequence of number s: the empty one, three of one key and nine of two
+  const auto fill = [] (TypeParam & set, const int s, int (& times)[3])
+  {
+    const auto add = [&] (const int key)
+    {
+      set.insert_dup(key);
+      ++times[key];
+    };
+    if (s >= 1 and s < 4)
+      add(s - 1);
+    else if (s >= 4)
+      {
+        add((s - 4) / 3);
+        add((s - 4) % 3);
+      }
+  };
+  const auto count = [] (const TypeParam & set, int (& times)[3])
+  {
+    size_t n = 0;
+    set.for_each([&] (const int & key) { ++times[key]; ++n; });
+    return n;
+  };
+
+  for (int a = 0; a < 13; ++a)
+    for (int b = 0; b < 13; ++b)
+      for (int d = 0; d < 13; ++d)
+        {
+          TypeParam set, other, dup;
+          int united[3] = {0, 0, 0}, in_dup[3] = {0, 0, 0};
+          fill(set, a, united);
+          fill(other, b, united);
+          fill(dup, d, in_dup);
+
+          set.join(other, dup);
+
+          int joined[3] = {0, 0, 0}, left[3] = {0, 0, 0};
+          ASSERT_EQ(set.size(), count(set, joined)) << a << ' ' << b << ' ' << d;
+          ASSERT_EQ(dup.size(), count(dup, left)) << a << ' ' << b << ' ' << d;
+          ASSERT_TRUE(other.is_empty());
+          for (int k = 0; k < 3; ++k)
+            {
+              ASSERT_EQ(joined[k] + left[k], united[k] + in_dup[k]) << a << ' ' << b << ' ' << d;
+              ASSERT_EQ(joined[k] > 0, united[k] > 0) << a << ' ' << b << ' ' << d;
+            }
+        }
 }
 
 // join() and split_key() exist only on the randomized trees
