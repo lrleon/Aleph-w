@@ -1650,14 +1650,23 @@ namespace Aleph
         @param[out] l tree with keys less than key.
         @param[out] r tree with keys greater than key.
         @return true if key is not inside the binary tree; in which
-        case the partition was done successfully. Otherwise, yes
+        case the partition was done successfully. Otherwise, if
         key is located inside the tree, the tree is not partitioned and the
         result is false.
     */
     bool split_key(const Key & key, DynSetTree & l, DynSetTree & r)
     {
-      if (not tree.split_key(key, l.tree, r.tree))
-        return false;
+      if constexpr (std::is_same_v<decltype(tree.split_key(key, l.tree, r.tree)), bool>)
+        {
+          if (not tree.split_key(key, l.tree, r.tree))
+            return false;
+        }
+      else  // the tree always splits, and takes out the node of the key
+        {
+          if (tree.search(key) != nullptr)
+            return false;
+          (void) tree.split_key(key, l.tree, r.tree);
+        }
 
       pin_arena();
       tree.getRoot() = Node::NullPtr;
@@ -1705,11 +1714,11 @@ namespace Aleph
         split_key_dup(key,l,r) partitions, according to key, the
         binary search tree this into two trees l and r. After the
         operation, tree this becomes empty, l contains all keys
-        less than key and r contains keys greater than or equal to key.
+        less than or equal to key and r contains keys greater than key.
 
         @param[in] key partition key.
-        @param[out] l tree with keys less than key.
-        @param[out] r tree with keys greater than or equal to key.
+        @param[out] l tree with keys less than or equal to key.
+        @param[out] r tree with keys greater than key.
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {

@@ -57,6 +57,7 @@
 # include <tpl_binNodeUtils.H>
 # include <tpl_binNodeXt.H>
 # include <tpl_binTreeOps.H>
+# include <tpl_balancedTree.H>
 # include <rbNodeRk.H>
 # include <ah-concepts.H>
 
@@ -378,18 +379,17 @@ private:
     return q;
   }
 
-  /// Recursively update counts in subtree - O(n)
-  static size_t updateCountRec(Node *p) noexcept
+  /// The nodes from the root down to the one a removal works on
+  using Path = InlineStack<Node *, PATH_STACK_CAPACITY>;
+
+  /// Notes down in the path that a rotation put `p` above its last node
+  static void raise_over_top(Path & path, Node *p) noexcept
   {
-    if (p == Node::NullPtr)
-      return 0;
-    
-    size_t left_count = updateCountRec(LLINK(p));
-    size_t right_count = updateCountRec(RLINK(p));
-    COUNT(p) = left_count + right_count + 1;
-    return COUNT(p);
+    Node *top = path.pop();
+    path.push(p);
+    path.push(top);
   }
-  
+
   /// Update counts for nodes in stack (bottom-up) - O(log n)
   /// After rotations, nodes may have moved but their counts can be
   /// recalculated from their current children.
@@ -404,8 +404,9 @@ private:
   }
   
 
-  /// Descend to left child for deletion, ensuring red
-  static Node* gotoLeftAndColorRed(Node *fp, Node *&ffp) noexcept
+  /// Descend to left child for deletion, ensuring red. The last node of the
+  /// path is `fp`; the rotations that push it down put others above it.
+  static Node* gotoLeftAndColorRed(Node *fp, Node *&ffp, Path & path) noexcept
   {
     assert(fp != Node::NullPtr);
     assert(ffp != Node::NullPtr);
@@ -425,6 +426,7 @@ private:
         COLOR(fp) = RED;
         COLOR(sp) = BLACK;
         ffp = sp;
+        raise_over_top(path, ffp);
         sp = RLINK(fp);
       }
 
@@ -447,6 +449,7 @@ private:
         if (COLOR(np) == RED)
           {
             ffp = rotate_to_left_rk(fp, ffp);
+            raise_over_top(path, ffp);
             COLOR(sp) = RED;
             COLOR(np) = BLACK;
             return p;
@@ -456,12 +459,13 @@ private:
 
         rotate_to_right_rk(sp, fp);
         ffp = rotate_to_left_rk(fp, ffp);
+        raise_over_top(path, ffp);
       }
     return p;
   }
 
-  /// Descend to right child for deletion, ensuring red
-  static Node* gotoRightAndColorRed(Node *fp, Node *&ffp) noexcept
+  /// The mirror of gotoLeftAndColorRed()
+  static Node* gotoRightAndColorRed(Node *fp, Node *&ffp, Path & path) noexcept
   {
     assert(fp != Node::NullPtr);
     assert(ffp != Node::NullPtr);
@@ -481,6 +485,7 @@ private:
         COLOR(fp) = RED;
         COLOR(sp) = BLACK;
         ffp = sp;
+        raise_over_top(path, ffp);
         sp = LLINK(fp);
       }
 
@@ -503,6 +508,7 @@ private:
         if (COLOR(np) == RED)
           {
             ffp = rotate_to_right_rk(fp, ffp);
+            raise_over_top(path, ffp);
             COLOR(sp) = RED;
             COLOR(np) = BLACK;
             return p;
@@ -512,27 +518,29 @@ private:
 
         rotate_to_left_rk(sp, fp);
         ffp = rotate_to_right_rk(fp, ffp);
+        raise_over_top(path, ffp);
       }
     return p;
   }
 
   /// Find successor and swap for deletion
-  static void findSuccAndSwap(Node *p, Node *&fp) noexcept
+  static void findSuccAndSwap(Node *p, Node *&fp, Path & path) noexcept
   {
     assert(p != Node::NullPtr);
     assert(RLINK(p) != Node::NullPtr);
     
-    size_t original_count = COUNT(p);
-
     Node *fSucc  = p;
-    Node *succ   = gotoRightAndColorRed(p, fp); 
+    Node *succ   = gotoRightAndColorRed(p, fp, path);
     Node *ffSucc = fp;
+    Node *& place_of_p = path.top();
+    path.push(succ);
     
     while (LLINK(succ) != Node::NullPtr)
       {
         ffSucc = fSucc;
         fSucc  = succ;
-        succ   = gotoLeftAndColorRed(fSucc, ffSucc);
+        succ   = gotoLeftAndColorRed(fSucc, ffSucc, path);
+        path.push(succ);
       }
 
     if (LLINK(fp) == p)
@@ -565,28 +573,31 @@ private:
     Color tmp   = COLOR(succ);
     COLOR(succ) = COLOR(p); 
     COLOR(p)    = tmp;
-    
-    // Preserve count at successor's new position
-    COUNT(succ) = original_count;
+
+    // They swapped their places, and so what they count and the path
+    std::swap(COUNT(succ), COUNT(p));
+    place_of_p = succ;
+    path.top() = p;
   }
 
   /// Find predecessor and swap for deletion
-  static void findPredAndSwap(Node *p, Node *&fp) noexcept
+  static void findPredAndSwap(Node *p, Node *&fp, Path & path) noexcept
   {
     assert(p != Node::NullPtr);
     assert(LLINK(p) != Node::NullPtr);
     
-    size_t original_count = COUNT(p);
-
     Node *fPred  = p;
-    Node *pred   = gotoLeftAndColorRed(p, fp);
+    Node *pred   = gotoLeftAndColorRed(p, fp, path);
     Node *ffPred = fp;
+    Node *& place_of_p = path.top();
+    path.push(pred);
     
     while (RLINK(pred) != Node::NullPtr)
       {
         ffPred = fPred;
         fPred  = pred;
-        pred   = gotoRightAndColorRed(fPred, ffPred);
+        pred   = gotoRightAndColorRed(fPred, ffPred, path);
+        path.push(pred);
       }
 
     if (LLINK(fp) == p)
@@ -619,8 +630,11 @@ private:
     Color tmp   = COLOR(pred);
     COLOR(pred) = COLOR(p); 
     COLOR(p)    = tmp;
-    
-    COUNT(pred) = original_count;
+
+    // They swapped their places, and so what they count and the path
+    std::swap(COUNT(pred), COUNT(p));
+    place_of_p = pred;
+    path.top() = p;
   }
 
   /// Color root red if safe
@@ -634,21 +648,18 @@ private:
   }
 
   /// Search for key while coloring nodes red for deletion.
-  /// Also collects visited nodes in stack for count updates.
+  /// Also leaves in `path` the nodes from the root to the returned one.
   /// Each step leaves a valid red-black tree with right counters, so a
   /// comparison that throws leaves a valid tree with all its keys.
-  Node* searchAndColorRed(const Key& key, Node *&fp,
-                          Node** stack, size_t& stack_len)
+  Node* searchAndColorRed(const Key& key, Node *&fp, Path & path)
     noexcept(nothrow_compare_v<Compare, Key>)
   {
     Node *p   = root;
     fp        = head;
     Node *ffp = fHead;
-    
-    stack_len = 0;
 
     colorRootAsRed();
-    stack[stack_len++] = p;
+    path.push(p);
 
     while (true)
       {
@@ -662,21 +673,22 @@ private:
           {
             if (LLINK(p) == Node::NullPtr)
               return p;  // Key not found, return current
-            p = gotoLeftAndColorRed(fp, ffp);
+            p = gotoLeftAndColorRed(fp, ffp, path);
           }
         else
           {
             if (RLINK(p) == Node::NullPtr)
               return p;  // Key not found, return current
-            p = gotoRightAndColorRed(fp, ffp);
+            p = gotoRightAndColorRed(fp, ffp, path);
           }
-        
-        stack[stack_len++] = p;
+
+        path.push(p);
       }
   }
 
-  /// Remove node, making it a red leaf
-  static void removeAndRendLeafRed(Node *p, Node *fp) noexcept
+  /// Remove node, making it a red leaf. `path` goes from the root to it:
+  /// when it is out, each of the others counts one node less.
+  static void removeAndRendLeafRed(Node *p, Node *fp, Path & path) noexcept
   {
     assert(p != Node::NullPtr);
     assert(fp != Node::NullPtr);
@@ -684,15 +696,18 @@ private:
     while (LLINK(p) != Node::NullPtr or RLINK(p) != Node::NullPtr)
       {
         if (RLINK(p) != Node::NullPtr)
-          findSuccAndSwap(p, fp);
+          findSuccAndSwap(p, fp, path);
         else if (LLINK(p) != Node::NullPtr)
-          findPredAndSwap(p, fp);
+          findPredAndSwap(p, fp, path);
       }
 
     if (LLINK(fp) == p)
       LLINK(fp) = Node::NullPtr;
     else
       RLINK(fp) = Node::NullPtr;
+
+    for (size_t i = 1; i < path.size(); ++i)  // the top is p
+      --COUNT(path.top(i));
   }
 
   /// Initialize header nodes
@@ -922,8 +937,8 @@ public:
       rotations done on the way down leave a valid red-black tree with
       right counters, and the node is unlinked after the last comparison,
       so the tree keeps its keys.
-      @note Count update uses stack collected during search - O(log n) amortized,
-            but may need full recalc after complex swaps.
+      @note \f$O(\lg n)\f$: only the counters of the nodes above the removed
+      one change.
       @note It is `noexcept` only if the comparison cannot throw, so that
       what it throws reaches the caller.
    */
@@ -932,25 +947,14 @@ public:
     if (root == Node::NullPtr)
       return nullptr;
     
-    Node* stack[PATH_STACK_CAPACITY];
-    size_t stack_len = 0;
-      
+    Path path;
     Node *fp;
-    Node *p = searchAndColorRed(key, fp, stack, stack_len);
+    Node *p = searchAndColorRed(key, fp, path);
 
     if (not equals(KEY(p), key))
       return nullptr;
 
-    removeAndRendLeafRed(p, fp);
-    
-    // Recalculate counts for visited nodes - usually O(log n)
-    // For complex cases with many swaps, fall back to full recalc
-    if (root != Node::NullPtr)
-      {
-        // The stack contains nodes visited during search
-        // After swaps, some may have moved, so do full recalc for safety
-        updateCountRec(root);
-      }
+    removeAndRendLeafRed(p, fp, path);
 
     return p;
   }
@@ -1038,64 +1042,21 @@ public:
   }
 
   /** @brief Split tree by position.
-      @param pos Split position.
+      @param pos Split position; if it is not less than the size, all the
+      nodes go to `t1`.
       @param t1 Receives nodes [0, pos).
       @param t2 Receives nodes [pos, size).
-      @pre The comparison does not throw; if it does, the program ends
-      (`std::terminate()`).
-      @note It stays `noexcept` because it inserts the nodes one by one in
-      `t1` and `t2`, which compares: a comparison that threw in the middle
-      would leave nodes out of every tree.
+      @pre If `t1` or `t2` are not empty, the comparison does not throw; if
+      it does, the program ends (`std::terminate()`).
+      @note \f$O(\lg n)\f$, without any comparison, if `t1` and `t2` are
+      empty. If one of them is not, the nodes that it receives are inserted
+      into it one by one.
    */
   void split_pos(size_t pos, GenTdRbTreeRk & t1, GenTdRbTreeRk & t2) noexcept
   {
-    if (root == Node::NullPtr)
-      return;
-
-    if (pos == 0)
-      {
-        t2.root = root;
-        root = Node::NullPtr;
-        return;
-      }
-
-    if (pos >= size())
-      {
-        t1.root = root;
-        root = Node::NullPtr;
-        return;
-      }
-
-    // Simple O(n) implementation
-    size_t count = 0;
-    split_pos_inorder(root, pos, t1, t2, count);
-    root = Node::NullPtr;
+    split_balanced_by_pos<Rb_Subtree<Node>>(*this, pos, t1, t2);
   }
 
-private:
-  void split_pos_inorder(Node *p, size_t pos, 
-                         GenTdRbTreeRk & t1, GenTdRbTreeRk & t2,
-                         size_t & count) noexcept
-  {
-    if (p == Node::NullPtr)
-      return;
-
-    Node *left = LLINK(p);
-    Node *right = RLINK(p);
-
-    split_pos_inorder(left, pos, t1, t2, count);
-
-    p->reset();
-    if (count < pos)
-      t1.insert(p);
-    else
-      t2.insert(p);
-    ++count;
-
-    split_pos_inorder(right, pos, t1, t2, count);
-  }
-
-public:
   /// Verify tree properties. It throws what the comparator throws.
   bool verify() const
   {

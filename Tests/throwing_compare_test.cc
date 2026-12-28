@@ -642,37 +642,45 @@ namespace
   {
     const char * name;
     bool (*split)(Tree & t, int key, Tree & l, Tree & r);
+    bool takes_out_key = false;  // if key is there, neither l nor r has it
   };
 
-  // The splits by key of Tree that let through what the comparison
-  // throws. The others move the nodes one by one, and stay noexcept.
+  // The splits by key of Tree. Those of a balanced tree give the node of
+  // the key, which goes out of the tree.
   template <class Tree>
   Array<Split<Tree>> splits_that_may_throw()
   {
     Array<Split<Tree>> splits;
 
     if constexpr (requires (Tree t, Tree l, Tree r) { t.split_key(1, l, r); })
-      if constexpr (not noexcept(std::declval<Tree &>().split_key(1, std::declval<Tree &>(),
-                                                                  std::declval<Tree &>())))
-        {
-          splits.append({"split_key", [] (Tree & t, int k, Tree & l, Tree & r)
+      {
+        using Result = decltype(std::declval<Tree &>().split_key(
+          1, std::declval<Tree &>(), std::declval<Tree &>()));
+        if constexpr (std::is_same_v<Result, bool>)
+          splits.append(Split<Tree>{"split_key", [] (Tree & t, int k, Tree & l, Tree & r)
                             {
                               return t.split_key(k, l, r);
                             }});
-          splits.append({"split_key_dup", [] (Tree & t, int k, Tree & l, Tree & r)
+        else
+          splits.append(Split<Tree>{"split_key", [] (Tree & t, int k, Tree & l, Tree & r)
                             {
-                              t.split_key_dup(k, l, r);
+                              (void) t.split_key(k, l, r);
                               return true;
-                            }});
-        }
+                            }, true});
+        splits.append(Split<Tree>{"split_key_dup", [] (Tree & t, int k, Tree & l, Tree & r)
+                          {
+                            t.split_key_dup(k, l, r);
+                            return true;
+                          }});
+      }
 
     if constexpr (requires (Tree t, Tree l, Tree r) { t.split(1, l, r); })
       {
-        splits.append({"split", [] (Tree & t, int k, Tree & l, Tree & r)
+        splits.append(Split<Tree>{"split", [] (Tree & t, int k, Tree & l, Tree & r)
                           {
                             return t.split(k, l, r);
                           }});
-        splits.append({"split_dup", [] (Tree & t, int k, Tree & l, Tree & r)
+        splits.append(Split<Tree>{"split_dup", [] (Tree & t, int k, Tree & l, Tree & r)
                           {
                             t.split_dup(k, l, r);
                             return true;
@@ -697,9 +705,10 @@ namespace
   };
 
   // `l` and `r` split the initial keys by `key`: those before it in `l`,
-  // those after it in `r`, and `key` in either one.
+  // those after it in `r`, and `key` in either one, or in none of them if
+  // the split took it out.
   template <class Node>
-  void expect_split_by(Node * l, Node * r, const int key)
+  void expect_split_by(Node * l, Node * r, const int key, const bool taken_out = false)
   {
     Array<int> keys = keys_of(l);
     const Array<int> right = keys_of(r);
@@ -709,7 +718,7 @@ namespace
       EXPECT_GE(k, key);
     for (const int k : right)
       keys.append(k);
-    EXPECT_EQ(keys, keys_with());
+    EXPECT_EQ(keys, keys_with(INT_MIN, taken_out ? key : INT_MIN));
   }
 }
 
@@ -737,7 +746,7 @@ TYPED_TEST(ThrowingCompareTree, SplitLetsTheExceptionThrough)
             EXPECT_EQ(f.tree.getRoot(), Tree::Node::NullPtr);
             EXPECT_TRUE(f.l.verify());
             EXPECT_TRUE(f.r.verify());
-            expect_split_by(f.l.getRoot(), f.r.getRoot(), key);
+            expect_split_by(f.l.getRoot(), f.r.getRoot(), key, s.takes_out_key);
           }, failures);
       }
 
