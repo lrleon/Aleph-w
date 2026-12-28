@@ -2439,8 +2439,8 @@ inline Node *join_preorder(Node *t1, Node *t2, Node *&dup, const Compare &cmp = 
 /** Fast union of two binary search trees
 
     `join(t1, t2, dup, cmp)` joins the nodes of `t1` with the nodes
-    of `t2`. The duplicated keys of `t2` are copied in the binary
-    search tree `dup`.
+    of `t2`. If a key is in both trees, its node of `t2` goes to the
+    binary search tree `dup`.
 
     @param[in] t1 root of first tree
     @param[in] t2 root of second tree
@@ -2464,13 +2464,12 @@ inline Node *join(Node *t1, Node *t2, Node *&dup, const Compare &cmp = Compare()
 
   t1->reset();
 
-  while (t1 != Node::NullPtr and insert_root(t2, t1, cmp) == Node::NullPtr)
+  if (insert_root(t2, t1, cmp) == Node::NullPtr)
     {
-      Node *p = remove_from_bst(t1, KEY(t1), cmp);
-
-      assert(p != Node::NullPtr);
-
-      insert_in_bst(dup, p, cmp);
+      // The key is also in t2. Its node there goes to dup, and t1 takes its
+      // place: with that key in the root, l and r go each to its side
+      insert_in_bst(dup, remove_from_bst(t2, KEY(t1), cmp), cmp);
+      insert_root(t2, t1, cmp);
     }
 
   LLINK(t2) = join(l, LLINK(t2), dup, cmp);

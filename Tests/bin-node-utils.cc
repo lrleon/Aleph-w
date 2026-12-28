@@ -51,6 +51,7 @@
 
 #include <tpl_binNode.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_binTreeOps.H>
 #include <tpl_dynArray.H>
 
 using namespace Aleph;
@@ -605,6 +606,103 @@ TEST(BinNodeUtils, JoinStoresDuplicates)
   EXPECT_EQ(inorder(out), (std::vector<int>{1, 2, 3}));
   ASSERT_NE(dup, BinNode<int>::NullPtr);
   EXPECT_EQ(inorder(dup), (std::vector<int>{2}));
+}
+
+namespace
+{
+  // The keys of a small set, as the bits of a number: key k is the bit k.
+  constexpr int num_keys = 4;
+
+  // Every sequence of different keys in 0..num_keys-1, which gives every
+  // search tree with those keys. A sequence has a digit k + 1 per key k.
+  void for_each_sequence(const std::function<void(unsigned)> & visit, const unsigned digits = 0,
+                         const unsigned used = 0)
+  {
+    visit(digits);
+    for (unsigned k = 0; k < num_keys; ++k)
+      if (not (used & (1u << k)))
+        for_each_sequence(visit, digits * 8 + k + 1, used | (1u << k));
+  }
+
+  // Insert in `root` the keys of a sequence with nodes of `pool`, and
+  // return the set of the keys
+  unsigned insert_sequence(unsigned digits, BinNode<int> * pool, BinNode<int> *& root)
+  {
+    unsigned keys = 0;
+    for (; digits != 0; digits /= 8)
+      {
+        const int k = static_cast<int>(digits % 8) - 1;
+        KEY(&pool[k]) = k;
+        pool[k].reset();
+        insert_in_bst(root, &pool[k]);
+        keys |= 1u << k;
+      }
+    return keys;
+  }
+
+  // The set of the keys of a tree if its nodes come in ascending order and
+  // `right_node` holds for each one; otherwise, all the bits
+  unsigned keys_from(BinNode<int> * root, const std::function<bool(BinNode<int> *)> & right_node)
+  {
+    unsigned keys = 0;
+    int last = -1;
+    bool valid = true;
+    for_each_in_order(root, [&] (BinNode<int> * p)
+                      {
+                        valid = valid and KEY(p) > last and right_node(p);
+                        last = KEY(p);
+                        keys |= 1u << KEY(p);
+                      });
+    return valid ? keys : ~0u;
+  }
+} // namespace
+
+// The four unions of two search trees, over every pair of trees with keys in
+// 0..3: 65 * 65 pairs. The union has each key once, and dup the node of the
+// second tree of each key that both had.
+TEST(BinNodeUtils, UnionsOfEveryPairOfSmallTreesAreSearchTrees)
+{
+  using Node = BinNode<int>;
+  using Union = std::function<Node *(Node *, Node *, Node *&)>;
+  const std::pair<const char *, Union> unions[] =
+    {
+      {"join", [] (Node * a, Node * b, Node *& dup) { return join(a, b, dup); }},
+      {"join_preorder",
+       [] (Node * a, Node * b, Node *& dup) { return join_preorder(a, b, dup); }},
+      {"BinTree_Operation::join", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join(a, b, dup); }},
+      {"BinTree_Operation::join_preorder", [] (Node * a, Node * b, Node *& dup)
+       { return BinTree_Operation<Node>().join_preorder(a, b, dup); }}
+    };
+
+  Node first[num_keys], second[num_keys];
+  const auto is_of = [] (Node * pool, Node * p) { return p == &pool[KEY(p)]; };
+
+  for (const auto & [name, unite] : unions)
+    {
+      size_t pairs = 0, wrong = 0;
+      for_each_sequence([&] (const unsigned a)
+        {
+          for_each_sequence([&] (const unsigned b)
+            {
+              Node * t1 = Node::NullPtr, * t2 = Node::NullPtr, * dup = Node::NullPtr;
+              const unsigned keys1 = insert_sequence(a, first, t1);
+              const unsigned keys2 = insert_sequence(b, second, t2);
+
+              Node * all = unite(t1, t2, dup);
+
+              const bool good =
+                keys_from(all, [&] (Node * p) { return is_of(first, p) or is_of(second, p); }) ==
+                  (keys1 | keys2) and
+                keys_from(dup, [&] (Node * p) { return is_of(second, p); }) == (keys1 & keys2);
+              if (not good)
+                ++wrong;
+              ++pairs;
+            });
+        });
+      EXPECT_EQ(pairs, 65u * 65u) << name;
+      EXPECT_EQ(wrong, 0u) << name;
+    }
 }
 
 TEST(BinNodeUtils, SplitKeyRecOnlySplitsWhenKeyAbsent)
