@@ -46,6 +46,7 @@
 
 #include <type_traits>
 #include <cassert>
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
 #include <ahFunction.H>
@@ -921,7 +922,7 @@ public:
     Slinknc *curr = nullptr;
     Slinknc *prev = nullptr;
 
-    long pos = 0;
+    std::ptrdiff_t pos = 0;
 
   protected:
     /// The list of the iterator, for the iterators of the derived lists.
@@ -932,7 +933,7 @@ public:
 
     /// Puts the iterator past the last item, at the position `n`: the
     /// count of items of the list, for the derived lists that keep it.
-    void put_at_end(const long n) noexcept
+    void put_at_end(const std::ptrdiff_t n) noexcept
     {
       curr = nullptr;
       pos = n;
@@ -963,8 +964,14 @@ public:
         Past the last item it is the count of items of the list, but
         after end(), which leaves it as it was. After reset_last() on an
         empty list it is -1.
+
+        The position is a `std::ptrdiff_t`: signed, for the -1 before the
+        first item, and of 64 bits on every 64-bit system. It was a `long`,
+        which has 32 bits on 64-bit Windows, where a container may hold
+        2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+        `long` itself, so nothing changes there.
     */
-    long get_pos() const noexcept
+    std::ptrdiff_t get_pos() const noexcept
     {
       return pos;
     }
@@ -1722,7 +1729,7 @@ public:
     void end() noexcept
     {
       const DynList *list = list_ptr();
-      this->put_at_end(list == nullptr ? 0 : static_cast<long>(list->num_items));
+      this->put_at_end(list == nullptr ? 0 : static_cast<std::ptrdiff_t>(list->num_items));
     }
 
     /// Return the current link guaranteeing no exception. Be careful.

@@ -46,6 +46,7 @@
 #define AH_ITERATOR_H
 
 #include <compare>
+#include <cstddef>
 #include <iterator>
 #include <concepts>
 #include <type_traits>
@@ -70,12 +71,18 @@ namespace Aleph
       positioning consistently do NOT inherit the promotion), and
     - exposes the logical-position interface `get_pos()` / `set_pos()` together
       with backward movement `prev()`.
+
+    The position is a `std::ptrdiff_t`: signed, for the -1 before the
+    first item, and of 64 bits on every 64-bit system. It was a `long`,
+    which has 32 bits on 64-bit Windows, where a container may hold
+    2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+    `long` itself, so nothing changes there.
 */
 template <class I>
 concept AlephRandomAccessItor = requires { typename I::aleph_random_access_iterator; } and
   std::same_as<typename I::aleph_random_access_iterator, I> and
-  requires(I &it, const I &cit, long n) {
-    { cit.get_pos() } -> std::convertible_to<long>;
+  requires(I &it, const I &cit, std::ptrdiff_t n) {
+    { cit.get_pos() } -> std::convertible_to<std::ptrdiff_t>;
     it.set_pos(n);
     it.prev();
   };
@@ -557,7 +564,7 @@ public:
 
   /// Position the view on the item at ordinal position `pos`.
   template <class I = It>
-  auto set_pos(const long pos) noexcept(noexcept(std::declval<I &>().set_pos(pos)))
+  auto set_pos(const std::ptrdiff_t pos) noexcept(noexcept(std::declval<I &>().set_pos(pos)))
     -> decltype(std::declval<I &>().set_pos(pos))
   {
     return it.set_pos(pos);

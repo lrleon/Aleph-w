@@ -132,6 +132,7 @@
 # ifndef TPL_LHASH_H
 # define TPL_LHASH_H
 
+# include <cstddef>
 # include <iostream>
 # include <new>
 # include <primes.H>
@@ -709,8 +710,8 @@ namespace Aleph
     */
     class Iterator
     {
-      long curr_index = -1; // index in table
-      long curr_pos = 0;
+      std::ptrdiff_t curr_index = -1; // index in table
+      std::ptrdiff_t curr_pos = 0;
       BucketItor curr_itor; // Iterator over table[curr_index]
       GenLhashTable *hash_table = nullptr;
 
@@ -880,7 +881,7 @@ namespace Aleph
             return;
           }
         curr_index = hash_table->len;
-        curr_pos = static_cast<long>(hash_table->N) - 1;
+        curr_pos = static_cast<std::ptrdiff_t>(hash_table->N) - 1;
         locate_prev_available_entry();
       }
 
@@ -900,7 +901,7 @@ namespace Aleph
       /** @brief Returns true if the iterator has a current bucket. */
       bool has_curr() const noexcept
       {
-        return curr_index >= 0 and curr_index < hash_table->len;
+        return curr_index >= 0 and static_cast<size_t>(curr_index) < hash_table->len;
       }
 
       /** @brief Returns the current bucket without exception.
@@ -935,8 +936,14 @@ namespace Aleph
 
           @return the count of buckets before the current one; -1 before
           the first bucket and the count of buckets past the last one.
+
+          The position is a `std::ptrdiff_t`: signed, for the -1 before the
+          first bucket, and of 64 bits on every 64-bit system. It was a `long`,
+          which has 32 bits on 64-bit Windows, where a container may hold
+          2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+          `long` itself, so nothing changes there.
       */
-      long get_pos() const noexcept { return curr_pos; }
+      std::ptrdiff_t get_pos() const noexcept { return curr_pos; }
 
       /// Advances the iterator by one bucket.
       void next_ne() noexcept

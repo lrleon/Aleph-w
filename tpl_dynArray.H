@@ -1953,7 +1953,7 @@ public:
   {
   protected:
     DynArray *array_ptr = nullptr;
-    long curr_idx = 0;
+    std::ptrdiff_t curr_idx = 0;
     bool modifiable = false;  ///< built on a modifiable array: reading an unwritten entry allocates it
 
   public:
@@ -2018,7 +2018,7 @@ public:
     */
     [[nodiscard]] bool is_last() const noexcept
     {
-      const long n = array_ptr == nullptr ? 0 : static_cast<long>(array_ptr->size());
+      const std::ptrdiff_t n = array_ptr == nullptr ? 0 : static_cast<std::ptrdiff_t>(array_ptr->size());
       return has_curr() and curr_idx == n - 1;
     }
 
@@ -2064,7 +2064,13 @@ public:
     }
 
     /// Return the ordinal position of current item
-    [[nodiscard]] long get_pos() const noexcept
+    ///
+    /// The position is a `std::ptrdiff_t`: signed, for the -1 before the
+    /// first item, and of 64 bits on every 64-bit system. It was a `long`,
+    /// which has 32 bits on 64-bit Windows, where a container may hold
+    /// 2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+    /// `long` itself, so nothing changes there.
+    [[nodiscard]] std::ptrdiff_t get_pos() const noexcept
     {
       return curr_idx;
     }
@@ -2108,13 +2114,13 @@ public:
     /// Reset the iterator to the last item
     void reset_last() noexcept
     {
-      curr_idx = array_ptr == nullptr ? -1 : static_cast<long>(array_ptr->size()) - 1;
+      curr_idx = array_ptr == nullptr ? -1 : static_cast<std::ptrdiff_t>(array_ptr->size()) - 1;
     }
 
     /// Put the iterator in the end state
     void end() noexcept
     {
-      curr_idx = array_ptr == nullptr ? 0 : static_cast<long>(array_ptr->size());
+      curr_idx = array_ptr == nullptr ? 0 : static_cast<std::ptrdiff_t>(array_ptr->size());
     }
 
     /// Reset the iterator to the first item
@@ -2124,7 +2130,7 @@ public:
     }
 
     /// Put the iterator on position `pos`, without checking it
-    void set_pos(const long pos) noexcept
+    void set_pos(const std::ptrdiff_t pos) noexcept
     {
       curr_idx = pos;
     }
@@ -2158,7 +2164,7 @@ public:
   {
     ah_out_of_range_error_if(pos >= size()) << "DynArray::get_it(pos): pos >= size()";
     Iterator it(*this);
-    it.set_pos(static_cast<long>(pos));
+    it.set_pos(static_cast<std::ptrdiff_t>(pos));
     return it;
   }
 
@@ -2171,7 +2177,7 @@ public:
   {
     ah_out_of_range_error_if(pos >= size()) << "DynArray::get_it(pos): pos >= size()";
     Const_Iterator it(*this);
-    it.set_pos(static_cast<long>(pos));
+    it.set_pos(static_cast<std::ptrdiff_t>(pos));
     return it;
   }
 

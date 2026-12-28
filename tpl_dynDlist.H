@@ -50,6 +50,7 @@
 #include <ahIterator.H>
 #include <ah-iterator.H>
 #include <tpl_dnode.H>
+#include <cstddef>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -605,7 +606,7 @@ public:
   class Iterator : public Dnode<T>::Iterator
   {
     DynDlist *list_ptr;  // Pointer to list
-    long pos = 0;        // Position of the current element in the sequence
+    std::ptrdiff_t pos = 0;  // Position of the current element in the sequence
 
     using Base = typename Dnode<T>::Iterator;
 
@@ -619,7 +620,13 @@ public:
     /// Return the ordinal position of the current item: the count of
     /// items before it; -1 before the first item and the count of items
     /// of the list past the last one
-    [[nodiscard]] long get_pos() const noexcept
+    ///
+    /// The position is a `std::ptrdiff_t`: signed, for the -1 before the
+    /// first item, and of 64 bits on every 64-bit system. It was a `long`,
+    /// which has 32 bits on 64-bit Windows, where a container may hold
+    /// 2^31 items or more; on Linux and on macOS `std::ptrdiff_t` is
+    /// `long` itself, so nothing changes there.
+    [[nodiscard]] std::ptrdiff_t get_pos() const noexcept
     {
       return pos;
     }
@@ -675,7 +682,7 @@ public:
     void end() noexcept
     {
       Dnode<T>::Iterator::end();
-      pos = static_cast<long>(list_ptr->num_elem);
+      pos = static_cast<std::ptrdiff_t>(list_ptr->num_elem);
     }
 
     /// Iterator on the first item of the modifiable list `list`.
@@ -836,7 +843,7 @@ public:
 
       Dnode<T>::Iterator::get_curr()->append_list(&list);
       list_ptr->num_elem += list.num_elem;
-      pos += static_cast<long>(list.num_elem); // they all go before the current item
+      pos += static_cast<std::ptrdiff_t>(list.num_elem); // they all go before the current item
       list.num_elem = 0;
 
       assert(list.is_empty());
