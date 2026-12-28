@@ -956,6 +956,7 @@ public:
     mutable int            curr_pos;
 
     static constexpr int Pos_Not_Current     = -1;
+    static constexpr int Pos_Before_First    = -1;
     static constexpr int Pos_Empty_Container = -2;
     static constexpr int Pos_Not_Updated     = -3;
     static constexpr int Pos_Out_Of_Range    = std::numeric_limits<int>::min();
@@ -1182,22 +1183,37 @@ public:
       return get_curr_ne();
     }
 
-    /** return the position of current node
+    /** Return the inorder position of the iterator.
 
-	    @return current position
-	    @throw underflow_error if the iterator has not current node
-	    after a `prev()` operation
-	    @throw overflow_error if the iterator has not current node
-	    after a `next()` operation
-	 */
+        At the end, after the last key, it is the number of keys of the
+        tree: 0 in an empty tree, as in an iterator built by default,
+        which has no tree.
+
+        @return the position, from 0 to the number of keys.
+        @throws std::underflow_error if the iterator is before the first
+        key, where prev() from the first key leaves it.
+        @throws std::range_error if the iterator is past the end, where
+        next_ne() from the end or reset_to_pos() past it leave it.
+        @throws anything that the comparison throws while it computes the
+        position of a node that the iterator was put on, as reset_to_node()
+        does.
+    */
     size_t get_current_position() const
     {
+      if (tree_ptr == nullptr)
+        return 0;
+
       if (not pos_updated())
         update_pos();
 
-      ah_range_error_if(curr_pos < -1) << "TreapRk iterator has not current";
+      if (curr_pos == Pos_Empty_Container)
+        return 0;
 
-      ah_range_error_if(curr_pos > COUNT(tree_ptr->getRoot())) << "TreapRk iterator has not current";
+      ah_underflow_error_if(curr_pos == Pos_Before_First)
+        << "TreapRk iterator is before the first key";
+      ah_range_error_if(curr_pos < 0 or
+                        curr_pos > static_cast<int>(COUNT(tree_ptr->getRoot())))
+        << "TreapRk iterator is past the end";
 
       return curr_pos;
     }
@@ -1234,14 +1250,15 @@ public:
     /** Move the iterator one position forward, without the check of
         next().
 
-        Past the end it goes on to positions without node. It adds 1 as an
-        unsigned: from the greatest int, which a position given near it
-        reaches past the end, it goes to Pos_Out_Of_Range, the least int,
-        instead of overflowing.
+        Past the end it goes on to positions without node; from the end
+        of an empty tree, to 1. It adds 1 as an unsigned: from the
+        greatest int, which a position given near it reaches past the end,
+        it goes to Pos_Out_Of_Range, the least int, instead of overflowing.
     */
     void next_ne() noexcept
     {
-      curr_pos = static_cast<int>(static_cast<unsigned>(curr_pos) + 1u);
+      curr_pos = curr_pos == Pos_Empty_Container ? 1 :
+        static_cast<int>(static_cast<unsigned>(curr_pos) + 1u);
       curr = nullptr;
     }
 
