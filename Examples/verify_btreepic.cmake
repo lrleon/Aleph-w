@@ -1,7 +1,8 @@
 # btreepic draws the same tree whatever the numbers that name its nodes are.
 # The wide ones have the same low 32 bits, as the addresses of three nodes may
-# have: a reader that cuts them takes the three nodes for one. A node has a
-# distance line beside it only if the file asks for one.
+# have, and the unsigned ones are greater than any signed one: a reader that
+# cuts them takes the three nodes for one. A node has a distance line beside it
+# only if the file asks for one.
 foreach(_variable EXAMPLE_PATH OUTPUT_PREFIX)
   if(NOT DEFINED ${_variable})
     message(FATAL_ERROR "${_variable} is required")
@@ -39,6 +40,7 @@ endfunction()
 
 draw(narrow 1 2 3 _narrow)
 draw(wide 4294971392 8589938688 12884905984 _wide)
+draw(unsigned 9223372036854775809 9223372036854775811 18446744073709551614 _unsigned)
 
 string(REGEX MATCHALL "ellipse{" _nodes "${_narrow}")
 list(LENGTH _nodes _num_nodes)
@@ -46,11 +48,13 @@ if(NOT _num_nodes EQUAL 3)
   message(FATAL_ERROR "Expected 3 nodes, not ${_num_nodes}:\n${_narrow}")
 endif()
 
-if(NOT _wide STREQUAL _narrow)
-  message(FATAL_ERROR
-    "The tree with wide numbers is another one:\n${_wide}\n"
-    "Expected:\n${_narrow}")
-endif()
+foreach(_numbers wide unsigned)
+  if(NOT _${_numbers} STREQUAL _narrow)
+    message(FATAL_ERROR
+      "The tree with ${_numbers} numbers is another one:\n${_${_numbers}}\n"
+      "Expected:\n${_narrow}")
+  endif()
+endforeach()
 
 # The first leaf as a rectangle of four nodes, without and with a line that
 # says its height, on each side

@@ -209,6 +209,14 @@ struct Tag_Data
 using Node_Id = long long;
 
 
+/* The number of a node: another one for each of those of 64 bits, with sign or
+   without it, as that of an address is written */
+Node_Id node_id(const string & digits)
+{
+  return static_cast<Node_Id>(strtoull(digits.c_str(), nullptr, 10));
+}
+
+
 template <class Key>
 class EepicNode; /* Necessary for extra pointers
 					 inside EepicNode_Data */
@@ -1170,11 +1178,11 @@ void file_to_dynarrays(const char *file_name)
                 case PREFIX:
                   DYNARRAY_APPEND(key_print_dynarray, token_instance);
                   DYNARRAY_APPEND(prefix_dynarray,
-                                  strtoll(token_instance.c_str(), nullptr, 10));
+                                  node_id(token_instance));
                   break;
                 case INFIX:
                   DYNARRAY_APPEND(infix_dynarray,
-                                  strtoll(token_instance.c_str(), nullptr, 10));
+                                  node_id(token_instance));
                   break;
                 case KEYS:
                   DYNARRAY_APPEND(key_print_dynarray, token_instance);
