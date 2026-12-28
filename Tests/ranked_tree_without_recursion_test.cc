@@ -146,6 +146,17 @@ namespace
       counted_image(LLINK(p)) + counted_image(RLINK(p)) + ")";
   }
 
+  // The keys, in preorder, of the nodes that count `more` nodes over those
+  // that they have
+  std::string that_count(Node * p, const int more)
+  {
+    if (p == nil)
+      return "";
+    const bool it_does = COUNT(p) == nodes_of(p) + size_t(more);
+    return (it_does ? std::to_string(KEY(p)) + " " : "") +
+      that_count(LLINK(p), more) + that_count(RLINK(p), more);
+  }
+
   void free_tree(Node * p) { destroyRec(p); }
 
   // ---- The definitions
@@ -523,39 +534,68 @@ TEST(RankedTreeWithoutRecursion, CheckRankTreeSeesEachWrongCount)
     });
 }
 
-// The searches that give a link visit the nodes above it, and only those
-TEST(RankedTreeWithoutRecursion, SearchesOfALinkVisitTheNodesAboveIt)
+// The way down to a key ends where a new node with it would hang, and it
+// notes the nodes above that link, and only those: the counts that it
+// changes. It gives the node that has the key, and it can go back to its
+// link. The search of a position visits the nodes above its link
+TEST(RankedTreeWithoutRecursion, WaysDownNoteTheNodesAboveTheirLink)
 {
   for_each_tree(5, false, [] (const Make & make, const int n)
     {
       Node * root = make();
       Aleph::less<int> cmp;
-      std::string seen;
-      const auto note = [&seen] (Node * p) { seen += std::to_string(KEY(p)) + " "; };
       for (int key = 0; key <= 2 * n; ++key)
         {
-          // down to the key, and for the second one also past it
-          std::string above, way;
-          bool found = false;
-          for (Node * p = root; p != nil; p = key < KEY(p) ? LLINK(p) : RLINK(p))
+          SCOPED_TRACE(image(root) + " key " + std::to_string(key));
+          Node ** link = &root;           // the one where it ends
+          Node ** link_of_it = nullptr;   // that of the node with the key
+          std::string way, above_it;
+          size_t length = 0;
+          for (Node * p = root; p != nil; p = *link)
             {
-              found = found or KEY(p) == key;
+              if (KEY(p) == key)
+                {
+                  link_of_it = link;
+                  above_it = way;
+                }
               way += std::to_string(KEY(p)) + " ";
-              if (not found)
-                above = way;
+              ++length;
+              link = key < KEY(p) ? &LLINK(p) : &RLINK(p);
             }
 
-          seen = "";
-          EXPECT_EQ(link_of_key(root, key, cmp, note), ref_find(root, key));
-          EXPECT_EQ(seen, above) << image(root) << " key " << key;
-          seen = "";
-          EXPECT_EQ(link_for_dup_key(root, key, cmp, note), nil);
-          EXPECT_EQ(seen, way) << image(root) << " key " << key;
-          if (key % 2 == 0)
+          for (size_t first = 0; first <= length; ++first) // it goes down in two parts
+            {
+              Path_To_Key<Node> path(root);
+              size_t met = 0;
+              const auto stop = [&met, first] (Node *) { return met++ == first; };
+              EXPECT_EQ(path.go_down(key, cmp, stop), first);
+              EXPECT_EQ(path.go_down(key, cmp), length);
+              EXPECT_EQ(&path.link(), link);
+              path.count_one_more();
+              EXPECT_EQ(that_count(root, 1), way);
+              path.count_one_less();
+              EXPECT_TRUE(check_rank_tree(root));
+
+              Node * const it = link_of_it == nullptr ? nullptr : *link_of_it;
+              EXPECT_EQ(path.node_with_key(key, cmp), it);
+              if (it == nullptr)
+                continue;
+              path.end_at_key();
+              EXPECT_EQ(&path.link(), link_of_it);
+              path.count_one_less();
+              EXPECT_EQ(that_count(root, -1), above_it);
+              path.count_one_more();
+              EXPECT_TRUE(check_rank_tree(root));
+            }
+
+          EXPECT_EQ(link_of_key(root, key, cmp), ref_find(root, key));
+          EXPECT_EQ(link_for_dup_key(root, key, cmp), nil);
+          if (link_of_it == nullptr)
             continue;
-          seen = "";
-          EXPECT_EQ(KEY(link_of_pos(root, size_t(key / 2), note)), key);
-          EXPECT_EQ(seen, above) << image(root) << " key " << key;
+          std::string seen;
+          const auto note = [&seen] (Node * p) { seen += std::to_string(KEY(p)) + " "; };
+          EXPECT_EQ(&link_of_pos(root, size_t(key / 2), note), link_of_it);
+          EXPECT_EQ(seen, above_it);
         }
       free_tree(root);
     });
@@ -736,7 +776,7 @@ TEST(DeepRankedTrees, VerifyOfASplayTree)
   EXPECT_TRUE(tree.verify());
 }
 
-// ---- Ways down around the stack of a split by key
+// ---- Ways down around the room of a path
 
 namespace
 {
@@ -770,16 +810,18 @@ namespace
   }
 } // namespace
 
-// A split by key notes its way down, and splits on the way back up, if the
-// way has at most Bin_Tree_Depth_Bound nodes. With one more, it splits
-// going down twice. Either way the trees are those of the definition, and
-// a key that is in the tree or a comparison that throws leave it as it was
-TEST(RankedTreeWithoutRecursion, WaysDownAroundTheStackOfTheSplit)
+// A way down has room for Bin_Tree_Depth_Bound nodes, and it takes twice as
+// much from the heap if it is longer, and again. Whatever its length, the
+// trees of a split by key are those of the definition, and a key that is in
+// the tree or a comparison that throws leave it as it was; and a node goes
+// in at any level, and out
+TEST(RankedTreeWithoutRecursion, WaysDownAroundTheRoomOfAPath)
 {
   constexpr int bound = int(Bin_Tree_Depth_Bound);
-  for (const int depth : {bound - 1, bound, bound + 1})
+  for (const int depth : {bound - 1, bound, bound + 1, 2 * bound - 1, 2 * bound, 2 * bound + 1})
     for (const Shape shape : {Left, Right, Zigzag})
       {
+        const int step = depth > bound + 1 ? 17 : 1; // the longest ones take their time
         int deepest = 0;
         const Make make = [depth, shape, &deepest] { return list_tree(depth, shape, deepest); };
         Node * t = make();
@@ -787,7 +829,7 @@ TEST(RankedTreeWithoutRecursion, WaysDownAroundTheStackOfTheSplit)
         free_tree(t);
         SCOPED_TRACE("depth " + std::to_string(depth) + ", shape " + std::to_string(int(shape)));
 
-        for (int key = -1; key <= 2 * depth - 1; ++key)
+        for (int key = -1; key <= 2 * depth - 1; key += step)
           for (const bool dup : {false, true})
             {
               Node * root = make(), * s = nil, * g = nil;
@@ -814,13 +856,37 @@ TEST(RankedTreeWithoutRecursion, WaysDownAroundTheStackOfTheSplit)
         Node * root = make();
         Node p(deepest);
         EXPECT_EQ(insert_root_xt(root, &p), nil);
+        EXPECT_EQ(insert_by_key_xt(root, &p), nil);
+        EXPECT_EQ(KEY(search_or_insert_by_key_xt(root, &p)), deepest);
+        EXPECT_EQ(remove_by_key_xt(root, deepest + 1), nil);
         EXPECT_EQ(image(root), same);
         EXPECT_TRUE(check_rank_tree(root));
+
+        // a new node goes in with `above` nodes above it, and out
+        for (const int above : {0, 1, depth / 2, depth - 1, depth})
+          {
+            Node q(deepest + 1);
+            Aleph::less<int> less;
+            int met = 0;
+            const auto goes_above = [&met, above] (Node *) { return met++ == above; };
+            EXPECT_EQ(search_or_insert_above_xt(root, &q, less, goes_above), &q);
+            EXPECT_EQ(COUNT(root), size_t(depth) + 1) << "above " << above;
+            EXPECT_TRUE(check_rank_tree(root)) << "above " << above;
+            Node * r = root;
+            for (int i = 0; i < above; ++i)
+              r = KEY(&q) < KEY(r) ? LLINK(r) : RLINK(r);
+            EXPECT_EQ(r, &q) << "above " << above;
+            EXPECT_EQ(remove_by_key_xt(root, deepest + 1), &q);
+            EXPECT_EQ(COUNT(root), size_t(depth)) << "above " << above;
+            EXPECT_TRUE(check_rank_tree(root)) << "above " << above;
+            free_tree(root);
+            root = make();
+          }
         free_tree(root);
 
         for (const int key : {deepest - 1, deepest, deepest + 1})
           for (const bool dup : {false, true})
-            for (int k = 0; ; ++k) // it throws in the k-th comparison
+            for (int k = 0; ; k += step) // it throws in the k-th comparison
               {
                 root = make();
                 Node * const mark = &p, * s = mark, * g = mark;
