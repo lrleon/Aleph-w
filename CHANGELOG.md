@@ -5,6 +5,46 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.12.0](https://github.com/lrleon/Aleph-w/compare/v7.11.2...v7.12.0) (2026-12-28)
+
+
+### Bug Fixes
+
+* Count arrays, pointer tables and primes past 32 bits ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **examples:** Draw trees again with btreepic ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **graph:** Index the matrices of graphs of 46,341 nodes or more ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **graph:** Keep the position of an arc in a std::ptrdiff_t ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **graph:** Reject a digraph in Compute_Cut_Nodes ([1ad0b64](https://github.com/lrleon/Aleph-w/commit/1ad0b640a9459058dde51950ced283a6a71f5976))
+* **graph:** Reject a digraph in the bipartitions and their matchings ([1ad0b64](https://github.com/lrleon/Aleph-w/commit/1ad0b640a9459058dde51950ced283a6a71f5976))
+* **hash:** Do not hash the address of a buffer given with its length ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **hash:** Do not read before an open table when prev() comes back from its end ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **iterators:** Keep the position true after every move ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **iterators:** Keep the positions in a std::ptrdiff_t ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **sort:** Compare the thresholds of the sorts without mixing signs ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **sort:** Index the sorts and the searches with std::ptrdiff_t ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **treap:** Put the equal keys of split_key_dup() in the first tree ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Count the nodes of a tree without recursion ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Give the number of keys as the position after end() ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Give the position of a ranked iterator without a key ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Keep in dup every repeated node of a union of trees ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Keep the order of the keys in join() with repeated keys ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Keep the positions of the trees with rank past 32 bits ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Look for the key of a leaf when a tree is built ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Refuse a random tree with more than 2^32 nodes ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Share the insertion and removal of the randomized trees ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Split and join the ranked balanced trees in one way down ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Take the recursion out of the functions on binary trees ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Take the recursion out of the functions on ranked trees ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+
+
+### Performance Improvements
+
+* **trees:** Choose the next node of a balanced tree without a jump ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Do not count the nodes of a DynSetTree again ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Go down to a key only once in the trees with counters ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Select the node of a position without a jump ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+* **trees:** Split a ranked tree by key going down only once ([#309](https://github.com/lrleon/Aleph-w/issues/309)) ([60a7a00](https://github.com/lrleon/Aleph-w/commit/60a7a00c750c772e7c566ded784aef1c64f5279b))
+
 ## [7.11.2](https://github.com/lrleon/Aleph-w/compare/v7.11.1...v7.11.2) (2026-12-28)
 
 
