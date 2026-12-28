@@ -511,7 +511,7 @@ std::ptrdiff_t inorder_position_of_node(Node * r, Node * p, Compare & cmp)
     A way that went back up, with end_at_key(), split() or insert(), does not
     go down again.
 
-    @note Only a way of more than `Bin_Tree_Depth_Bound` nodes takes memory
+    @note Only a way of `Bin_Tree_Depth_Bound` nodes or more takes memory
     from the heap, before any change in the tree. If there is none,
     `std::bad_alloc` leaves the tree as it was; in a function that is
     `noexcept`, it terminates the program.

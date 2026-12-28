@@ -54,6 +54,7 @@
 #include <tpl_rand_tree.H>
 #include <tpl_splay_tree.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_binNodeXt.H>
 #include <tpl_dynBinHeap.H>
 #include <tpl_dynSetTree.H>
 #include <tpl_dynMapTree.H>
@@ -400,6 +401,102 @@ TEST(TreeAllocation, adaptors_propagate_the_bad_alloc_of_a_deep_tree)
   for (auto it = zip_it(tree, list); it.has_curr(); it.next_ne())
     ++count;
   EXPECT_EQ(count, 1001u);
+}
+
+namespace
+{
+  using Ranked = BinNodeXt<int>;
+
+  // It says that it may throw, so the functions that use it are not noexcept
+  struct May_Throw_Less
+  {
+    bool operator () (const int a, const int b) const { return a < b; }
+  };
+
+  // A tree with counters as deep as a list, with the keys 0, 2, 4... in order
+  struct Ranked_List
+  {
+    std::unique_ptr<Ranked[]> pool;
+    Ranked *root;
+    int depth;
+
+    explicit Ranked_List(const int d) : pool(new Ranked[size_t(d)]), root(&pool[0]), depth(d)
+    {
+      for (int i = 0; i < d; ++i)
+        {
+          KEY(&pool[size_t(i)]) = 2 * i;
+          COUNT(&pool[size_t(i)]) = size_t(d - i);
+          RLINK(&pool[size_t(i)]) = i + 1 < d ? &pool[size_t(i) + 1] : Ranked::NullPtr;
+        }
+    }
+
+    bool is_as_it_was() const
+    {
+      for (int i = 0; i < depth; ++i)
+        {
+          Ranked *p = &pool[size_t(i)];
+          Ranked *next = i + 1 < depth ? &pool[size_t(i) + 1] : Ranked::NullPtr;
+          if (KEY(p) != 2 * i or COUNT(p) != size_t(depth - i) or
+              LLINK(p) != Ranked::NullPtr or RLINK(p) != next)
+            return false;
+        }
+      return root == &pool[0];
+    }
+  };
+
+  // What goes down to a key: `p` has one after the last one of the tree, and
+  // `ts` and `tg` take the parts of a split
+  struct Way_Down
+  {
+    Ranked *&root, *p, *ts, *tg;
+    May_Throw_Less less = {};
+  };
+
+  const std::pair<const char *, void (*)(Way_Down &)> ways_down[] = {
+    {"insert_root_xt", [] (Way_Down &w) { (void) insert_root_xt(w.root, w.p, w.less); }},
+    {"insert_dup_root_xt", [] (Way_Down &w) { (void) insert_dup_root_xt(w.root, w.p, w.less); }},
+    {"search_or_insert_above_xt", [] (Way_Down &w)
+      { (void) search_or_insert_above_xt(w.root, w.p, w.less, [] (Ranked *) { return false; }); }},
+    {"insert_dup_above_xt", [] (Way_Down &w)
+      { (void) insert_dup_above_xt(w.root, w.p, w.less, [] (Ranked *) { return false; }); }},
+    {"take_out_key_xt", [] (Way_Down &w)
+      { (void) take_out_key_xt(w.root, KEY(w.p) - 1, w.less, join_exclusive_xt<Ranked>); }},
+    {"split_key_rec_xt", [] (Way_Down &w)
+      { (void) split_key_rec_xt(w.root, KEY(w.p), w.ts, w.tg, w.less); }},
+    {"split_key_dup_rec_xt", [] (Way_Down &w)
+      { split_key_dup_rec_xt(w.root, KEY(w.p), w.ts, w.tg, w.less); }}};
+}
+
+// The way down to a key in a tree with counters is noted without memory
+// apart if it has less than Bin_Tree_Depth_Bound nodes. From there on it
+// takes some; if there is none, std::bad_alloc leaves everything as it was
+TEST(TreeAllocation, a_way_down_allocates_only_if_it_is_long)
+{
+  SKIP_UNLESS_COUNTING_ALLOCATIONS();
+
+  constexpr int bound = static_cast<int>(Bin_Tree_Depth_Bound);
+  for (const auto &way_down : ways_down)
+    for (const int depth : {bound - 1, bound, bound + 1, 2 * bound, 5 * bound})
+      {
+        SCOPED_TRACE(std::string(way_down.first) + ", " + std::to_string(depth) + " nodes");
+        const auto go = way_down.second;
+        Ranked_List tree(depth);
+        Ranked p(2 * depth - 1), before;
+        Way_Down way{tree.root, &p, &before, &before};
+        if (depth >= bound)
+          {
+            EXPECT_THROW(without_memory([&] { go(way); }), std::bad_alloc);
+            EXPECT_TRUE(tree.is_as_it_was());
+            EXPECT_EQ(COUNT(&p), 1u);
+            EXPECT_TRUE(LLINK(&p) == Ranked::NullPtr and RLINK(&p) == Ranked::NullPtr);
+            EXPECT_TRUE(way.ts == &before and way.tg == &before);
+          }
+
+        const auto taken = allocations_of([&] { go(way); });
+        EXPECT_EQ(taken > 0, depth >= bound);
+        EXPECT_FALSE(tree.is_as_it_was());
+        EXPECT_TRUE(check_rank_tree(tree.root));
+      }
 }
 
 TEST(TreeAllocation, noexcept_specifications_hold)
