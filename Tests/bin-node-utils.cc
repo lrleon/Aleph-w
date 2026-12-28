@@ -707,6 +707,108 @@ TEST(BinNodeUtils, UnionsOfEveryPairOfSmallTreesAreSearchTrees)
     }
 }
 
+// What build_tree() and build_postorder() give has the two traversals that
+// they took, and if no tree has them both throw: they took a leaf without
+// looking for its key in the inorder. Over every pair of arrays of up to three
+// keys in 0..2, and every array of four in 0..3 with the inorder 0 1 2 3: with
+// different keys in the inorder, another order only gives them other names,
+// and the preorders and the postorders that a tree has are the Catalan
+// numbers.
+TEST(BinNodeUtils, ATreeIsBuiltOnlyFromTheTwoTraversalsOfOne)
+{
+  using Node = BinNode<int>;
+  using Builder = Node * (*)(const DynArray<int> &, const DynArray<int> &);
+  using Visit = void (*)(Node *, DynArray<int> &);
+  struct Order
+  {
+    static void pre(Node * p, DynArray<int> & keys)
+    {
+      if (p == Node::NullPtr)
+        return;
+      keys.append(KEY(p));
+      pre(LLINK(p), keys);
+      pre(RLINK(p), keys);
+    }
+
+    static void post(Node * p, DynArray<int> & keys)
+    {
+      if (p == Node::NullPtr)
+        return;
+      post(LLINK(p), keys);
+      post(RLINK(p), keys);
+      keys.append(KEY(p));
+    }
+  };
+
+  struct Case { const char * name; Builder build; Visit visit; };
+  const Case cases[] =
+    {
+      {"build_tree", [] (const DynArray<int> & a, const DynArray<int> & in)
+       {
+         const std::ptrdiff_t last = static_cast<std::ptrdiff_t>(in.size()) - 1;
+         return build_tree<BinNode, int>(a, 0, last, in, 0, last);
+       }, &Order::pre},
+      {"build_postorder", [] (const DynArray<int> & a, const DynArray<int> & in)
+       {
+         const std::ptrdiff_t last = static_cast<std::ptrdiff_t>(in.size()) - 1;
+         return build_postorder<BinNode, int>(a, 0, last, in, 0, last);
+       }, &Order::post}
+    };
+
+  // The n keys that are the digits in the given base of a number
+  const auto keys_of = [] (int digits, int n, const int base)
+  {
+    DynArray<int> keys;
+    for (; n > 0; --n, digits /= base)
+      keys.append(digits % base);
+    return keys;
+  };
+  const auto same = [] (const DynArray<int> & a, const DynArray<int> & b)
+  {
+    bool equal = a.size() == b.size();
+    for (size_t i = 0; equal and i < a.size(); ++i)
+      equal = a(i) == b(i);
+    return equal;
+  };
+
+  constexpr size_t catalan[] = {1, 1, 2, 5, 14};
+  for (const auto & [name, build, visit] : cases)
+    for (int n = 0; n <= 4; ++n)
+      {
+        const int base = n < 4 ? 3 : 4;
+        int how_many = 1;
+        for (int k = 0; k < n; ++k)
+          how_many *= base;
+
+        size_t wrong = 0, built_from_ascending = 0;
+        for (int j = 0; j < how_many; ++j)
+          {
+            const DynArray<int> in = keys_of(j, n, base);
+            bool ascending = true;
+            for (int k = 0; k < n; ++k)
+              ascending = ascending and in(static_cast<size_t>(k)) == k;
+            if (n == 4 and not ascending)
+              continue;
+
+            for (int i = 0; i < how_many; ++i)
+              try
+                {
+                  const DynArray<int> other = keys_of(i, n, base);
+                  Node * root = build(other, in);
+                  DynArray<int> inorder_keys, other_keys;
+                  for_each_in_order(root, [&] (Node * p) { inorder_keys.append(KEY(p)); });
+                  visit(root, other_keys);
+                  wrong += not (same(inorder_keys, in) and same(other_keys, other));
+                  built_from_ascending += ascending;
+                  destroyRec(root);
+                }
+              catch (const std::domain_error &) { /* no tree has the two */ }
+          }
+        EXPECT_EQ(wrong, 0u) << name << " with " << n << " keys";
+        EXPECT_EQ(built_from_ascending, catalan[n]) << name << " with " << n << " keys";
+      }
+}
+
 TEST(BinNodeUtils, SplitKeyRecOnlySplitsWhenKeyAbsent)
 {
   NodePool pool;

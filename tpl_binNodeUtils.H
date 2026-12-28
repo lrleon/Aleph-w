@@ -1310,8 +1310,8 @@ inline std::ptrdiff_t find_in_inorder(const DynArray<Key> &inorder, const std::p
     @param[in] r_i last index in `inorder`
     @return the root of built tree
     @throws std::bad_alloc if there is not enough memory
-    @throws std::domain_error if the key of a root is not in its range of
-    `inorder`
+    @throws std::domain_error if no tree has the two traversals: the key of
+    a root, that of a leaf included, is not in its range of `inorder`
     @note If it throws, the nodes already built are freed.
     @note The indexes are `std::ptrdiff_t`: signed, since an empty range
     has its last index before its first, and of 64 bits also on 64-bit
@@ -1342,8 +1342,6 @@ inline Node<Key> *build_tree(const DynArray<Key> &preorder,
           // the preorder has the root, the left subtree and the right one
           const Key &key = preorder[first];
           auto *p = *link = new Node<Key>(key);
-          if (first == last)
-            continue;
 
           // In the inorder, the keys before that of the root are those
           // of its left subtree, and the ones after it, of the right one
@@ -1377,8 +1375,8 @@ inline Node<Key> *build_tree(const DynArray<Key> &preorder,
     @param[in] ri last index in `in`
     @return the root of built tree
     @throws std::bad_alloc if there is not enough memory
-    @throws std::domain_error if the key of a root is not in its range of
-    `in`
+    @throws std::domain_error if no tree has the two traversals: the key of
+    a root, that of a leaf included, is not in its range of `in`
     @note If it throws, the nodes already built are freed.
     @note The indexes are `std::ptrdiff_t`: signed, since an empty range
     has its last index before its first, and of 64 bits also on 64-bit
@@ -1409,8 +1407,6 @@ inline Node<Key> *build_postorder(const DynArray<Key> &post,
           // the postorder has the left subtree, the right one and the root
           const Key &key = post[last];
           auto *p = *link = new Node<Key>(key);
-          if (first == last)
-            continue;
 
           // In the inorder, the keys before that of the root are those
           // of its left subtree, and the ones after it, of the right one
