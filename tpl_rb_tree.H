@@ -58,6 +58,7 @@
 # include <tpl_arrayStack.H>
 # include <tpl_binNodeUtils.H>
 # include <rbNode.H>
+# include <tpl_balancedTree.H>
 # include <ah-concepts.H>
 
 namespace Aleph
@@ -87,6 +88,9 @@ namespace Aleph
 
     This is the bottom-up implementation that uses a stack to track ancestors
     during descent and repairs violations by ascending back to the root.
+
+    If the nodes have a counter (RbNodeRk), the tree also keeps it: see
+    Gen_Rb_Tree_Rk, which adds the operations by position.
 
     @tparam NodeType Node template (typically RbNode or RbNodeVtl).
     @tparam Key The type of keys stored in the tree.
@@ -130,303 +134,28 @@ public:
   using key_type = Key;
   using compare_type = Compare;
 
-private:
+protected:
   Node head_node;                    ///< Sentinel header node
   Node *head;                        ///< Pointer to sentinel
   Node *& root;                      ///< Reference to root (right child of head)
   Compare cmp;                       ///< Comparison functor
-  size_t num_nodes;                  ///< Number of nodes in tree
-  static constexpr signed char CmpLess = -1;
-  static constexpr signed char CmpEqual = 0;
-  static constexpr signed char CmpGreater = 1;
+
+private:
+  Balanced_Tree_Size<Node> num_nodes;         ///< Number of nodes in tree
 
   /* The path from the head node to the node an operation works on. Each
      operation builds it, consumes it and drops it: it lives in the frame
      of the operation, so the tree never allocates. */
   // The head node, then at most Node::MaxHeight nodes of the tree.
-  using Path = InlineStack<Node *, Node::MaxHeight + 1>;
+  using Path = Balanced_Path<Node>;
 
-  /// Search for key and stack ancestors (optimistic duplicate detection).
-  /// It only reads the tree: a comparison that throws leaves it as it was.
-  Node * search_and_stack_rb(const Key & key,
-                             signed char & cmp_result, Path & path)
-    noexcept(nothrow_compare_v<Compare, Key>)
+  /// Hangs `p` where a search ended, and repairs the tree.
+  Node * insert_at_end(const Balanced_Path_End end, Path & path, Node *p) noexcept
   {
-    Node *p = root;
-    Node *candidate = nullptr;  // Tracks potential duplicate when going right
-    size_t candidate_pos = 0;   // Stack size when candidate was set
-
-    path.push(head);
-    do
-      {
-        path.push(p);
-        if (cmp(key, KEY(p)))  // key < KEY(p)
-          {
-            cmp_result = CmpLess;
-            p = LLINK(p);
-          }
-        else  // key >= KEY(p), could be equal
-          {
-            candidate = p;
-            candidate_pos = path.size();
-            cmp_result = CmpGreater;
-            p = RLINK(p);
-          }
-      }
-    while (p != Node::NullPtr);
-
-    // Optimistic duplicate check: when going right, key >= KEY(candidate)
-    // If also KEY(candidate) >= key (i.e., not less), then key == KEY(candidate)
-    if (candidate != nullptr and not static_cast<bool>(cmp(KEY(candidate), key))) [[unlikely]]
-      {
-        cmp_result = CmpEqual;
-        // Truncate stack: remove nodes pushed after candidate
-        const size_t to_pop =
-            path.size() > candidate_pos ?
-            path.size() - candidate_pos : 0;
-        if (to_pop > 0)
-          path.popn(to_pop);
-        return candidate;
-      }
-
-    return path.top();
-  }
-
-  /// Search for insertion point (allows duplicates) and stack ancestors.
-  /// It only reads the tree: a comparison that throws leaves it as it was.
-  Node * search_dup_and_stack_rb(const Key & key,
-                                 signed char & cmp_result, Path & path)
-    noexcept(nothrow_compare_v<Compare, Key>)
-  {
-    Node *p = root;
-    path.push(head);
-    cmp_result = CmpEqual;
-    do
-      {
-        path.push(p);
-        const Key & pk = KEY(p);
-        if (cmp(key, pk))
-          {
-            cmp_result = CmpLess;
-            p = LLINK(p);
-          }
-        else
-          {
-            cmp_result = CmpGreater;
-            p = RLINK(p);
-          }
-      }
-    while (p != Node::NullPtr);
-
-    return path.top();
-  }
-
-  /// Fix red-red violation after insertion
-  void fix_red_condition(Node *p, Path & path) noexcept
-  {
-    assert(COLOR(p) == RED);
-
-    while (p != root)
-      {
-        Node *pp = path.pop();  // parent of p
-        if (COLOR(pp) == BLACK)     // is p's parent black?
-          break;                    // yes ==> no consecutive reds ==> done
-
-        if (root == pp)             // is p a direct child of the root?
-          {
-            COLOR(root) = BLACK;
-            break;
-          }
-
-        Node *ppp = path.pop();  // grandparent of p
-        Node *spp = LLINK(ppp) == pp ? RLINK(ppp) : LLINK(ppp);  // uncle
-        
-        if (COLOR(spp) == RED)       // is p's uncle red?
-          {
-            COLOR(ppp) = RED;
-            COLOR(pp) = BLACK;
-            COLOR(spp) = BLACK;
-            p = ppp;
-            continue;
-          }
-
-        Node *pppp = path.pop();  // great-grandparent of p
-        if (LLINK(pp) == p and LLINK(ppp) == pp)
-          {
-            rotate_to_right(ppp, pppp);
-            COLOR(pp) = BLACK;
-          }
-        else if (RLINK(pp) == p and RLINK(ppp) == pp)
-          {
-            rotate_to_left(ppp, pppp);
-            COLOR(pp) = BLACK;
-          }
-        else
-          {
-            if (RLINK(pp) == p)
-              {
-                rotate_to_left(pp, ppp);
-                rotate_to_right(ppp, pppp);
-              }
-            else
-              {
-                rotate_to_right(pp, ppp);
-                rotate_to_left(ppp, pppp);
-              }
-            COLOR(p) = BLACK;
-          }
-
-        COLOR(ppp) = RED;
-        break;
-      }
-  }
-
-  /// Find successor and swap with node being deleted
-  void find_succ_and_swap(Node *p, Node *& pp, Path & path) noexcept
-  {
-    Node *& ref_path_top = path.top();
-
-    Node *fSucc = p;
-    Node *succ = RLINK(p);
-    path.push(succ);
-
-    while (LLINK(succ) != Node::NullPtr)
-      {
-        fSucc = succ;
-        succ = LLINK(succ);
-        path.push(succ);
-      }
-
-    ref_path_top = succ;
-    path.top() = p;
-
-    if (LLINK(pp) == p)
-      LLINK(pp) = succ;
-    else
-      RLINK(pp) = succ;
-
-    LLINK(succ) = LLINK(p);
-    LLINK(p) = Node::NullPtr;
-
-    if (RLINK(p) == succ)
-      {
-        RLINK(p) = RLINK(succ);
-        RLINK(succ) = p;
-        pp = succ;
-      }
-    else
-      {
-        Node *succr = RLINK(succ);
-        RLINK(succ) = RLINK(p);
-        LLINK(fSucc) = p;
-        RLINK(p) = succr;
-        pp = fSucc;
-      }
-
-    std::swap(COLOR(succ), COLOR(p));
-  }
-
-  /// Fix black-height violation after deletion
-  void fix_black_condition(Node *p, Path & path) noexcept
-  {
-    if (COLOR(p) == RED)
-      {
-        COLOR(p) = BLACK;
-        return;
-      }
-
-    Node *pp = path.popn(2);
-    while (p != root)
-      {
-        assert(LLINK(pp) == p or RLINK(pp) == p);
-        assert(LLINK(path.top()) == pp or RLINK(path.top()) == pp);
-
-        Node *sp = LLINK(pp) == p ? RLINK(pp) : LLINK(pp);
-        if (COLOR(sp) == RED)
-          {
-            Node *& ppp = path.top();
-
-            if (LLINK(pp) == p)
-              {
-                sp = LLINK(sp);
-                ppp = rotate_to_left(pp, ppp);
-              }
-            else
-              {
-                sp = RLINK(sp);
-                ppp = rotate_to_right(pp, ppp);
-              }
-
-            COLOR(ppp) = BLACK;
-            COLOR(pp) = RED;
-          }
-
-        Node *np, *snp;
-        if (LLINK(pp) == p)
-          {
-            np = RLINK(sp);
-            snp = LLINK(sp);
-          }
-        else
-          {
-            np = LLINK(sp);
-            snp = RLINK(sp);
-          }
-
-        if (COLOR(np) == RED)
-          {
-            Node *ppp = path.top();
-
-            if (RLINK(sp) == np)
-              rotate_to_left(pp, ppp);
-            else
-              rotate_to_right(pp, ppp);
-
-            COLOR(sp) = COLOR(pp);
-            COLOR(pp) = BLACK;
-            COLOR(np) = BLACK;
-
-            return;
-          }
-
-        if (COLOR(snp) == RED)
-          {
-            Node *ppp = path.top();
-
-            if (LLINK(sp) == snp)
-              {
-                rotate_to_right(sp, pp);
-                rotate_to_left(pp, ppp);
-              }
-            else
-              {
-                rotate_to_left(sp, pp);
-                rotate_to_right(pp, ppp);
-              }
-
-            COLOR(snp) = COLOR(pp);
-            COLOR(pp) = BLACK;
-
-            return;
-          }
-
-        if (COLOR(pp) == RED)
-          {
-            COLOR(pp) = BLACK;
-            COLOR(sp) = RED;
-            return;
-          }
-
-        COLOR(sp) = RED;
-        p = pp;
-        pp = path.pop();
-      }
-  }
-
-  /// Initialize tree state
-  void init() noexcept
-  {
-    num_nodes = 0;
+    hang_at_end(end, path, p);
+    ++num_nodes;
+    rb_repair_after_insertion(root, p, path);
+    return p;
   }
 
 public:
@@ -472,7 +201,7 @@ public:
     noexcept(std::is_nothrow_default_constructible_v<Node> and
              std::is_nothrow_constructible_v<Compare, Compare &>)
     : head(&head_node), root(head_node.getR()),
-      cmp(__cmp), num_nodes(0)
+      cmp(__cmp)
   {
     /* empty */
   }
@@ -518,7 +247,7 @@ public:
   {
     root = tree.root;
     tree.root = Node::NullPtr;
-    tree.num_nodes = 0;
+    tree.num_nodes.reset();
   }
 
   /** @brief Takes the nodes and the comparison criteria of `tree`, which is left empty.
@@ -538,7 +267,7 @@ public:
         root = tree.root;
         num_nodes = tree.num_nodes;
         tree.root = Node::NullPtr;
-        tree.num_nodes = 0;
+        tree.num_nodes.reset();
       }
     return *this;
   }
@@ -556,17 +285,7 @@ public:
    */
   Node * search(const Key & key) const noexcept(nothrow_compare_v<Compare, Key>)
   {
-    Node *p = root;
-    while (p != Node::NullPtr)
-      {
-        if (cmp(key, KEY(p)))
-          p = LLINK(p);
-        else if (cmp(KEY(p), key))
-          p = RLINK(p);
-        else
-          return p;
-      }
-    return nullptr;
+    return rb_search(root, key, cmp);
   }
 
   /// Get reference to root pointer
@@ -579,13 +298,13 @@ public:
   bool is_empty() const noexcept { return root == Node::NullPtr; }
 
   /// Returns the number of nodes in the tree (O(1))
-  size_t size() const noexcept { return num_nodes; }
+  size_t size() const noexcept { return num_nodes.of(root); }
 
   /// Reset tree to empty state (does not free nodes)
   void reset() noexcept
   {
     root = Node::NullPtr;
-    num_nodes = 0;
+    num_nodes.reset();
   }
 
   /** @brief Insert a node into the tree.
@@ -608,20 +327,13 @@ public:
         return root = p;
       }
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    Node *q = search_and_stack_rb(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(q) = p;
-    else if (cmp_result == CmpGreater)
-      RLINK(q) = p;
-    else
-      return nullptr;  // duplicate key
-    
-    ++num_nodes;
-    fix_red_condition(p, path);
+    path.push(head);
+    const Balanced_Path_End end = search_with_path(root, KEY(p), cmp, path);
+    if (end == Balanced_Path_End::Found)
+      return nullptr;
 
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /** @brief Search for key or insert if not found.
@@ -644,20 +356,13 @@ public:
         return root = p;
       }
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    Node *q = search_and_stack_rb(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(q) = p;
-    else if (cmp_result == CmpGreater)
-      RLINK(q) = p;
-    else
-      return q;  // return existing node
-    
-    ++num_nodes;
-    fix_red_condition(p, path);
+    path.push(head);
+    const Balanced_Path_End end = search_with_path(root, KEY(p), cmp, path);
+    if (end == Balanced_Path_End::Found)
+      return path.top();
 
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /** @brief Insert a node allowing duplicates.
@@ -680,18 +385,11 @@ public:
         return root = p;
       }
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    Node *q = search_dup_and_stack_rb(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(q) = p;
-    else
-      RLINK(q) = p;
+    path.push(head);
+    const Balanced_Path_End end = search_dup_with_path(root, KEY(p), cmp, path);
 
-    ++num_nodes;
-    fix_red_condition(p, path);
-
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /// Verify that tree satisfies red-black properties and that its keys are
@@ -712,44 +410,13 @@ public:
     if (root == Node::NullPtr)
       return nullptr;
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    Node *q = search_and_stack_rb(key, cmp_result, path);
-    if (cmp_result != CmpEqual)
+    path.push(head);
+    if (search_with_path(root, key, cmp, path) != Balanced_Path_End::Found)
       return nullptr;
 
-    Node *pq = path.top(1);
-    Node *p;
-    while (true)
-      {
-        if (LLINK(q) == Node::NullPtr)
-          {
-            if (LLINK(pq) == q)
-              p = LLINK(pq) = RLINK(q);
-            else
-              p = RLINK(pq) = RLINK(q);
-            break;
-          }
-
-        if (RLINK(q) == Node::NullPtr)
-          {
-            if (LLINK(pq) == q)
-              p = LLINK(pq) = LLINK(q);
-            else
-              p = RLINK(pq) = LLINK(q);
-            break;
-          }
-
-        find_succ_and_swap(q, pq, path);
-      }
-
-    if (COLOR(q) == BLACK)
-      fix_black_condition(p, path);
-
-    q->reset();
     --num_nodes;
-
-    return q;
+    return rb_remove_last(root, path);
   }
 
   /** @brief Iterator over tree nodes in sorted order.

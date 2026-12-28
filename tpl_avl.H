@@ -55,6 +55,7 @@
 #include <tpl_arrayStack.H>
 #include <avlNode.H>
 #include <tpl_binNodeUtils.H>
+#include <tpl_balancedTree.H>
 #include <ah-concepts.H>
 
 namespace Aleph {
@@ -71,6 +72,9 @@ namespace Aleph {
     This implementation uses balance factors stored in each node to
     track the height difference between subtrees. Rotations are performed
     after insertions and deletions to maintain the AVL property.
+
+    If the nodes have a counter (AvlNodeRk), the tree also keeps it: see
+    Gen_Avl_Tree_Rk, which adds the operations by position.
 
     @tparam NodeType Template for the node type (typically AvlNode).
     @tparam Key The type of keys stored in the tree.
@@ -104,19 +108,22 @@ template <template <typename> class NodeType, typename Key, class Compare>
 class Gen_Avl_Tree
 {
 public:
-  using Node = NodeType<Key>;  /// The type of node
+  using Node = NodeType<Key>;    ///< The type of node
+  using compare_type = Compare;  ///< The type of the comparison
+
+protected:
+  Node head_node;    ///< The header, whose right child is the root
+  Node *head_ptr;    ///< A pointer to the header
+  Node *&root;       ///< The root
+  Compare cmp;       ///< The comparison
 
 private:
-  Node head_node;
-  Node *head_ptr;
-  Node *&root;
-  Compare cmp;
 
   /* The path from the head node to the node an operation works on. Each
      operation builds it, consumes it and drops it: it lives in the frame
      of the operation, so the tree never allocates. Its base is head_ptr. */
   // The head node, then at most Node::MaxHeight nodes of the tree.
-  using Path = InlineStack<Node *, Node::MaxHeight + 1>;
+  using Path = Balanced_Path<Node>;
 
   /// `true` when `path` holds only the head node.
   static bool at_head(const Path &path) noexcept
@@ -124,219 +131,20 @@ private:
     return path.size() == 1;
   }
 
-  // The searches only read the tree: a comparison that throws leaves it as
-  // it was, and the operations that call them change it after them
-  Node *search_and_stack_avl(const Key &key, signed char &cmp_result, Path &path)
+  // They only read the tree: a comparison that throws leaves it as it was
+  Balanced_Path_End search_node(const Key &key, Path &path)
     noexcept(nothrow_compare_v<Compare, Key>)
   {
-    assert(at_head(path) and path.base() == head_ptr);
-
-    Node *p = root;
-    Node *candidate = nullptr;  // Tracks potential duplicate when going right
-    size_t candidate_pos = 0;   // Stack size when candidate was set
-
-    do  // descend searching for key and push the search path
-      {
-        __builtin_prefetch(LLINK(p));
-        __builtin_prefetch(RLINK(p));
-        path.push(p);
-        if (cmp(key, KEY(p)))  // key < KEY(p)
-          {
-            cmp_result = CmpLess;
-            p = LLINK(p);
-          }
-        else  // key >= KEY(p), could be equal
-          {
-            candidate = p;
-            candidate_pos = path.size();
-            cmp_result = CmpGreater;
-            p = RLINK(p);
-          }
-    } while (p != Node::NullPtr);
-
-    // Optimistic duplicate check: when going right, key >= KEY(candidate)
-    // If also KEY(candidate) >= key (i.e., not less), then key == KEY(candidate)
-    if (candidate != nullptr and not static_cast<bool>(cmp(KEY(candidate), key))) [[unlikely]]
-      {
-        cmp_result = CmpEqual;
-        // Truncate stack: remove nodes pushed after candidate
-        const size_t to_pop = path.size() > candidate_pos ? path.size() - candidate_pos : 0;
-        if (to_pop > 0)
-          path.popn(to_pop);
-        return candidate;
-      }
-
-    return path.top();
+    path.push(head_ptr);
+    return search_with_path<true>(root, key, cmp, path);
   }
 
-  Node *search_dup_and_stack_avl(const Key &key, signed char &cmp_result, Path &path)
-    noexcept(nothrow_compare_v<Compare, Key>)
+  /// Hangs `p` where a search ended, and repairs the tree.
+  Node *insert_at_end(const Balanced_Path_End end, Path &path, Node *p) noexcept
   {
-    assert(at_head(path) and path.base() == head_ptr);
-    cmp_result = CmpEqual;
-
-    Node *p = root;
-    do  // descend searching for key and push the search path
-      {
-        __builtin_prefetch(LLINK(p));
-        __builtin_prefetch(RLINK(p));
-        path.push(p);
-        if (cmp(key, KEY(p)))  // key < KEY(p)?
-          {
-            cmp_result = CmpLess;
-            p = LLINK(p);
-          }
-        else  // key >= KEY(p)
-          {
-            cmp_result = CmpGreater;
-            p = RLINK(p);
-          }
-    } while (p != Node::NullPtr);
-
-    return path.top();
-  }
-
-  [[gnu::always_inline]] static Node *rotateLeft(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2);
-    assert(RLINK(p) != Node::NullPtr);
-
-    Node *q = RLINK(p);
-    RLINK(p) = LLINK(q);
-    LLINK(q) = p;
-
-    if (DIFF(q) == 0)  // balance factors adjustment
-      {                // this case happens during deletion
-        DIFF(q) = -1;
-        DIFF(p) = 1;
-      }
-    else
-      DIFF(q) = DIFF(p) = 0;
-
-    return q;
-  }
-
-  [[gnu::always_inline]] static Node *rotateRight(Node *p) noexcept
-  {
-    assert(DIFF(p) == -2);
-    assert(LLINK(p) != Node::NullPtr);
-
-    Node *q = LLINK(p);
-    LLINK(p) = RLINK(q);
-    RLINK(q) = p;
-
-    if (DIFF(q) == 0)  // balance factors adjustment
-      {                // this case happens during deletion
-        DIFF(q) = 1;
-        DIFF(p) = -1;
-      }
-    else
-      DIFF(q) = DIFF(p) = 0;
-
-    return q;
-  }
-
-  [[gnu::always_inline]] static Node *doubleRotateLeft(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-    assert(RLINK(p) != Node::NullPtr and LLINK(RLINK(p)) != Node::NullPtr);
-
-    Node *q = RLINK(p);
-    Node *r = LLINK(q);
-    RLINK(p) = LLINK(r);
-    LLINK(q) = RLINK(r);
-    LLINK(r) = p;
-    RLINK(r) = q;
-
-    unsigned char b;  // logical height of r's left child
-    unsigned char c;  // logical height of r's right child
-
-    // Determine logical heights of p, q and r
-    if (DIFF(r) == 1)  // ==> c > b ==> c-b == 1
-      {
-        c = 1;
-        b = 0;
-      }
-    else if (DIFF(r) == -1)  // ==> c < b ==> c-b = -1
-      {
-        c = 0;
-        b = 1;
-      }
-    else
-      c = b = 1;
-
-    // balance factors adjustment
-    DIFF(r) = 0;
-    DIFF(p) = b - 1;  // logical height of p's left child is 1
-    DIFF(q) = 1 - c;  // logical height of q's right child is 1
-
-    return r;
-  }
-
-  [[gnu::always_inline]] static Node *doubleRotateRight(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-    assert(LLINK(p) != Node::NullPtr and RLINK(LLINK(p)) != Node::NullPtr);
-
-    Node *q = LLINK(p);
-    Node *r = RLINK(q);
-    LLINK(p) = RLINK(r);
-    RLINK(q) = LLINK(r);
-    RLINK(r) = p;
-    LLINK(r) = q;
-
-    unsigned char b;  // logical height of r's left child
-    unsigned char c;  // logical height of r's right child
-
-    // determine logical heights of children of p, q and r
-    if (DIFF(r) == 1)  // ==> c > b ==> c-b == 1
-      {
-        c = 1;
-        b = 0;
-      }
-    else if (DIFF(r) == -1)  // ==> c < b ==> c-b == -1
-      {
-        c = 0;
-        b = 1;
-      }
-    else
-      c = b = 1;
-
-    // balance factors adjustment
-    DIFF(r) = 0;
-    DIFF(p) = 1 - c;  // logical height of p's right child is 1
-    DIFF(q) = b - 1;  // logical height of p's left child is 1
-
-    return r;
-  }
-
-  enum Rotation_Type
-  {
-    ROTATE_LEFT,
-    ROTATE_RIGHT,
-    DOUBLE_ROTATE_LEFT,
-    DOUBLE_ROTATE_RIGHT
-  };
-
-  static Rotation_Type rotation_type(Node *p) noexcept
-  {
-    assert(DIFF(p) == 2 or DIFF(p) == -2);
-
-    Node *pc;          // saves p's child
-    if (DIFF(p) == 2)  // to the left
-      {
-        pc = RLINK(p);
-        if (DIFF(pc) == 1 or DIFF(pc) == 0)
-          return ROTATE_LEFT;
-
-        return DOUBLE_ROTATE_LEFT;
-      }
-
-    pc = LLINK(p);
-    if (DIFF(pc) == -1 or DIFF(pc) == 0)
-      return ROTATE_RIGHT;
-
-    return DOUBLE_ROTATE_RIGHT;
+    hang_at_end(end, path, p);
+    restore_avl_after_insertion(p, path);
+    return p;
   }
 
   static Node *restore_avl(Node *p, Node *pp) noexcept
@@ -345,23 +153,7 @@ private:
     assert(DIFF(p) == -2 or DIFF(p) == 2);
 
     Node **link = LLINK(pp) == p ? &LLINK(pp) : &RLINK(pp);
-    switch (rotation_type(p))
-      {
-      case ROTATE_LEFT:
-        return *link = rotateLeft(p);
-      case ROTATE_RIGHT:
-        return *link = rotateRight(p);
-      case DOUBLE_ROTATE_LEFT:
-        return *link = doubleRotateLeft(p);
-      case DOUBLE_ROTATE_RIGHT:
-        return *link = doubleRotateRight(p);
-
-      default:
-        AH_ERROR("Invalid rotation type");
-        break;
-      }
-
-    return nullptr;
+    return *link = avl_rebalance(p);
   }
 
   void restore_avl_after_insertion(Node *p, Path &path) noexcept
@@ -397,55 +189,6 @@ private:
 
         pp = gpp;  // AH_ERROR; add
     } while (not at_head(path));
-  }
-
-  Node *swapWithSuccessor(Node *p, Node *&pp, Path &path) noexcept
-  {  // Reference to the stack top, since p will be swapped with its
-    // successor and the successor will take p's position in the stack
-    Node *&ref_to_stack_top = path.top();
-
-    Node *fSucc = p;        // successor's parent
-    Node *succ = RLINK(p);  // search starts from RLINK(p)
-
-    path.push(succ);
-
-    // find the successor while updating the stack
-    while (LLINK(succ) != Node::NullPtr)  // descend as far left as possible
-      {
-        fSucc = succ;
-        succ = LLINK(succ);
-        path.push(succ);
-      }
-
-    // update old stack entry occupied by p: it is equivalent to swapping
-    // the old top (before searching succ) with the current one
-    ref_to_stack_top = succ;
-    path.top() = p;
-    if (LLINK(pp) == p)  // update pp's new child (successor)
-      LLINK(pp) = succ;
-    else
-      RLINK(pp) = succ;
-
-    LLINK(succ) = LLINK(p);  // swap left subtrees
-    LLINK(p) = Node::NullPtr;
-    if (RLINK(p) == succ)  // update right subtrees
-      {                    // successor is exactly p's right child
-        RLINK(p) = RLINK(succ);
-        RLINK(succ) = p;
-        pp = succ;
-      }
-    else
-      {  // successor is the leftmost descendant of RLINK(p)
-        Node *succr = RLINK(succ);
-        RLINK(succ) = RLINK(p);
-        LLINK(fSucc) = p;
-        RLINK(p) = succr;
-        pp = fSucc;
-      }
-
-    DIFF(succ) = DIFF(p);  // swap balance factors
-
-    return succ;
   }
 
   void restore_avl_after_deletion(bool left_deficit, Path &path) noexcept
@@ -642,20 +385,12 @@ public:
     if (root == Node::NullPtr)
       return root = p;
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    path.push(head_ptr);
-    Node *pp = search_and_stack_avl(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(pp) = p;
-    else if (cmp_result == CmpGreater)
-      RLINK(pp) = p;
-    else
-      return nullptr;  // duplicated key
+    const Balanced_Path_End end = search_node(KEY(p), path);
+    if (end == Balanced_Path_End::Found)
+      return nullptr;
 
-    restore_avl_after_insertion(p, path);
-
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /** Search or insert a key.
@@ -682,20 +417,12 @@ public:
     if (root == Node::NullPtr)
       return root = p;
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    path.push(head_ptr);
-    Node *pp = search_and_stack_avl(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(pp) = p;
-    else if (cmp_result == CmpGreater)
-      RLINK(pp) = p;
-    else
-      return pp;  // duplicated key
+    const Balanced_Path_End end = search_node(KEY(p), path);
+    if (end == Balanced_Path_End::Found)
+      return path.top();
 
-    restore_avl_after_insertion(p, path);
-
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /** @brief Insert the node `p` without testing for key duplicity.
@@ -712,18 +439,11 @@ public:
     if (root == Node::NullPtr)
       return root = p;
 
-    signed char cmp_result = CmpEqual;
     Path path;
     path.push(head_ptr);
-    Node *pp = search_dup_and_stack_avl(KEY(p), cmp_result, path);
-    if (cmp_result == CmpLess)
-      LLINK(pp) = p;
-    else
-      RLINK(pp) = p;
+    const Balanced_Path_End end = search_dup_with_path<true>(root, KEY(p), cmp, path);
 
-    restore_avl_after_insertion(p, path);
-
-    return p;
+    return insert_at_end(end, path, p);
   }
 
   /** @brief Remove from an AVL tree the node containing key `key`.
@@ -740,47 +460,17 @@ public:
     if (root == Node::NullPtr)
       return nullptr;
 
-    signed char cmp_result = CmpEqual;
     Path path;
-    path.push(head_ptr);
-    Node *p = search_and_stack_avl(key, cmp_result, path);
-    if (cmp_result != CmpEqual)
-      return nullptr;  // key was not found
+    if (search_node(key, path) != Balanced_Path_End::Found)
+      return nullptr;
 
-    Node *pp = path.top(1);  // get parent of p
-    bool left_deficit;            // AH_ERROR Key removed_key = KEY(p);
-    while (true)
-      {
-        left_deficit = LLINK(pp) == p;
-        if (LLINK(p) == Node::NullPtr)  // missing left child?
-          {                             // yes: link pp to p's child
-            if (LLINK(pp) == p)
-              LLINK(pp) = RLINK(p);
-            else
-              RLINK(pp) = RLINK(p);
-            break;
-          }
-
-        if (RLINK(p) == Node::NullPtr)  // missing right child?
-          {                             // yes: link pp to p's child
-            if (LLINK(pp) == p)
-              LLINK(pp) = LLINK(p);
-            else
-              RLINK(pp) = LLINK(p);
-            break;
-          }
-
-        // here p is a full node ==> swap with successor
-        swapWithSuccessor(p, pp, path);
-        //    removed_key = KEY(succ); // AH_ERROR remove
-      }
-
+    Node *p = path.top();
+    const Balanced_Cut_Place<Node> place =
+      cut_last(path, [] (Node *a, Node *b) { std::swap(DIFF(a), DIFF(b)); });
     p->reset();
 
-    if (pp == head_ptr)  // check if the root was removed
-      return p;  // balance factors unchanged ==> AVL condition is not violated
-
-    restore_avl_after_deletion(left_deficit, path);
+    if (place.parent != head_ptr)  // the subtrees of the root are as they were
+      restore_avl_after_deletion(place.is_left, path);
 
     return p;
   }

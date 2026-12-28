@@ -367,27 +367,25 @@ namespace
   };
 
   /* The trees under test. For each one, whether its insertions recolor
-     or rotate on their way down, before their last comparison, and
-     whether its operations are noexcept with a comparison that cannot
-     throw (those of Rb_Tree_Rk never were). A new tree is one more line
-     here. */
+     or rotate on their way down, before their last comparison. A new tree
+     is one more line here. */
 # define TREES_UNDER_TEST(X)      \
-  X(BinTree, false, true)         \
-  X(Avl_Tree, false, true)        \
-  X(Avl_Tree_Rk, false, true)     \
-  X(Rb_Tree, false, true)         \
-  X(Rb_Tree_Rk, false, false)     \
-  X(TdRbTree, true, true)         \
-  X(TdRbTreeRk, true, true)       \
-  X(HtdRbTree, true, true)        \
-  X(HtdRbTreeRk, true, true)      \
-  X(Treap, false, true)           \
-  X(Treap_Rk, false, true)        \
-  X(Rand_Tree, false, true)
+  X(BinTree, false)              \
+  X(Avl_Tree, false)             \
+  X(Avl_Tree_Rk, false)          \
+  X(Rb_Tree, false)              \
+  X(Rb_Tree_Rk, false)           \
+  X(TdRbTree, true)              \
+  X(TdRbTreeRk, true)            \
+  X(HtdRbTree, true)             \
+  X(HtdRbTreeRk, true)           \
+  X(Treap, false)                \
+  X(Treap_Rk, false)             \
+  X(Rand_Tree, false)
 
   // A tree under test, alone, in a set and in a map; the _With ones take
   // another comparison.
-# define DECLARE_TREE_KIND(T, Restructures, Noexcept)       \
+# define DECLARE_TREE_KIND(T, Restructures)                 \
   struct T##_Kind                                           \
   {                                                         \
     using Tree = T<int, Countdown_Less>;                    \
@@ -400,7 +398,6 @@ namespace
     template <class Cmp>                                    \
     using Map_With = DynMapTree<int, int, T, Cmp>;          \
     static constexpr bool restructures = Restructures;      \
-    static constexpr bool noexcept_ops = Noexcept;          \
     static constexpr const char * name = #T;                \
   };
 
@@ -412,7 +409,7 @@ namespace
     using type = ::testing::Types<Kinds...>;
   };
 
-# define TREE_KIND_ENTRY(T, Restructures, Noexcept) , T##_Kind
+# define TREE_KIND_ENTRY(T, Restructures) , T##_Kind
 
   using Tree_Kinds = Without_First<void TREES_UNDER_TEST(TREE_KIND_ENTRY)>::type;
 
@@ -471,13 +468,11 @@ TYPED_TEST(ThrowingCompareTree, IsNoexceptOnlyWithANothrowComparison)
 {
   using Nothrow = typename TypeParam::Nothrow_Tree;
   using Node = typename Nothrow::Node;
-  constexpr bool expected = TypeParam::noexcept_ops;
-  EXPECT_EQ(noexcept(std::declval<Nothrow &>().insert(std::declval<Node *>())), expected);
-  EXPECT_EQ(noexcept(std::declval<Nothrow &>().insert_dup(std::declval<Node *>())), expected);
-  EXPECT_EQ(noexcept(std::declval<Nothrow &>().search_or_insert(std::declval<Node *>())),
-            expected);
-  EXPECT_EQ(noexcept(std::declval<Nothrow &>().search(1)), expected);
-  EXPECT_EQ(noexcept(std::declval<Nothrow &>().remove(1)), expected);
+  EXPECT_TRUE(noexcept(std::declval<Nothrow &>().insert(std::declval<Node *>())));
+  EXPECT_TRUE(noexcept(std::declval<Nothrow &>().insert_dup(std::declval<Node *>())));
+  EXPECT_TRUE(noexcept(std::declval<Nothrow &>().search_or_insert(std::declval<Node *>())));
+  EXPECT_TRUE(noexcept(std::declval<Nothrow &>().search(1)));
+  EXPECT_TRUE(noexcept(std::declval<Nothrow &>().remove(1)));
 
   using Tree = typename TypeParam::Tree;
   using Tree_Node = typename Tree::Node;

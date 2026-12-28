@@ -30,20 +30,24 @@
 */
 
 /** @file tpl_balancedTree.H
- *  @brief What the balanced binary search trees share: their rotations,
- *  and how to join and split them in \f$O(\lg n)\f$.
+ *  @brief What the balanced binary search trees share: how they are
+ *  repaired, the path of an operation, how to join and split them in
+ *  \f$O(\lg n)\f$, and the operations by position.
+ *
+ *  There are four balanced trees, an AVL one and three red-black ones, and
+ *  each of them exists with and without a counter in its nodes. Each tree is
+ *  written once, for both kinds of nodes: what keeps the counters does
+ *  nothing if there are none. The operations by position are a layer over
+ *  any of the trees, `Balanced_Tree_Rk`.
  *
  *  An AVL tree and a red-black tree are joined, and split, in the same
  *  way. Only two things change from one to the other: what their height is
  *  (the levels of an AVL tree, the black nodes of a path of a red-black
- *  one) and how a node that breaks the balance is repaired. Here each of
- *  them is a type that knows both, `Avl_Subtree` and `Rb_Subtree`, and what
- *  uses them is written once.
+ *  one) and how a node that breaks the balance is repaired. Each of them is
+ *  a type that knows both, `Avl_Subtree` and `Rb_Subtree`, and what uses
+ *  them is written once.
  *
- *  The functions work on nodes with the counter of their subtree and on
- *  nodes without it: if a node has it, they keep it right.
- *
- *  @see tpl_avlRk.H tpl_rbRk.H tpl_hRbTreeRk.H tpl_tdRbTreeRk.H
+ *  @see tpl_avl.H tpl_rb_tree.H tpl_hRbTree.H tpl_tdRbTree.H
  *  @ingroup Trees
  *  @author Leandro Rabindranath León
  */
@@ -53,9 +57,13 @@
 
 #include <cassert>
 #include <cstddef>
+#include <type_traits>
+#include <utility>
 #include <ah-concepts.H>
+#include <tpl_arrayStack.H>
 #include <tpl_binNodeUtils.H>
 #include <tpl_binNodeXt.H>
+#include <tpl_binTreeOps.H>
 #include <avlNode.H>
 #include <rbNode.H>
 
@@ -241,14 +249,714 @@ inline Node *avl_rebalance(Node *p) noexcept
   return DIFF(LLINK(p)) == 1 ? avl_double_rotate_right(p) : avl_rotate_right(p);
 }
 
-// ================= JOINING TWO TREES AROUND A NODE =======================
+// =================== THE PATH OF AN OPERATION ===========================
 
-/** @brief The nodes from the root of a balanced tree down to one of its
-    nodes. It is never longer than the height of the tree.
+/** @brief The nodes from the header of a balanced tree down to the node that
+    an operation works on. It is never longer than the height of the tree, so
+    the operation takes no memory.
     @ingroup Trees
 */
 template <class Node>
 using Balanced_Path = InlineStack<Node *, Node::MaxHeight + 1>;
+
+/** @brief How a search that notes down its path ended.
+    @ingroup Trees
+*/
+enum class Balanced_Path_End
+{
+  Found,  ///< The last node of the path has the key
+  Left,   ///< No node has it: it would be the left child of the last one
+  Right   ///< No node has it: it would be the right child of the last one
+};
+
+/** @brief Goes down from the root to the node with a key, or to where it
+    would be, noting down the nodes that it goes through.
+
+    It makes one comparison in each level, and one more at the end. Going
+    right from a node means that its key is not greater than `key`, so the
+    last node from which it went right is the only one that may have it.
+
+    @tparam Prefetch if the children of each node are asked for in advance
+    @param[in] root the root of the tree, which is not empty
+    @param[in] key the key
+    @param[in] cmp the comparison
+    @param[in,out] path the path; it ends with the node with the key, or with
+    the one that would be its parent
+    @return how it ended
+    @throws anything that the comparison throws; the tree does not change
+    @ingroup Trees
+*/
+template <bool Prefetch = false, BinNodeLike Node, class Key, class Compare>
+inline Balanced_Path_End search_with_path(Node *root, const Key &key, Compare &cmp,
+                                          Balanced_Path<Node> &path)
+  noexcept(nothrow_compare_v<Compare, Key>)
+{
+  assert(root != Node::NullPtr);
+
+  Balanced_Path_End end = Balanced_Path_End::Left;
+  Node *candidate = nullptr;  // the last node from which it went right
+  size_t candidate_size = 0;  // the size of the path that ends with it
+
+  Node *p = root;
+  do
+    {
+      if constexpr (Prefetch)
+        {
+          __builtin_prefetch(LLINK(p));
+          __builtin_prefetch(RLINK(p));
+        }
+
+      path.push(p);
+      if (cmp(key, KEY(p)))
+        {
+          end = Balanced_Path_End::Left;
+          p = LLINK(p);
+        }
+      else
+        {
+          candidate = p;
+          candidate_size = path.size();
+          end = Balanced_Path_End::Right;
+          p = RLINK(p);
+        }
+    }
+  while (p != Node::NullPtr);
+
+  if (candidate == nullptr or static_cast<bool>(cmp(KEY(candidate), key))) [[likely]]
+    return end;
+
+  // It is the one: the path goes back to it
+  if (path.size() > candidate_size)
+    path.popn(path.size() - candidate_size);
+  return Balanced_Path_End::Found;
+}
+
+/** @brief Goes down from the root to where a new node with a key goes, after
+    those that have the same key, noting down the nodes that it goes through.
+
+    @tparam Prefetch if the children of each node are asked for in advance
+    @param[in] root the root of the tree, which is not empty
+    @param[in] key the key
+    @param[in] cmp the comparison
+    @param[in,out] path the path; it ends with the parent of the new node
+    @return the side of the new node
+    @throws anything that the comparison throws; the tree does not change
+    @ingroup Trees
+*/
+template <bool Prefetch = false, BinNodeLike Node, class Key, class Compare>
+inline Balanced_Path_End search_dup_with_path(Node *root, const Key &key, Compare &cmp,
+                                              Balanced_Path<Node> &path)
+  noexcept(nothrow_compare_v<Compare, Key>)
+{
+  assert(root != Node::NullPtr);
+
+  Balanced_Path_End end = Balanced_Path_End::Left;
+  Node *p = root;
+  do
+    {
+      if constexpr (Prefetch)
+        {
+          __builtin_prefetch(LLINK(p));
+          __builtin_prefetch(RLINK(p));
+        }
+
+      path.push(p);
+      if (cmp(key, KEY(p)))
+        {
+          end = Balanced_Path_End::Left;
+          p = LLINK(p);
+        }
+      else
+        {
+          end = Balanced_Path_End::Right;
+          p = RLINK(p);
+        }
+    }
+  while (p != Node::NullPtr);
+
+  return end;
+}
+
+/** @brief Hangs a new node where a search ended. Each node of the path, but
+    the header, counts one node more, if the nodes have counters.
+
+    @param[in] end how the search ended, which did not find the key
+    @param[in] path the path of the search, with the header of the tree
+    @param[in,out] p the new node
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+inline void hang_at_end(const Balanced_Path_End end, Balanced_Path<Node> &path, Node *p) noexcept
+{
+  assert(end != Balanced_Path_End::Found);
+
+  if (end == Balanced_Path_End::Left)
+    LLINK(path.top()) = p;
+  else
+    RLINK(path.top()) = p;
+
+  if constexpr (RankedBinNodeLike<Node>)
+    for (size_t i = 0; i + 1 < path.size(); ++i)
+      ++COUNT(path.top(i));
+}
+
+/** @brief What a node leaves in its place when it goes out of its tree.
+    @ingroup Trees
+*/
+template <class Node>
+struct Balanced_Cut_Place
+{
+  Node *parent;  ///< The parent of the place, which may be the header
+  Node *child;   ///< What is there now, which may be `Node::NullPtr`
+  bool is_left;  ///< If the place is the left child of `parent`
+};
+
+/** @brief Swaps the places of a node with two children and the one that goes
+    after it, its successor, which has no left child.
+
+    Only the links change, not the keys, so that who has a pointer to a node
+    still finds the same key in it.
+
+    @param[in,out] path the path from the header to the node; the path to its
+    new place when it returns
+    @param[in] swap_balance called as `swap_balance(p, succ)` with both nodes.
+    It swaps what depends on the place: the balance or the color.
+    @ingroup Trees
+*/
+template <BinNodeLike Node, class Swap_Balance>
+inline void swap_with_successor(Balanced_Path<Node> &path, Swap_Balance swap_balance) noexcept
+{
+  Node *p = path.top();
+  Node *parent = path.top(1);
+  Node *&place_of_p = path.top();  // in the path
+
+  Node *succ_parent = p;
+  Node *succ = RLINK(p);
+  path.push(succ);
+  while (LLINK(succ) != Node::NullPtr)
+    {
+      succ_parent = succ;
+      succ = LLINK(succ);
+      path.push(succ);
+    }
+
+  place_of_p = succ;
+  path.top() = p;
+
+  if (LLINK(parent) == p)
+    LLINK(parent) = succ;
+  else
+    RLINK(parent) = succ;
+
+  Node *after_succ = RLINK(succ);
+  LLINK(succ) = LLINK(p);
+  LLINK(p) = Node::NullPtr;
+  if (succ_parent == p)  // succ was the right child of p: now p is its one
+    RLINK(succ) = p;
+  else
+    {
+      RLINK(succ) = RLINK(p);
+      LLINK(succ_parent) = p;
+    }
+  RLINK(p) = after_succ;
+
+  swap_balance(p, succ);
+  if constexpr (RankedBinNodeLike<Node>)
+    std::swap(COUNT(p), COUNT(succ));
+}
+
+/** @brief Takes out of its tree the last node of a path. What is still to be
+    repaired is the balance.
+
+    If it has two children, it goes first to the place of its successor. Then
+    it has one child at most, which takes its place. Each of the other nodes
+    of the path, but the header, counts one node less, if the nodes have
+    counters.
+
+    @param[in,out] path the path from the header to the node, which is still
+    its last one when it returns
+    @param[in] swap_balance see swap_with_successor()
+    @return the place that the node had
+    @ingroup Trees
+*/
+template <BinNodeLike Node, class Swap_Balance>
+inline Balanced_Cut_Place<Node> cut_last(Balanced_Path<Node> &path,
+                                         Swap_Balance swap_balance) noexcept
+{
+  Node *p = path.top();
+  if (LLINK(p) != Node::NullPtr and RLINK(p) != Node::NullPtr)
+    swap_with_successor(path, swap_balance);
+
+  Node *parent = path.top(1);
+  Node *child = LLINK(p) == Node::NullPtr ? RLINK(p) : LLINK(p);
+  const bool is_left = LLINK(parent) == p;
+  (is_left ? LLINK(parent) : RLINK(parent)) = child;
+
+  if constexpr (RankedBinNodeLike<Node>)
+    for (size_t i = 1; i + 1 < path.size(); ++i)  // the last one is p
+      --COUNT(path.top(i));
+
+  return {parent, child, is_left};
+}
+
+/** @brief The nodes that an operation that never goes back up goes through,
+    from the root on, which it needs only to put their counters right.
+
+    With nodes without counters there is nothing to put right, and it does
+    nothing: neither notes nor instructions.
+
+    @tparam Node the node of the tree
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+class Balanced_Counted_Path
+{
+  static constexpr bool Counts = RankedBinNodeLike<Node>;
+
+  struct Nothing {};
+
+  std::conditional_t<Counts, Balanced_Path<Node>, Nothing> nodes;
+
+public:
+  /// Notes down that the operation goes down to `p`.
+  void push([[maybe_unused]] Node *p) noexcept
+  {
+    if constexpr (Counts)
+      nodes.push(p);
+  }
+
+  /// Notes down that a rotation put `p` right above the last node.
+  void raise_over_last([[maybe_unused]] Node *p) noexcept
+  {
+    if constexpr (Counts)
+      {
+        Node *last = nodes.pop();
+        nodes.push(p);
+        nodes.push(last);
+      }
+  }
+
+  /// How many nodes there are; to know later where the last one is.
+  [[nodiscard]] size_t size() const noexcept
+  {
+    if constexpr (Counts)
+      return nodes.size();
+    else
+      return 0;
+  }
+
+  /// Notes down that the last node, `last`, and `p`, the one in place `n`
+  /// (that is, `size()` was `n` when it was the last one), swapped places.
+  void swap_with_last([[maybe_unused]] const size_t n, [[maybe_unused]] Node *p,
+                      [[maybe_unused]] Node *last) noexcept
+  {
+    if constexpr (Counts)
+      {
+        assert(nodes.top() == last and nodes.top(nodes.size() - n) == p);
+        nodes.top(nodes.size() - n) = last;
+        nodes.top() = p;
+        std::swap(COUNT(p), COUNT(last));
+      }
+  }
+
+  /// Counts again all the nodes, from the last one up. A node that some
+  /// rotation took out of the path is right already, and stays so.
+  void recount_all() noexcept
+  {
+    if constexpr (Counts)
+      while (not nodes.is_empty())
+        recount(nodes.pop());
+  }
+
+  /// The last node is out of the tree: the others count one less.
+  void last_is_out() noexcept
+  {
+    if constexpr (Counts)
+      for (size_t i = 1; i < nodes.size(); ++i)
+        --COUNT(nodes.top(i));
+  }
+};
+
+/** @brief The number of nodes of a tree. If they have counters it is that of
+    the root; else it is counted here.
+
+    @tparam Node the node of the tree
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+class Balanced_Tree_Size
+{
+  static constexpr bool Counts = not RankedBinNodeLike<Node>;
+
+  struct Nothing {};
+
+  std::conditional_t<Counts, size_t, Nothing> num{};
+
+public:
+  /// A node came in.
+  void operator ++() noexcept
+  {
+    if constexpr (Counts)
+      ++num;
+  }
+
+  /// A node went out.
+  void operator --() noexcept
+  {
+    if constexpr (Counts)
+      --num;
+  }
+
+  /// The tree is empty.
+  void reset() noexcept { num = {}; }
+
+  /// The number of nodes of the tree whose root is `root`.
+  [[nodiscard]] constexpr size_t of([[maybe_unused]] Node *root) const noexcept
+  {
+    if constexpr (Counts)
+      return num;
+    else
+      return COUNT(root);
+  }
+};
+
+// ============= THE ROTATIONS AND REPAIRS OF A RED-BLACK TREE =============
+
+/** @brief The left child of a node, or the right one.
+    @tparam Left which one
+    @param[in] p the node
+    @return its link
+    @ingroup Trees
+*/
+template <bool Left, BinNodeLike Node>
+[[nodiscard]] inline Node *&child_of(Node *p) noexcept
+{
+  if constexpr (Left)
+    return LLINK(p);
+  else
+    return RLINK(p);
+}
+
+/** @brief Pushes `p` down to the left, or to the right, of the child that
+    goes up to its place, and keeps their counters right.
+
+    @tparam Left the side to which `p` goes down
+    @param[in,out] p the node
+    @param[in,out] parent its parent, which takes the other one as its child
+    @return the node that went up
+    @ingroup Trees
+*/
+template <bool Left, BinNodeLike Node>
+inline Node *rotate_down(Node *p, Node *parent) noexcept
+{
+  Node *up = nullptr;
+  if constexpr (Left)
+    up = rotate_to_left(p, parent);
+  else
+    up = rotate_to_right(p, parent);
+
+  recount(p);
+  recount(up);
+  return up;
+}
+
+/// See rotate_down(): the side is known only when it runs.
+template <BinNodeLike Node>
+inline Node *rotate_down(const bool left, Node *p, Node *parent) noexcept
+{
+  return left ? rotate_down<true>(p, parent) : rotate_down<false>(p, parent);
+}
+
+/** @brief Repairs a red-black tree after the insertion of a red node, going
+    up while two nodes in a row are red.
+
+    @param[in] root the root of the tree
+    @param[in,out] p the new node, which is red
+    @param[in,out] path the path from the header to the parent of `p`; it is
+    consumed
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+void rb_repair_after_insertion(Node *const &root, Node *p, Balanced_Path<Node> &path) noexcept
+{
+  assert(COLOR(p) == RED);
+
+  while (p != root)
+    {
+      Node *parent = path.pop();
+      if (COLOR(parent) == BLACK)
+        return;
+
+      if (parent == root)
+        {
+          COLOR(root) = BLACK;
+          return;
+        }
+
+      Node *grandparent = path.pop();
+      const bool parent_is_left = LLINK(grandparent) == parent;
+      Node *uncle = parent_is_left ? RLINK(grandparent) : LLINK(grandparent);
+      COLOR(grandparent) = RED;
+
+      if (COLOR(uncle) == RED)
+        {
+          COLOR(parent) = BLACK;
+          COLOR(uncle) = BLACK;
+          p = grandparent;  // which may be the new red node under a red one
+          continue;
+        }
+
+      // The grandparent goes down to the side of the uncle. What goes up in
+      // its place, black, is the parent, or p if it is in the inner side
+      const bool p_is_left = LLINK(parent) == p;
+      if (p_is_left != parent_is_left)
+        rotate_down(parent_is_left, parent, grandparent);
+      COLOR(p_is_left == parent_is_left ? parent : p) = BLACK;
+      rotate_down(not parent_is_left, grandparent, path.top());
+      return;
+    }
+}
+
+/** @brief Repairs a red-black tree after a black node went out of it: all the
+    paths through its place have now a black node less.
+
+    @param[in] root the root of the tree
+    @param[in,out] p what is now in the place; it may be `Node::NullPtr`
+    @param[in,out] path the path from the header to the node that went out,
+    which is its last one; it is consumed
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+void rb_repair_after_removal(Node *const &root, Node *p, Balanced_Path<Node> &path) noexcept
+{
+  if (COLOR(p) == RED)
+    {
+      COLOR(p) = BLACK;
+      return;
+    }
+
+  Node *parent = path.popn(2);
+  while (p != root)
+    {
+      const bool p_is_left = LLINK(parent) == p;
+      Node *sibling = p_is_left ? RLINK(parent) : LLINK(parent);
+      if (COLOR(sibling) == RED)
+        {
+          // It goes up over the parent, and so the new sibling is black
+          path.push(rotate_down(p_is_left, parent, path.top()));
+          COLOR(sibling) = BLACK;
+          COLOR(parent) = RED;
+          sibling = p_is_left ? RLINK(parent) : LLINK(parent);
+        }
+
+      Node *outer = p_is_left ? RLINK(sibling) : LLINK(sibling);
+      Node *inner = p_is_left ? LLINK(sibling) : RLINK(sibling);
+
+      if (COLOR(outer) == RED or COLOR(inner) == RED)
+        {
+          // One of the two red nodes covers for the missing black one: the
+          // parent goes down, black, over p
+          Node *up = sibling;
+          if (COLOR(outer) == RED)
+            COLOR(outer) = BLACK;
+          else
+            up = rotate_down(not p_is_left, sibling, parent);
+
+          rotate_down(p_is_left, parent, path.top());
+          COLOR(up) = COLOR(parent);
+          COLOR(parent) = BLACK;
+          return;
+        }
+
+      COLOR(sibling) = RED;  // its paths lose a black node too
+      if (COLOR(parent) == RED)
+        {
+          COLOR(parent) = BLACK;
+          return;
+        }
+
+      p = parent;  // now all the paths through the parent miss one
+      parent = path.pop();
+    }
+}
+
+/** @brief Takes out of a red-black tree the last node of a path, and repairs
+    the tree.
+
+    @param[in] root the root of the tree
+    @param[in,out] path the path from the header to the node; it is consumed
+    @return the node, ready to go into a tree again
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+Node *rb_remove_last(Node *const &root, Balanced_Path<Node> &path) noexcept
+{
+  Node *p = path.top();
+  const Balanced_Cut_Place<Node> place =
+    cut_last(path, [] (Node *a, Node *b) { std::swap(COLOR(a), COLOR(b)); });
+
+  if (COLOR(p) == BLACK)
+    rb_repair_after_removal(root, place.child, path);
+
+  p->reset();
+  return p;
+}
+
+/** @brief Searches for a key in a red-black tree.
+
+    @param[in] p the root of the tree
+    @param[in] key the key
+    @param[in] cmp the comparison
+    @return the node with the key, or `nullptr` if there is none
+    @throws anything that the comparison throws
+    @note It stops at the node with the key, and it asks for no node ahead
+    of time, unlike searchInBinTree().
+    @ingroup Trees
+*/
+template <BinNodeLike Node, class Compare>
+[[nodiscard]] inline Node *rb_search(Node *p, const typename Node::key_type &key,
+                                     const Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  while (p != Node::NullPtr)
+    if (cmp(key, KEY(p)))
+      p = LLINK(p);
+    else if (cmp(KEY(p), key))
+      p = RLINK(p);
+    else
+      return p;
+
+  return nullptr;
+}
+
+/** @brief Repairs two red nodes in a row that the insertion from the top down
+    makes, with one or two rotations. The sibling of `fp` is black.
+
+    @param[in] root the root of the tree
+    @param[in,out] p the lower one
+    @param[in,out] fp the upper one, its parent
+    @param[in,out] ffp the parent of `fp`, which is black
+    @param[in,out] fffp the parent of `ffp`
+    @note `p` may go up over `fp` and `ffp`. The way down goes on from `p`, whose
+    children are black then: the next repair is farther than its old parents.
+    @ingroup Trees
+*/
+template <BinNodeLike Node>
+void rb_repair_two_reds(Node *root, Node *p, Node *fp, Node *ffp, Node *fffp) noexcept
+{
+  assert(LLINK(fp) == p or RLINK(fp) == p);
+  assert(COLOR(fp) == RED and COLOR(p) == RED);
+
+  if (fp == root)
+    {
+      COLOR(fp) = BLACK;
+      return;
+    }
+
+  assert(LLINK(ffp) == fp or RLINK(ffp) == fp);
+  assert(COLOR(ffp) == BLACK);
+  assert(LLINK(fffp) == ffp or RLINK(fffp) == ffp);
+
+  COLOR(ffp) = RED;
+  const bool fp_is_left = LLINK(ffp) == fp;
+  if ((LLINK(fp) == p) == fp_is_left)  // p is in the outer side
+    {
+      COLOR(fp) = BLACK;
+      rotate_down(not fp_is_left, ffp, fffp);
+      return;
+    }
+
+  COLOR(p) = BLACK;
+  rotate_down(fp_is_left, fp, ffp);
+  rotate_down(not fp_is_left, ffp, fffp);
+}
+
+/** @brief Inserts a node in a red-black tree that is not empty, in one way
+    down.
+
+    Each black node with two red children swaps its color with theirs on the
+    way. So the sibling of a red parent is always black, and what is broken is
+    repaired there, with one or two rotations, without going back up.
+
+    @tparam Unique if a key that is already in the tree is not inserted; else
+    the new node goes after those with the same key
+    @param[in] root the root of the tree
+    @param[in] head the header, whose right child is the root
+    @param[in] head_parent a node whose right child is the header
+    @param[in,out] q the new node, red and without children
+    @param[in] cmp the comparison
+    @return `q`, or `nullptr` if its key was already in the tree
+    @throws anything that the comparison throws. Each step leaves a valid tree
+    with right counters, and `q` is linked after the last comparison: the tree
+    keeps its keys, without `q`.
+    @ingroup Trees
+*/
+template <bool Unique, BinNodeLike Node, class Compare>
+inline Node *rb_insert_from_top(Node *const &root, Node *head, Node *head_parent,
+                         Node *q, Compare &cmp)
+  noexcept(nothrow_compare_v<Compare, typename Node::key_type>)
+{
+  assert(root != Node::NullPtr);
+  assert(COLOR(q) == RED);
+  assert(LLINK(q) == Node::NullPtr and RLINK(q) == Node::NullPtr);
+
+  Balanced_Counted_Path<Node> path;
+  Node *p = root;
+  Node *fp = head;             // its parent
+  Node *ffp = head_parent;     // its grandparent
+  Node *fffp = Node::NullPtr;  // its great-grandparent
+  bool goes_left = false;
+
+  while (true)
+    {
+      path.push(p);
+
+      goes_left = cmp(KEY(q), KEY(p));
+      if constexpr (Unique)
+        if (not goes_left and not static_cast<bool>(cmp(KEY(p), KEY(q)))) [[unlikely]]
+          return nullptr;
+
+      if (COLOR(p) == BLACK and COLOR(LLINK(p)) == RED and COLOR(RLINK(p)) == RED)
+        {
+          COLOR(p) = RED;
+          COLOR(LLINK(p)) = COLOR(RLINK(p)) = BLACK;
+          if (COLOR(fp) == RED)
+            rb_repair_two_reds(root, p, fp, ffp, fffp);
+        }
+
+      Node *next;
+      if (goes_left)
+        {
+          if (LLINK(p) == Node::NullPtr)
+            break;
+          next = LLINK(p);
+        }
+      else
+        {
+          if (RLINK(p) == Node::NullPtr)
+            break;
+          next = RLINK(p);
+        }
+
+      fffp = ffp;
+      ffp = fp;
+      fp = p;
+      p = next;
+    }
+
+  (goes_left ? LLINK(p) : RLINK(p)) = q;
+
+  // Before the last rotations: q, which may go up over p, is not in the path,
+  // and what they recount are nodes whose children are right
+  path.recount_all();
+
+  if (COLOR(p) == RED)
+    rb_repair_two_reds(root, q, p, fp, ffp);
+
+  return q;
+}
+
+// ================= JOINING TWO TREES AROUND A NODE =======================
 
 /** @brief Makes a subtree of `pivot`, `left` and `right`.
 
@@ -533,7 +1241,7 @@ private:
 /** @brief Where the place to split a tree by is, seen from a node.
     @ingroup Trees
 */
-enum class Split_Side
+enum class Balanced_Split_Side
 {
   Left,   ///< In its left subtree: the node and its right subtree go after
   Here,   ///< It is the node itself
@@ -545,7 +1253,7 @@ enum class Split_Side
     @ingroup Trees
 */
 template <class Subtree>
-struct Split_Parts
+struct Balanced_Split_Parts
 {
   Subtree before;                         ///< The nodes before the place
   typename Subtree::Node *here = nullptr; ///< The node at the place, without
@@ -573,7 +1281,7 @@ struct Split_Parts
     @tparam Subtree `Avl_Subtree` or `Rb_Subtree`
     @param[in] tree the tree, which is taken apart
     @param[in] side_of called as `side_of(p)` with each node from the root
-    down; it answers with a `Split_Side`. Nothing has changed when it is
+    down; it answers with a `Balanced_Split_Side`. Nothing has changed when it is
     called, so it may throw: then the tree is as it was.
     @return the nodes before the place, the node at the place, if any, and
     the nodes after it, in the order that they had
@@ -584,7 +1292,7 @@ struct Split_Parts
     @ingroup Trees
 */
 template <class Subtree, class Side_Of>
-Split_Parts<Subtree> split_balanced(Subtree tree, Side_Of side_of)
+Balanced_Split_Parts<Subtree> split_balanced(Subtree tree, Side_Of side_of)
   noexcept(noexcept(side_of(tree.root)))
 {
   using Node = typename Subtree::Node;
@@ -592,17 +1300,17 @@ Split_Parts<Subtree> split_balanced(Subtree tree, Side_Of side_of)
   struct Step
   {
     Subtree tree;     // a node of the path, as the root of its subtree
-    Split_Side side;  // where the place is, seen from it
+    Balanced_Split_Side side;  // where the place is, seen from it
   };
 
   InlineStack<Step, Node::MaxHeight + 1> path;
-  Split_Parts<Subtree> parts;
+  Balanced_Split_Parts<Subtree> parts;
 
   // 1. Down to the place, without changing anything
   while (tree.root != Node::NullPtr)
     {
-      const Split_Side side = side_of(tree.root);
-      if (side == Split_Side::Here)
+      const Balanced_Split_Side side = side_of(tree.root);
+      if (side == Balanced_Split_Side::Here)
         {
           parts.before = tree.left();
           parts.after = tree.right();
@@ -612,7 +1320,7 @@ Split_Parts<Subtree> split_balanced(Subtree tree, Side_Of side_of)
         }
 
       path.push({tree, side});
-      tree = side == Split_Side::Left ? tree.left() : tree.right();
+      tree = side == Balanced_Split_Side::Left ? tree.left() : tree.right();
     }
 
   // 2. Up again: each node goes to its side with its other subtree
@@ -620,7 +1328,7 @@ Split_Parts<Subtree> split_balanced(Subtree tree, Side_Of side_of)
     {
       const Step step = path.pop();
       Node *p = step.tree.root;
-      if (step.side == Split_Side::Left)
+      if (step.side == Balanced_Split_Side::Left)
         {
           const Subtree other = step.tree.right();
           parts.after = Subtree::join(parts.after, p, other);
@@ -658,9 +1366,9 @@ join_balanced(typename Subtree::Node *t1, typename Subtree::Node *t2) noexcept
 
   const auto to_the_first = [] (Node *p) noexcept
     {
-      return LLINK(p) == Node::NullPtr ? Split_Side::Here : Split_Side::Left;
+      return LLINK(p) == Node::NullPtr ? Balanced_Split_Side::Here : Balanced_Split_Side::Left;
     };
-  const Split_Parts<Subtree> parts =
+  const Balanced_Split_Parts<Subtree> parts =
     split_balanced(Subtree::whole(t2), to_the_first);
 
   return Subtree::join(Subtree::whole(t1), parts.here, parts.after).root;
@@ -702,7 +1410,7 @@ typename Subtree::Node *
 split_balanced_into(Tree &tree, Side_Of side_of, Tree &t1, Tree &t2)
   noexcept(noexcept(side_of(tree.getRoot())))
 {
-  const Split_Parts<Subtree> parts =
+  const Balanced_Split_Parts<Subtree> parts =
     split_balanced(Subtree::whole(tree.getRoot()), side_of);
 
   tree.getRoot() = Subtree::Node::NullPtr;
@@ -737,10 +1445,10 @@ split_balanced_by_key(Tree &tree, const Key &key, Tree &t1, Tree &t2)
   const auto side_of_key = [&key, &cmp] (typename Subtree::Node *p) noexcept(nothrow)
     {
       if (cmp(key, KEY(p)))
-        return Split_Side::Left;
+        return Balanced_Split_Side::Left;
       if (cmp(KEY(p), key))
-        return Split_Side::Right;
-      return Split_Side::Here;
+        return Balanced_Split_Side::Right;
+      return Balanced_Split_Side::Here;
     };
 
   return split_balanced_into<Subtree>(tree, side_of_key, t1, t2);
@@ -768,7 +1476,7 @@ void split_balanced_by_dup_key(Tree &tree, const Key &key, Tree &t1, Tree &t2)
   // The place is after the last node with `key`, so no node is at it
   const auto side_of_key = [&key, &cmp] (typename Subtree::Node *p) noexcept(nothrow)
     {
-      return cmp(key, KEY(p)) ? Split_Side::Left : Split_Side::Right;
+      return cmp(key, KEY(p)) ? Balanced_Split_Side::Left : Balanced_Split_Side::Right;
     };
 
   (void) split_balanced_into<Subtree>(tree, side_of_key, t1, t2);
@@ -792,14 +1500,228 @@ void split_balanced_by_pos(Tree &tree, size_t pos, Tree &t1, Tree &t2) noexcept
   const auto side_of_pos = [&pos] (typename Subtree::Node *p) noexcept
     {
       if (pos <= COUNT(LLINK(p)))
-        return Split_Side::Left;
+        return Balanced_Split_Side::Left;
 
       pos -= COUNT(LLINK(p)) + 1;  // its left subtree and p go to t1
-      return Split_Side::Right;
+      return Balanced_Split_Side::Right;
     };
 
   (void) split_balanced_into<Subtree>(tree, side_of_pos, t1, t2);
 }
+
+// ====================== THE TREES WITH COUNTERS =========================
+
+/** @brief A balanced tree whose nodes have counters, with the operations by
+    position that they allow.
+
+    It is a layer over a tree class. That class keeps the counters by itself
+    if its nodes have them: here nothing changes the tree.
+
+    @tparam Tree the class of the tree, with nodes with a counter
+    @ingroup Trees
+*/
+template <class Tree>
+class Balanced_Tree_Rk : public Tree
+{
+  static_assert(RankedBinNodeLike<typename Tree::Node>,
+                "The nodes of a ranked tree need a counter");
+
+public:
+  using Node = typename Tree::Node;     ///< The type of node
+  using key_type = typename Tree::key_type;  ///< The type of the keys
+  using Tree::Tree;
+
+  /// Return the number of nodes in the tree
+  [[nodiscard]] size_t size() const noexcept
+  {
+    return COUNT(this->root);
+  }
+
+  /// Return true if tree is empty
+  [[nodiscard]] constexpr bool is_empty() const noexcept
+  {
+    return this->root == Node::NullPtr;
+  }
+
+  /** @brief Return the i-th node in order sense.
+
+      @param[in] i inorder position of node to be selected, from 0
+      @return a pointer to the i-th node inorder sense
+      @throw out_of_range if i is greater or equal than the number
+      of nodes of tree
+  */
+  Node *select(const size_t i) const
+  {
+    return Aleph::select(this->root, i);
+  }
+
+  /** @brief Compute the inorder position of a key.
+
+      @param[in] key to be searched
+      @return a pair with the inorder position and the node pointer.
+      If the key is not found, the position is -1.
+      @throws anything that the comparison or its copy throws; the search
+      does not modify the tree, so it is left as it was.
+      @note It is `noexcept` only if the comparison and its copy cannot
+      throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
+  */
+  std::pair<std::ptrdiff_t, Node *> position(const key_type &key) const
+    noexcept(nothrow_compare_copy_v<typename Tree::compare_type, key_type>)
+  {
+    std::pair<std::ptrdiff_t, Node *> r(-1, nullptr);
+    r.first = BinTreeXt_Operation<Node, typename Tree::compare_type>(this->cmp)
+                .inorder_position(this->root, key, r.second);
+    return r;
+  }
+
+  /** @brief Find the inorder position of a key in the tree, or the one
+      that it would have.
+
+      If `key` is in the tree, its inorder position and its node; if
+      several keys are equivalent to `key`, it may be any of them.
+      Otherwise there are three cases:
+      -# if `key` is less than every key, -1 and the first node;
+      -# if `key` is greater than every key, the number of keys and the
+         last node;
+      -# else the position that `key` would have, the number of keys less
+         than it, and the node at that position, the first one whose key
+         is greater than `key`.
+
+      On an empty tree, 0 and `nullptr`.
+
+      @param[in] key to be searched
+      @return a pair with the position and the node pointer
+      @throws anything that the comparison or its copy throws; the search
+      does not modify the tree, so it is left as it was.
+      @note It is `noexcept` only if the comparison and its copy cannot
+      throw, so that what it throws reaches the caller.
+      @note The position is a `std::ptrdiff_t`, of 64 bits also on 64-bit
+      Windows, where a `long` has 32: see
+      @ref ranked_tree_positions "the type of the positions".
+  */
+  std::pair<std::ptrdiff_t, Node *> find_position(const key_type &key) const
+    noexcept(nothrow_compare_copy_v<typename Tree::compare_type, key_type>)
+  {
+    std::pair<std::ptrdiff_t, Node *> r(-2, nullptr);
+    r.first = BinTreeXt_Operation<Node, typename Tree::compare_type>(this->cmp)
+                .find_position(this->root, key, r.second);
+    return r;
+  }
+};
+
+/** @brief A ranked balanced tree that also splits, and that joins another one
+    that goes after it.
+
+    @tparam Tree the class of the tree, with nodes with a counter
+    @tparam Subtree `Avl_Subtree` or `Rb_Subtree` of its nodes
+    @ingroup Trees
+*/
+template <class Tree, class Subtree>
+class Joinable_Balanced_Tree_Rk : public Balanced_Tree_Rk<Tree>
+{
+  using Compare = typename Tree::compare_type;
+
+public:
+  using Node = typename Tree::Node;          ///< The type of node
+  using key_type = typename Tree::key_type;  ///< The type of the keys
+  using Balanced_Tree_Rk<Tree>::Balanced_Tree_Rk;
+
+  /** @brief Join this tree exclusively with another tree.
+
+      All keys in this tree must be less than all keys in t, or equal to
+      its greatest one.
+      After the operation, t becomes empty and this tree contains all nodes.
+
+      @param[in,out] t tree to join with (will be empty after)
+      @note \f$O(\lg n + \lg m)\f$, where n and m are the sizes of the two
+      trees. It makes no comparison: that the keys are in order is not
+      checked.
+  */
+  void join_exclusive(Joinable_Balanced_Tree_Rk &t) noexcept
+  {
+    Node *all = join_balanced<Subtree>(this->root, t.root);
+    t.root = Node::NullPtr;
+    this->root = all;
+  }
+
+  /** Split tree by key.
+
+      After the operation:
+      - t1 contains all keys < key
+      - t2 contains all keys > key
+      - This tree becomes empty
+
+      If several nodes have the key, one of them is returned, those before
+      it stay in t1 and those after it in t2.
+
+      @param[in] key the splitting key
+      @param[in,out] t1 tree to receive keys < key
+      @param[in,out] t2 tree to receive keys > key
+      @return pointer to node containing key, or nullptr if not found
+      @throws anything that the comparison throws, if t1 and t2 are empty;
+      then no tree has changed.
+      @pre If t1 or t2 are not empty, the comparison does not throw when
+      their nodes are inserted; if it does, the program ends
+      (`std::terminate()`).
+      @note \f$O(\lg n)\f$, where n is the number of nodes of this tree, if
+      t1 and t2 are empty. If one of them is not, the nodes that it receives
+      are inserted into it one by one.
+  */
+  Node *split_key(const key_type &key, Joinable_Balanced_Tree_Rk &t1, Joinable_Balanced_Tree_Rk &t2)
+    noexcept(nothrow_compare_v<Compare, key_type>)
+  {
+    return split_balanced_by_key<Subtree>(*this, key, t1, t2);
+  }
+
+  /** Split tree by key including duplicates.
+
+      After the operation:
+      - t1 contains all keys <= key
+      - t2 contains all keys > key
+      - This tree becomes empty
+
+      @param[in] key the splitting key
+      @param[in,out] t1 tree to receive keys <= key
+      @param[in,out] t2 tree to receive keys > key
+      @throws anything that the comparison throws, if t1 and t2 are empty;
+      then no tree has changed.
+      @pre If t1 or t2 are not empty, the comparison does not throw when
+      their nodes are inserted; if it does, the program ends
+      (`std::terminate()`).
+      @note \f$O(\lg n)\f$ if t1 and t2 are empty, as split_key().
+  */
+  void split_key_dup(const key_type &key, Joinable_Balanced_Tree_Rk &t1,
+                     Joinable_Balanced_Tree_Rk &t2)
+    noexcept(nothrow_compare_v<Compare, key_type>)
+  {
+    split_balanced_by_dup_key<Subtree>(*this, key, t1, t2);
+  }
+
+  /** Split tree by inorder position.
+
+      After the operation:
+      - t1 contains nodes at positions [0, pos)
+      - t2 contains nodes at positions [pos, size)
+      - This tree becomes empty
+
+      @param[in] pos the splitting position (0-based); if it is not less
+      than the size of the tree, all the nodes go to t1
+      @param[in,out] t1 tree to receive positions [0, pos)
+      @param[in,out] t2 tree to receive positions [pos, size)
+      @pre If t1 or t2 are not empty, the comparison does not throw; if it
+      does, the program ends (`std::terminate()`).
+      @note \f$O(\lg n)\f$, without any comparison, if t1 and t2 are empty.
+      If one of them is not, the nodes that it receives are inserted into it
+      one by one.
+  */
+  void split_pos(size_t pos, Joinable_Balanced_Tree_Rk &t1, Joinable_Balanced_Tree_Rk &t2) noexcept
+  {
+    split_balanced_by_pos<Subtree>(*this, pos, t1, t2);
+  }
+};
 }  // end namespace Aleph
 
 #endif  // TPL_BALANCEDTREE_H

@@ -155,16 +155,22 @@ bool test_black_condition(Node *p, int &max, int bh = 0)
  * `p` down to `Node::NullPtr` crosses the same number of black nodes.
  *
  * @tparam Node RB node type
+ * @tparam With_Counters if it also checks that the counter of each node is
+ *         the size of its subtree; then the nodes need one
  * @param p Root of subtree to test
  * @return the number of black nodes of each path, or -1 if a property is
  *         violated
  * @note O(n).
  */
-    template <class Node>
+    template <class Node, bool With_Counters = false>
 int red_black_height(Node *p) noexcept
 {
   if (p == Node::NullPtr)
     return 0;
+
+  if constexpr (With_Counters)
+    if (p->getCount() != LLINK(p)->getCount() + RLINK(p)->getCount() + 1)
+      return -1;
 
   if (not (COLOR(p) == RED or COLOR(p) == BLACK))
     return -1;
@@ -177,11 +183,11 @@ int red_black_height(Node *p) noexcept
         return -1;
     }
 
-  const int left_height = red_black_height(LLINK(p));
+  const int left_height = red_black_height<Node, With_Counters>(LLINK(p));
   if (left_height < 0)
     return -1;
 
-  if (red_black_height(RLINK(p)) != left_height)
+  if (red_black_height<Node, With_Counters>(RLINK(p)) != left_height)
     return -1;
 
   return left_height + (COLOR(p) == BLACK ? 1 : 0);
