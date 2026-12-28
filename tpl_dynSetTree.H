@@ -556,11 +556,12 @@ namespace Aleph
 
         Without counters, only the nodes of `l` are counted: `r` has the others.
         But if the parts had nodes before the split, what is left of them
-        depends on the tree, and both are counted.
+        depends on the tree, and both are counted; and so they are if they
+        are the same set, which holds then what the tree left in it.
     */
     static void size_the_parts(DynSetTree & l, DynSetTree & r, const size_t total) noexcept
     {
-      const bool were_empty = l.num_nodes == 0 and r.num_nodes == 0;
+      const bool were_empty = &l != &r and l.num_nodes == 0 and r.num_nodes == 0;
       l.num_nodes = count_nodes(l.tree);
       r.num_nodes = were_empty ? total - l.num_nodes : count_nodes(r.tree);
       assert(r.num_nodes == compute_cardinality_rec(r.tree.getRoot()));
@@ -1677,6 +1678,8 @@ namespace Aleph
         @param[in] key partition key.
         @param[out] l tree with keys less than key.
         @param[out] r tree with keys greater than key.
+        @pre `l` and `r` are two sets: a part is lost in most trees if they
+        are the same one.
         @return true if key is not inside the binary tree; in which
         case the partition was done successfully. Otherwise, if
         key is located inside the tree, the tree is not partitioned and the
@@ -1715,6 +1718,7 @@ namespace Aleph
         @param[out] l tree with keys in interval [0,pos]
         @param[out] r tree with keys in interval (pos,N),
         where N is the number of keys
+        @pre `l` and `r` are two sets, as in split_key().
     */
     void split_pos(const size_t pos, DynSetTree & l, DynSetTree & r)
     {
@@ -1745,6 +1749,7 @@ namespace Aleph
         @param[in] key partition key.
         @param[out] l tree with keys less than or equal to key.
         @param[out] r tree with keys greater than key.
+        @pre `l` and `r` are two sets, as in split_key().
     */
     void split_key_dup(const Key & key, DynSetTree & l, DynSetTree & r)
     {

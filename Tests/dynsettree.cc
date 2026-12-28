@@ -3038,6 +3038,29 @@ TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveAJoinWithRepetitions)
     [] (auto & lender, auto & first, auto &) { first.join_dup(lender); });
 }
 
+// One set for the two parts of a split keeps one of them only, and its size is
+// that of what it keeps. The arena has the nodes that no tree has any more
+TYPED_TEST(DynSetTreeArenaJoins, OneSetForBothPartsOfASplitHasTheSizeOfItsTree)
+{
+  static constexpr size_t bytes = 1 << 16;
+  const auto check = [] (const auto & split)
+  {
+    TypeParam whole(bytes), both(bytes);
+    for (int i = 0; i < 10; ++i)
+      whole.insert(2 * i);
+    split(whole, both);
+    size_t count = 0;
+    both.for_each([&count] (const int &) { ++count; });
+    EXPECT_EQ(both.size(), count);
+    EXPECT_EQ(whole.size(), 0u);
+  };
+
+  check([] (auto & whole, auto & both) { EXPECT_TRUE(whole.split_key(5, both, both)); });
+  check([] (auto & whole, auto & both) { whole.split_key_dup(5, both, both); });
+  if constexpr (not std::is_same_v<TypeParam, DynSetTree<int, Treap>>) // it has no split_pos()
+    check([] (auto & whole, auto & both) { whole.split_pos(2, both, both); });
+}
+
 TYPED_TEST(DynSetTreeArenaJoins, GivenNodesSurviveASplitByKey)
 {
   check_given_nodes_survive<TypeParam>(
