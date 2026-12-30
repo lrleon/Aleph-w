@@ -39,13 +39,20 @@
 #include "allocation_failure.H"
 
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <limits>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <random>
 #include <string_view>
 
 #include <tpl_dynArray.H>
+#include <net_utils.H>
 #include <tpl_maxflow.H>
+#include <tpl_mincost.H>
 #include <tpl_net.H>
 #include <tpl_netcapgraph.H>
 
@@ -2379,6 +2386,25 @@ TEST(FlowCornersInt, AnAssignmentOfTheUserThatThrows)
     }
 }
 
+// The type of the user goes to its stream as it is in the arc
+TEST(FlowCornersPrint, AFlowWhoseStreamTakesItMutable)
+{
+  Net_Of<Amount> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 90, 65);
+  const std::string file = testing::TempDir() + "a_flow_whose_stream_takes_it_mutable";
+  export_network_to_dot(net, file + ".dot");
+  export_network_to_json(net, file + ".json");
+  for (const char * kind : {".dot", ".json"})
+    {
+      std::stringstream text;
+      text << std::ifstream(file + kind).rdbuf();
+      EXPECT_NE(text.str().find("65"), std::string::npos) << text.str();
+      EXPECT_NE(text.str().find("90"), std::string::npos) << text.str();
+      std::remove((file + kind).c_str());
+    }
+}
+
 namespace
 {
   // A network of a user whose iterator gives its arc only with get_curr()
@@ -2436,3 +2462,73 @@ TYPED_TEST(FlowCorners, ALoopIsNoExcess)
   EXPECT_EQ(pieces.cycles.get_first().flow, TypeParam(2));
 }
 
+namespace
+{
+  // Whether 65 and 90, which are A and Z, are in text as numbers
+  void expect_numbers(const std::string & text, const std::string & what)
+  {
+    EXPECT_NE(text.find("65"), std::string::npos) << what << ": " << text;
+    EXPECT_NE(text.find("90"), std::string::npos) << what << ": " << text;
+  }
+
+  template <class F>
+  void expect_the_flows_as_numbers()
+  {
+    using Net = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, F>>;
+    Net net;
+    auto s = net.insert_node(1), t = net.insert_node(2);
+    auto arc = net.insert_arc(s, t, F(90), F(0));
+    arc->flow = F(65);
+
+    expect_numbers(compute_flow_statistics(net).to_string(), "the statistics");
+
+    testing::internal::CaptureStdout();
+    print_benchmark_results<F>({{F(65), 1, "one"}, {F(90), 1, "other"}});
+    expect_numbers(testing::internal::GetCapturedStdout(), "the table of times");
+
+    MinCostFlowStats<F> stats;
+    stats.max_flow = F(65);
+    stats.min_cost = F(90);
+    testing::internal::CaptureStdout();
+    stats.print();
+    expect_numbers(testing::internal::GetCapturedStdout(), "the statistics of the costs");
+
+    DynList<Parc<Net>> semi_path;
+    semi_path.append(Parc<Net>(arc, true));
+    testing::internal::CaptureStdout();
+    print<Net>(semi_path);
+    expect_numbers(testing::internal::GetCapturedStdout(), "a semi-path");
+
+    std::ostringstream out;
+    print_net_cost(net, out);
+    expect_numbers(out.str(), "the drawing of the costs");
+
+    using Plain = Net_Graph<Net_Node<int>, Net_Arc<Empty_Class, F>>;
+    Plain plain;
+    auto u = plain.insert_node(1), v = plain.insert_node(2);
+    auto a = plain.insert_arc(u, v, F(90), F(65));
+    Path<Plain> path(plain, u);
+    path.append(a);
+    std::ostringstream text;
+    text << path;
+    expect_numbers(text.str(), "a path");
+
+    Residual_Net<F> residual;
+    auto x = residual.insert_node(), y = residual.insert_node();
+    (void) create_residual_arc(residual, x, y, F(90), F(65), F(0));
+    std::ostringstream drawing;
+    print_residual_net<Net>(residual, drawing);
+    expect_numbers(drawing.str(), "the residual drawing");
+  }
+}
+
+// A flow of 8 bits is a number wherever it is printed
+TEST(FlowCornersPrint, AFlowOf8BitsIsANumber)
+{
+  expect_the_flows_as_numbers<std::int8_t>();
+  expect_the_flows_as_numbers<std::uint8_t>();
+  expect_the_flows_as_numbers<char>();
+  expect_the_flows_as_numbers<short>();
+  expect_the_flows_as_numbers<int>();
+  expect_the_flows_as_numbers<double>();
+}

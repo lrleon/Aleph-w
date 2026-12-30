@@ -1898,8 +1898,8 @@ struct FlowStatistics
   {
     std::ostringstream oss;
     oss << "=== Flow Statistics ===\n"
-        << "Total flow: " << total_flow << "\n"
-        << "Total capacity: " << total_capacity << "\n"
+        << "Total flow: " << net_detail::shown(total_flow) << "\n"
+        << "Total capacity: " << net_detail::shown(total_capacity) << "\n"
         << "Saturated arcs: " << num_saturated_arcs << "\n"
         << "Empty arcs: " << num_empty_arcs << "\n"
         << "Partial arcs: " << num_partial_arcs << "\n"

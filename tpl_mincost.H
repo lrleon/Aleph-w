@@ -1483,8 +1483,8 @@ struct MinCostFlowStats
   void print() const
   {
     std::cout << "=== Min-Cost Flow Statistics ===\n"
-              << "Max flow: " << max_flow << "\n"
-              << "Min cost: " << min_cost << "\n"
+              << "Max flow: " << net_detail::shown(max_flow) << "\n"
+              << "Min cost: " << net_detail::shown(min_cost) << "\n"
               << "Iterations: " << iterations << "\n"
               << "Augmentations: " << augmentations << "\n"
               << "Time: " << elapsed_ms << " ms\n";

@@ -1098,7 +1098,8 @@ namespace Aleph
     {
       void operator ()(const Net &, typename Net::Arc *a, std::ostream & o)
       {
-        o << "label = \"" << a->flow << "/" << a->cap << "/" << a->cost << "\"";
+        o << "label = \"" << net_detail::shown(a->flow) << "/" << net_detail::shown(a->cap)
+          << "/" << net_detail::shown(a->cost) << "\"";
       }
     };
 
@@ -1139,7 +1140,8 @@ namespace Aleph
     {
       void operator ()(const Rnet &, typename Rnet::Arc *a, std::ostream & o)
       {
-        o << "label = \"" << a->flow << "/" << a->cap << "/" << a->cost << "\"";
+        o << "label = \"" << net_detail::shown(a->flow) << "/" << net_detail::shown(a->cap)
+          << "/" << net_detail::shown(a->cost) << "\"";
         if (a->is_residual)
           o << " color = red";
       }
@@ -2646,7 +2648,8 @@ namespace Aleph
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Lower arc with rc=" << rc
-                            << " flow=" << a->flow << "/" << a->cap << "\n";
+                            << " flow=" << net_detail::shown(a->flow) << "/"
+                            << net_detail::shown(a->cap) << "\n";
                 }
             }
           else if (state == Simplex_Arc_State::Upper)
@@ -2656,7 +2659,8 @@ namespace Aleph
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Upper arc with rc=" << rc
-                            << " flow=" << a->flow << "/" << a->cap << "\n";
+                            << " flow=" << net_detail::shown(a->flow) << "/"
+                            << net_detail::shown(a->cap) << "\n";
                 }
             }
         }

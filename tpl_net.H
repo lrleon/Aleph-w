@@ -105,6 +105,22 @@ struct Net_Arc_Info : public Arc_Info
 };
 
 namespace net_detail {
+/** @brief A number of the type of a flow, as a stream has to write it.
+
+    An integer of 8 bits is a character for a stream, which wrote a flow
+    of 65 as `A`: it goes as an `int`. Any other number goes as it is.
+
+    @param[in] x The number.
+    @return What to insert in the stream. */
+template <typename Number>
+constexpr decltype(auto) shown(Number && x) noexcept
+{
+  if constexpr (std::is_integral_v<std::remove_cvref_t<Number>> and sizeof(x) == 1)
+    return static_cast<int>(x);
+  else
+    return (x);
+}
+
 /** @brief Inserts an arc without flow and, in a network with costs, whose
     insert_arc() takes the cost after the capacity, without cost.
 
@@ -2135,7 +2151,7 @@ public:
     for (; it.has_current_arc(); it.next_ne())
       {
         typename Net_Graph::Arc *a = it.get_current_arc_ne();
-        s << "(" << a->cap << "," << a->flow << ")"
+        s << "(" << net_detail::shown(a->cap) << "," << net_detail::shown(a->flow) << ")"
           << net.get_connected_node(a, it.get_current_node_ne())->get_info();
       }
     return s;
@@ -2177,7 +2193,8 @@ inline void print(const DynList<Parc<Net>> &sp)
       auto a = get<0>(pa);
       auto s = static_cast<typename Net::Node *>(a->src_node);
       auto t = static_cast<typename Net::Node *>(a->tgt_node);
-      std::cout << s->get_info() << "(" << a->flow << "," << a->cap << ")" << t->get_info() << " "
+      std::cout << s->get_info() << "(" << net_detail::shown(a->flow) << ","
+                << net_detail::shown(a->cap) << ")" << t->get_info() << " "
                 << (get<1>(pa) ? "Normal" : "Reduced") << '\n';
     }
 }
