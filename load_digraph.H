@@ -84,8 +84,12 @@
 */
 
 #include <fstream>
+#include <streambuf>
 #include <string>
 #include <string_view>
+#include <typeinfo>
+#include <utility>
+#include <tpl_dynSetTree.H>
 #include <tpl_graph.H>
 #include <generate_graph.H>
 #include <topological_sort.H>
@@ -196,6 +200,44 @@ namespace load_digraph_detail
       line.pop_back();
     return true;
   }
+
+  /** @brief The fields of a row of nodes, also the empty ones: without
+      them, those that follow would take the numbers of others.
+
+      @param[in] row The row.
+      @return The texts between the bars; an empty row has one, empty.
+      @throw bad_alloc If there is not enough memory.
+  */
+  inline DynDlist<std::string> fields_of(const std::string & row)
+  {
+    DynDlist<std::string> fields;
+    size_t start = 0;
+    for (size_t bar = row.find('|'); bar != std::string::npos; bar = row.find('|', start))
+      {
+        fields.append(row.substr(start, bar - start));
+        start = bar + 1;
+      }
+    fields.append(row.substr(start));
+    return fields;
+  }
+
+  /** @brief Checks that a stream was read up to its end.
+
+      @param[in] input The stream, after its last line.
+      @param[in] what What it has.
+      @throw runtime_error If the reading failed, or never began, as that of
+      a file that does not exist or was not opened.
+  */
+  inline void check_the_end(const std::istream & input, const char * what)
+  {
+    // A file that is closed reads as an empty one. A buffer of a class that
+    // derives from that of a file may have the text elsewhere
+    const std::streambuf * buffer = input.rdbuf();
+    const bool closed = buffer != nullptr and typeid(*buffer) == typeid(std::filebuf)
+                        and not static_cast<const std::filebuf *>(buffer)->is_open();
+    ah_runtime_error_if(closed or input.bad() or not input.eof())
+      << "load_digraph(): the " << what << " could not be read to the end";
+  }
 } // namespace load_digraph_detail
 
 /// Minimum expected columns for a node record.
@@ -208,9 +250,9 @@ constexpr size_t MIN_NODE_FIELDS = 7;
 
     The nodes file format:
     - First line is a header (ignored)
-    - Subsequent lines: field1|field2|...|fieldN
+    - Subsequent lines: field1|field2|...|fieldN, where a field may be empty
     - Lines with fewer than MIN_NODE_FIELDS are skipped
-    - field[0] is used as the node ID
+    - field[0] is used as the node ID, which no other node may have
 
     The arcs file format:
     - Each line: source_id target_id (or source_id,target_id)
@@ -222,10 +264,23 @@ constexpr size_t MIN_NODE_FIELDS = 7;
     @note Before 7.11.2, the carriage return of a line of Windows was part
     of its last field: an arc led to a node of its own, `B\r`, and not to
     `B`.
+    @note Before 7.12.1, an empty field was left out, and those after it took
+    the numbers of others; two rows with the same ID gave two nodes, of which
+    only the first one got the arcs; and a stream that failed gave the part
+    that was read, without notice.
 
     @param g The digraph to populate.
     @param nodes_input Input stream for node data.
     @param arcs_input Input stream for arc data.
+
+    @throw domain_error If the ID of a row of nodes is empty, or that of
+    another row or of a node of `g`.
+    @throw runtime_error If a stream could not be read to its end, as that of
+    a file that does not exist or was not opened. If the stream has a mask
+    of exceptions(), its own exception may go out instead.
+    In these cases `g` is as it was.
+    @throw bad_alloc If there is not enough memory. Then `g` may have a part
+    of the nodes and of the arcs.
 
     @ingroup Graphs
 */
@@ -233,27 +288,48 @@ inline void load_digraph(Digrafo & g,
                          std::istream & nodes_input,
                          std::istream & arcs_input)
 {
+  using namespace load_digraph_detail;
+
+  // Everything is read and checked before g changes
+  DynSetTree<std::string> ids;
+  for (auto it = g.get_node_it(); it.has_curr(); it.next_ne())
+    ids.insert(it.get_curr()->get_info().first);
+
   std::string line;
+  read_line(nodes_input, line); // skip the header line, if present
 
-  // Skip header line if present
-  load_digraph_detail::read_line(nodes_input, line);
-
-  while (load_digraph_detail::read_line(nodes_input, line))
+  DynList<Info_Nodo> nodes;
+  while (read_line(nodes_input, line))
     {
-      DynDlist<std::string> fields;
-      split(line, "|", fields);
+      DynDlist<std::string> fields = fields_of(line);
       if (fields.size() < MIN_NODE_FIELDS)
         continue;
-      g.insert_node(Info_Nodo(fields[0], fields));
-    }
 
-  while (load_digraph_detail::read_line(arcs_input, line))
+      const std::string id = fields.get_first();
+      ah_domain_error_if(id.empty()) << "load_digraph(): a row of nodes without ID: " << line;
+      ah_domain_error_if(ids.insert(id) == nullptr) << "load_digraph(): two nodes with the ID " << id;
+      nodes.append(Info_Nodo(id, std::move(fields)));
+    }
+  check_the_end(nodes_input, "nodes");
+
+  DynList<std::pair<std::string, std::string>> arcs;
+  while (read_line(arcs_input, line))
     {
       DynDlist<std::string> nums;
       split(line, " ,", nums);
-      if (nums.size() < 2)
-        continue;
-      g.insert_arc(search_node(g, nums[0]), search_node(g, nums[1]));
+      if (nums.size() >= 2)
+        arcs.append(std::pair(nums[0], nums[1]));
+    }
+  check_the_end(arcs_input, "arcs");
+
+  for (auto it = nodes.get_it(); it.has_curr(); it.next_ne())
+    g.insert_node(it.get_curr());
+
+  for (auto it = arcs.get_it(); it.has_curr(); it.next_ne())
+    {
+      // one after the other: an arc between two new nodes inserts first its source
+      Digrafo::Node * src = search_node(g, it.get_curr().first);
+      g.insert_arc(src, search_node(g, it.get_curr().second));
     }
 }
 
@@ -285,7 +361,7 @@ inline bool with_class = false;
 /// Font size for the DOT output.
 inline size_t font_size = 6;
 
-/// If true, use vertical layout (default).
+/// If true, the arcs go from top to bottom (default); else, from left to right.
 inline bool vertical = true;
 
 /// @}
@@ -317,7 +393,7 @@ inline const std::string & node_field(const Info_Nodo & info, const size_t i)
     - Topological ranking for acyclic graphs
 
     The appearance is controlled by the global configuration variables:
-    with_power, with_nes, only_num, with_class, font_size.
+    with_power, with_nes, only_num, with_class, font_size, vertical.
 
     A node without fields, as load_digraph() creates those that only the
     arcs name, has its id in its label, and nothing else. Before 7.11.2 it
@@ -332,6 +408,8 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
 {
   output << "digraph G {\n"
          << "fontsize = " << std::to_string(font_size) << "\n";
+  if (not vertical)
+    output << "rankdir = LR\n";
 
   for (Node_Iterator<Digrafo> it(g); it.has_curr(); it.next_ne())
     {
