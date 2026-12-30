@@ -1489,9 +1489,17 @@ namespace Aleph
           auto p = it.get_curr();
           if (p == source or p == sink)
             continue;
-          const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
-          if (not (std::abs(in - out) <= Net::node_tolerance(in, out)))
-            return false;
+          if constexpr (net_detail::exact_excess<Flow_Type>)
+            { // the sums of an integer flow may not fit in its type
+              if (not (net_detail::node_excess(net, p) == net_detail::Excess<Flow_Type>{}))
+                return false;
+            }
+          else
+            {
+              const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
+              if (not (std::abs(in - out) <= Net::node_tolerance(in, out)))
+                return false;
+            }
         }
       return true;
     }
@@ -1938,9 +1946,10 @@ namespace Aleph
         }
 
       // Whether the leaving arc goes to its capacity: the entering arc
-      // that leaves goes to the bound to which it moves, which
-      // leaving_goes_lower does not tell for it
+      // that leaves goes to the bound to which it moves; until here,
+      // leaving_goes_lower only broke the ties with it
       const bool to_cap = leaving == entering ? increase_on_entering : not leaving_goes_lower;
+      leaving_goes_lower = not to_cap;
 
       // A cycle that no arc bounds, of arcs without capacity, has no
       // pivot; in Phase II, where it lowers the cost, the program is
@@ -2287,8 +2296,10 @@ namespace Aleph
       build_spanning_tree();
       ran = true;
 
-      // Count initial partial-flow arcs
-      stats.initial_partial_arcs = count_non_tree_partial_arcs();
+      // Count initial partial-flow arcs, in the tree and out of it
+      for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+        if (is_partial_flow(it.get_curr()))
+          ++stats.initial_partial_arcs;
 
       // PHASE I: Establish valid basic feasible solution
       auto phase1_start = std::chrono::high_resolution_clock::now();
@@ -2425,6 +2436,13 @@ namespace Aleph
       size_t forced_pivots = 0;
       bool made_progress = true;
 
+      auto count_forced = [&](const Flow_Type & delta)
+        {
+          ++forced_pivots;
+          if (delta <= flow_tol)  // zero, for an integer flow
+            ++stats.degenerate_pivots;
+        };
+
       while (made_progress)
         {
           made_progress = false;
@@ -2460,7 +2478,7 @@ namespace Aleph
                     }
 
                   pivot_tree(a, leaving, leaving_goes_lower);
-                  ++forced_pivots;
+                  count_forced(delta);
                   made_progress = true;
                   break;
                 }
@@ -2473,7 +2491,7 @@ namespace Aleph
                   if (success and leaving != nullptr and leaving != a)
                     {
                       pivot_tree(a, leaving, leaving_goes_lower);
-                      ++forced_pivots;
+                      count_forced(delta);
                       made_progress = true;
                       break;
                     }
