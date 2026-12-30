@@ -837,6 +837,19 @@ namespace Aleph
     }
 
 
+    // Throws if the cost of one of the paths that were found, which name
+    // names, is a floating one that overflowed: as the weights are finite,
+    // an infinite one
+    template <AlephGraph GT, typename Cost_Type>
+    void check_costs_fit(const Array<Path_State<GT, Cost_Type>> & found, const char * name)
+    {
+      if constexpr (std::is_floating_point_v<Cost_Type>)
+        for (size_t i = 0; i < found.size(); ++i)
+          ah_overflow_error_if(std::isinf(found(i).total_cost))
+            << name << " " << i + 1 << " does not fit in its type";
+    }
+
+
     template <AlephGraph GT, typename Cost_Type>
     Path_State<GT, Cost_Type>
     compose_candidate(const Path_Snapshot<GT, Cost_Type> & base_path,
@@ -1023,7 +1036,8 @@ namespace Aleph
    *  @exception overflow_error If the cost of one of the first k paths
    *                            does not fit in `Distance_Type`. A path
    *                            beyond the first k whose cost does not fit
-   *                            throws nothing.
+   *                            throws nothing. In a floating type, a cost
+   *                            that adds up to infinity does not fit.
    *
    *  @par Complexity
    *  O(k * V * (E + V log V) + k² * V) in the worst case, and the comparison
@@ -1179,6 +1193,8 @@ namespace Aleph
     ah_overflow_error_if(accepted.size() < k and beyond)
       << "yen_k_shortest_paths(): the cost of the path " << accepted.size() + 1
       << " does not fit in its type";
+    k_shortest_paths_detail::check_costs_fit(
+      accepted, "yen_k_shortest_paths(): the cost of the path");
 
     for (const State & state: accepted)
       {
@@ -1221,7 +1237,12 @@ namespace Aleph
    *          does not fit in `Distance_Type`. A walk beyond the first k
    *          whose cost does not fit throws nothing, and so a node whose
    *          distance to `target` does not fit, if no walk that is asked
-   *          goes through it.
+   *          goes through it. In a floating type, a cost that adds up to
+   *          infinity does not fit; next to the largest number this depends
+   *          on the order of the additions. Those of the first path follow
+   *          its arcs; to the cost of a walk that leaves another one, up to
+   *          the arc where it leaves it, the distance from there to
+   *          `target` is added at once.
    *
    *  @par Complexity
    *  O(E + V log V) for the suffix tree. Then the cost of the shortest path
@@ -1335,6 +1356,8 @@ namespace Aleph
     ah_overflow_error_if(accepted.size() < k and beyond)
       << "eppstein_k_shortest_paths(): the cost of the walk " << accepted.size() + 1
       << " does not fit in its type";
+    k_shortest_paths_detail::check_costs_fit(
+      accepted, "eppstein_k_shortest_paths(): the cost of the walk");
 
     for (const State & state: accepted)
       {

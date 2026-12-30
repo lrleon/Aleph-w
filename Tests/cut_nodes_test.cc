@@ -41,6 +41,7 @@
 #include <string>
 #include <tpl_agraph.H>
 #include <tpl_array.H>
+#include <tpl_components.H>
 #include <tpl_cut_nodes.H>
 #include <tpl_dynSetTree.H>
 #include <tpl_graph.H>
@@ -1466,4 +1467,103 @@ TYPED_TEST(CutNodesOfADigraph, AnEmptyOneIsRejectedToo)
     }
   EXPECT_THROW(alg.cut_nodes(nullptr, list), std::domain_error);
   EXPECT_EQ(list.size(), 1u);
+}
+
+namespace
+{
+  // The graph of four nodes whose arcs are the bits of arcs
+  Array<Graph::Node *> graph_of_four(Graph & g, const unsigned arcs)
+  {
+    auto nodes = make_nodes(g, 4);
+    unsigned bit = 0;
+    for (size_t i = 0; i < 4; ++i)
+      for (size_t j = i + 1; j < 4; ++j, ++bit)
+        if (((arcs >> bit) & 1) != 0)
+          g.insert_arc(nodes(i), nodes(j), int(bit));
+    return nodes;
+  }
+
+  // The information of the nodes and of the arcs of a graph, as bits
+  std::string contents(const Graph & g)
+  {
+    unsigned nodes = 0, arcs = 0;
+    g.for_each_node([&nodes] (auto p) { nodes |= 1u << p->get_info(); });
+    g.for_each_arc([&arcs] (auto a) { arcs |= 1u << a->get_info(); });
+    return std::to_string(nodes) + '/' + std::to_string(arcs) + '/' + std::to_string(g.get_num_nodes())
+           + '/' + std::to_string(g.get_num_arcs()) + ' ';
+  }
+
+  // What the copies of the blocks give, after the marks that leave is
+  // given are left: all at once, or color by color
+  template <class Leave>
+  std::string blocks_after(const unsigned arcs, const bool all, Leave leave)
+  {
+    Graph g;
+    const auto nodes = graph_of_four(g, arcs);
+    Compute_Cut_Nodes<Graph> alg(g);
+    DynDlist<Graph::Node *> list;
+    alg.cut_nodes(nodes(0), list);
+    const long colors = alg.paint_subgraphs();
+    std::string got;
+    for (int twice = 0; twice < 2; ++twice)
+      {
+        if (all)
+          {
+            leave(g, nodes);
+            DynDlist<Graph> blocks;
+            Graph cut_graph;
+            DynDlist<Graph::Arc *> cross;
+            alg.compute_blocks(blocks, cut_graph, cross);
+            for (auto it = blocks.get_it(); it.has_curr(); it.next_ne())
+              got += contents(it.get_curr());
+            got += contents(cut_graph);
+          }
+        else
+          for (long color = list.is_empty() ? 0 : 1; color < (list.is_empty() ? 1 : colors); ++color)
+            {
+              leave(g, nodes);
+              Graph sg;
+              try
+                {
+                  alg.map_subgraph(sg, color);
+                }
+              catch (const std::domain_error &) {} // no node has it
+              got += contents(sg);
+            }
+      }
+    return got;
+  }
+}
+
+// The blocks of a graph are the same whatever nodes and arcs another
+// algorithm left with the mark Build_Subtree between the painting and the
+// copy: the nodes with it were in no block. Every graph of four nodes
+TEST(CutNodes, TheBlocksDoNotDependOnTheMarksOfOthers)
+{
+  for (unsigned arcs = 0; arcs < 64; ++arcs)
+    for (const bool all : {false, true})
+      {
+        const auto clean = blocks_after(arcs, all, [] (Graph & g, const auto &)
+                                          {
+                                            g.reset_bit_nodes(Build_Subtree);
+                                            g.reset_bit_arcs(Build_Subtree);
+                                          });
+        for (unsigned marked = 0; marked < 16; ++marked)
+          for (const bool arcs_too : {false, true})
+            EXPECT_EQ(blocks_after(arcs, all, [marked, arcs_too] (Graph & g, const auto & nodes)
+                                     {
+                                       for (size_t i = 0; i < 4; ++i)
+                                         NODE_BITS(nodes(i)).set_bit(Build_Subtree, (marked >> i) & 1);
+                                       g.for_each_arc([arcs_too] (auto a)
+                                                        { ARC_BITS(a).set_bit(Build_Subtree, arcs_too); });
+                                     }), clean) << arcs << ' ' << all << ' ' << marked << ' ' << arcs_too;
+
+        EXPECT_EQ(blocks_after(arcs, all, [] (Graph & g, const auto & nodes)
+                                 {
+                                   g.reset_bit_nodes(Build_Subtree);
+                                   g.reset_bit_arcs(Build_Subtree);
+                                   DynList<Graph::Node *> list;
+                                   Build_Subgraph<Graph>()(g, list, nodes(0));
+                                 }), clean) << arcs << ' ' << all;
+      }
 }

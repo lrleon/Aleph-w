@@ -58,6 +58,7 @@
 # include <vector>
 # include <tpl_agraph.H>
 # include <tpl_dynListQueue.H>
+# include <tpl_dynMapTree.H>
 # include <tpl_dfs_stack.H>
 # include <ah-errors.H>
 
@@ -1153,6 +1154,112 @@ namespace Aleph {
   }
 
 
+  namespace graph_copy_detail
+  {
+    /** @brief The images that a call inserts in the subgraph that it builds.
+     *
+     *  A node that a former call visited maps to its image in the subgraph
+     *  of that one, which may not exist any more: its cookie does not tell
+     *  whether it has an image in this one. If the subgraph is empty at the
+     *  start, only the nodes that this call copies have it, and they are
+     *  marked until the end. The others that an arc reaches get an image
+     *  too, which maps to its node, while the node keeps its map.
+     *
+     *  @tparam GT the type of the graph.
+     */
+    template <AlephGraph GT>
+    class Subgraph_Images
+    {
+      using Node = typename GT::Node;
+
+      GT & sg;
+      const bool was_empty;
+
+      // Some of the nodes that this call copies, in less than 1 KiB: a
+      // larger request makes glibc merge its free blocks, which are many
+      static constexpr size_t Block_Size = 120;
+      struct Block
+      {
+        size_t count = 0;
+        Node * nodes[Block_Size] = {};
+      };
+      DynList<Block> marked; // the nodes with the mark
+
+      DynMapTree<Node *, Node *> others; // of the nodes that keep their map
+
+    public:
+      /** @brief For a subgraph that is going to be built.
+       *  @param[in] subgraph where, before anything is inserted. */
+      explicit Subgraph_Images(GT & subgraph)
+        : sg(subgraph), was_empty(subgraph.get_num_nodes() == 0) {}
+
+      Subgraph_Images(const Subgraph_Images &) = delete;
+      Subgraph_Images & operator=(const Subgraph_Images &) = delete;
+
+      /// Clears the marks.
+      ~Subgraph_Images()
+      {
+        for (auto it = marked.get_it(); it.has_curr(); it.next_ne())
+          for (size_t i = 0; i < it.get_curr_ne().count; ++i)
+            NODE_BITS(it.get_curr_ne().nodes[i]).copied_now = 0;
+      }
+
+      /** @brief Inserts the image of a node that was not visited, and maps
+       *  them. What the node had in its cookie, maybe of another algorithm,
+       *  is lost.
+       *  @param[in] p the node, of the original graph.
+       *  @return its image.
+       *  @throw bad_alloc If there is not enough memory. */
+      [[gnu::always_inline]] Node * insert(Node * p)
+      {
+        if (was_empty)
+          mark(p); // first, as it may throw
+        Node * image = insert_copy_of_node(sg, p);
+        NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
+        GT::map_nodes(p, image);
+        return image;
+      }
+
+      /** @brief The image of a node that was visited, which is inserted if
+       *  the node has none.
+       *  @param[in] p the node, of the original graph.
+       *  @return its image. If the subgraph had nodes at the start, it is
+       *  the node to which `p` maps.
+       *  @throw bad_alloc If there is not enough memory. */
+      [[gnu::always_inline]] Node * of(Node * p)
+      {
+        Node * image = mapped_node<GT>(p);
+        if (image == nullptr) // a visit that only made a list marked it
+          return insert(p);
+
+        return was_empty and not NODE_BITS(p).copied_now ? of_another(p) : image;
+      }
+
+    private:
+      void mark(Node * p)
+      {
+        if (marked.is_empty() or marked.get_last_ne().count == Block_Size)
+          marked.append(Block());
+        auto & block = marked.get_last_ne();
+        block.nodes[block.count++] = p;
+        NODE_BITS(p).copied_now = 1;
+      }
+
+      // The image here of a node that maps to another graph
+      Node * of_another(Node * p)
+      {
+        if (auto pair = others.search(p); pair != nullptr)
+          return pair->second;
+
+        Node * image = insert_copy_of_node(sg, p);
+        NODE_COOKIE(image) = p;
+        others.insert(p, image);
+        return image;
+      }
+    };
+  } // namespace graph_copy_detail
+
+
   /** @brief Build a mapped subgraph from a starting node.
    *
    * Traverses `g` in depth-first order starting at `g_src`, copying every
@@ -1169,6 +1276,15 @@ namespace Aleph {
    *       not `nullptr`, is taken for its image; its arcs are not copied
    *       again, and neither is an arc that has the mark. Reset the marks
    *       before the first call.
+   * @note In a digraph, two calls can reach the same node. If `sg` is empty
+   *       on entry, a node that a former call visited gets an image in `sg`
+   *       too if an arc that this call copies reaches it. The image maps to
+   *       the node, which still maps to that of the former call, and its
+   *       arcs stay where they were copied. To have in each destination all
+   *       that its starting node reaches, reset the marks before each call.
+   *       If `sg` has nodes on entry, the images are taken for its own, so
+   *       that several calls can build a single subgraph: only if every
+   *       call since the marks were reset built that one.
    *
    * @param[in] g Original graph.
    * @param[out] sg Destination graph (expected to be initially empty).
@@ -1200,16 +1316,6 @@ namespace Aleph {
       [[gnu::always_inline]] ALEPH_FLATTEN
       void next_arc() noexcept(noexcept(it.next_ne())) { it.next_ne(); }
 
-      // Inserts in sg the image of p, which has none, and maps them. The
-      // cookie of p is its image only if p has the mark of the visit:
-      // another algorithm may have left something in it
-      [[gnu::always_inline]] static void insert_image(GT & sgr, typename GT::Node * p)
-      {
-        typename GT::Node * sg_p = insert_copy_of_node(sgr, p);
-        NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
-        GT::map_nodes(p, sg_p);
-      }
-
       // Marks p, which has its image, counts it and gives its frame
       [[gnu::always_inline]] static Frame
       visit(const GT & gr, typename GT::Node * p, size_t & count)
@@ -1223,7 +1329,8 @@ namespace Aleph {
       // up to one whose target was not visited, which it gives, with the
       // iterator on that arc; nullptr when the arcs are done. Once every
       // node is visited, the arcs that are left still go into sg.
-      [[gnu::always_inline]] typename GT::Node * next_to_visit(GT & sgr)
+      [[gnu::always_inline]]
+      typename GT::Node * next_to_visit(GT & sgr, graph_copy_detail::Subgraph_Images<GT> & images)
       {
         for (; it.has_curr(); next_arc())
           {
@@ -1235,13 +1342,10 @@ namespace Aleph {
             // store that could change the iterator
             auto g_tgt  = it.get_tgt_node_ne();
             ARC_BITS(arc).set_bit(Build_Subtree, true);
-            // a visit that only made a list marks a node without an image:
-            // it gets one, but is not visited again
+            // a visited node may get an image, but is not visited again. The
+            // cookie of another one is not read: it may be of an algorithm
             const bool visited = IS_NODE_VISITED(g_tgt, Build_Subtree);
-            if (not visited or mapped_node<GT>(g_tgt) == nullptr)
-              insert_image(sgr, g_tgt);
-
-            auto sg_tgt = mapped_node<GT>(g_tgt);
+            auto sg_tgt = visited ? images.of(g_tgt) : images.insert(g_tgt);
             auto sg_arc = sgr.insert_arc(sg_src, sg_tgt, arc->get_info());
             ARC_COOKIE(arc) = nullptr; // else map_arcs() would compose with it
             GT::map_arcs(arc, sg_arc);
@@ -1259,12 +1363,13 @@ namespace Aleph {
     // here until it visits a node; then it waits in frames, where it goes
     // on when it comes back.
     Dfs_Stack<Frame> frames;
+    graph_copy_detail::Subgraph_Images<GT> images(sg);
     NODE_BITS(g_src).set_bit(Build_Subtree, true); // before its map_nodes(), as always
-    Frame::insert_image(sg, g_src);
+    (void) images.insert(g_src);
     Frame here = Frame::visit(g, g_src, node_count);
     while (true)
       {
-        if (auto g_tgt = here.next_to_visit(sg))
+        if (auto g_tgt = here.next_to_visit(sg, images))
           { // the iterator stays on the arc to g_tgt, as in a recursion
             frames.push(std::move(here));
             here = Frame::visit(g, g_tgt, node_count);
@@ -1278,7 +1383,7 @@ namespace Aleph {
 
             Frame & f = frames.top();
             f.next_arc(); // past the arc to the node that was visited
-            if (auto g_tgt = f.next_to_visit(sg))
+            if (auto g_tgt = f.next_to_visit(sg, images))
               {
                 here = Frame::visit(g, g_tgt, node_count);
                 break;

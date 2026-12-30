@@ -48,10 +48,16 @@
  */
 
 #include <gtest/gtest.h>
+#include "allocation_failure.H"
+#include <bit>
+#include <optional>
+#include <string>
 #include <tpl_components.H>
 #include <tpl_graph.H>
 #include <tpl_sgraph.H>
 #include <tpl_agraph.H>
+#include <tpl_dynSetTree.H>
+#include <tpl_graph_utils.H>
 
 using namespace Aleph;
 
@@ -668,6 +674,303 @@ TYPED_TEST(ComponentsUndirectedGraphs, EmptyGraphIsConnected)
   Unconnected_Components<Graph> cc;
   
   EXPECT_TRUE(cc.is_connected(g));
+}
+
+namespace
+{
+  // The digraph of n nodes whose arc from i to j is the bit n*i + j of arcs
+  template <class Graph>
+  DynArray<typename Graph::Node *> build_digraph(Graph & g, const unsigned n, const unsigned long arcs)
+  {
+    DynArray<typename Graph::Node *> nodes;
+    for (unsigned i = 0; i < n; ++i)
+      nodes.append(g.insert_node(int(i)));
+    for (unsigned i = 0; i < n; ++i)
+      for (unsigned j = 0; j < n; ++j)
+        if (((arcs >> (n*i + j)) & 1) != 0)
+          g.insert_arc(nodes(i), nodes(j), int(n*i + j));
+    g.reset_nodes();
+    g.reset_arcs();
+    return nodes;
+  }
+
+  // Adds to visited the nodes that start reaches without going through one
+  // visited before, as a build visits them
+  void visit(const unsigned n, const unsigned long arcs, const unsigned start, unsigned & visited)
+  {
+    if (((visited >> start) & 1) != 0)
+      return;
+    visited |= 1u << start;
+    for (unsigned j = 0; j < n; ++j)
+      if (((arcs >> (n*start + j)) & 1) != 0)
+        visit(n, arcs, j, visited);
+  }
+
+  // Checks sg against the nodes that a build visited: it has their arcs,
+  // the nodes at both ends, and nothing else, each with a map to the
+  // original, and from it if the build visited it. maps has the maps of the
+  // others, which stay
+  template <class Graph>
+  void expect_subgraph(const DynArray<typename Graph::Node *> & nodes, const Graph & sg, const unsigned n,
+                       const unsigned long arcs, const unsigned visited, const std::string & what,
+                       const Array<void *> & maps = Array<void *>())
+  {
+    unsigned with_image = visited;
+    unsigned long copied = 0;
+    for (unsigned i = 0; i < n; ++i)
+      for (unsigned j = 0; j < n; ++j)
+        if (((visited >> i) & 1) != 0 and ((arcs >> (n*i + j)) & 1) != 0)
+          {
+            with_image |= 1u << j;
+            copied |= 1ul << (n*i + j);
+          }
+
+    DynSetTree<const void *> own;
+    unsigned got_nodes = 0;
+    for (typename Graph::Node_Iterator it(sg); it.has_curr(); it.next_ne())
+      {
+        auto q = it.get_curr();
+        const int i = q->get_info();
+        own.insert(q);
+        EXPECT_EQ((got_nodes >> i) & 1, 0u) << what << ": two images of " << i;
+        got_nodes |= 1u << i;
+        EXPECT_EQ(NODE_COOKIE(q), nodes(i)) << what;
+        EXPECT_EQ(NODE_COOKIE(nodes(i)), ((visited >> i) & 1) != 0 ? q : maps(i)) << what;
+      }
+    for (unsigned i = 0; i < n; ++i)
+      EXPECT_FALSE(NODE_BITS(nodes(i)).copied_now) << what << ": a mark that stays";
+    EXPECT_EQ(got_nodes, with_image) << what;
+
+    unsigned long got_arcs = 0;
+    for (typename Graph::Arc_Iterator it(sg); it.has_curr(); it.next_ne())
+      {
+        auto a = it.get_curr();
+        auto src = sg.get_src_node(a), tgt = sg.get_tgt_node(a);
+        ASSERT_TRUE(own.contains(src) and own.contains(tgt)) << what << ": an end in another graph";
+        EXPECT_EQ(a->get_info(), int(n)*src->get_info() + tgt->get_info()) << what;
+        got_arcs |= 1ul << a->get_info();
+      }
+    EXPECT_EQ(got_arcs, copied) << what;
+    EXPECT_EQ(sg.get_num_arcs(), size_t(std::popcount(copied))) << what;
+  }
+
+  // Builds the subgraph of g from p in sg, by the function or by the class
+  template <class Graph>
+  void build(const bool by_class, const Graph & g, Graph & sg, typename Graph::Node * p, size_t & count)
+  {
+    by_class ? Build_Subgraph<Graph>()(g, sg, p) : build_subgraph(g, sg, p, count);
+  }
+}
+
+// Two builds of a digraph that reach the same node: an arc of the second
+// one kept its target in the subgraph of the first, or in freed memory if
+// that one was gone. Every digraph of three nodes, and every pair of starts
+TYPED_TEST(ComponentsDigraphs, TwoBuildsInTwoSubgraphs)
+{
+  using Graph = TypeParam;
+  constexpr unsigned n = 3;
+  for (const bool by_class : {false, true})
+    for (const bool first_dies : {false, true})
+      for (unsigned long arcs = 0; arcs < (1ul << n*n); ++arcs)
+        for (unsigned a = 0; a < n; ++a)
+          for (unsigned b = 0; b < n; ++b)
+            {
+              Graph g;
+              const auto nodes = build_digraph(g, n, arcs);
+              const std::string what = std::to_string(arcs) + ' ' + std::to_string(a) + std::to_string(b);
+              unsigned before = 0;
+              visit(n, arcs, a, before);
+              unsigned after = before;
+              visit(n, arcs, b, after);
+
+              size_t count = 0;
+              std::optional<Graph> first(std::in_place);
+              build(by_class, g, *first, nodes(a), count);
+              expect_subgraph(nodes, *first, n, arcs, before, what);
+              Array<void *> maps;
+              for (unsigned i = 0; i < n; ++i)
+                maps.append(NODE_COOKIE(nodes(i)));
+              if (first_dies)
+                first.reset();
+
+              Graph second;
+              build(by_class, g, second, nodes(b), count);
+              expect_subgraph(nodes, second, n, arcs, after & ~before, what, maps);
+              if (not by_class)
+                {
+                  EXPECT_EQ(count, size_t(std::popcount(after))) << what;
+                }
+              if (this->HasFatalFailure())
+                return;
+            }
+}
+
+// A build in a second subgraph leaves the maps to the first one, where
+// another build goes on
+TYPED_TEST(ComponentsDigraphs, ABuildInAnotherSubgraphBetweenTwo)
+{
+  using Graph = TypeParam;
+  for (const bool by_class : {false, true})
+    {
+      Graph g, first, second;
+      const auto nodes = build_digraph(g, 3, 0b001'001'000); // 1 -> 0 and 2 -> 0
+      size_t count = 0;
+      build(by_class, g, first, nodes(0), count);
+      build(by_class, g, second, nodes(1), count);
+      build(by_class, g, first, nodes(2), count);
+      expect_subgraph(nodes, first, 3, 0b001'000'000, 0b101, "the first one");
+      EXPECT_EQ(second.get_num_nodes(), 2u);
+      ASSERT_EQ(second.get_num_arcs(), 1u);
+      EXPECT_EQ(second.get_tgt_node(second.get_first_arc())->get_info(), 0);
+      EXPECT_NE(second.get_tgt_node(second.get_first_arc()), NODE_COOKIE(nodes(0)));
+    }
+}
+
+namespace
+{
+  // A graph of a user whose iterator of nodes goes nowhere
+  using Plain_Digraph = List_Digraph<Graph_Node<int>, Graph_Arc<int>>;
+
+  struct Graph_Without_Walk : Plain_Digraph
+  {
+    struct Node_Iterator : Plain_Digraph::Node_Iterator
+    {
+      using Plain_Digraph::Node_Iterator::Node_Iterator;
+      Node * get_curr() const = delete;
+      Node * get_curr_ne() const = delete;
+      void next() = delete;
+      void next_ne() = delete;
+    };
+  };
+
+  // Two builds that reach the same node, with the function and the class
+  template <class Graph>
+  void expect_two_builds()
+  {
+    for (const bool by_class : {false, true})
+      {
+        Graph g, first, second;
+        auto x = g.insert_node(0), y = g.insert_node(1);
+        g.insert_arc(y, x, 7);
+        size_t count = 0;
+        build(by_class, g, first, x, count);
+        build(by_class, g, second, y, count);
+        EXPECT_EQ(first.get_num_nodes(), 1u);
+        EXPECT_EQ(second.get_num_nodes(), 2u);
+        EXPECT_EQ(second.get_num_arcs(), 1u);
+        EXPECT_FALSE(NODE_BITS(x).copied_now or NODE_BITS(y).copied_now);
+      }
+  }
+}
+
+// A build does not go through the nodes of a graph with its iterator, which
+// one of the user may have without all its functions, or with one that throws
+TEST(ComponentsUserGraph, ABuildUsesNoIteratorOfNodes)
+{
+  expect_two_builds<Graph_Without_Walk>();
+}
+
+// No node keeps the mark of a build, of however many nodes it is: they are
+// kept in blocks of 120. A node that has it gets no image in the next build
+TYPED_TEST(ComponentsDigraphs, TheMarksOfALongPathGoAway)
+{
+  using Graph = TypeParam;
+  for (const bool by_class : {false, true})
+    for (const size_t n : {1u, 119u, 120u, 121u, 240u, 241u, 500u})
+      {
+        Graph g;
+        Array<typename Graph::Node *> nodes;
+        for (size_t i = 0; i < n; ++i)
+          nodes.append(g.insert_node(int(i)));
+        for (size_t i = 1; i < n; ++i)
+          g.insert_arc(nodes(i - 1), nodes(i), int(i));
+        Graph first, second;
+        size_t count = 0;
+        build(by_class, g, first, nodes(0), count);
+        EXPECT_EQ(first.get_num_nodes(), n);
+        size_t marked = 0;
+        for (size_t i = 0; i < n; ++i)
+          marked += NODE_BITS(nodes(i)).copied_now;
+        EXPECT_EQ(marked, 0u) << n;
+
+        auto last = g.insert_node(int(n)); // reaches all those of the first build, by one arc
+        g.insert_arc(last, nodes(n - 1), int(n));
+        build(by_class, g, second, last, count);
+        EXPECT_EQ(second.get_num_nodes(), 2u) << n;
+        EXPECT_NE(second.get_tgt_node(second.get_first_arc()), NODE_COOKIE(nodes(n - 1))) << n;
+      }
+}
+
+// Several builds in a single subgraph share the images of the nodes
+TYPED_TEST(ComponentsDigraphs, TwoBuildsInOneSubgraph)
+{
+  using Graph = TypeParam;
+  constexpr unsigned n = 3;
+  for (const bool by_class : {false, true})
+    for (unsigned long arcs = 0; arcs < (1ul << n*n); ++arcs)
+      for (unsigned a = 0; a < n; ++a)
+        for (unsigned b = 0; b < n; ++b)
+          {
+            Graph g, both;
+            const auto nodes = build_digraph(g, n, arcs);
+            unsigned visited = 0;
+            visit(n, arcs, a, visited);
+            visit(n, arcs, b, visited);
+            size_t count = 0;
+            build(by_class, g, both, nodes(a), count);
+            build(by_class, g, both, nodes(b), count);
+            expect_subgraph(nodes, both, n, arcs, visited,
+                            std::to_string(arcs) + ' ' + std::to_string(a) + std::to_string(b));
+            if (this->HasFatalFailure())
+              return;
+          }
+}
+
+// A build without memory at any point leaves a map between each node that
+// got its image and that image, and no other cookie changed
+TYPED_TEST(ComponentsDigraphs, ABuildWithoutMemoryLeavesTheMap)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  using Graph = TypeParam;
+  constexpr unsigned n = 4;
+  for (const bool by_class : {false, true})
+    {
+      size_t failures = 0;
+      for (bool thrown = true; thrown; )
+        {
+          Graph g, sg;
+          const auto nodes = build_digraph(g, n, 0xffff);
+          int mark = 0;
+          for (unsigned i = 0; i < n; ++i)
+            NODE_COOKIE(nodes(i)) = &mark;
+          size_t count = 0;
+          thrown = false;
+          try
+            {
+              const Fail_At fail(failures + 1);
+              build(by_class, g, sg, nodes(0), count);
+            }
+          catch (const std::bad_alloc &)
+            {
+              thrown = true;
+              ++failures;
+            }
+          DynSetTree<const void *> images;
+          for (typename Graph::Node_Iterator it(sg); it.has_curr(); it.next_ne())
+            {
+              images.insert(it.get_curr());
+              EXPECT_EQ(NODE_COOKIE(it.get_curr()), nodes(it.get_curr()->get_info())) << failures;
+            }
+          for (unsigned i = 0; i < n; ++i)
+            {
+              EXPECT_TRUE(NODE_COOKIE(nodes(i)) == &mark or images.contains(NODE_COOKIE(nodes(i)))) << failures;
+              EXPECT_FALSE(NODE_BITS(nodes(i)).copied_now) << failures;
+            }
+          EXPECT_EQ(images.size(), sg.get_num_nodes());
+        }
+      EXPECT_GE(failures, n);
+    }
 }
 
 // Main
