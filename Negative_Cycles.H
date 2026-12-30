@@ -1084,64 +1084,9 @@ namespace Aleph
       const size_t m = ig.arcs.size();
       const Array<size_t> & start = adj.start;
 
-      // Iterative Tarjan: `next(v)` is the position of the next arc of v to examine.
-      Array<size_t> order(n, unset);
-      Array<size_t> low(n, 0);
-      Array<size_t> comp(n, unset);
-      Array<size_t> next(n, 0);
-      Array<bool> on_stack(n, false);
-      Array<size_t> scc_stack;
-      Array<size_t> frames;
-      size_t counter = 0;
-      size_t components = 0;
-
-      for (size_t root = 0; root < n; ++root)
-        {
-          if (order(root) != unset)
-            continue;
-
-          order(root) = low(root) = counter++;
-          next(root) = start(root);
-          scc_stack.append(root);
-          on_stack(root) = true;
-          frames.append(root);
-
-          while (not frames.is_empty())
-            {
-              const size_t v = frames.get_last();
-              if (next(v) < start(v + 1))
-                {
-                  const size_t w = adj.tgt(next(v)++);
-                  if (order(w) == unset)
-                    {
-                      order(w) = low(w) = counter++;
-                      next(w) = start(w);
-                      scc_stack.append(w);
-                      on_stack(w) = true;
-                      frames.append(w);
-                    }
-                  else if (on_stack(w) and order(w) < low(v))
-                    low(v) = order(w);
-                  continue;
-                }
-
-              if (low(v) == order(v))
-                {
-                  for (size_t x = unset; x != v; )
-                    {
-                      x = scc_stack.get_last();
-                      (void) scc_stack.remove_last();
-                      on_stack(x) = false;
-                      comp(x) = components;
-                    }
-                  ++components;
-                }
-
-              (void) frames.remove_last();
-              if (not frames.is_empty() and low(v) < low(frames.get_last()))
-                low(frames.get_last()) = low(v);
-            }
-        }
+      const auto comp = shortest_path_detail::strong_components(
+        n, [&start](const size_t v) { return start(v); }, [&start](const size_t v) { return start(v + 1); },
+        [&adj](size_t, const size_t pos) { return adj.tgt(pos); });
 
       Array<size_t> new_id(n, unset);
       size_t kept = 0;

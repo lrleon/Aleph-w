@@ -170,6 +170,88 @@ struct Beyond_Max_Error : std::overflow_error
   using std::overflow_error::overflow_error;
 };
 
+/** @brief Strongly connected components of a digraph given by positions.
+ *
+ *  An iterative Tarjan scan: it touches no graph, neither its cookies nor
+ *  its bits, and its depth does not depend on the digraph. The nodes are
+ *  the positions `0 .. n - 1`; the arcs of `v`, all those that leave it or
+ *  all those that enter it, are the positions `first(v) .. last(v) - 1`,
+ *  and `other(v, pos)` is the node at the other end of the arc `pos`.
+ *
+ *  @param[in] n Number of nodes.
+ *  @param[in] first Position of the first arc of a node.
+ *  @param[in] last Position after the last arc of a node.
+ *  @param[in] other Node at the other end of an arc.
+ *  @return The component of each node, numbered from 0.
+ *  @throw std::bad_alloc If there is not enough memory.
+ *  @note O(V + E) time, O(V) space.
+ */
+template <class First, class Last, class Other>
+[[nodiscard]] Array<size_t> strong_components(const size_t n, const First first, const Last last,
+                                              const Other other)
+{
+  constexpr size_t unset = std::numeric_limits<size_t>::max();
+  Array<size_t> order(n, unset);
+  Array<size_t> low(n, 0);
+  Array<size_t> comp(n, unset);
+  Array<size_t> next(n, 0); // the position of the next arc of a node to examine
+  Array<bool> on_stack(n, false);
+  Array<size_t> scc_stack;
+  Array<size_t> frames;
+  size_t counter = 0;
+  size_t components = 0;
+
+  for (size_t root = 0; root < n; ++root)
+    {
+      if (order(root) != unset)
+        continue;
+
+      order(root) = low(root) = counter++;
+      next(root) = first(root);
+      scc_stack.append(root);
+      on_stack(root) = true;
+      frames.append(root);
+
+      while (not frames.is_empty())
+        {
+          const size_t v = frames.get_last();
+          if (next(v) < last(v))
+            {
+              const size_t w = other(v, next(v)++);
+              if (order(w) == unset)
+                {
+                  order(w) = low(w) = counter++;
+                  next(w) = first(w);
+                  scc_stack.append(w);
+                  on_stack(w) = true;
+                  frames.append(w);
+                }
+              else if (on_stack(w) and order(w) < low(v))
+                low(v) = order(w);
+              continue;
+            }
+
+          if (low(v) == order(v))
+            {
+              for (size_t x = unset; x != v; )
+                {
+                  x = scc_stack.get_last();
+                  (void) scc_stack.remove_last();
+                  on_stack(x) = false;
+                  comp(x) = components;
+                }
+              ++components;
+            }
+
+          (void) frames.remove_last();
+          if (not frames.is_empty() and low(v) < low(frames.get_last()))
+            low(frames.get_last()) = low(v);
+        }
+    }
+
+  return comp;
+}
+
 } // namespace shortest_path_detail
 
 

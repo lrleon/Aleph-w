@@ -172,6 +172,51 @@ void validate_finite_accumulator(const Cost_Type &value, const char *context)
     ah_domain_error_if(not std::isfinite(value)) << context;
 }
 
+/** @brief Takes out of the incoming lists the arcs that lie on no cycle.
+ *
+ *  An arc lies on a cycle if and only if both ends are in the same strongly
+ *  connected component. The others change no mean, but the table of
+ *  floating sums adds them to those of the cycles that they lead to: beside
+ *  a weight of -2^24, one of -1 is lost in a `float`.
+ *
+ *  If a walk of as many arcs as nodes, all of them on cycles, may cost half
+ *  of what the type holds or more, no arc is taken out: one of the others
+ *  may be what keeps the sums of the table, which round, finite.
+ *
+ *  @param[in,out] incoming One list per node position, whose arcs keep
+ *                 their order.
+ *  @throws std::bad_alloc If there is not enough memory.
+ *  @note O(V + E).
+ */
+template <AlephGraph GT, typename Cost_Type>
+void keep_arcs_on_cycles(Array<Array<Incoming_Arc<GT, Cost_Type>>> &incoming)
+{
+  const auto comp = shortest_path_detail::strong_components(
+    incoming.size(), [](size_t) { return size_t{0}; },
+    [&incoming](const size_t v) { return incoming(v).size(); },
+    [&incoming](const size_t v, const size_t pos) { return incoming(v)(pos).src_idx; });
+
+  Cost_Type largest = 0;
+  for (size_t v = 0; v < incoming.size(); ++v)
+    for (size_t pos = 0; pos < incoming(v).size(); ++pos)
+      if (const auto &in = incoming(v)(pos); comp(in.src_idx) == comp(v))
+        largest = std::max(largest, std::abs(in.weight));
+  constexpr Cost_Type half = std::numeric_limits<Cost_Type>::max() / 2;
+  if (largest > 0 and largest >= half / static_cast<Cost_Type>(incoming.size()))
+    return;
+
+  for (size_t v = 0; v < incoming.size(); ++v)
+    {
+      auto &arcs = incoming(v);
+      size_t kept = 0;
+      for (size_t pos = 0; pos < arcs.size(); ++pos)
+        if (comp(arcs(pos).src_idx) == comp(v))
+          arcs(kept++) = arcs(pos);
+      while (arcs.size() > kept)
+        (void) arcs.remove_last();
+    }
+}
+
 /** @brief Build the incoming lists of the arcs of `g` accepted by `sa`,
  *         in arc-iteration order, reading each weight once.
  *
@@ -223,6 +268,8 @@ Array<Array<Incoming_Arc<GT, typename Distance::Distance_Type>>> incoming_lists(
       incoming[tgt_idx].append(Incoming{src_idx, arc, w});
     }
 
+  if constexpr (std::is_floating_point_v<Cost_Type>)
+    keep_arcs_on_cycles(incoming);
   return incoming;
 }
 
@@ -940,6 +987,11 @@ Karp_Answer<GT, Cost_Type> karp_solve(const Array<Array<Incoming_Arc<GT, Cost_Ty
  *    arithmetic every one of them has the minimum mean; with floating-point
  *    costs the reported one attains `minimum_mean` up to rounding, and its
  *    `cycle_total_cost` is the sum of its weights in arc order.
+ *  - With floating-point costs, each sum of the table rounds in their type:
+ *    `minimum_mean` can be off by some units in the last place of the
+ *    largest sum, which is all of it if the large weights cancel out and
+ *    leave a small mean: 2^24 - 2^24 - 1 can be 0 in `float`. For the mean
+ *    of the witness, divide `cycle_total_cost` by `cycle_length`.
  *
  *  @tparam GT Directed Aleph graph type.
  *  @tparam Distance Arc cost accessor (`Distance::Distance_Type` required).
