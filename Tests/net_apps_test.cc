@@ -25,6 +25,7 @@
 #include <net_apps.H>
 #include <tpl_array.H>
 #include <tpl_dynMapTree.H>
+#include <tpl_netcost.H>
 
 using namespace Aleph;
 
@@ -2249,4 +2250,114 @@ TEST_F(CirculationTest, TheJudgmentWithoutMemoryKeepsTheNetwork)
     }
   EXPECT_GT(throws, 2u);
 #endif
+}
+
+namespace
+{
+  // A circulation at random on n nodes, with the same demands and lower
+  // bounds on a network with costs and on one without them
+  template <class F>
+  size_t circulations_with_costs(const int rounds)
+  {
+    using Plain = Net_Graph<Net_Node<Empty_Class>, Net_Arc<Empty_Class, F>>;
+    using Cost = Net_Cost_Graph<Net_Cost_Node<Empty_Class>, Net_Cost_Arc<Empty_Class, F>>;
+    std::mt19937 rng(77);
+    size_t feasible = 0;
+    for (int round = 0; round < rounds; ++round)
+      {
+        const size_t n = 2 + rng()%3;
+        Plain plain;
+        Cost cost;
+        Array<typename Plain::Node *> p;
+        Array<typename Cost::Node *> c;
+        DynMapTree<const void *, F> demand, lower, price;
+        F rest = 0;
+        for (size_t i = 0; i < n; ++i)
+          {
+            p.append(plain.insert_node());
+            c.append(cost.insert_node());
+            const F d = i + 1 < n ? F(int(rng()%5) - 2) : F(-rest);
+            rest += d;
+            demand[p(i)] = demand[c(i)] = d;
+          }
+        Array<typename Plain::Arc *> pa;
+        Array<typename Cost::Arc *> ca;
+        for (size_t i = 0; i < n; ++i)
+          for (size_t j = 0; j < n; ++j)
+            if (i != j and rng()%3 != 0)
+              {
+                const F cap = F(rng()%5), low = F(rng()%2);
+                pa.append(plain.insert_arc(p(i), p(j), cap));
+                ca.append(cost.insert_arc(c(i), c(j), cap, F(rng()%7)));
+                lower[pa.get_last()] = lower[ca.get_last()] = low;
+                price[ca.get_last()] = ca.get_last()->cost;
+              }
+        const auto get_demand = [&] (auto * v) { return demand.find(v); };
+        const auto get_lower = [&] (auto * a) { return lower.find(a); };
+        const auto expected = solve_circulation(plain, get_demand, get_lower);
+        const auto result = solve_circulation(cost, get_demand, get_lower);
+        EXPECT_EQ(result.feasible, expected.feasible) << round;
+        EXPECT_EQ(cost.vsize(), n) << round;
+        EXPECT_EQ(cost.esize(), ca.size()) << round;
+        for (size_t i = 0; i < ca.size(); ++i)
+          EXPECT_EQ(ca(i)->cost, price.find(ca(i))) << round;
+        if (not result.feasible)
+          continue;
+
+        ++feasible;
+        for (size_t v = 0; v < n; ++v)
+          {
+            F net_in = 0;
+            for (auto a : ca)
+              {
+                if (cost.get_tgt_node(a) == c(v))
+                  net_in += result.flow.find(a);
+                if (cost.get_src_node(a) == c(v))
+                  net_in -= result.flow.find(a);
+              }
+            EXPECT_EQ(net_in, demand.find(c(v))) << round;
+          }
+        for (auto a : ca)
+          {
+            EXPECT_GE(result.flow.find(a), lower.find(a)) << round;
+            EXPECT_LE(result.flow.find(a), a->cap) << round;
+          }
+      }
+    return feasible;
+  }
+}
+
+namespace
+{
+  // A network of a user whose insert_arc() of three arguments takes the
+  // capacity as it comes, and that has none of four
+  struct Net_Of_A_User : Net_Graph<Net_Node<int>, Net_Arc<Empty_Class, int>>
+  {
+    using Base = Net_Graph<Net_Node<int>, Net_Arc<Empty_Class, int>>;
+    Arc * insert_arc(Node * s, Node * t, int & cap) { return Base::insert_arc(s, t, cap); }
+    Arc * insert_arc(Node * s, Node * t, int && cap) { return Base::insert_arc(s, t, cap); }
+  };
+}
+
+TEST_F(CirculationTest, ANetworkWithAnInsertionOfItsOwn)
+{
+  Net_Of_A_User net;
+  auto s = net.insert_node(-2), t = net.insert_node(2);
+  auto arc = net.insert_arc(s, t, 3);
+  const auto result = solve_circulation(net, [] (auto p) { return p->get_info(); }, [] (auto) { return 1; });
+  EXPECT_TRUE(result.feasible);
+  EXPECT_EQ(result.flow.find(arc), 2);
+  EXPECT_EQ(net.vsize(), 2u);
+  EXPECT_EQ(net.esize(), 1u);
+}
+
+// solve_circulation() takes a network with costs, and gives what it gives
+// for the same network without them
+TEST_F(CirculationTest, ANetworkWithCosts)
+{
+  for (const size_t feasible : {circulations_with_costs<int>(500), circulations_with_costs<double>(500)})
+    {
+      EXPECT_GT(feasible, 50u);
+      EXPECT_LT(feasible, 450u);
+    }
 }

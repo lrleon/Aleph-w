@@ -485,9 +485,9 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
       // that gives it, from the super-source
       for (size_t i = 0; i < adjusted.size(); ++i)
         if (auto &v = adjusted(i); v.demand > Flow_Type{0})
-          v.arc = net.insert_arc(v.node, super_sink, v.demand);
+          v.arc = net_detail::insert_free_arc(net, v.node, super_sink, v.demand);
         else if (v.demand < Flow_Type{0})
-          v.arc = net.insert_arc(super_source, v.node, -v.demand);
+          v.arc = net_detail::insert_free_arc(net, super_source, v.node, Flow_Type(-v.demand));
 
       // The other sources and sinks, through arcs of capacity 0, so that
       // the network has one source and one sink
@@ -499,9 +499,9 @@ CirculationResult<typename Net::Flow_Type> solve_circulation(Net &net, GetDemand
         if (it.get_curr() != super_sink)
           sinks.append(it.get_curr());
       for (Node *v : sources)
-        net.insert_arc(super_source, v, Flow_Type{0});
+        net_detail::insert_free_arc(net, super_source, v, Flow_Type{0});
       for (Node *v : sinks)
-        net.insert_arc(v, super_sink, Flow_Type{0});
+        net_detail::insert_free_arc(net, v, super_sink, Flow_Type{0});
 
       for (auto it = original_arcs.get_it(); it.has_curr(); it.next_ne())
         {

@@ -343,9 +343,27 @@ namespace Aleph
   };
 
 
+  namespace net_detail
+  {
+    /// What a residual arc of a floating flow has left: if it is a mirror,
+    /// the flow of its image, exactly; else its capacity less its flow. A
+    /// mirror keeps cap - flow as its flow, and cap - (cap - flow) is NaN
+    /// for an infinite capacity, and 0 for max() with a small flow
+    template <class Arc>
+    inline auto residual_room(const Arc *a) noexcept
+    {
+      return a->is_residual ? a->img->flow : a->cap - a->flow;
+    }
+  } // namespace net_detail
+
+
   /** Arc filter for residual networks.
 
-      Filters arcs based on residual capacity (cap > flow).
+      Filters arcs based on residual capacity (cap > flow). What a mirror
+      of a floating flow has left is the flow of its image, exactly: it
+      keeps cap - flow as its own flow, which for a capacity that is
+      infinite, or much larger than the flow, is the capacity again. So the
+      `img` of a mirror, if it is not null, must be an arc that exists.
 
       @tparam Net Network type.
       @ingroup Networks
@@ -362,27 +380,18 @@ namespace Aleph
     /** Check if arc has residual capacity.
 
         @param[in] a Arc to check.
-        @return true if cap > flow, false otherwise.
+        @return true if the arc has something left, false otherwise.
     */
     bool operator ()(typename Net::Arc *a) const noexcept
     {
+      if constexpr (std::is_floating_point_v<std::remove_cvref_t<decltype(a->flow)>>
+                    and requires { a->is_residual; a->img != nullptr; a->img->flow > 0; })
+        if (a->is_residual and a->img != nullptr)
+          return net_detail::residual_room(a) > 0;
       return a->cap > a->flow;
     }
   };
 
-
-  namespace net_detail
-  {
-    /// What a residual arc of a floating flow has left: if it is a mirror,
-    /// the flow of its image, exactly; else its capacity less its flow. A
-    /// mirror keeps cap - flow as its flow, and cap - (cap - flow) is NaN
-    /// for an infinite capacity, and 0 for max() with a small flow
-    template <class Arc>
-    inline auto residual_room(const Arc *a) noexcept
-    {
-      return a->is_residual ? a->img->flow : a->cap - a->flow;
-    }
-  } // namespace net_detail
 
   /** Arc filter for the residual networks of a floating flow, which the
       cycle canceling takes: an arc has residual capacity if it has more
@@ -539,154 +548,6 @@ namespace Aleph
     template <typename F>
     using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
                                         long long, F>;
-
-    /// a + b in `r`, if an integer sum fits in its type, by comparing with
-    /// the bounds, as add_fits() does with a compiler without the builtin
-    /// of GCC and Clang; a floating one always does. If not, `r` stays. It
-    /// is apart so that a test runs it with any compiler.
-    template <typename T>
-    [[nodiscard]] bool portable_add_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
-            or (b < T{0} and a < std::numeric_limits<T>::min() - b))
-          return false;
-      r = a + b;
-      return true;
-    }
-
-    /// a - b in `r`, if an integer difference fits in its type, by
-    /// comparing with the bounds, as portable_add_fits(); a floating one
-    /// always does. If not, `r` stays.
-    template <typename T>
-    [[nodiscard]] bool portable_sub_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
-            or (b > T{0} and a < std::numeric_limits<T>::min() + b))
-          return false;
-      r = a - b;
-      return true;
-    }
-
-    /// a + b in `r`, if an integer sum fits in its type; a floating one
-    /// always does. If not, `r` stays. GCC and Clang check with their
-    /// builtin, which the hot loops of the paths of least cost need; other
-    /// compilers, and a bool, which GCC does not let the builtin take,
-    /// compare with the bounds (portable_add_fits()).
-    template <typename T>
-    [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
-    {
-#if defined(__GNUC__)
-      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
-        {
-          T s;
-          if (__builtin_add_overflow(a, b, &s))
-            return false;
-          r = s;
-          return true;
-        }
-      else
-#endif
-        return portable_add_fits(a, b, r);
-    }
-
-    /// a - b in `r`, if an integer difference fits in its type; a
-    /// floating one always does. If not, `r` stays; as add_fits(), with
-    /// the builtin of GCC and Clang, or portable_sub_fits().
-    template <typename T>
-    [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
-    {
-#if defined(__GNUC__)
-      if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
-        {
-          T s;
-          if (__builtin_sub_overflow(a, b, &s))
-            return false;
-          r = s;
-          return true;
-        }
-      else
-#endif
-        return portable_sub_fits(a, b, r);
-    }
-
-    /// a * b in `r`, if an integer product fits in its type; a floating
-    /// one always does.
-    template <typename T>
-    [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
-    {
-      if constexpr (std::is_integral_v<T>)
-        if (a != T{0} and b != T{0})
-          {
-            constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
-            const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
-                                       : (b > T{0} ? a >= lo / b : a >= hi / b);
-            if (not fits)
-              return false;
-          }
-      r = a * b;
-      return true;
-    }
-
-    /// A total of amounts that are not negative, as what some nodes need.
-    /// Beyond the type, the sum goes on from 0, if it is an integer type,
-    /// or is halved, if it is a floating one, and carries counts how many
-    /// times: two totals equal modulo the type are not the same, and two
-    /// of finite amounts are not infinite.
-    template <typename F>
-    struct Flow_Total
-    {
-      F sum = F{0};        ///< the total, but for what carries counts
-      size_t carries = 0;  ///< how many times the total passed the type
-
-      /// Add an amount that is not negative.
-      void add(const F & x) noexcept
-      {
-        if constexpr (std::is_floating_point_v<F>)
-          {
-            const F y = carries == 0 ? x : std::ldexp(x, -int(carries));
-            const F t = sum + y;
-            if (std::isfinite(t) or not std::isfinite(sum) or not std::isfinite(y))
-              {
-                sum = t;
-                return;
-              }
-            sum = sum / 2 + y / 2;
-            ++carries;
-          }
-        else if constexpr (std::is_integral_v<F>)
-          {
-            if (add_fits(sum, x, sum))
-              return;
-            sum = F(x - (std::numeric_limits<F>::max() - sum) - 1);
-            ++carries;
-          }
-        else
-          sum += x;  // of a type of the user, which may have no more
-      }
-
-      /// Whether it is 0.
-      [[nodiscard]] bool is_zero() const noexcept { return sum == F{0} and carries == 0; }
-    };
-
-    /// Whether two totals are the same: exactly, or, for a floating type,
-    /// but for rounding, as check_network() takes them. An infinite one is
-    /// not the same as any other: beside one of 0, it was.
-    template <typename F>
-    [[nodiscard]] bool same_total(const Flow_Total<F> & a, const Flow_Total<F> & b) noexcept
-    {
-      if constexpr (std::is_floating_point_v<F>)
-        {
-          if (not (std::isfinite(a.sum) and std::isfinite(b.sum)))
-            return false;
-          const int most = int(std::max(a.carries, b.carries));
-          const F x = std::ldexp(a.sum, int(a.carries) - most), y = std::ldexp(b.sum, int(b.carries) - most);
-          return std::abs(x - y) <= std::max(std::abs(x), std::abs(y)) * 1e-9;
-        }
-      else
-        return a.sum == b.sum and a.carries == b.carries;
-    }
   } // namespace netcost_detail
 
   /** Residual arc type with mirror pointer.
@@ -1237,7 +1098,8 @@ namespace Aleph
     {
       void operator ()(const Net &, typename Net::Arc *a, std::ostream & o)
       {
-        o << "label = \"" << a->flow << "/" << a->cap << "/" << a->cost << "\"";
+        o << "label = \"" << net_detail::shown(a->flow) << "/" << net_detail::shown(a->cap)
+          << "/" << net_detail::shown(a->cost) << "\"";
       }
     };
 
@@ -1278,7 +1140,8 @@ namespace Aleph
     {
       void operator ()(const Rnet &, typename Rnet::Arc *a, std::ostream & o)
       {
-        o << "label = \"" << a->flow << "/" << a->cap << "/" << a->cost << "\"";
+        o << "label = \"" << net_detail::shown(a->flow) << "/" << net_detail::shown(a->cap)
+          << "/" << net_detail::shown(a->cost) << "\"";
         if (a->is_residual)
           o << " color = red";
       }
@@ -1637,9 +1500,17 @@ namespace Aleph
           auto p = it.get_curr();
           if (p == source or p == sink)
             continue;
-          const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
-          if (not (std::abs(in - out) <= Net::node_tolerance(in, out)))
-            return false;
+          if constexpr (net_detail::exact_excess<Flow_Type>)
+            { // the sums of an integer flow may not fit in its type
+              if (not (net_detail::node_excess(net, p) == net_detail::Excess<Flow_Type>{}))
+                return false;
+            }
+          else
+            {
+              const auto in = net.get_in_flow(p), out = net.get_out_flow(p);
+              if (not (std::abs(in - out) <= Net::node_tolerance(in, out)))
+                return false;
+            }
         }
       return true;
     }
@@ -2086,9 +1957,10 @@ namespace Aleph
         }
 
       // Whether the leaving arc goes to its capacity: the entering arc
-      // that leaves goes to the bound to which it moves, which
-      // leaving_goes_lower does not tell for it
+      // that leaves goes to the bound to which it moves; until here,
+      // leaving_goes_lower only broke the ties with it
       const bool to_cap = leaving == entering ? increase_on_entering : not leaving_goes_lower;
+      leaving_goes_lower = not to_cap;
 
       // A cycle that no arc bounds, of arcs without capacity, has no
       // pivot; in Phase II, where it lowers the cost, the program is
@@ -2435,8 +2307,10 @@ namespace Aleph
       build_spanning_tree();
       ran = true;
 
-      // Count initial partial-flow arcs
-      stats.initial_partial_arcs = count_non_tree_partial_arcs();
+      // Count initial partial-flow arcs, in the tree and out of it
+      for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+        if (is_partial_flow(it.get_curr()))
+          ++stats.initial_partial_arcs;
 
       // PHASE I: Establish valid basic feasible solution
       auto phase1_start = std::chrono::high_resolution_clock::now();
@@ -2573,6 +2447,13 @@ namespace Aleph
       size_t forced_pivots = 0;
       bool made_progress = true;
 
+      auto count_forced = [&](const Flow_Type & delta)
+        {
+          ++forced_pivots;
+          if (delta <= flow_tol)  // zero, for an integer flow
+            ++stats.degenerate_pivots;
+        };
+
       while (made_progress)
         {
           made_progress = false;
@@ -2608,7 +2489,7 @@ namespace Aleph
                     }
 
                   pivot_tree(a, leaving, leaving_goes_lower);
-                  ++forced_pivots;
+                  count_forced(delta);
                   made_progress = true;
                   break;
                 }
@@ -2621,7 +2502,7 @@ namespace Aleph
                   if (success and leaving != nullptr and leaving != a)
                     {
                       pivot_tree(a, leaving, leaving_goes_lower);
-                      ++forced_pivots;
+                      count_forced(delta);
                       made_progress = true;
                       break;
                     }
@@ -2767,7 +2648,8 @@ namespace Aleph
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Lower arc with rc=" << rc
-                            << " flow=" << a->flow << "/" << a->cap << "\n";
+                            << " flow=" << net_detail::shown(a->flow) << "/"
+                            << net_detail::shown(a->cap) << "\n";
                 }
             }
           else if (state == Simplex_Arc_State::Upper)
@@ -2777,7 +2659,8 @@ namespace Aleph
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Upper arc with rc=" << rc
-                            << " flow=" << a->flow << "/" << a->cap << "\n";
+                            << " flow=" << net_detail::shown(a->flow) << "/"
+                            << net_detail::shown(a->cap) << "\n";
                 }
             }
         }

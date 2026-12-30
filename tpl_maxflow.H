@@ -887,9 +887,10 @@ struct FlowDecomposition
  *  @throw domain_error If network is not single source/sink, or if the
  *         flow is not conserved at a node between the source and the sink
  *         beyond the tolerance of check_node(): a node that receives more
- *         than it sends. What a floating flow keeps within that tolerance
- *         is a residue of rounding and is left out of the paths, and of the
- *         cycles, which go on through the other arcs of its nodes.
+ *         than it sends, be it from the source or from a cycle. What a
+ *         floating flow keeps within that tolerance is a residue of
+ *         rounding and is left out of the paths, and of the cycles, which
+ *         go on through the other arcs of its nodes.
  *
  *  @note A path or a cycle whose arcs carry an infinite flow has flow
  *        infinity, and takes all the flow of its arcs, which cannot be
@@ -934,6 +935,47 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
 
   Node *source = net.get_source();
   Node *sink = net.get_sink();
+
+  // For a node that has no more flow to send while some still comes: if
+  // rounding leaves it, in a floating flow, the caller leaves out what the
+  // last arc brings; any more is a flow that is not conserved
+  auto check_excess = [&net](Node *p)
+    {
+      if constexpr (net_detail::exact_excess<Flow_Type>)
+        { // the sums of an integer flow may not fit in its type
+          net_detail::Excess<Flow_Type> excess;
+          auto count = [&excess](const Flow_Type &flow, const bool in)
+            {
+              const bool negative = flow < Flow_Type{0};  // of a network that is not feasible
+              const auto word = static_cast<std::uint64_t>(flow);
+              if (in == negative)
+                excess.take_size(negative ? 0 - word : word);
+              else
+                excess.add_size(negative ? 0 - word : word);
+            };
+          for (typename Net::Node_Arc_Iterator it(p); it.has_curr(); it.next_ne())
+            {
+              Arc *arc = it.get_curr();
+              if (net.get_tgt_node(arc) == p)
+                count(arc->flow, true);
+              if (net.get_src_node(arc) == p)  // a loop comes in and goes out
+                count(arc->flow, false);
+            }
+          ah_domain_error_if(excess.positive())
+            << "decompose_flow(): the flow is not conserved at a node, "
+            << "which receives more than it sends";
+        }
+      else
+        {
+          const Flow_Type in = net.get_in_flow(p), out = net.get_out_flow(p);
+          bool without_end = false;  // which any tolerance relative to it takes
+          if constexpr (std::numeric_limits<Flow_Type>::has_infinity)
+            without_end = in == std::numeric_limits<Flow_Type>::infinity() and out < in;
+          ah_domain_error_if(without_end or in - out > Net::node_tolerance(in, out))
+            << "decompose_flow(): the flow is not conserved at a node, which receives " << in
+            << " and sends " << out;
+        }
+    };
 
   // Find paths from source to sink
   while (true)
@@ -982,14 +1024,9 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
             }
 
           if (next_arc == nullptr)
-            {  // curr does not send all it receives: if rounding leaves
-              // it, in a floating flow, what the last arc brings is left
-              // out, so that the walk does not start again forever; any
-              // more is a flow that is not conserved
-              const Flow_Type in = net.get_in_flow(curr), out = net.get_out_flow(curr);
-              ah_domain_error_if(in - out > Net::node_tolerance(in, out))
-                << "decompose_flow(): the flow is not conserved at a node, which receives " << in
-                << " and sends " << out;
+            {  // without what the last arc brings, which is rounding, the
+              // walk does not start again forever
+              check_excess(curr);
               remaining_flow[path.arcs.get_last()] = Flow_Type{0};
               break;
             }
@@ -1152,7 +1189,11 @@ FlowDecomposition<Net> decompose_flow(const Net &net)
                 }
 
               if (next_arc == nullptr)
-                break;  // Dead end: the last arc leads to no cycle
+                {  // Dead end: the last arc leads to no cycle
+                  if (curr != source and curr != sink)
+                    check_excess(curr);
+                  break;
+                }
 
               path_arcs.append(next_arc);
               curr = net.get_tgt_node(next_arc);
@@ -1857,8 +1898,8 @@ struct FlowStatistics
   {
     std::ostringstream oss;
     oss << "=== Flow Statistics ===\n"
-        << "Total flow: " << total_flow << "\n"
-        << "Total capacity: " << total_capacity << "\n"
+        << "Total flow: " << net_detail::shown(total_flow) << "\n"
+        << "Total capacity: " << net_detail::shown(total_capacity) << "\n"
         << "Saturated arcs: " << num_saturated_arcs << "\n"
         << "Empty arcs: " << num_empty_arcs << "\n"
         << "Partial arcs: " << num_partial_arcs << "\n"

@@ -687,7 +687,8 @@ public:
         // (info = true means this arc represents a node). What rounding
         // leaves above the capacity is set to it
         ah_overflow_error_if(not flow_fits(p))
-          << "The flow through a node is negative, exceeds its capacity, " << p->max_cap
+          << "The flow through a node is negative, exceeds its capacity, "
+          << net_detail::shown(p->max_cap)
           << ", or is not a number: reset_flows() before compute_aux_net()";
         const Flow_Type flow = std::max(this->get_in_flow(p), this->get_out_flow(p));
         const Flow_Type cap = limit_of(p->max_cap);

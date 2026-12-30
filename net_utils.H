@@ -632,11 +632,7 @@ namespace net_utils_detail
   template <typename T>
   void write_dot_number(std::ostream & out, T && x)
   {
-    using Number = std::remove_cvref_t<T>;
-    if constexpr (std::is_integral_v<Number> and sizeof(Number) == 1)
-      out << int(x);
-    else
-      out << x;
+    out << net_detail::shown(x);
   }
 
   /** @brief Writes a network in DOT.
@@ -812,10 +808,7 @@ namespace net_utils_detail
           }
         out.precision(std::numeric_limits<Number>::max_digits10);
       }
-    if constexpr (std::is_integral_v<Number> and sizeof(Number) == 1)
-      out << int(x);
-    else
-      out << x;
+    out << net_detail::shown(x);
   }
 
   /** @brief Writes a network in JSON.
@@ -980,7 +973,8 @@ void export_network_to_dimacs(const Net& net, const std::string& filename)
   if constexpr (std::is_floating_point_v<Flow_Type>)
     for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
       ah_runtime_error_if(not (std::abs(it.get_curr_ne()->cap) < 0x1p63))
-        << filename << ": DIMACS has no number for a capacity of " << it.get_curr_ne()->cap;
+        << filename << ": DIMACS has no number for a capacity of "
+        << net_detail::shown(it.get_curr_ne()->cap);
 
   net_utils_detail::write_file(filename, [&] (std::ostream & out)
     {
@@ -1310,7 +1304,7 @@ void print_benchmark_results(
 
   for (const auto& r : results)
     std::cout << std::left << std::setw(25) << r.algorithm_name
-              << std::setw(15) << r.flow_value
+              << std::setw(15) << net_detail::shown(r.flow_value)
               << std::setw(15) << std::fixed << std::setprecision(3)
               << r.elapsed_ms << "\n";
 }
