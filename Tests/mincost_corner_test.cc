@@ -1838,3 +1838,32 @@ TEST(MinCostCornersWide, TheChecksOfASumAreExact)
   EXPECT_EQ(wrong, 0u);
 #endif
 }
+
+namespace
+{
+  // Costs 0 for a single matching, that of j = 3 i + 1 modulo n, which is one
+  // as 3 does not divide n, and 1 elsewhere
+  template <class F>
+  void expect_the_only_free_assignment(const size_t n)
+  {
+    ASSERT_NE(n%3, 0u);
+    std::vector<std::vector<F>> costs(n, std::vector<F>(n, F(1))); // std-interop: solve_assignment() takes it
+    for (size_t i = 0; i < n; ++i)
+      costs[i][(3*i + 1)%n] = F(0);
+    const auto result = solve_assignment(costs);
+    EXPECT_TRUE(result.feasible) << n;
+    EXPECT_EQ(result.total_cost, F(0)) << n;
+    EXPECT_EQ(result.assignments.size(), n);
+    for (const auto & [i, j] : result.assignments)
+      EXPECT_EQ(j, (3*i + 1)%n) << i << " of " << n;
+  }
+}
+
+// The number of pairs of an assignment is not of the type of the costs,
+// which may not hold it
+TEST(MinCostCornersAssignment, MorePairsThanTheTypeOfTheCostsHas)
+{
+  for (const size_t n : {1u, 2u, 127u, 128u})
+    expect_the_only_free_assignment<signed char>(n);
+  expect_the_only_free_assignment<int>(128);
+}

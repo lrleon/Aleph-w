@@ -1260,28 +1260,31 @@ AssignmentResult<Cost_Type> solve_assignment(const std::vector<std::vector<Cost_
   // Source and sink are detected automatically by network topology
 
   // Solve
-  auto [flow, cost] = successive_shortest_paths(net);
+  result.total_cost = successive_shortest_paths(net).second;
 
-  result.feasible = (static_cast<size_t>(flow) == n);
-  result.total_cost = cost;
+  // Extract the assignments from the flow, and count them: the value of the
+  // flow has the type of the costs, where 128 pairs do not fit in 8 bits
+  size_t pairs = 0;
+  for (size_t i = 0; i < n; ++i)
+    for (typename Net::Node_Arc_Iterator it(workers[i]); it.has_curr(); it.next_ne())
+      {
+        auto arc = it.get_curr();
+        if (arc->flow <= 0)
+          continue;
+        auto tgt = net.get_tgt_node(arc);
 
-  // Extract assignments from flow
-  if (result.feasible)
-    for (size_t i = 0; i < n; ++i)
-      for (typename Net::Node_Arc_Iterator it(workers[i]); it.has_curr(); it.next_ne())
-        {
-          auto arc = it.get_curr();
-          if (arc->flow <= 0)
-            continue;
-          auto tgt = net.get_tgt_node(arc);
+        // O(log n) lookup instead of O(n) linear search
+        if (taskIndex.contains(tgt))
+          {
+            size_t j = taskIndex.find(tgt);
+            result.assignments.append(std::make_pair(i, j));
+            ++pairs;
+          }
+      }
 
-          // O(log n) lookup instead of O(n) linear search
-          if (taskIndex.contains(tgt))
-            {
-              size_t j = taskIndex.find(tgt);
-              result.assignments.append(std::make_pair(i, j));
-            }
-        }
+  result.feasible = pairs == n;
+  if (not result.feasible)
+    result.assignments.empty();
 
   return result;
 }

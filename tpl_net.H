@@ -105,6 +105,25 @@ struct Net_Arc_Info : public Arc_Info
 };
 
 namespace net_detail {
+/** @brief Inserts an arc without flow and, in a network with costs, whose
+    insert_arc() takes the cost after the capacity, without cost.
+
+    @param[in,out] net The network.
+    @param[in] src Source node.
+    @param[in] tgt Target node.
+    @param[in] cap Capacity of the arc.
+    @return The new arc.
+    @throw bad_alloc If there is not enough memory. */
+template <class Net, typename Cap>
+typename Net::Arc * insert_free_arc(Net & net, typename Net::Node *src, typename Net::Node *tgt,
+                                    Cap && cap)
+{
+  if constexpr (requires { net.insert_arc(src, tgt, std::forward<Cap>(cap)); })
+    return net.insert_arc(src, tgt, std::forward<Cap>(cap));
+  else
+    return net.insert_arc(src, tgt, std::forward<Cap>(cap), typename Net::Flow_Type{0});
+}
+
 /** @brief Whether `float` can be the type of a flow: it can, but it is
     deprecated, and this overload, which a static assertion of Net_Arc
     calls, warns it.

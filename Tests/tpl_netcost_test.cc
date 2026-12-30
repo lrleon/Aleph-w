@@ -40,6 +40,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -3120,6 +3121,103 @@ TEST(InfiniteMaximumFlowTest, AnInfiniteArcOfAFiniteMaximumFlowIsTaken)
   expect_the_cost_of_a_finite_flow_through_infinite_arcs<Heap_Preflow_Maximum_Flow>("heap_preflow");
   expect_the_cost_of_a_finite_flow_through_infinite_arcs<Random_Preflow_Maximum_Flow>("random_preflow");
   expect_the_cost_of_a_finite_flow_through_infinite_arcs<HLPP_Maximum_Flow>("hlpp");
+}
+
+namespace
+{
+  // An arc of a user whose mirror is not a pointer
+  struct Arc_With_Its_Image : Net_Arc<Empty_Class, double>
+  {
+    struct Image { double flow; };
+    bool is_residual = false;
+    std::optional<Image> img;
+  };
+
+  // Another one, whose mirror points to no arc
+  struct Arc_With_A_Tag : Net_Arc<Empty_Class, double>
+  {
+    bool is_residual = false;
+    void * img = nullptr;
+  };
+}
+
+TEST(ResidualFilterTest, AnArcOfAUserWithAnotherMirror)
+{
+  using Net = Net_Graph<Net_Node<Empty_Class>, Arc_With_Its_Image>;
+  Net::Arc a;
+  a.cap = 5;
+  a.is_residual = true;
+  for (const double flow : {4.0, 5.0})
+    {
+      a.flow = flow;
+      a.img = Arc_With_Its_Image::Image{1};
+      EXPECT_EQ(Res_Filt<Net>()(&a), flow < 5) << flow;
+    }
+}
+
+// If what the user calls img has no flow, the filter does not read it
+TEST(ResidualFilterTest, AnArcOfAUserWhoseMirrorHasNoFlow)
+{
+  using Net = Net_Graph<Net_Node<Empty_Class>, Arc_With_A_Tag>;
+  Net::Arc a;
+  a.cap = 5;
+  a.img = &a;
+  for (const bool mirror : {false, true})
+    for (const double flow : {4.0, 5.0})
+      {
+        a.is_residual = mirror;
+        a.flow = flow;
+        EXPECT_EQ(Res_Filt<Net>()(&a), flow < 5) << flow;
+      }
+}
+
+
+// The mirror of an arc shows if the arc has flow, also when its capacity,
+// infinite or huge, hides that flow in cap - flow
+TEST(ResidualFilterTest, TheMirrorOfAnArcWithFlow)
+{
+  constexpr double most = std::numeric_limits<double>::max(), inf = std::numeric_limits<double>::infinity();
+  for (const double cap : {1.0, 4.0, 1e20, most, inf})
+    for (const double flow : {0.0, 1e-20, 0.1, 1.0})
+      {
+        Residual_Net<double> net;
+        auto s = net.insert_node(), t = net.insert_node();
+        auto a = create_residual_arc(net, s, t, cap, flow, 7.0);
+        Res_Filt<Residual_Net<double>> filter;
+        EXPECT_EQ(filter(a), flow < cap) << cap << ' ' << flow;
+        EXPECT_EQ(filter(a->img), flow > 0) << cap << ' ' << flow;
+
+        std::ostringstream out;
+        print_residual_net<Net_Cost_Graph<>>(net, out);
+        EXPECT_EQ(out.str().find("red") != std::string::npos, flow > 0) << cap << ' ' << flow;
+      }
+
+  constexpr int top = std::numeric_limits<int>::max();
+  for (const int cap : {1, 4, top})
+    for (const int flow : {0, 1, cap})
+      {
+        Residual_Net<int> net;
+        auto s = net.insert_node(), t = net.insert_node();
+        auto a = create_residual_arc(net, s, t, cap, flow, 7);
+        Res_Filt<Residual_Net<int>> filter;
+        EXPECT_EQ(filter(a), flow < cap) << cap << ' ' << flow;
+        EXPECT_EQ(filter(a->img), flow > 0) << cap << ' ' << flow;
+      }
+
+  // A mirror that a user made by hand, without its image, goes by its own
+  Residual_Net<double> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto a = net.insert_arc(s, t, 3.0, 1.0);
+  a->is_residual = true;
+  a->flow = 2;
+  EXPECT_TRUE(Res_Filt<Residual_Net<double>>()(a));
+  a->flow = 3;
+  EXPECT_FALSE(Res_Filt<Residual_Net<double>>()(a));
+
+  // and so does the arc of a network without mirrors
+  Net_Graph<> plain;
+  auto b = plain.insert_arc(plain.insert_node(), plain.insert_node(), 3.0, 3.0);
+  EXPECT_FALSE(Res_Filt<Net_Graph<>>()(b));
 }
 
 namespace

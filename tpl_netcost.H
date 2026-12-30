@@ -343,9 +343,27 @@ namespace Aleph
   };
 
 
+  namespace net_detail
+  {
+    /// What a residual arc of a floating flow has left: if it is a mirror,
+    /// the flow of its image, exactly; else its capacity less its flow. A
+    /// mirror keeps cap - flow as its flow, and cap - (cap - flow) is NaN
+    /// for an infinite capacity, and 0 for max() with a small flow
+    template <class Arc>
+    inline auto residual_room(const Arc *a) noexcept
+    {
+      return a->is_residual ? a->img->flow : a->cap - a->flow;
+    }
+  } // namespace net_detail
+
+
   /** Arc filter for residual networks.
 
-      Filters arcs based on residual capacity (cap > flow).
+      Filters arcs based on residual capacity (cap > flow). What a mirror
+      of a floating flow has left is the flow of its image, exactly: it
+      keeps cap - flow as its own flow, which for a capacity that is
+      infinite, or much larger than the flow, is the capacity again. So the
+      `img` of a mirror, if it is not null, must be an arc that exists.
 
       @tparam Net Network type.
       @ingroup Networks
@@ -362,27 +380,18 @@ namespace Aleph
     /** Check if arc has residual capacity.
 
         @param[in] a Arc to check.
-        @return true if cap > flow, false otherwise.
+        @return true if the arc has something left, false otherwise.
     */
     bool operator ()(typename Net::Arc *a) const noexcept
     {
+      if constexpr (std::is_floating_point_v<std::remove_cvref_t<decltype(a->flow)>>
+                    and requires { a->is_residual; a->img != nullptr; a->img->flow > 0; })
+        if (a->is_residual and a->img != nullptr)
+          return net_detail::residual_room(a) > 0;
       return a->cap > a->flow;
     }
   };
 
-
-  namespace net_detail
-  {
-    /// What a residual arc of a floating flow has left: if it is a mirror,
-    /// the flow of its image, exactly; else its capacity less its flow. A
-    /// mirror keeps cap - flow as its flow, and cap - (cap - flow) is NaN
-    /// for an infinite capacity, and 0 for max() with a small flow
-    template <class Arc>
-    inline auto residual_room(const Arc *a) noexcept
-    {
-      return a->is_residual ? a->img->flow : a->cap - a->flow;
-    }
-  } // namespace net_detail
 
   /** Arc filter for the residual networks of a floating flow, which the
       cycle canceling takes: an arc has residual capacity if it has more
