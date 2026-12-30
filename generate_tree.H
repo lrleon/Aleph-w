@@ -183,7 +183,7 @@ namespace Aleph
   {
     out << '"';
     {
-      const Single_Quotes single(out);
+      Single_Quotes single(out); // not const, as the stream may change it
       out << std::forward<Text>(text);
     }
     out << '"';
