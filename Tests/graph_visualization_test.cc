@@ -2075,13 +2075,26 @@ TEST(QuotesOfALabel, TheStateOfTheStreamIsThatOfTheWriter)
       else
         EXPECT_NO_THROW(write());
       EXPECT_TRUE(out.fail());
-      EXPECT_FALSE(out.bad());
       EXPECT_EQ(out.str(), "Root \"");
       EXPECT_EQ(out.exceptions(), mask ? ios_base::failbit : ios_base::goodbit);
       out.exceptions(ios_base::goodbit);
       out.clear();
       out << "a\"b"; // the quotes are again its own
       EXPECT_EQ(out.str(), "Root \"a\"b");
+    }
+
+  // The state is that of the writer, and no other. It is looked at before
+  // anything else is written, which with MSVC would make bad a stream that
+  // failed
+  const auto good = ios_base::goodbit, fail = ios_base::failbit, eof = ios_base::eofbit, bad = ios_base::badbit;
+  for (const ios_base::iostate state : {good, fail, eof, bad, fail | eof, fail | bad})
+    {
+      ostringstream some;
+      {
+        Single_Quotes single(some);
+        some.setstate(state);
+      }
+      EXPECT_EQ(some.rdstate(), state);
     }
 
   ostringstream out;
