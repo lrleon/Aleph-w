@@ -40,6 +40,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -3122,6 +3123,239 @@ TEST(InfiniteMaximumFlowTest, AnInfiniteArcOfAFiniteMaximumFlowIsTaken)
   expect_the_cost_of_a_finite_flow_through_infinite_arcs<HLPP_Maximum_Flow>("hlpp");
 }
 
+namespace
+{
+  // An arc of a user whose mirror is not a pointer
+  struct Arc_With_Its_Image : Net_Arc<Empty_Class, double>
+  {
+    struct Image { double flow; };
+    bool is_residual = false;
+    std::optional<Image> img;
+  };
+
+  // Another one, whose mirror points to no arc
+  struct Arc_With_A_Tag : Net_Arc<Empty_Class, double>
+  {
+    bool is_residual = false;
+    void * img = nullptr;
+  };
+}
+
+TEST(ResidualFilterTest, AnArcOfAUserWithAnotherMirror)
+{
+  using Net = Net_Graph<Net_Node<Empty_Class>, Arc_With_Its_Image>;
+  Net::Arc a;
+  a.cap = 5;
+  a.is_residual = true;
+  for (const double flow : {4.0, 5.0})
+    {
+      a.flow = flow;
+      a.img = Arc_With_Its_Image::Image{1};
+      EXPECT_EQ(Res_Filt<Net>()(&a), flow < 5) << flow;
+    }
+}
+
+// If what the user calls img has no flow, the filter does not read it
+TEST(ResidualFilterTest, AnArcOfAUserWhoseMirrorHasNoFlow)
+{
+  using Net = Net_Graph<Net_Node<Empty_Class>, Arc_With_A_Tag>;
+  Net::Arc a;
+  a.cap = 5;
+  a.img = &a;
+  for (const bool mirror : {false, true})
+    for (const double flow : {4.0, 5.0})
+      {
+        a.is_residual = mirror;
+        a.flow = flow;
+        EXPECT_EQ(Res_Filt<Net>()(&a), flow < 5) << flow;
+      }
+}
+
+
+// The mirror of an arc shows if the arc has flow, also when its capacity,
+// infinite or huge, hides that flow in cap - flow
+TEST(ResidualFilterTest, TheMirrorOfAnArcWithFlow)
+{
+  constexpr double most = std::numeric_limits<double>::max(), inf = std::numeric_limits<double>::infinity();
+  for (const double cap : {1.0, 4.0, 1e20, most, inf})
+    for (const double flow : {0.0, 1e-20, 0.1, 1.0})
+      {
+        Residual_Net<double> net;
+        auto s = net.insert_node(), t = net.insert_node();
+        auto a = create_residual_arc(net, s, t, cap, flow, 7.0);
+        Res_Filt<Residual_Net<double>> filter;
+        EXPECT_EQ(filter(a), flow < cap) << cap << ' ' << flow;
+        EXPECT_EQ(filter(a->img), flow > 0) << cap << ' ' << flow;
+
+        std::ostringstream out;
+        print_residual_net<Net_Cost_Graph<>>(net, out);
+        EXPECT_EQ(out.str().find("red") != std::string::npos, flow > 0) << cap << ' ' << flow;
+      }
+
+  constexpr int top = std::numeric_limits<int>::max();
+  for (const int cap : {1, 4, top})
+    for (const int flow : {0, 1, cap})
+      {
+        Residual_Net<int> net;
+        auto s = net.insert_node(), t = net.insert_node();
+        auto a = create_residual_arc(net, s, t, cap, flow, 7);
+        Res_Filt<Residual_Net<int>> filter;
+        EXPECT_EQ(filter(a), flow < cap) << cap << ' ' << flow;
+        EXPECT_EQ(filter(a->img), flow > 0) << cap << ' ' << flow;
+      }
+
+  // A mirror that a user made by hand, without its image, goes by its own
+  Residual_Net<double> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  auto a = net.insert_arc(s, t, 3.0, 1.0);
+  a->is_residual = true;
+  a->flow = 2;
+  EXPECT_TRUE(Res_Filt<Residual_Net<double>>()(a));
+  a->flow = 3;
+  EXPECT_FALSE(Res_Filt<Residual_Net<double>>()(a));
+
+  // and so does the arc of a network without mirrors
+  Net_Graph<> plain;
+  auto b = plain.insert_arc(plain.insert_node(), plain.insert_node(), 3.0, 3.0);
+  EXPECT_FALSE(Res_Filt<Net_Graph<>>()(b));
+}
+
+namespace
+{
+  // s->u and v->t of flow 0, there arcs u->v and back arcs v->u, each with
+  // a flow of units: a feasible flow only if there == back
+  template <class F>
+  bool simplex_takes(const int there, const int back, const F units)
+  {
+    using G = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, F>>;
+    G net;
+    auto s = net.insert_node(0), u = net.insert_node(1), v = net.insert_node(2), t = net.insert_node(3);
+    net.insert_arc(s, u, 1, 0);
+    net.insert_arc(v, t, 1, 0);
+    for (int i = 0; i < there; ++i)
+      net.insert_arc(u, v, units, 0)->flow = units;
+    for (int i = 0; i < back; ++i)
+      net.insert_arc(v, u, units, 0)->flow = units;
+    try
+      {
+        Network_Simplex<G>(net).run();
+        return true;
+      }
+    catch (const std::domain_error &)
+      {
+        return false;
+      }
+  }
+}
+
+// The simplex tells a flow that is not kept also when the difference is a
+// multiple of 2^16, with short, or of 2^32, with int, and takes one that is
+TEST_F(NetworkSimplexTest, AFlowWhoseExcessWrapsIsNotFeasible)
+{
+  for (int there = 1; there <= 9; ++there) // without any, u would be a sink
+    for (int back = 0; back <= 9; ++back)
+      {
+        EXPECT_EQ(simplex_takes<short>(there, back, 1 << 14), there == back) << there << ' ' << back;
+        EXPECT_EQ(simplex_takes<int>(there, back, 1 << 30), there == back) << there << ' ' << back;
+        EXPECT_EQ(simplex_takes<double>(there, back, 1 << 14), there == back) << there << ' ' << back;
+      }
+}
+
+namespace
+{
+  // A network of a user whose check_node() hides that of Net_Graph
+  struct Net_With_Its_Own_Check : Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, int>>
+  {
+    bool check_node(Node * p, const int limit) const { return get_in_flow(p) <= limit; }
+  };
+}
+
+TEST(NetworkSimplexUserNet, ItsOwnCheckOfTheNodesIsNotCalled)
+{
+  Net_With_Its_Own_Check net;
+  auto s = net.insert_node(0), p = net.insert_node(1), t = net.insert_node(2);
+  auto a = net.insert_arc(s, p, 1, 0);
+  net.insert_arc(p, t, 1, 0);
+  EXPECT_NO_THROW(Network_Simplex<Net_With_Its_Own_Check>(net).run());
+  a->flow = 1;
+  EXPECT_THROW(Network_Simplex<Net_With_Its_Own_Check>(net).run(), std::domain_error);
+}
+
+namespace
+{
+  // A loop, the only arc out of the tree, whose cost takes it to a bound
+  template <class F>
+  void expect_the_bound_of_a_loop()
+  {
+    using G = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, F>>;
+    G net;
+    auto s = net.insert_node(0), v = net.insert_node(1), t = net.insert_node(2);
+    net.insert_arc(s, v, 2, 0);
+    net.insert_arc(v, t, 2, 0);
+    auto loop = net.insert_arc(v, v, 3, -1);
+    Network_Simplex<G> simplex(net);
+    for (const int cost : {-1, 1, -1, -1, 1, 1})
+      {
+        loop->cost = cost;
+        simplex.run();
+        EXPECT_EQ(loop->flow, cost < 0 ? 3 : 0);
+        testing::internal::CaptureStdout();
+        simplex.print_diagnostics();
+        const std::string text = testing::internal::GetCapturedStdout();
+        EXPECT_NE(text.find(cost < 0 ? "Lower=0 Upper=1" : "Lower=1 Upper=0"), std::string::npos) << cost << text;
+        EXPECT_NE(text.find("Optimality violations: 0"), std::string::npos) << cost << text;
+      }
+  }
+}
+
+// An arc that enters and leaves in the same pivot stays at the bound where
+// its flow went
+TEST_F(NetworkSimplexTest, AnArcThatLeavesAsItEntersIsAtItsBound)
+{
+  expect_the_bound_of_a_loop<int>();
+  expect_the_bound_of_a_loop<double>();
+}
+
+// The statistics count each arc with part of its capacity in use, whether
+// the first tree takes it or not, and the pivots of Phase I that move nothing
+TEST_F(NetworkSimplexTest, TheStatisticsOfTheFirstFlow)
+{
+  Net net;
+  auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, u, 2, 0)->flow = 1;
+  net.insert_arc(s, v, 1, 0);
+  net.insert_arc(u, v, 2, 0)->flow = 1;
+  net.insert_arc(v, t, 2, 0)->flow = 1;
+  Network_Simplex<Net> simplex(net);
+  simplex.run();
+  EXPECT_EQ(simplex.get_stats().initial_partial_arcs, 3u);
+  EXPECT_EQ(simplex.get_stats().phase1_pivots, 1u);
+  EXPECT_EQ(simplex.get_stats().phase2_pivots, 0u);
+  EXPECT_EQ(simplex.get_stats().degenerate_pivots, 1u);
+
+  // the same count on networks at random, with the flow of Ford-Fulkerson
+  std::mt19937 rng(20261229);
+  for (int round = 0; round < 200; ++round)
+    {
+      Net other;
+      Array<Node *> nodes;
+      const size_t n = 4 + rng()%5;
+      for (size_t i = 0; i < n; ++i)
+        nodes.append(other.insert_node());
+      for (size_t i = 0; i + 1 < n; ++i) // one source and one sink
+        for (size_t j = i + 1; j < n; ++j)
+          if (j == i + 1 or rng()%2 == 0)
+            other.insert_arc(nodes(i), nodes(j), 1 + rng()%4, rng()%5);
+      ford_fulkerson_maximum_flow(other);
+      size_t partial = 0;
+      for (Net::Arc_Iterator it(other); it.has_curr(); it.next_ne())
+        partial += it.get_curr()->flow > 0 and it.get_curr()->flow < it.get_curr()->cap;
+      Network_Simplex<Net> again(other);
+      again.run();
+      EXPECT_EQ(again.get_stats().initial_partial_arcs, partial) << round;
+      EXPECT_LE(again.get_stats().degenerate_pivots, again.get_stats().total_pivots) << round;
+    }
+}
 
 } // anonymous namespace
 

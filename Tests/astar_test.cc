@@ -48,6 +48,7 @@
 #include <Dijkstra.H>
 #include <tpl_graph_utils.H>
 #include <random>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -1648,6 +1649,286 @@ TEST(AStarHeuristicsTest, EuclideanOverUtmCoordinatesFindsWhatDijkstraFinds)
           ASSERT_EQ(astar_cost, dijkstra_cost) << "seed " << seed << ", node " << k;
         }
     }
+}
+
+namespace
+{
+  // A point whose coordinates have two types
+  template <class X, class Y>
+  struct Mixed_Point
+  {
+    X x;
+    Y y;
+  };
+
+  // The heuristic H between two points with coordinates of two types
+  template <template <class, class> class H, class D, class X, class Y>
+  D mixed_heuristic(const Mixed_Point<X, Y> & a, const Mixed_Point<X, Y> & b)
+  {
+    using G = List_Graph<Graph_Node<Mixed_Point<X, Y>>, Graph_Arc<D>>;
+    G g;
+    auto p = g.insert_node(a), q = g.insert_node(b);
+    const D there = H<G, Dft_Dist<G>>()(p, q);
+    EXPECT_EQ(there, (H<G, Dft_Dist<G>>()(q, p)));
+    return there;
+  }
+}
+
+// Floating coordinates whose differences or squares are beyond their type,
+// or below its least number: float ones 1e20 apart were at an infinite
+// distance, and 1e-30 apart, at none
+TEST(AStarHeuristicsTest, FloatingCoordinatesThatSquaredLeaveTheirType)
+{
+  constexpr float most = std::numeric_limits<float>::max();
+  expect_heuristic<Euclidean_Heuristic, float, double>(0, 0, 3, 4, 5);
+  expect_heuristic<Euclidean_Heuristic, float, double>(0, 0, 0x1p70f, 0, 0x1p70);
+  expect_heuristic<Euclidean_Heuristic, float, double>(0, 0, 3*0x1p70f, 4*0x1p70f, 5*0x1p70);
+  expect_heuristic<Euclidean_Heuristic, float, double>(-most, 0, most, 0, 2*double(most));
+  expect_heuristic<Euclidean_Heuristic, float, double>(0, 0, 3*0x1p-90f, 4*0x1p-90f, 5*0x1p-90);
+  expect_heuristic<Euclidean_Heuristic, float, float>(0, 0, 3*0x1p70f, 4*0x1p70f, 5*0x1p70f);
+  expect_heuristic<Euclidean_Heuristic, float, int>(0, 0, 3, 4, 5);
+  expect_heuristic<Manhattan_Heuristic, float, double>(-most, -most, most, most, 4*double(most));
+  expect_heuristic<Manhattan_Heuristic, float, double>(1.5, 2, -1.5, 4, 5);
+
+  expect_heuristic<Euclidean_Heuristic, double, double>(0, 0, 3*0x1p600, 4*0x1p600, 5*0x1p600);
+  expect_heuristic<Euclidean_Heuristic, double, double>(0, 0, 3*0x1p-600, 4*0x1p-600, 5*0x1p-600);
+  expect_heuristic<Euclidean_Heuristic, double, double>(0, 0, 3*0x1p-537, 4*0x1p-537, 5*0x1p-537);
+  expect_heuristic<Euclidean_Heuristic, double, double>(7, 7, 7, 7, 0);
+  expect_heuristic<Euclidean_Heuristic, long double, long double>(0, 0, 3*0x1p600L, 4*0x1p600L, 5*0x1p600L);
+
+  // Coordinates of an integer type beside one of a floating type
+  constexpr int least = std::numeric_limits<int>::min(), top = std::numeric_limits<int>::max();
+  EXPECT_EQ((mixed_heuristic<Euclidean_Heuristic, double>(Mixed_Point<int, float>{least, 0},
+                                                          Mixed_Point<int, float>{top, 0})), 4294967295.0);
+  EXPECT_EQ((mixed_heuristic<Manhattan_Heuristic, double>(Mixed_Point<double, int>{0.5, least},
+                                                          Mixed_Point<double, int>{0, top})), 4294967295.5);
+  EXPECT_EQ((mixed_heuristic<Euclidean_Heuristic, double>(Mixed_Point<bool, float>{true, 0},
+                                                          Mixed_Point<bool, float>{false, 0})), 1.0);
+
+  // Integers next to each other of which a double makes the same number
+  constexpr long long far = (1LL << 62) + 1;
+  EXPECT_EQ((mixed_heuristic<Euclidean_Heuristic, double>(Mixed_Point<long long, float>{far, 0},
+                                                          Mixed_Point<long long, float>{far - 1, 0})), 1.0);
+  EXPECT_EQ((mixed_heuristic<Manhattan_Heuristic, double>(Mixed_Point<float, long long>{2, -far},
+                                                          Mixed_Point<float, long long>{0, 1 - far})), 3.0);
+}
+
+namespace
+{
+  // A distance of a user that is made of a float, and of no double
+  struct Float_Only
+  {
+    float value = 0;
+    constexpr Float_Only() noexcept = default;
+    constexpr explicit Float_Only(const float x) noexcept : value(x) {}
+    Float_Only(double) = delete;
+  };
+
+  struct Float_Only_Distance
+  {
+    using Distance_Type = Float_Only;
+    template <class Arc> Float_Only operator () (Arc *) const { return Float_Only(1.0f); }
+  };
+}
+
+// A type of the user that takes no double gets the distance in the type of
+// the coordinates, as before
+TEST(AStarHeuristicsTest, ADistanceOfTheUserThatTakesNoDouble)
+{
+  using G = Plane_Graph<float, float>;
+  G g;
+  auto a = g.insert_node(Plane_Point<float>{0, 0}), b = g.insert_node(Plane_Point<float>{3, -4});
+  EXPECT_EQ((Euclidean_Heuristic<G, Float_Only_Distance>()(a, b).value), 5.0f);
+  EXPECT_EQ((Manhattan_Heuristic<G, Float_Only_Distance>()(a, b).value), 7.0f);
+}
+
+// With integer weights the distance is the floor of the exact one: that of
+// (200000000, 20000), just below 200000001, came out as this number. The
+// oracle is the distance of the same coordinates in integers
+TEST(AStarHeuristicsTest, TheFloorOfFloatingCoordinatesIsExact)
+{
+  expect_heuristic<Euclidean_Heuristic, float, int>(0, 0, 200000000, 20000, 200000000);
+  expect_heuristic<Euclidean_Heuristic, double, int>(0, 0, 20000, 200000000, 200000000);
+  expect_heuristic<Euclidean_Heuristic, double, int>(0, 0, 0.6, 0.7, 0);
+  expect_heuristic<Euclidean_Heuristic, double, int>(0, 0, 0.6, 0.8, 1);
+  expect_heuristic<Euclidean_Heuristic, double, int>(0, 0, 1e-200, 1e-200, 0);
+  expect_heuristic<Euclidean_Heuristic, double, long long>(0, 0, 0x1p62, 0, 1LL << 62);
+
+  using G = Plane_Graph<double, long long>;
+  using I = Plane_Graph<long long, long long>;
+  G g;
+  I exact;
+  auto a = g.insert_node(Plane_Point<double>{0, 0}), b = g.insert_node(Plane_Point<double>{0, 0});
+  auto p = exact.insert_node(Plane_Point<long long>{0, 0}), q = exact.insert_node(Plane_Point<long long>{0, 0});
+  std::mt19937_64 rng(20261229);
+  for (int bits = 1; bits <= 61; ++bits) // from 54 on, not every number is a double
+    for (int i = 0; i < 300; ++i)
+      {
+        const long long x = static_cast<long long>(double(rng() >> (64 - bits)));
+        // a side for which x^2 + y^2 is next to a square, or any other
+        const long long next = static_cast<long long>(std::sqrt(2.0 * double(x))) + static_cast<long long>(rng() % 3) - 1;
+        const long long y = static_cast<long long>(double(i % 2 == 0 ? std::max(next, 0LL)
+                                                                     : static_cast<long long>(rng() >> (64 - bits))));
+        b->get_info() = {double(x), double(y)};
+        q->get_info() = {x, y};
+        ASSERT_EQ((Euclidean_Heuristic<G>()(a, b)), (Euclidean_Heuristic<I>()(p, q))) << x << ' ' << y;
+        ASSERT_EQ((Manhattan_Heuristic<G>()(a, b)), x + y);
+      }
+}
+
+// Sides with a fraction, in quarters: the floor is that of the distance of
+// the sides by four, over four
+TEST(AStarHeuristicsTest, TheFloorOfSidesWithAFractionIsExact)
+{
+  using G = Plane_Graph<double, long long>;
+  G g;
+  auto a = g.insert_node(Plane_Point<double>{0, 0}), b = g.insert_node(Plane_Point<double>{0, 0});
+  auto expect_floor = [&] (const unsigned long long x, const unsigned long long y)
+    {
+      b->get_info() = {double(x)/4, double(y)/4};
+      const auto four = astar_detail::integer_distance(x, y); // floor(d)/4 has the floor of d/4
+      ASSERT_EQ((Euclidean_Heuristic<G>()(a, b)), static_cast<long long>(four/4)) << x << ' ' << y;
+      ASSERT_EQ((Manhattan_Heuristic<G>()(a, b)), static_cast<long long>((x + y)/4)) << x << ' ' << y;
+    };
+  for (unsigned x = 0; x < 200; ++x)
+    for (unsigned y = 0; y < 200; ++y)
+      expect_floor(x, y);
+  std::mt19937_64 rng(29122026);
+  for (int bits = 8; bits <= 53; ++bits)
+    for (int i = 0; i < 300; ++i)
+      {
+        const unsigned long long x = rng() >> (64 - bits);
+        // a second side next to those for which the length is whole
+        const unsigned long long whole = 4*(rng() >> (64 - bits)) + 4*x;
+        const double other = std::sqrt((double(whole) - double(x))*(double(whole) + double(x)));
+        expect_floor(x, other < 0x1p52 ? static_cast<unsigned long long>(other) + rng() % 2 : 1);
+      }
+}
+
+// The same with sides of any size, from below 1 up to 2^64, in units of 2^-k:
+// the floor of the distance of the sides in those units, over 2^k, has the
+// floor of the distance. A side has at most the 53 bits of a double
+TEST(AStarHeuristicsTest, TheFloorOfSidesOfAnySizeIsExact)
+{
+  using astar_detail::whole_length;
+  auto as_in_a_double = [] (const unsigned long long n) { return n >> 53 == 0 ? n : n & ~0ULL << (std::bit_width(n) - 53); };
+  std::mt19937_64 rng(29122026);
+  size_t rounded = 0; // those for which the floor of the rounded length is another
+  for (int k = 0; k < 64; ++k)
+    for (int i = 0; i < 3000; ++i)
+      {
+        const auto x = as_in_a_double(rng() >> (rng() % 64));
+        // a second side for which the length is next to a multiple of 2^k
+        const double whole = std::ldexp(std::floor(std::ldexp(double(x), -k)) + 1 + double(rng() % 4), k);
+        const double other = std::sqrt((whole - double(x))*(whole + double(x)));
+        const auto y = as_in_a_double(i % 3 == 0 or not (other < 0x1p63) ? rng() >> (rng() % 64)
+                                                                        : static_cast<unsigned long long>(other) + rng() % 2);
+        const auto d = astar_detail::integer_distance(x, y);
+        if (d == ~0ULL)
+          continue; // it may be beyond
+        const double dx = std::ldexp(double(x), -k), dy = std::ldexp(double(y), -k);
+        ASSERT_EQ(whole_length(dx, dy), d >> k) << x << ' ' << y << ' ' << k;
+        ASSERT_EQ(whole_length(dy, dx), d >> k) << x << ' ' << y << ' ' << k;
+        ASSERT_EQ((whole_length<long double>(dx, dy)), d >> k) << x << ' ' << y << ' ' << k;
+        rounded += std::floor(std::hypot(dx, dy)) != double(d >> k);
+      }
+  EXPECT_GT(rounded, 1000u);
+
+  // A side below 1/2, of which the square has bits below 2^-128, or is zero
+  for (const double least : {0x1p-1074, 0x1p-70, 0x1.8p-60, 0x1p-30})
+    {
+      const double before_1 = std::nextafter(1.0, 0.0);
+      EXPECT_EQ(whole_length(before_1, least), 0u) << least;
+      EXPECT_EQ(whole_length(least, least), 0u) << least;
+      EXPECT_EQ(whole_length(1.5, least), 1u) << least;
+    }
+  // before_1^2 = 1 - 2^-52 + 2^-106: its rest up to 1 needs a side of 2^-26
+  EXPECT_EQ(whole_length(std::nextafter(1.0, 0.0), 0x1p-26), 1u);
+  EXPECT_EQ(whole_length(std::nextafter(1.0, 0.0), std::nextafter(0x1p-26, 0.0)), 0u);
+  EXPECT_EQ(whole_length(0x1p64, 0.5), ~0ULL);
+  EXPECT_EQ(whole_length(0.5, 0x1.fffffffffffffp63), 0xFFFFFFFFFFFFF800ULL);
+}
+
+// With coordinates beyond 2^53 a double has not all the floors: A* took
+// v by the arc of 3, as the distances of u and v to t were 4 apart, and
+// then not by the two of 1
+TEST(AStarHeuristicsTest, FarNodesAreAsFarApartAsTheyAre)
+{
+  auto expect_the_way_by_u = [] <template <class, class> class H> (const Plane_Point<double> u,
+                                                                    const Plane_Point<double> v,
+                                                                    const long long last)
+    {
+      using G = Plane_Graph<double, long long>;
+      G g;
+      auto s = g.insert_node(u), un = g.insert_node(u), vn = g.insert_node(v);
+      auto t = g.insert_node(Plane_Point<double>{0, 0});
+      g.insert_arc(s, vn, 3);
+      g.insert_arc(s, un, 1);
+      g.insert_arc(un, vn, 1);
+      g.insert_arc(vn, t, last);
+      Path<G> path(g);
+      EXPECT_EQ((AStar_Min_Path<G, Dft_Dist<G>, H<G, Dft_Dist<G>>>().find_path(g, s, t, path)), last + 2);
+      EXPECT_EQ(path.size(), 4u);
+    };
+  constexpr long long far = 1LL << 54;
+  expect_the_way_by_u.operator()<Manhattan_Heuristic>({double(far), 4}, {double(far), 3}, far + 3);
+  expect_the_way_by_u.operator()<Euclidean_Heuristic>({double(far), 0x1p29 + 1}, {double(far), 0x1p29}, far + 8);
+  // u with a fraction: y^2 is 25 x, so that both floors are x + 12
+  constexpr double x = 0x1p56, y = 0x1.4p30;
+  expect_the_way_by_u.operator()<Euclidean_Heuristic>({x, y + 0.5}, {x, y}, (1LL << 56) + 13);
+}
+
+// The same with the sum of the sides, which a double rounds up to a whole
+// number: 2^30 and the float before 1
+TEST(AStarHeuristicsTest, TheFloorOfASumOfFloatsIsExact)
+{
+  const float before_1 = std::nextafter(1.0f, 0.0f);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, 0x1p30f, before_1, 1 << 30);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, before_1, 0x1p30f, 1 << 30);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, 0x1p20f, before_1, 1 << 20);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, 0x1p30f, 1, (1 << 30) + 1);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, 0.5f, 0.5f, 1);
+  expect_heuristic<Manhattan_Heuristic, float, int>(0, 0, 1.5f, 2.25f, 3);
+  expect_heuristic<Manhattan_Heuristic, double, int>(0, 0, 1.5, 0x1.8p-53, 1); // it rounds up, to no whole number
+}
+
+// The distance of double coordinates is that of before, to the last bit,
+// where the squares fit
+TEST(AStarHeuristicsTest, DoubleCoordinatesThatFitGiveWhatTheyGave)
+{
+  std::mt19937_64 rng(20261229);
+  std::uniform_real_distribution<double> where(-1e6, 1e6);
+  using G = Plane_Graph<double, double>;
+  G g;
+  auto a = g.insert_node(Plane_Point<double>{0, 0}), b = g.insert_node(Plane_Point<double>{0, 0});
+  for (int i = 0; i < 10000; ++i)
+    {
+      const double ax = where(rng), ay = where(rng), bx = where(rng), by = where(rng);
+      a->get_info() = {ax, ay};
+      b->get_info() = {bx, by};
+      const double dx = ax - bx, dy = ay - by;
+      EXPECT_EQ((Euclidean_Heuristic<G>()(a, b)), std::sqrt(dx*dx + dy*dy));
+      EXPECT_EQ((Manhattan_Heuristic<G>()(a, b)), std::abs(dx) + std::abs(dy));
+    }
+}
+
+// Points of float coordinates 1e20 apart: with the Euclidean distance, A*
+// gave the arc of 3e20 and not the two of 1.1e20
+TEST(AStarHeuristicsTest, FarFloatCoordinatesFindWhatDijkstraFinds)
+{
+  using G = Plane_Graph<float, double>;
+  G g;
+  auto s = g.insert_node(Plane_Point<float>{2e20f, 0});
+  auto m = g.insert_node(Plane_Point<float>{1e20f, 0});
+  auto t = g.insert_node(Plane_Point<float>{0, 0});
+  g.insert_arc(s, m, 1.1e20);
+  g.insert_arc(m, t, 1.1e20);
+  g.insert_arc(s, t, 3e20);
+  Path<G> by_euclid(g), by_manhattan(g);
+  EXPECT_EQ((AStar_Min_Path<G, Dft_Dist<G>, Euclidean_Heuristic<G>>().find_path(g, s, t, by_euclid)), 2.2e20);
+  EXPECT_EQ((AStar_Min_Path<G, Dft_Dist<G>, Manhattan_Heuristic<G>>().find_path(g, s, t, by_manhattan)), 2.2e20);
+  EXPECT_EQ(by_euclid.size(), 3u);
+  EXPECT_EQ(by_manhattan.size(), 3u);
 }
 
 int main(int argc, char **argv)

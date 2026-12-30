@@ -39,13 +39,20 @@
 #include "allocation_failure.H"
 
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <limits>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <random>
 #include <string_view>
 
 #include <tpl_dynArray.H>
+#include <net_utils.H>
 #include <tpl_maxflow.H>
+#include <tpl_mincost.H>
 #include <tpl_net.H>
 #include <tpl_netcapgraph.H>
 
@@ -187,7 +194,7 @@ TEST(FlowCornersDouble, TheSuperNodesRefuseANotANumberUntouched)
 }
 
 // What a super node cannot take is refused before anything is inserted: a
-// network without sinks, and capacities whose sum does not fit in the type
+// network without sinks, and flows that are negative or do not fit in the type
 TEST(FlowCornersInt, TheSuperNodesRefuseBeforeTheyInsert)
 {
   for (const bool sink : {false, true}) // a negative flow, set by hand
@@ -232,12 +239,12 @@ TEST(FlowCornersInt, TheSuperNodesRefuseBeforeTheyInsert)
         auto w = net.insert_node();
         sink ? net.insert_arc(w, y, F(3), F(2)) : net.insert_arc(y, w, F(3), F(2));
         ASSERT_TRUE(net.check_network());
-        (void) net.compute_aux_net();
-        const size_t nodes = net.vsize();
-        EXPECT_THROW(both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source(),
-                     std::overflow_error) << sink << both;
-        EXPECT_EQ(net.vsize(), nodes);
-        EXPECT_NO_THROW(net.update()) << sink << both;
+        // the arc of the super node takes the largest number for the sum
+        both ? net.make_super_nodes() : sink ? net.make_super_sink() : net.make_super_source();
+        EXPECT_TRUE(net.check_network()) << sink << both;
+        size_t largest = 0;
+        net.for_each_arc([&largest] (auto a) { largest += a->cap == F(65535) and a->flow == F(1); });
+        EXPECT_EQ(largest, 1u) << sink << both;
       }
 
   // Each integer flow is looked at before it counts: the sum of two of
@@ -1904,4 +1911,624 @@ TYPED_TEST(FlowCorners, ANodeThatLacksFlowIsNotActive)
         r.out_flow = out;
         EXPECT_EQ(is_node_active<Rnet>(&r), in > out) << in << ' ' << out;
       }
+}
+
+namespace
+{
+  // What a network is, to tell whether an operation left it as it was
+  template <class N>
+  std::string shape_of(const N & net)
+  {
+    std::ostringstream out;
+    out << net.vsize() << " nodes, " << net.esize() << " arcs, " << net.get_src_nodes().size() << " sources, "
+        << net.get_sink_nodes().size() << " sinks";
+    return out.str();
+  }
+
+  // Pairs of nodes, each with an arc of capacity 2, 3, 4...
+  template <class N>
+  void append_pairs(N & net, DynArray<typename N::Arc *> & arcs, const size_t many)
+  {
+    for (size_t i = 0; i < many; ++i)
+      {
+        auto s = net.insert_node(), t = net.insert_node();
+        arcs.append(net.insert_arc(s, t, static_cast<typename N::Flow_Type>(2 + arcs.size())));
+      }
+  }
+
+  template <class N>
+  void make_super(N & net, const int side)
+  {
+    side == 0 ? net.make_super_source() : side == 1 ? net.make_super_sink() : net.make_super_nodes();
+  }
+}
+
+// Terminals that come after the super nodes are joined to them, whatever
+// the number of them, of calls, and the flow in between: the maximum flow
+// is that of all the pairs, and one unmake gives back the network
+TYPED_TEST(FlowCorners, TheSuperNodesTakeTheTerminalsThatComeLater)
+{
+  using F = TypeParam;
+  for (int side = 0; side < 3; ++side) // source, sink, both
+    for (size_t first = 1; first <= 3; ++first)
+      for (size_t second = 0; second <= 2; ++second)
+        for (size_t third = 0; third <= 2; ++third)
+          for (const bool with_flow : {false, true})
+            {
+              Net_Of<F> net;
+              DynArray<typename Net_Of<F>::Arc *> arcs;
+              append_pairs(net, arcs, first);
+              make_super(net, side);
+              for (const size_t more : {second, third})
+                {
+                  if (with_flow and side == 2)
+                    (void) dinic_maximum_flow(net);
+                  append_pairs(net, arcs, more);
+                  make_super(net, side);
+                  EXPECT_TRUE(net.check_network());
+                }
+
+              F all = 0;
+              for (size_t i = 0; i < arcs.size(); ++i)
+                all += arcs(i)->cap;
+              const size_t many = arcs.size(), supers = many == 1 ? 0 : side == 2 ? 2 : 1;
+              EXPECT_EQ(net.vsize(), 2*many + supers) << side << ' ' << first << second << third;
+              EXPECT_EQ(net.esize(), many + supers*many) << side << ' ' << first << second << third;
+              if (side == 2)
+                {
+                  EXPECT_EQ(dinic_maximum_flow(net), all) << first << second << third;
+                }
+
+              net.unmake_super_nodes();
+              EXPECT_EQ(net.vsize(), 2*many);
+              EXPECT_EQ(net.esize(), many);
+              EXPECT_EQ(net.get_src_nodes().size(), many);
+              EXPECT_EQ(net.get_sink_nodes().size(), many);
+              EXPECT_FALSE(net.with_super_source or net.with_super_sink);
+
+              // with the super nodes gone, a capacity that grew counts
+              net.reset();
+              arcs(0)->cap += 5;
+              net.make_super_nodes();
+              EXPECT_EQ(dinic_maximum_flow(net), all + 5) << side << ' ' << first << second << third;
+            }
+}
+
+// A super node that got an arc that makes it a node as any other is left as
+// one: another takes the terminals, and goes alone
+TYPED_TEST(FlowCorners, ASuperNodeThatIsNoTerminalAnyMore)
+{
+  using F = TypeParam;
+  for (const bool sink : {false, true})
+    {
+      Net_Of<F> net;
+      DynArray<typename Net_Of<F>::Arc *> arcs;
+      append_pairs(net, arcs, 2);
+      make_super(net, sink);
+      auto super = sink ? net.get_sink() : net.get_source();
+      auto end = net.insert_node();
+      sink ? net.insert_arc(super, end, F(1)) : net.insert_arc(end, super, F(1));
+      append_pairs(net, arcs, 1);
+      const std::string before = shape_of(net);
+
+      make_super(net, sink);
+      EXPECT_EQ(net.vsize(), 9u);
+      EXPECT_NE(sink ? net.get_sink() : net.get_source(), super);
+      EXPECT_TRUE(sink ? net.is_single_sink() : net.is_single_source());
+      net.unmake_super_nodes();
+      EXPECT_EQ(shape_of(net), before) << sink;
+    }
+}
+
+// Without memory at any point, the second call leaves the network as the
+// first one did
+TEST(FlowCornersInt, TheSecondSuperNodesWithoutMemory)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  for (int side = 0; side < 3; ++side)
+    {
+      size_t failures = 0;
+      for (bool thrown = true; thrown; )
+        {
+          Net_Of<int> net;
+          DynArray<Net_Of<int>::Arc *> arcs;
+          append_pairs(net, arcs, 2);
+          make_super(net, side);
+          append_pairs(net, arcs, 2);
+          const std::string before = shape_of(net);
+          thrown = false;
+          try
+            {
+              const Fail_At fail(failures + 1);
+              make_super(net, side);
+            }
+          catch (const std::bad_alloc &)
+            {
+              thrown = true;
+              ++failures;
+            }
+          if (not thrown)
+            break;
+          EXPECT_EQ(shape_of(net), before) << side << ' ' << failures;
+          EXPECT_TRUE(net.check_network()) << side << ' ' << failures;
+          EXPECT_NO_THROW(make_super(net, side)) << side << ' ' << failures;
+          net.unmake_super_nodes();
+          EXPECT_EQ(net.vsize(), 8u) << side << ' ' << failures;
+          EXPECT_EQ(net.esize(), 4u) << side << ' ' << failures;
+        }
+      EXPECT_GE(failures, side == 2 ? 8u : 4u) << side;
+    }
+}
+
+// The super node of a former call is not looked at, as it gets no arc: its
+// capacity and its flow, the sums of those of the terminals, may not fit in
+// the type
+TEST(FlowCornersInt, TheCapacityOfASuperNodeMayNotFit)
+{
+  constexpr int most = std::numeric_limits<int>::max();
+  for (const bool sink : {false, true})
+    for (const bool full : {false, true})
+      {
+        Net_Of<int> net;
+        auto one = net.insert_node();
+        auto pair = [&] (const int cap)
+          {
+            auto other = net.insert_node();
+            const int flow = full ? cap : 0;
+            sink ? net.insert_arc(one, other, cap, flow) : net.insert_arc(other, one, cap, flow);
+          };
+        pair(most);
+        pair(1);
+        make_super(net, sink);
+        pair(1);
+        EXPECT_NO_THROW(make_super(net, sink)) << sink << full;
+        EXPECT_TRUE(sink ? net.is_single_sink() : net.is_single_source());
+        net.unmake_super_nodes();
+        EXPECT_EQ(shape_of(net), sink ? "4 nodes, 3 arcs, 1 sources, 3 sinks" : "4 nodes, 3 arcs, 3 sources, 1 sinks");
+      }
+}
+
+// A call without memory does not make the network forget a super node of
+// before that is a terminal no longer: to unmake it gives the same
+TEST(FlowCornersInt, AFormerSuperNodeAfterACallWithoutMemory)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  auto prepare = [] (Net_Of<int> & net)
+    {
+      DynArray<Net_Of<int>::Arc *> arcs;
+      append_pairs(net, arcs, 2);
+      net.make_super_nodes();
+      net.insert_arc(net.insert_node(), net.get_source(), 1);
+      net.insert_arc(net.get_sink(), net.insert_node(), 1);
+      append_pairs(net, arcs, 1);
+    };
+  Net_Of<int> other;
+  prepare(other);
+  other.unmake_super_nodes();
+  const std::string expected = shape_of(other);
+
+  size_t failures = 0;
+  for (bool thrown = true; thrown; )
+    {
+      Net_Of<int> net;
+      prepare(net);
+      thrown = false;
+      try
+        {
+          const Fail_At fail(failures + 1);
+          net.make_super_nodes();
+        }
+      catch (const std::bad_alloc &)
+        {
+          thrown = true;
+          ++failures;
+        }
+      net.unmake_super_nodes();
+      if (thrown)
+        {
+          EXPECT_EQ(shape_of(net), expected) << failures;
+        }
+      else
+        {
+          EXPECT_EQ(net.vsize(), 10u); // the former ones stay, as any node
+        }
+    }
+  EXPECT_GE(failures, 8u);
+}
+
+// A node that receives more than it sends is refused, also if what it
+// receives comes from a cycle and not from the source: every flow of 0 to 3
+// on the arcs of a <-> b, with or without a way from the source to them
+TYPED_TEST(FlowCorners, TheDecompositionRefusesAnExcessInACycle)
+{
+  using F = TypeParam;
+  for (const bool joined : {false, true})
+    for (const int there : {0, 1, 2, 3})
+      for (const int back : {0, 1, 2, 3})
+        for (const bool b_first : {false, true}) // the search starts at each
+          {
+            Net_Of<F> net;
+            auto s = net.insert_node();
+            auto p = net.insert_node(), q = net.insert_node();
+            auto t = net.insert_node();
+            auto a = b_first ? q : p, b = b_first ? p : q;
+            net.insert_arc(s, t, 2, 2);
+            if (joined)
+              {
+                net.insert_arc(s, a, 2, 0);
+                net.insert_arc(b, t, 2, 0);
+              }
+            net.insert_arc(a, b, 3, there);
+            net.insert_arc(b, a, 3, back);
+            if (there != back)
+              {
+                EXPECT_THROW((void) decompose_flow(net), std::domain_error) << joined << there << back << b_first;
+                continue;
+              }
+            const auto pieces = decompose_flow(net);
+            EXPECT_EQ(pieces.paths.size(), 1u);
+            EXPECT_EQ(pieces.cycles.size(), there > 0 ? 1u : 0u);
+          }
+}
+
+// The excess counts exactly, also when the flow into the node does not fit
+// in its type: two arcs into a node were 2^32 - 2, -2 for an int. A negative
+// flow, which no feasible network has, counts with its sign
+template <class F>
+void expect_the_exact_excess()
+{
+  constexpr F most = std::numeric_limits<F>::max();
+  for (const bool from_source : {false, true})
+    for (const F back : {F(0), F(1), most})
+      {
+        Net_Of<F> net;
+        auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, t, 1, 1);
+        net.insert_arc(s, a, most, from_source ? most : F(0));
+        net.insert_arc(a, b, most, most);
+        net.insert_arc(a, b, most, most);
+        net.insert_arc(b, a, most, back);
+        net.insert_arc(b, t, 1, 0);
+        EXPECT_THROW((void) decompose_flow(net), std::domain_error) << from_source << ' ' << +back;
+      }
+
+  if constexpr (std::is_signed_v<F>)
+    for (const F least : {F(-1), std::numeric_limits<F>::min()})
+      {
+        Net_Of<F> net;
+        auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, a, 2, 1);
+        net.insert_arc(a, t, 2, 0)->flow = least;
+        EXPECT_THROW((void) decompose_flow(net), std::domain_error) << +least;
+      }
+}
+
+TEST(FlowCornersInt, TheDecompositionCountsTheExcessExactly)
+{
+  expect_the_exact_excess<signed char>();
+  expect_the_exact_excess<short>();
+  expect_the_exact_excess<int>();
+  expect_the_exact_excess<unsigned>();
+  expect_the_exact_excess<long long>();
+}
+
+// The capacity of a terminal may not fit in its type: the arc of the super
+// node got it modulo 2^32, 0 for UINT_MAX and 1, which closed it
+template <class F>
+void expect_the_terminal_stays_open()
+{
+  constexpr F most = std::numeric_limits<F>::max();
+  for (const bool sink : {false, true})
+    for (const bool later : {false, true}) // whether a super node is there
+      for (const F more : {F(1), F(2), most})
+        {
+          Net_Of<F> net;
+          auto s = net.insert_node(), t = net.insert_node();
+          auto arc = [&] (auto a, auto b, const F cap) { sink ? net.insert_arc(b, a, cap) : net.insert_arc(a, b, cap); };
+          arc(s, t, 3);
+          arc(net.insert_node(), t, 4);
+          if (later)
+            make_super(net, sink);
+          auto wide = net.insert_node(), a = net.insert_node(), b = net.insert_node(), neck = net.insert_node();
+          arc(a, neck, 3);
+          arc(b, neck, 2);
+          arc(neck, t, 5);
+          arc(wide, a, most);
+          arc(wide, b, more);
+          make_super(net, sink);
+          net.for_each_arc([&] (auto x)
+                             {
+                               const auto end = sink ? net.get_src_node(x) : net.get_tgt_node(x);
+                               EXPECT_TRUE(end != wide or x->cap == most) << +x->cap;
+                             });
+          EXPECT_EQ(dinic_maximum_flow(net), more == F(1) ? F(11) : F(12)) << sink << later << +more;
+        }
+}
+
+TEST(FlowCornersInt, TheCapacityOfATerminalMayNotFit)
+{
+  expect_the_terminal_stays_open<signed char>();
+  expect_the_terminal_stays_open<unsigned char>();
+  expect_the_terminal_stays_open<short>();
+  expect_the_terminal_stays_open<int>();
+  expect_the_terminal_stays_open<unsigned>();
+  expect_the_terminal_stays_open<unsigned long long>();
+}
+
+// An infinite flow into a node that sends a finite one is not conserved,
+// though the tolerance, relative to it, is infinite too
+TEST(FlowCornersInf, TheDecompositionRefusesAnInfiniteExcess)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const bool cycle : {false, true})
+    for (const double out : {0.0, 1.0, 1e300, inf})
+      {
+        Net_Of<double> net;
+        auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, t, 1, 1);
+        net.insert_arc(s, a, inf, cycle ? 0 : inf);
+        net.insert_arc(a, b, inf, inf);
+        net.insert_arc(b, cycle ? a : t, inf, out);
+        net.insert_arc(b, t, inf, 0);
+        if (out == inf)
+          {
+            const auto got = decompose_flow(net);
+            EXPECT_EQ(got.cycles.size(), cycle ? 1u : 0u);
+            EXPECT_EQ(got.paths.size(), cycle ? 1u : 2u);
+          }
+        else
+          {
+            EXPECT_THROW((void) decompose_flow(net), std::domain_error) << cycle << ' ' << out;
+          }
+      }
+}
+
+// A node that receives and sends an infinite flow conserves it, whatever
+// else it receives: the path of the infinite flow takes all that the node
+// sends, and the finite arc has then nowhere to go
+TEST(FlowCornersInf, TheDecompositionTakesAFiniteFlowBesideAnInfiniteOne)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const bool finite_first : {false, true})
+    {
+      Net_Of<double> net;
+      auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+      if (finite_first)
+        net.insert_arc(s, a, 1, 1);
+      net.insert_arc(s, a, inf, inf);
+      if (not finite_first)
+        net.insert_arc(s, a, 1, 1);
+      net.insert_arc(a, t, inf, inf);
+      FlowDecomposition<Net_Of<double>> got;
+      ASSERT_NO_THROW(got = decompose_flow(net)) << finite_first;
+      EXPECT_TRUE(got.cycles.is_empty());
+      EXPECT_EQ(got.paths.get_last().flow, inf) << finite_first;
+    }
+}
+
+namespace
+{
+  // An amount of a user whose assignment may throw, and that a stream takes
+  // only if it is not const
+  struct Amount
+  {
+    int value = 0;
+    static inline size_t left = 0; // the assignment that throws; 0 for none
+
+    constexpr Amount(const int x = 0) noexcept : value(x) {}
+    Amount(const Amount &) = default;
+
+    Amount & operator = (const Amount & other)
+    {
+      if (left > 0 and --left == 0)
+        throw std::bad_alloc();
+      value = other.value;
+      return *this;
+    }
+
+    Amount & operator += (const Amount & other) noexcept
+    {
+      value += other.value;
+      return *this;
+    }
+
+    friend auto operator <=> (const Amount &, const Amount &) = default;
+    friend std::ostream & operator << (std::ostream & out, Amount & a) { return out << a.value; }
+  };
+
+  // Runs act with an assignment that throws, the first, the second..., until
+  // it ends. The network has the shape of before after each exception
+  template <class N, class Act>
+  void expect_nothing_is_left(N & net, const size_t least, Act act)
+  {
+    const std::string before = shape_of(net);
+    size_t failures = 0;
+    for (bool thrown = true; thrown; )
+      {
+        thrown = false;
+        Amount::left = failures + 1;
+        try
+          {
+            act();
+          }
+        catch (const std::bad_alloc &)
+          {
+            thrown = true;
+            ++failures;
+            EXPECT_EQ(shape_of(net), before) << failures;
+          }
+        Amount::left = 0;
+      }
+    EXPECT_GE(failures, least);
+  }
+}
+
+// An arc whose numbers cannot be stored does not stay in the network: it
+// stayed, with capacity zero, and a node lost its place among the sources
+TEST(FlowCornersInt, AnAssignmentOfTheUserThatThrows)
+{
+  for (int side = 0; side < 3; ++side)
+    {
+      Net_Of<Amount> net;
+      DynArray<Net_Of<Amount>::Arc *> arcs;
+      append_pairs(net, arcs, 2);
+      auto s = net.insert_node(), t = net.insert_node();
+      expect_nothing_is_left(net, 2, [&] { net.insert_arc(s, t, 13, 5); });
+
+      expect_nothing_is_left(net, 6, [&] { make_super(net, side); }); // a new super node
+      append_pairs(net, arcs, 2);
+      expect_nothing_is_left(net, 4, [&] { make_super(net, side); }); // the same one
+      EXPECT_TRUE(side == 1 or net.is_single_source());
+      EXPECT_TRUE(side == 0 or net.is_single_sink());
+      net.for_each_arc([] (auto a) { EXPECT_GT(a->cap, Amount(0)); });
+    }
+}
+
+// The type of the user goes to its stream as it is in the arc
+TEST(FlowCornersPrint, AFlowWhoseStreamTakesItMutable)
+{
+  Net_Of<Amount> net;
+  auto s = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 90, 65);
+  const std::string file = testing::TempDir() + "a_flow_whose_stream_takes_it_mutable";
+  export_network_to_dot(net, file + ".dot");
+  export_network_to_json(net, file + ".json");
+  for (const char * kind : {".dot", ".json"})
+    {
+      std::stringstream text;
+      text << std::ifstream(file + kind).rdbuf();
+      EXPECT_NE(text.str().find("65"), std::string::npos) << text.str();
+      EXPECT_NE(text.str().find("90"), std::string::npos) << text.str();
+      std::remove((file + kind).c_str());
+    }
+}
+
+namespace
+{
+  // A network of a user whose iterator gives its arc only with get_curr()
+  struct Net_With_Its_Iterator : Net_Of<int>
+  {
+    struct Node_Arc_Iterator : Net_Of<int>::Node_Arc_Iterator
+    {
+      using Net_Of<int>::Node_Arc_Iterator::Node_Arc_Iterator;
+      Arc * get_curr_ne() const = delete;
+    };
+  };
+}
+
+// The decomposition asks of the iterators no more than it did
+TEST(FlowCornersInt, TheDecompositionOfANetworkWithItsIterator)
+{
+  Net_With_Its_Iterator net;
+  auto s = net.insert_node(), p = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, p, 3, 2);
+  net.insert_arc(p, t, 3, 2);
+  const auto parts = decompose_flow(net);
+  ASSERT_EQ(parts.paths.size(), 1u);
+  EXPECT_EQ(parts.paths.get_first().flow, 2);
+  EXPECT_TRUE(parts.cycles.is_empty());
+}
+
+// A flow that a node sends without receiving it ends at the sink, which
+// receives more than it sends and is not to blame: it is left out
+TYPED_TEST(FlowCorners, TheDecompositionLeavesOutAFlowFromNowhere)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, a, 2, 0);
+  net.insert_arc(a, t, 2, 1);
+  const auto pieces = decompose_flow(net);
+  EXPECT_TRUE(pieces.paths.is_empty());
+  EXPECT_TRUE(pieces.cycles.is_empty());
+}
+
+// The same, into a node with a loop that has already sent all its flow: the
+// loop comes in and goes out, so that the node receives no more than it sends
+TYPED_TEST(FlowCorners, ALoopIsNoExcess)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 1, 1);
+  net.insert_arc(a, a, 2, 2);
+  net.insert_arc(a, t, 1, 1);
+  net.insert_arc(b, a, 1, 1); // of a node that is after a, and that receives nothing
+  net.insert_arc(s, b, 1, 0);
+  FlowDecomposition<Net_Of<TypeParam>> pieces;
+  ASSERT_NO_THROW(pieces = decompose_flow(net));
+  EXPECT_EQ(pieces.paths.size(), 1u);
+  EXPECT_EQ(pieces.cycles.size(), 1u);
+  EXPECT_EQ(pieces.cycles.get_first().flow, TypeParam(2));
+}
+
+namespace
+{
+  // Whether 65 and 90, which are A and Z, are in text as numbers
+  void expect_numbers(const std::string & text, const std::string & what)
+  {
+    EXPECT_NE(text.find("65"), std::string::npos) << what << ": " << text;
+    EXPECT_NE(text.find("90"), std::string::npos) << what << ": " << text;
+  }
+
+  template <class F>
+  void expect_the_flows_as_numbers()
+  {
+    using Net = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, F>>;
+    Net net;
+    auto s = net.insert_node(1), t = net.insert_node(2);
+    auto arc = net.insert_arc(s, t, F(90), F(0));
+    arc->flow = F(65);
+
+    expect_numbers(compute_flow_statistics(net).to_string(), "the statistics");
+
+    testing::internal::CaptureStdout();
+    print_benchmark_results<F>({{F(65), 1, "one"}, {F(90), 1, "other"}});
+    expect_numbers(testing::internal::GetCapturedStdout(), "the table of times");
+
+    MinCostFlowStats<F> stats;
+    stats.max_flow = F(65);
+    stats.min_cost = F(90);
+    testing::internal::CaptureStdout();
+    stats.print();
+    expect_numbers(testing::internal::GetCapturedStdout(), "the statistics of the costs");
+
+    DynList<Parc<Net>> semi_path;
+    semi_path.append(Parc<Net>(arc, true));
+    testing::internal::CaptureStdout();
+    print<Net>(semi_path);
+    expect_numbers(testing::internal::GetCapturedStdout(), "a semi-path");
+
+    std::ostringstream out;
+    print_net_cost(net, out);
+    expect_numbers(out.str(), "the drawing of the costs");
+
+    using Plain = Net_Graph<Net_Node<int>, Net_Arc<Empty_Class, F>>;
+    Plain plain;
+    auto u = plain.insert_node(1), v = plain.insert_node(2);
+    auto a = plain.insert_arc(u, v, F(90), F(65));
+    Path<Plain> path(plain, u);
+    path.append(a);
+    std::ostringstream text;
+    text << path;
+    expect_numbers(text.str(), "a path");
+
+    Residual_Net<F> residual;
+    auto x = residual.insert_node(), y = residual.insert_node();
+    (void) create_residual_arc(residual, x, y, F(90), F(65), F(0));
+    std::ostringstream drawing;
+    print_residual_net<Net>(residual, drawing);
+    expect_numbers(drawing.str(), "the residual drawing");
+  }
+}
+
+// A flow of 8 bits is a number wherever it is printed
+TEST(FlowCornersPrint, AFlowOf8BitsIsANumber)
+{
+  expect_the_flows_as_numbers<std::int8_t>();
+  expect_the_flows_as_numbers<std::uint8_t>();
+  expect_the_flows_as_numbers<char>();
+  expect_the_flows_as_numbers<short>();
+  expect_the_flows_as_numbers<int>();
+  expect_the_flows_as_numbers<double>();
 }

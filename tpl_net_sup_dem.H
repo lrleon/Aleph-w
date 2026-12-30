@@ -893,13 +893,42 @@ public:
   /**
    * @brief Check if the network is balanced.
    *
-   * A network is balanced if total supply equals total demand.
+   * A network is balanced if its total supply equals its total demand: for
+   * a floating flow, but for a relative difference of 1e-9, as
+   * solve_circulation() and solve_transshipment() take it, since a sum of
+   * tenths depends on its order; for an integer one, exactly, also when the
+   * totals do not fit in Flow_Type and total_supply() and total_demand()
+   * cannot give them. Two infinite totals are equal, and a network with a
+   * supply that is not a number is not balanced.
    *
-   * @return true if total_supply() == total_demand()
+   * @return true if the total supply and the total demand are the same
    */
   [[nodiscard]] bool is_balanced() const noexcept
   {
-    return total_supply() == total_demand();
+    netcost_detail::Flow_Total<Flow_Type> supply, demand;
+    for (Node_Iterator<Net_Sup_Dem_Graph> it(*this); it.has_curr(); it.next_ne())
+      if (const Flow_Type & sf = it.get_curr()->supply_flow; sf > 0)
+        supply.add(sf);
+      else if (sf < 0)
+        {
+          Flow_Type need = 0;
+          if constexpr (std::is_integral_v<Flow_Type>)
+            { // the opposite of the least integer does not fit
+              need -= static_cast<Flow_Type>(sf + 1);
+              demand.add(Flow_Type{1});
+            }
+          else
+            need -= sf;
+          demand.add(need);
+        }
+      else if constexpr (std::is_floating_point_v<Flow_Type>)
+        if (std::isnan(sf))
+          return false;
+
+    if constexpr (std::is_floating_point_v<Flow_Type>)
+      if (std::isinf(supply.sum) and std::isinf(demand.sum))
+        return true;
+    return same_total(supply, demand);
   }
 
   /// @}

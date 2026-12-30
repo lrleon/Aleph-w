@@ -152,6 +152,11 @@ public:
   */
   unsigned int state          : 2; 
 
+  /// Whether the call of build_subgraph() that runs copied the node. It is
+  /// for that function and for Build_Subgraph, which clear it before they
+  /// return, and has no name in Graph_Bits.
+  unsigned int copied_now     : 1;
+
       /// All the bits are set to zero
   Bit_Fields() noexcept
   {
@@ -260,6 +265,7 @@ public:
     cut = 0;
     min = 0;
     state = 0;
+    copied_now = 0;
   }
 };
 
