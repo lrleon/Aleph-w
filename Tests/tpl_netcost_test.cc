@@ -3223,9 +3223,9 @@ TEST(ResidualFilterTest, TheMirrorOfAnArcWithFlow)
 namespace
 {
   // s->u and v->t of flow 0, there arcs u->v and back arcs v->u, each with
-  // a flow of 16384: a feasible flow only if there == back
+  // a flow of units: a feasible flow only if there == back
   template <class F>
-  bool simplex_takes(const int there, const int back)
+  bool simplex_takes(const int there, const int back, const F units)
   {
     using G = Net_Cost_Graph<Net_Cost_Node<int>, Net_Cost_Arc<Empty_Class, F>>;
     G net;
@@ -3233,9 +3233,9 @@ namespace
     net.insert_arc(s, u, 1, 0);
     net.insert_arc(v, t, 1, 0);
     for (int i = 0; i < there; ++i)
-      net.insert_arc(u, v, 16384, 0)->flow = 16384;
+      net.insert_arc(u, v, units, 0)->flow = units;
     for (int i = 0; i < back; ++i)
-      net.insert_arc(v, u, 16384, 0)->flow = 16384;
+      net.insert_arc(v, u, units, 0)->flow = units;
     try
       {
         Network_Simplex<G>(net).run();
@@ -3249,15 +3249,15 @@ namespace
 }
 
 // The simplex tells a flow that is not kept also when the difference is a
-// multiple of 2^16, or of 2^32, and takes one that is
+// multiple of 2^16, with short, or of 2^32, with int, and takes one that is
 TEST_F(NetworkSimplexTest, AFlowWhoseExcessWrapsIsNotFeasible)
 {
   for (int there = 1; there <= 9; ++there) // without any, u would be a sink
     for (int back = 0; back <= 9; ++back)
       {
-        EXPECT_EQ(simplex_takes<short>(there, back), there == back) << there << ' ' << back;
-        EXPECT_EQ(simplex_takes<int>(there, back), there == back) << there << ' ' << back;
-        EXPECT_EQ(simplex_takes<double>(there, back), there == back) << there << ' ' << back;
+        EXPECT_EQ(simplex_takes<short>(there, back, 1 << 14), there == back) << there << ' ' << back;
+        EXPECT_EQ(simplex_takes<int>(there, back, 1 << 30), there == back) << there << ' ' << back;
+        EXPECT_EQ(simplex_takes<double>(there, back, 1 << 14), there == back) << there << ' ' << back;
       }
 }
 
