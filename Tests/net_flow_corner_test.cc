@@ -2131,6 +2131,82 @@ TEST(FlowCornersInt, AFormerSuperNodeAfterACallWithoutMemory)
   EXPECT_GE(failures, 8u);
 }
 
+// A node that receives more than it sends is refused, also if what it
+// receives comes from a cycle and not from the source: every flow of 0 to 3
+// on the arcs of a <-> b, with or without a way from the source to them
+TYPED_TEST(FlowCorners, TheDecompositionRefusesAnExcessInACycle)
+{
+  using F = TypeParam;
+  for (const bool joined : {false, true})
+    for (const int there : {0, 1, 2, 3})
+      for (const int back : {0, 1, 2, 3})
+        for (const bool b_first : {false, true}) // the search starts at each
+          {
+            Net_Of<F> net;
+            auto s = net.insert_node();
+            auto p = net.insert_node(), q = net.insert_node();
+            auto t = net.insert_node();
+            auto a = b_first ? q : p, b = b_first ? p : q;
+            net.insert_arc(s, t, 2, 2);
+            if (joined)
+              {
+                net.insert_arc(s, a, 2, 0);
+                net.insert_arc(b, t, 2, 0);
+              }
+            net.insert_arc(a, b, 3, there);
+            net.insert_arc(b, a, 3, back);
+            if (there != back)
+              {
+                EXPECT_THROW((void) decompose_flow(net), std::domain_error) << joined << there << back << b_first;
+                continue;
+              }
+            const auto pieces = decompose_flow(net);
+            EXPECT_EQ(pieces.paths.size(), 1u);
+            EXPECT_EQ(pieces.cycles.size(), there > 0 ? 1u : 0u);
+          }
+}
+
+// The excess counts exactly, also when the flow into the node does not fit
+// in its type: two arcs into a node were 2^32 - 2, -2 for an int. A negative
+// flow, which no feasible network has, counts with its sign
+template <class F>
+void expect_the_exact_excess()
+{
+  constexpr F most = std::numeric_limits<F>::max();
+  for (const bool from_source : {false, true})
+    for (const F back : {F(0), F(1), most})
+      {
+        Net_Of<F> net;
+        auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, t, 1, 1);
+        net.insert_arc(s, a, most, from_source ? most : F(0));
+        net.insert_arc(a, b, most, most);
+        net.insert_arc(a, b, most, most);
+        net.insert_arc(b, a, most, back);
+        net.insert_arc(b, t, 1, 0);
+        EXPECT_THROW((void) decompose_flow(net), std::domain_error) << from_source << ' ' << +back;
+      }
+
+  if constexpr (std::is_signed_v<F>)
+    for (const F least : {F(-1), std::numeric_limits<F>::min()})
+      {
+        Net_Of<F> net;
+        auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, a, 2, 1);
+        net.insert_arc(a, t, 2, 0)->flow = least;
+        EXPECT_THROW((void) decompose_flow(net), std::domain_error) << +least;
+      }
+}
+
+TEST(FlowCornersInt, TheDecompositionCountsTheExcessExactly)
+{
+  expect_the_exact_excess<signed char>();
+  expect_the_exact_excess<short>();
+  expect_the_exact_excess<int>();
+  expect_the_exact_excess<unsigned>();
+  expect_the_exact_excess<long long>();
+}
+
 // The capacity of a terminal may not fit in its type: the arc of the super
 // node got it modulo 2^32, 0 for UINT_MAX and 1, which closed it
 template <class F>
@@ -2172,6 +2248,57 @@ TEST(FlowCornersInt, TheCapacityOfATerminalMayNotFit)
   expect_the_terminal_stays_open<int>();
   expect_the_terminal_stays_open<unsigned>();
   expect_the_terminal_stays_open<unsigned long long>();
+}
+
+// An infinite flow into a node that sends a finite one is not conserved,
+// though the tolerance, relative to it, is infinite too
+TEST(FlowCornersInf, TheDecompositionRefusesAnInfiniteExcess)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const bool cycle : {false, true})
+    for (const double out : {0.0, 1.0, 1e300, inf})
+      {
+        Net_Of<double> net;
+        auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+        net.insert_arc(s, t, 1, 1);
+        net.insert_arc(s, a, inf, cycle ? 0 : inf);
+        net.insert_arc(a, b, inf, inf);
+        net.insert_arc(b, cycle ? a : t, inf, out);
+        net.insert_arc(b, t, inf, 0);
+        if (out == inf)
+          {
+            const auto got = decompose_flow(net);
+            EXPECT_EQ(got.cycles.size(), cycle ? 1u : 0u);
+            EXPECT_EQ(got.paths.size(), cycle ? 1u : 2u);
+          }
+        else
+          {
+            EXPECT_THROW((void) decompose_flow(net), std::domain_error) << cycle << ' ' << out;
+          }
+      }
+}
+
+// A node that receives and sends an infinite flow conserves it, whatever
+// else it receives: the path of the infinite flow takes all that the node
+// sends, and the finite arc has then nowhere to go
+TEST(FlowCornersInf, TheDecompositionTakesAFiniteFlowBesideAnInfiniteOne)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const bool finite_first : {false, true})
+    {
+      Net_Of<double> net;
+      auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+      if (finite_first)
+        net.insert_arc(s, a, 1, 1);
+      net.insert_arc(s, a, inf, inf);
+      if (not finite_first)
+        net.insert_arc(s, a, 1, 1);
+      net.insert_arc(a, t, inf, inf);
+      FlowDecomposition<Net_Of<double>> got;
+      ASSERT_NO_THROW(got = decompose_flow(net)) << finite_first;
+      EXPECT_TRUE(got.cycles.is_empty());
+      EXPECT_EQ(got.paths.get_last().flow, inf) << finite_first;
+    }
 }
 
 namespace
@@ -2250,5 +2377,62 @@ TEST(FlowCornersInt, AnAssignmentOfTheUserThatThrows)
       EXPECT_TRUE(side == 0 or net.is_single_sink());
       net.for_each_arc([] (auto a) { EXPECT_GT(a->cap, Amount(0)); });
     }
+}
+
+namespace
+{
+  // A network of a user whose iterator gives its arc only with get_curr()
+  struct Net_With_Its_Iterator : Net_Of<int>
+  {
+    struct Node_Arc_Iterator : Net_Of<int>::Node_Arc_Iterator
+    {
+      using Net_Of<int>::Node_Arc_Iterator::Node_Arc_Iterator;
+      Arc * get_curr_ne() const = delete;
+    };
+  };
+}
+
+// The decomposition asks of the iterators no more than it did
+TEST(FlowCornersInt, TheDecompositionOfANetworkWithItsIterator)
+{
+  Net_With_Its_Iterator net;
+  auto s = net.insert_node(), p = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, p, 3, 2);
+  net.insert_arc(p, t, 3, 2);
+  const auto parts = decompose_flow(net);
+  ASSERT_EQ(parts.paths.size(), 1u);
+  EXPECT_EQ(parts.paths.get_first().flow, 2);
+  EXPECT_TRUE(parts.cycles.is_empty());
+}
+
+// A flow that a node sends without receiving it ends at the sink, which
+// receives more than it sends and is not to blame: it is left out
+TYPED_TEST(FlowCorners, TheDecompositionLeavesOutAFlowFromNowhere)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, a, 2, 0);
+  net.insert_arc(a, t, 2, 1);
+  const auto pieces = decompose_flow(net);
+  EXPECT_TRUE(pieces.paths.is_empty());
+  EXPECT_TRUE(pieces.cycles.is_empty());
+}
+
+// The same, into a node with a loop that has already sent all its flow: the
+// loop comes in and goes out, so that the node receives no more than it sends
+TYPED_TEST(FlowCorners, ALoopIsNoExcess)
+{
+  Net_Of<TypeParam> net;
+  auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+  net.insert_arc(s, t, 1, 1);
+  net.insert_arc(a, a, 2, 2);
+  net.insert_arc(a, t, 1, 1);
+  net.insert_arc(b, a, 1, 1); // of a node that is after a, and that receives nothing
+  net.insert_arc(s, b, 1, 0);
+  FlowDecomposition<Net_Of<TypeParam>> pieces;
+  ASSERT_NO_THROW(pieces = decompose_flow(net));
+  EXPECT_EQ(pieces.paths.size(), 1u);
+  EXPECT_EQ(pieces.cycles.size(), 1u);
+  EXPECT_EQ(pieces.cycles.get_first().flow, TypeParam(2));
 }
 
