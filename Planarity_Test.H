@@ -102,9 +102,11 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include <ah-errors.H>
+#include <ahSort.H>
 #include <tpl_array.H>
 #include <tpl_dfs_stack.H>
 #include <tpl_dynMapTree.H>
@@ -349,7 +351,8 @@ struct Planar_Geometric_Drawing_Options
   /** Max outer-face candidates evaluated per component. */
   size_t max_outer_faces_to_try = 8;
 
-  /** Max relaxation iterations per candidate. */
+  /** Max relaxation iterations of each layout of a candidate, which has a
+      second one if two arcs of the first lie one on the other. */
   size_t max_relaxation_iterations = 600;
 
   /** Relaxation stop threshold in max per-node movement. */
@@ -397,7 +400,11 @@ struct Planar_Geometric_Drawing
 
   size_t chosen_outer_face = std::numeric_limits<size_t>::max();
   size_t relaxation_iterations = 0;
+
+  /** The pairs of arcs that cross, the arcs that go out of a node on the
+      next one around it, and those whose ends are in the same place. */
   size_t crossing_count = 0;
+
   size_t num_components = 0;
 
   Array<Node_Position> node_positions;
@@ -3295,6 +3302,16 @@ DGT build_planar_dual_graph(const Planarity_Test_Result<GT> &result)
  *  harmonic relaxation to interior nodes. Multiple deterministic outer-face
  *  candidates are evaluated to reduce crossings.
  *
+ *  The relaxation leaves each interior node at the mean of its neighbors,
+ *  which puts a leaf on its parent, and what hangs from two nodes on the line
+ *  between them. If two arcs of the drawing lie one on the other so, it is
+ *  done again with some points more in each inner face, which give each node
+ *  a place of its own (Tutte's theorem) and are not in the result.
+ *
+ *  @note The parts that hang one from another in an inner face get smaller
+ *  at each step. If the relaxation, with its tolerance and its number of
+ *  iterations, cannot tell two arcs apart, they count in `crossing_count`.
+ *
  *  Requires `result.is_planar` and `result.has_combinatorial_embedding`.
  *
  *  @ingroup Graphs
@@ -3437,6 +3454,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
   {
     size_t face_id = Null;
     size_t comp = 0;
+    Array<size_t> walk;  // its corners in order: a node may have several
     Array<size_t> boundary_nodes;
     size_t score = 0;
   };
@@ -3490,6 +3508,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
       Face_Candidate cand;
       cand.face_id = fid;
       cand.comp = static_cast<size_t>(comp_id[unique_cycle[0]]);
+      cand.walk = std::move(cleaned);
       cand.boundary_nodes = std::move(unique_cycle);
       cand.score = cand.boundary_nodes.size();
       face_candidates.append(std::move(cand));
@@ -3541,8 +3560,62 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
     return total;
   };
 
+  struct Way_Out  // an arc as it leaves a node in a drawing
+  {
+    double angle = 0;
+    double length = 0;
+  };
+
+  // How many arcs of a component have no length, and how many go out of a
+  // node on the next one around it, if what is nearer than near is in the
+  // same place. The next one is that of the drawing, which may go in
+  // another order than the embedding if the relaxation is not done.
+  auto count_overlaps = [&](const size_t comp, const Array<double> &px, const Array<double> &py,
+                            const double near) -> size_t
+  {
+    size_t total = 0;
+    Array<Way_Out> ways;
+    for (auto it = comp_nodes[comp].get_it(); it.has_curr(); it.next_ne())
+      {
+        const size_t u = it.get_curr_ne();
+        ways.empty();
+        for (auto nt = order[u].get_it(); nt.has_curr(); nt.next_ne())
+          {
+            const size_t v = nt.get_curr_ne();
+            const double dx = px[v] - px[u], dy = py[v] - py[u], length = std::hypot(dx, dy);
+            if (length > near)
+              ways.append(Way_Out{std::atan2(dy + 0.0, dx), length});  // of -0.0 it would be -pi
+            else
+              total += static_cast<size_t>(u < v);  // once, and not at both ends
+          }
+
+        const size_t degree = ways.size();
+        in_place_sort(ways, [](const Way_Out &a, const Way_Out &b) { return a.angle < b.angle; });
+        const size_t pairs = degree > 2 ? degree : degree / 2;  // two of them are a single pair
+        for (size_t i = 0; i < pairs; ++i)
+          {
+            const Way_Out &a = ways[i], &b = ways[(i + 1) % degree];
+            const double between = b.angle - a.angle;
+            // the distance from the end of the shorter one to the longer one
+            const double apart = std::min(a.length, b.length) * std::abs(std::sin(between));
+            if (std::cos(between) > 0 and apart <= near)
+              ++total;
+          }
+      }
+    return total;
+  };
+
+  // Places the nodes of a component: those of the boundary on a circle, and
+  // each other one at the mean of its neighbors. It gives how far a node
+  // moved in the last iteration.
+  //
+  // With rings, each face but the outer one, if it is not a triangle, gets a
+  // ring of points, one for each side, joined to both ends of its side, to
+  // the points before and after it and to one more point at the center. All
+  // the faces are then triangles, and no node hangs from one or two others.
   auto build_component_layout = [&](const size_t comp, const Array<size_t> &boundary,
-                                    Array<double> &px, Array<double> &py, size_t &iterations) -> void
+                                    const size_t outer, const bool with_rings, Array<double> &px,
+                                    Array<double> &py, size_t &iterations) -> double
   {
     const auto &cnodes = comp_nodes[comp];
     Array<char> fixed(n, static_cast<char>(0));
@@ -3565,11 +3638,9 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
     const double scale = std::max(1.0, std::sqrt(static_cast<double>(cnodes.size())));
     const double radius = options.outer_face_radius * scale;
 
+    iterations = 0;
     if (use_boundary.is_empty())
-      {
-        iterations = 0;
-        return;
-      }
+      return 0;
 
     for (size_t i = 0; i < use_boundary.size(); ++i)
       {
@@ -3581,72 +3652,100 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
         fixed[u] = 1;
       }
 
+    Array<size_t> moving;  // the nodes off the boundary, and then the points of the rings
+    moving.reserve(cnodes.size());
     for (auto it = cnodes.get_it(); it.has_curr(); it.next_ne())
-      {
-        const size_t u = it.get_curr_ne();
-        if (fixed[u])
-          continue;
+      if (const size_t u = it.get_curr_ne(); not fixed[u])
+        moving.append(u);
 
-        double sx = 0;
-        double sy = 0;
-        size_t cnt = 0;
-        for (auto nt = order[u].get_it(); nt.has_curr(); nt.next_ne())
+    Array<Array<size_t>> ring;  // the neighbors that the rings give to a node or to a point
+    if (with_rings)
+      {
+        auto new_point = [&]() -> size_t
+        {
+          const size_t p = ring.size();
+          ring.append(Array<size_t>());
+          if (p >= n)
+            {
+              px.append(0.0);
+              py.append(0.0);
+              moving.append(p);
+            }
+          return p;
+        };
+        auto join = [&ring](const size_t a, const size_t b)
+        {
+          ring[a].append(b);
+          ring[b].append(a);
+        };
+
+        while (ring.size() < n)
+          (void) new_point();  // the nodes
+        for (auto it = comp_faces[comp].get_it(); it.has_curr(); it.next_ne())
           {
-            const size_t v = nt.get_curr_ne();
-            if (comp_id[v] != static_cast<long>(comp))
+            const size_t face = it.get_curr_ne();
+            const auto &walk = face_candidates[face].walk;
+            const size_t sides = walk.size();
+            if (face == outer or sides <= 3)
               continue;
+
+            const size_t center = new_point();
+            const size_t first = ring.size();
+            for (size_t i = 0; i < sides; ++i)
+              (void) new_point();
+            for (size_t i = 0; i < sides; ++i)
+              {
+                const size_t next = (i + 1) % sides;
+                join(first + i, walk[i]);
+                join(first + i, walk[next]);
+                join(first + i, first + next);
+                join(first + i, center);
+              }
+          }
+      }
+
+    // The mean of the neighbors of a node or of a point
+    auto mean = [&](const size_t u) -> std::pair<double, double>
+    {
+      double sx = 0;
+      double sy = 0;
+      size_t cnt = 0;
+      auto add = [&](const Array<size_t> &near)
+      {
+        for (auto it = near.get_it(); it.has_curr(); it.next_ne())
+          {
+            const size_t v = it.get_curr_ne();
             sx += px[v];
             sy += py[v];
             ++cnt;
           }
+      };
+      if (u < n)
+        add(order[u]);
+      if (with_rings)
+        add(ring[u]);
+      return {sx / static_cast<double>(cnt), sy / static_cast<double>(cnt)};
+    };
 
-        if (cnt == 0)
-          {
-            px[u] = 0.01 * static_cast<double>(u + 1);
-            py[u] = -0.01 * static_cast<double>(u + 1);
-          }
-        else
-          {
-            px[u] = sx / static_cast<double>(cnt);
-            py[u] = sy / static_cast<double>(cnt);
-          }
+    for (auto it = moving.get_it(); it.has_curr(); it.next_ne())
+      {
+        const size_t u = it.get_curr_ne();
+        std::tie(px[u], py[u]) = mean(u);
       }
 
-    iterations = 0;
+    double max_delta = 0;
     for (size_t iter = 0; iter < options.max_relaxation_iterations; ++iter)
       {
         ++iterations;
-        double max_delta = 0;
+        max_delta = 0;
 
-        for (auto it = cnodes.get_it(); it.has_curr(); it.next_ne())
+        for (auto it = moving.get_it(); it.has_curr(); it.next_ne())
           {
             const size_t u = it.get_curr_ne();
-            if (fixed[u])
-              continue;
-
-            double sx = 0;
-            double sy = 0;
-            size_t cnt = 0;
-            for (auto nt = order[u].get_it(); nt.has_curr(); nt.next_ne())
-              {
-                const size_t v = nt.get_curr_ne();
-                if (comp_id[v] != static_cast<long>(comp))
-                  continue;
-                sx += px[v];
-                sy += py[v];
-                ++cnt;
-              }
-
-            if (cnt == 0)
-              continue;
-
-            const double nx = sx / static_cast<double>(cnt);
-            const double ny = sy / static_cast<double>(cnt);
+            const auto [nx, ny] = mean(u);
             const double dx = nx - px[u];
             const double dy = ny - py[u];
-            const double delta = std::sqrt(dx * dx + dy * dy);
-            if (delta > max_delta)
-              max_delta = delta;
+            max_delta = std::max(max_delta, std::sqrt(dx * dx + dy * dy));
 
             px[u] = nx;
             py[u] = ny;
@@ -3655,6 +3754,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
         if (max_delta <= options.relaxation_tolerance)
           break;
       }
+    return max_delta;
   };
 
   Array<double> gx(n, 0.0);
@@ -3686,7 +3786,8 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
       Array<double> best_x(n, 0.0);
       Array<double> best_y(n, 0.0);
 
-      auto evaluate_boundary = [&](const Array<size_t> &boundary, const size_t face_id) -> bool
+      auto evaluate_boundary = [&](const Array<size_t> &boundary, const size_t face_id,
+                                   const size_t outer) -> bool
       {
         if (num_candidate_evals >= options.max_outer_faces_to_try)
           {
@@ -3699,9 +3800,34 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
         Array<double> cx(n, 0.0);
         Array<double> cy(n, 0.0);
         size_t iters = 0;
-        build_component_layout(c, boundary, cx, cy, iters);
+        const double moved = build_component_layout(c, boundary, outer, false, cx, cy, iters);
 
-        const size_t crossings = options.validate_crossings ? count_crossings(c, cx, cy) : 0;
+        // what is as near as this is in the same place, unless all the drawing is
+        const double near = std::min(10 * options.relaxation_tolerance,
+                                     1e-3 * std::abs(options.outer_face_radius));
+        auto count_faults = [&](const Array<double> &px, const Array<double> &py) -> size_t
+        {
+          return count_overlaps(c, px, py, near) + count_crossings(c, px, py);
+        };
+
+        size_t crossings = options.validate_crossings ? count_faults(cx, cy) : 0;
+        if (count_overlaps(c, cx, cy, std::max(near, 10 * moved)) > 0)
+          {
+            Array<double> rx(n, 0.0);
+            Array<double> ry(n, 0.0);
+            size_t more = 0;
+            (void) build_component_layout(c, boundary, outer, true, rx, ry, more);
+            iters += more;
+            // The better of the two, also without validation: a layout whose
+            // relaxation stopped early may have crossings
+            const size_t faults = count_faults(rx, ry);
+            if (faults <= count_faults(cx, cy))
+              {
+                crossings = options.validate_crossings ? faults : 0;
+                cx = std::move(rx);
+                cy = std::move(ry);
+              }
+          }
 
         if (not has_best or crossings < best_crossings or
             (crossings == best_crossings and iters < best_iters))
@@ -3720,7 +3846,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
       for (auto fit = candidates.get_it(); fit.has_curr(); fit.next_ne())
         {
           const size_t idx = fit.get_curr_ne();
-          if (evaluate_boundary(face_candidates[idx].boundary_nodes, face_candidates[idx].face_id))
+          if (evaluate_boundary(face_candidates[idx].boundary_nodes, face_candidates[idx].face_id, idx))
             break;
         }
 
@@ -3729,7 +3855,7 @@ Planar_Geometric_Drawing<GT> planar_geometric_drawing(
           Array<size_t> fallback;
           for (auto it = comp_nodes[c].get_it(); it.has_curr(); it.next_ne())
             fallback.append(it.get_curr_ne());
-          (void) evaluate_boundary(fallback, Null);
+          (void) evaluate_boundary(fallback, Null, Null);
         }
 
       ah_runtime_error_unless(has_best) << "unable to build component drawing candidate";
