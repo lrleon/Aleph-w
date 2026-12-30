@@ -48,7 +48,10 @@
 # include <ah-graph-concepts.H>
 # include <tpl_dynMapTree.H>
 # include <ah-errors.H>
+# include <charconv>
 # include <optional>
+# include <string>
+# include <system_error>
 # include <type_traits>
 # include <utility>
 
@@ -174,6 +177,28 @@ namespace Aleph
       return i;
     }
 
+    // The number of a node, which is the end of an arc: a text that is not
+    // one was that of the first node, or the number that it began with
+    static size_t end_of_arc(const Attr & attr)
+    {
+      constexpr const char * spaces = " \t\r\n";
+      const std::string & text = attr.value;
+      size_t first = text.find_first_not_of(spaces);
+      const size_t last = text.find_last_not_of(spaces) + 1;
+      size_t number = 0;
+      bool valid = first != std::string::npos;
+      if (valid)
+        {
+          if (text[first] == '+') // as std::atol(), which read it
+            ++first;
+          const auto [stop, error] = std::from_chars(text.data() + first, text.data() + last, number);
+          valid = error == std::errc() and stop == text.data() + last;
+        }
+      ah_runtime_error_if(not valid)
+        << "Xml_Graph: the end " << attr.name << " of an arc is no number of a node: " << text;
+      return number;
+    }
+
     GT read_graph(xmlpp::TextReader & reader)
     {
       GT g;
@@ -185,6 +210,12 @@ namespace Aleph
         {
           // An end tag has the name of its element: a node with one was two
           if (reader.get_node_type() != xmlpp::TextReader::Element)
+            continue;
+
+          // Neither the graph nor its lists of nodes and of arcs, as write()
+          // names them, are a node or an arc, though they have its name
+          const int depth = reader.get_depth();
+          if (depth == 0 or (depth == 1 and (reader.get_name() == "nodes" or reader.get_name() == "arcs")))
             continue;
 
           if (reader.get_name() == node_name)
@@ -205,14 +236,16 @@ namespace Aleph
               // Its ends are src and tgt, in any order, as write() names
               // them; without these names, the first two attributes
               size_t src = place_of(attrs, "src"), tgt = place_of(attrs, "tgt");
-              if (src == attrs.size() or tgt == attrs.size())
+              ah_runtime_error_if((src == attrs.size()) != (tgt == attrs.size()))
+                << "Xml_Graph: an arc has only one of its ends, src and tgt";
+              if (src == attrs.size())
                 {
                   src = 0;
                   tgt = 1;
                 }
 
-              const size_t src_node = std::atol(attrs.access(src).value.c_str());
-              const size_t tgt_node = std::atol(attrs.access(tgt).value.c_str());
+              const size_t src_node = end_of_arc(attrs.access(src));
+              const size_t tgt_node = end_of_arc(attrs.access(tgt));
               typename GT::Arc * a = g.insert_arc(map.find(src_node), map.find(tgt_node));
 
               DynArray <Attr> others;
