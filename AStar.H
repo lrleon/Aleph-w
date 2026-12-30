@@ -52,7 +52,9 @@
 
 # include <ah-graph-concepts.H>
 
+# include <algorithm>
 # include <cmath>
+# include <concepts>
 # include <iostream>
 # include <limits>
 # include <type_traits>
@@ -1120,6 +1122,46 @@ namespace astar_detail
     return wide_sum(Wide{a1 * a1, a0 * a0}, Wide{cross >> 31, cross << 33});
   }
 
+  /** The floor of the square root of the sum of two squares, exact: a
+      search between two numbers whose squares are on either side of the
+      sum, from a guess whose bounds it checks, which saves steps.
+
+      @param[in] x2 the square of a side, or its floor and one more, without
+                 passing 2^128 - 1
+      @param[in] y2 that of the other one, not above (2^64 - 1)^2
+      @param[in] lo a number whose square is not above x2 + y2
+      @param[in] d about the square root of x2 + y2
+      @return the largest number whose square is not above x2 + y2, or the
+              largest `unsigned long long` if it is beyond it
+  */
+  inline unsigned long long root_of_sum(const Wide x2, const Wide y2, unsigned long long lo,
+                                        const double d) noexcept
+  {
+    constexpr unsigned long long top = ~0ULL;
+    if (wide_not_above(wide_difference(wide_square(top), y2), x2))
+      return top; // the floor is top or beyond it
+    const Wide sum = wide_sum(x2, y2); // below top^2
+
+    // lo^2 <= sum < hi^2
+    unsigned long long hi = top;
+    const unsigned long long guess = d >= 0x1p64 ? top : static_cast<unsigned long long>(d);
+    const unsigned long long margin = (guess >> 48) + 2;
+    if (guess >= margin and guess - margin > lo
+        and wide_not_above(wide_square(guess - margin), sum))
+      lo = guess - margin;
+    if (guess < top - margin and not wide_not_above(wide_square(guess + margin), sum))
+      hi = guess + margin;
+    while (hi - lo > 1)
+      {
+        const unsigned long long mid = lo + (hi - lo) / 2;
+        if (wide_not_above(wide_square(mid), sum))
+          lo = mid;
+        else
+          hi = mid;
+      }
+    return lo;
+  }
+
   /** The floor of the distance of two differences of coordinates, exact.
 
       With weights of the arcs in integers, each at least the distance in
@@ -1132,9 +1174,7 @@ namespace astar_detail
 
       If the sum of the squares fits in `unsigned long long`, it is the
       square root of a `double` of it, brought to the largest number whose
-      square is not above it; else a search between two numbers whose
-      squares, in 128 bits, are on either side of the sum, from a guess
-      of `double` whose bounds it checks, which saves steps.
+      square is not above it; else that of root_of_sum(), in 128 bits.
 
       @param[in] dx a difference of two coordinates
       @param[in] dy the other one
@@ -1159,31 +1199,7 @@ namespace astar_detail
         return r;
       }
 
-    constexpr unsigned long long top = ~0ULL;
-    const Wide dx2 = wide_square(dx), dy2 = wide_square(dy);
-    if (wide_not_above(wide_difference(wide_square(top), dy2), dx2))
-      return top; // the floor is top or beyond it
-    const Wide sum = wide_sum(dx2, dy2); // below top^2
-
-    // lo^2 <= sum < hi^2
-    unsigned long long lo = dx > dy ? dx : dy, hi = top;
-    const double d = floating_distance(dx, dy);
-    const unsigned long long guess = d >= 0x1p64 ? top : static_cast<unsigned long long>(d);
-    const unsigned long long margin = (guess >> 48) + 2;
-    if (guess >= margin and guess - margin > lo
-        and wide_not_above(wide_square(guess - margin), sum))
-      lo = guess - margin;
-    if (guess < top - margin and not wide_not_above(wide_square(guess + margin), sum))
-      hi = guess + margin;
-    while (hi - lo > 1)
-      {
-        const unsigned long long mid = lo + (hi - lo) / 2;
-        if (wide_not_above(wide_square(mid), sum))
-          lo = mid;
-        else
-          hi = mid;
-      }
-    return lo;
+    return root_of_sum(wide_square(dx), wide_square(dy), dx > dy ? dx : dy, floating_distance(dx, dy));
   }
 
   /** r in the integer type `D`, or its largest number if r is beyond it.
@@ -1197,6 +1213,161 @@ namespace astar_detail
     if (r > static_cast<unsigned long long>(std::numeric_limits<D>::max()))
       return std::numeric_limits<D>::max();
     return static_cast<D>(r);
+  }
+
+  /// A coordinate that a floating type takes: any number of the language
+  template <typename T>
+  concept Numeric_Coordinate = Integer_Coordinate<T> or std::is_arithmetic_v<T>;
+
+  /// The type in which two differences of coordinates, of the types `X` and
+  /// `Y`, go together: `double`, or `long double` if one of them is
+  template <typename X, typename Y>
+  using Floating_Gap = std::common_type_t<X, Y, double>;
+
+  /// Whether a distance of type `D` is taken in Floating_Gap: a type of the
+  /// user may not have a conversion from it, but from that of the coordinates
+  template <typename X, typename Y, typename D>
+  concept Floating_Coordinates = Numeric_Coordinate<X> and Numeric_Coordinate<Y>
+                                 and std::is_constructible_v<D, Floating_Gap<X, Y>>;
+
+  /** The difference of two coordinates in absolute value, in the floating
+      type `F`.
+
+      @param[in] a a coordinate
+      @param[in] b the other one
+      @return |a - b|, exact before its rounding if `T` is an integer type
+              of 64 bits or fewer
+  */
+  template <typename F, Numeric_Coordinate T>
+  constexpr F floating_gap(const T a, const T b) noexcept
+  {
+    if constexpr (Integer_Coordinate<T> and sizeof(T) <= sizeof(long long)) // the gap fits
+      return static_cast<F>(coordinate_gap<T>(a, b));
+    else
+      {
+        const F d = static_cast<F>(a) - static_cast<F>(b);
+        return d < 0 ? -d : d;
+      }
+  }
+
+  /** The length of a vector, also if the squares of its sides are beyond
+      the floating type, or below its least normal number.
+
+      @param[in] dx a side
+      @param[in] dy the other side
+      @return the square root of dx^2 + dy^2
+  */
+  template <std::floating_point F>
+  F length(const F dx, const F dy) noexcept
+  {
+    constexpr F least = std::numeric_limits<F>::min() / std::numeric_limits<F>::epsilon();
+    const F sum = dx * dx + dy * dy;
+    if (sum >= least and sum <= std::numeric_limits<F>::max())
+      return std::sqrt(sum);
+    return std::hypot(dx, dy); // slower
+  }
+
+  /** x 2^n, without what is beyond 128 bits.
+
+      @param[in] x a number
+      @param[in] n how many bits it goes up, or down if it is negative
+      @return the floor of x 2^n, modulo 2^128
+  */
+  constexpr Wide wide_shift(const Wide x, const int n) noexcept
+  {
+    if (n <= -128 or n >= 128)
+      return Wide{};
+    if (n <= -64)
+      return Wide{0, x.high >> (-n - 64)};
+    if (n < 0)
+      return Wide{x.high >> -n, x.high << (64 + n) | x.low >> -n};
+    if (n == 0)
+      return x;
+    if (n < 64)
+      return Wide{x.high << n | x.low >> (64 - n), x.low << n};
+    return Wide{x.low << (n - 64), 0};
+  }
+
+  /// The square of a floating number
+  struct Split_Square
+  {
+    Wide whole;    ///< Its floor
+    Wide fraction; ///< The rest, in units of 2^-128, without what is below one
+  };
+
+  /** a^2, exact but for what is below 2^-128.
+
+      @param[in] a a number of at most 64 bits, as those of `double` and of
+                   the `long double` of x86 are, not negative and below 2^64.
+                   One of more bits is cut down to 64
+      @return its square. Only that of an `a` below 1/2 has something below
+              2^-128
+  */
+  template <std::floating_point F>
+  Split_Square split_square(const F a) noexcept
+  {
+    int e = 0;
+    const F m = std::frexp(a, &e); // a = m 2^e, with m = 0 or 1/2 <= m < 1
+    const Wide m2 = wide_square(static_cast<unsigned long long>(std::ldexp(m, 64)));
+    return Split_Square{wide_shift(m2, 2 * e - 128), wide_shift(m2, 2 * e)}; // a^2 = m2 2^(2e - 128)
+  }
+
+  /** The floor of the length of a vector of floating sides, which length()
+      may miss: it rounds to a whole number a length that is just below it.
+      A* needs it exact with integer weights, as integer_distance() says.
+
+      The floor of the root of dx^2 + dy^2 is that of the root of its floor,
+      for which the fractions of the two squares only tell whether they add
+      up to 1. What split_square() leaves out does not change that: if it
+      leaves something out of one square, that is below 1/4, and the
+      fraction of the other, if it is 3/4 or more, is whole in those units.
+
+      @param[in] dx a side
+      @param[in] dy the other side
+      @return the largest whole number whose square is not above dx^2 + dy^2,
+              or the largest `unsigned long long` if it is beyond it
+  */
+  template <std::floating_point F>
+  unsigned long long whole_length(const F dx, const F dy) noexcept
+  {
+    constexpr F top = 0x1p64;
+    if (not (dx < top and dy < top))
+      return ~0ULL;
+    if (dx == std::floor(dx) and dy == std::floor(dy))
+      return integer_distance(static_cast<unsigned long long>(dx),
+                              static_cast<unsigned long long>(dy));
+
+    // The rounded length, if it is far enough from a whole number
+    const F d = length(dx, dy), off = 4 * std::numeric_limits<F>::epsilon() * d;
+    if (std::floor(d - off) == std::floor(d + off))
+      return static_cast<unsigned long long>(d);
+
+    const Split_Square x = split_square(dx), y = split_square(dy);
+    const bool carry = not wide_not_above(x.fraction, wide_sum(x.fraction, y.fraction));
+    return root_of_sum(wide_sum(x.whole, Wide{0, carry ? 1ULL : 0ULL}), y.whole,
+                       static_cast<unsigned long long>(std::max(dx, dy)), static_cast<double>(d));
+  }
+
+  /** The floor of a sum of floating numbers, which the rounded sum may miss.
+
+      @param[in] a a number, not negative
+      @param[in] b another one
+      @return the largest whole number that is not above a + b, or the
+              largest `unsigned long long` if the sum rounds to 2^64 or more
+  */
+  template <std::floating_point F>
+  unsigned long long whole_sum(const F a, const F b) noexcept
+  {
+    const F sum = a + b;
+    if (not (sum < F(0x1p64)))
+      return ~0ULL;
+    const F whole = std::floor(sum);
+    const auto floor_of_sum = static_cast<unsigned long long>(whole);
+    if (whole < sum)
+      return floor_of_sum;
+    const F from_b = sum - a;
+    const F lost = (a - (sum - from_b)) + (b - from_b); // a + b = sum + lost
+    return floor_of_sum + static_cast<unsigned long long>(static_cast<long long>(std::floor(lost)));
   }
 } // namespace astar_detail
 /// @endcond
@@ -1219,9 +1390,20 @@ namespace astar_detail
  *        of the coordinates: with `int` ones in metres 47 km apart, the
  *        square overflowed, and A* gave a longer path than Dijkstra; and
  *        the square root, in `double`, was one above the floor for some
- *        distances, as that of (200000000, 20000), which gave 200000001. Coordinates of other types are subtracted and squared
- *        as before; then, with an integer `Distance_Type`, the distance
- *        between two nodes has to fit in it.
+ *        distances, as that of (200000000, 20000), which gave 200000001.
+ *
+ *  @note If some coordinate is of a floating type, the distance is taken
+ *        in `double`, or in `long double` if one of them is, also if the
+ *        squares do not fit there. Before 7.12.1 the coordinates were
+ *        subtracted and squared in their type: with `float` ones 1e20
+ *        apart the distance was infinite, and A* gave a longer path than
+ *        Dijkstra. Coordinates of types that are not numbers of the
+ *        language are subtracted and squared in their type, and so are
+ *        floating ones if `Distance_Type` cannot be made of a `double`, or
+ *        of that `long double`. In every case, with an integer
+ *        `Distance_Type`, the distance between two nodes has to fit in it;
+ *        of numbers of the language, it is the floor of that of the
+ *        differences, which a `double` may round.
  *
  *  @tparam GT Graph type.
  *  @tparam Distance Distance accessor functor.
@@ -1256,6 +1438,16 @@ struct Euclidean_Heuristic
         else
           return static_cast<Distance_Type>(astar_detail::floating_distance(dx, dy));
       }
+    else if constexpr (astar_detail::Floating_Coordinates<X, Y, Distance_Type>)
+      {
+        using F = astar_detail::Floating_Gap<X, Y>;
+        const F dx = astar_detail::floating_gap<F, X>(f.x, t.x);
+        const F dy = astar_detail::floating_gap<F, Y>(f.y, t.y);
+        if constexpr (std::is_integral_v<Distance_Type>)
+          return astar_detail::clamped<Distance_Type>(astar_detail::whole_length(dx, dy));
+        else
+          return static_cast<Distance_Type>(astar_detail::length(dx, dy));
+      }
     else
       {
         auto dx = f.x - t.x;
@@ -1283,9 +1475,18 @@ struct Euclidean_Heuristic
  *        subtracted and added up in their type: those of `int`
  *        coordinates 2^31 apart overflowed, and those of an unsigned type
  *        of the width of `int` or more did not compile, as `std::abs()`
- *        of their difference is ambiguous. Coordinates of other types are
- *        subtracted as before; then, with an integer `Distance_Type`, the
- *        distance between two nodes has to fit in it.
+ *        of their difference is ambiguous.
+ *
+ *  @note If some coordinate is of a floating type, the differences are
+ *        taken and added up in `double`, or in `long double` if one of
+ *        them is; before 7.12.1, in the type of the coordinates, which
+ *        `float` ones could overflow. Coordinates of types that are not
+ *        numbers of the language are subtracted in their type, and so are
+ *        floating ones if `Distance_Type` cannot be made of a `double`, or
+ *        of that `long double`. In every case, with an integer
+ *        `Distance_Type`, the distance between two nodes has to fit in it;
+ *        of numbers of the language, it is the floor of that of the
+ *        differences, which a `double` may round.
  *
  *  @tparam GT Graph type.
  *  @tparam Distance Distance accessor functor.
@@ -1327,6 +1528,16 @@ struct Manhattan_Heuristic
             using Sum = decltype((f.x - t.x) + (f.y - t.y));
             return static_cast<Distance_Type>(static_cast<Sum>(dx + dy));
           }
+      }
+    else if constexpr (astar_detail::Floating_Coordinates<X, Y, Distance_Type>)
+      {
+        using F = astar_detail::Floating_Gap<X, Y>;
+        const F dx = astar_detail::floating_gap<F, X>(f.x, t.x);
+        const F dy = astar_detail::floating_gap<F, Y>(f.y, t.y);
+        if constexpr (std::is_integral_v<Distance_Type>)
+          return astar_detail::clamped<Distance_Type>(astar_detail::whole_sum(dx, dy));
+        else
+          return static_cast<Distance_Type>(dx + dy);
       }
     else
       return static_cast<Distance_Type>(std::abs(f.x - t.x) + std::abs(f.y - t.y));
