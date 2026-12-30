@@ -360,13 +360,15 @@ TEST_F(XmlGraphTest, AnEndThatIsNoNumberOfANodeIsRefused)
       write_file(file("names.xml"), nodes + arc + "</arcs></graph>");
       return XG()(file("names.xml"));
     };
-  for (const std::string end : {"x", "1x", "", " ", "-1", "2", "0.5", "1 0", "0x1", "+", "+-1", "++1", "+ 1",
+  for (const std::string end : {"x", "1x", "", " ", "-1", "0.5", "1 0", "0x1", "+", "+-1", "++1", "+ 1",
                                 "99999999999999999999999"})
     for (const auto & [one, other] : {std::pair<std::string, std::string>{"src", "tgt"}, {"tgt", "src"}, {"from", "to"}})
       {
         const std::string arc = "<arc " + one + "=\"" + end + "\" " + other + "=\"1\"/>";
-        EXPECT_ANY_THROW((void) load(arc)) << arc;
+        EXPECT_THROW((void) load(arc), std::runtime_error) << arc;
       }
+  for (const std::string arc : {"<arc src=\"2\" tgt=\"1\"/>", "<arc src=\"1\" tgt=\"2\"/>"}) // a number, but of no node
+    EXPECT_THROW((void) load(arc), std::domain_error) << arc;
   for (const std::string arc : {"<arc src=\"0\" w=\"1\"/>", "<arc w=\"1\" tgt=\"0\"/>"}) // the weight was the other end
     EXPECT_THROW((void) load(arc), std::runtime_error) << arc;
   for (const std::string end : {"1", "01", "+1", " 1", "1 ", "\n1\t"})
