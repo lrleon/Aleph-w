@@ -55,6 +55,7 @@
 
 # include <tpl_agraph.H>
 # include <tpl_dfs_stack.H>
+# include <tpl_graph_utils.H>
 # include <ah-errors.H>
 
 namespace Aleph {
@@ -97,9 +98,19 @@ namespace Aleph {
  *       takes a node or an arc for visited: the bits must be clear, as
  *       `g.reset_nodes()` and `g.reset_arcs()` leave them, except those
  *       of the components built before, as in Unconnected_Components.
- * @note The cookies that the nodes and arcs of `g` had are not read:
- *       after the build each node and arc reached maps to its copy, and
- *       the copy to it.
+ * @note In a digraph, two builds can reach the same node. If the subgraph
+ *       is empty on entry, a node that a former build visited gets an image
+ *       in it too if an arc that this one copies reaches it. The image maps
+ *       to the node, which still maps to that of the former build, and its
+ *       arcs stay where they were copied. To have in each subgraph all that
+ *       its starting node reaches, clear the bits before each build. If the
+ *       subgraph has nodes on entry, the images are taken for its own, so
+ *       that several builds can fill a single one: only if every build
+ *       since the bits were cleared filled that one.
+ * @note The cookies that the nodes and arcs of `g` had are not read, but
+ *       those of the nodes that a former build visited: after the build
+ *       each node and arc that it visits maps to its copy, and the copy to
+ *       it.
  *
  * @tparam GT Graph type (must satisfy Aleph graph concept).
  * @tparam SA Arc filter type (default: `Dft_Show_Arc<GT>`).
@@ -143,19 +154,17 @@ public:
     void next_arc() noexcept(noexcept(it.next_ne())) { it.next_ne(); }
   };
 
-  // Marks p and counts it, and gives its image, which it inserts in sg.
-  // A node gets its image when it is visited, so that a cookie that it
-  // had before, as those that Tarjan leaves, is not taken for its image;
+  using Images = graph_copy_detail::Subgraph_Images<GT>;
+
+  // Marks p and counts it, and gives its image, which it inserts in the
+  // subgraph. A node gets its image when it is visited, so that a cookie
+  // that it had before, as those that Tarjan leaves, is not taken for it;
   // and it maps to its image alone, not through such a cookie.
-  [[gnu::always_inline]] typename GT::Node * visit(GT & sg, typename GT::Node * p)
+  [[gnu::always_inline]] typename GT::Node * visit(typename GT::Node * p, Images & images)
   {
     NODE_BITS(p).set_bit(Build_Subtree, true);
     ++count;
-
-    auto sg_p = insert_copy_of_node(sg, p);
-    NODE_COOKIE(p) = nullptr; // else map_nodes() would compose with it
-    GT::map_nodes(p, sg_p);
-    return sg_p;
+    return images.insert(p);
   }
 
   // Inserts in sg the copy of arc, from sg_src to sg_tgt, and maps them
@@ -173,7 +182,7 @@ public:
   // iterator on that arc, whose copy waits for the image of that target;
   // nullptr when the arcs are done
   [[gnu::always_inline]]
-  typename GT::Node * next_to_visit(GT & sg, Map_Frame & f)
+  typename GT::Node * next_to_visit(GT & sg, Map_Frame & f, Images & images)
   {
     for (; f.it.has_curr(); f.next_arc())
       {
@@ -191,7 +200,7 @@ public:
         if (not IS_NODE_VISITED(g_tgt, Build_Subtree))
           return g_tgt;
 
-        copy_arc(sg, arc, f.sg_src, mapped_node<GT>(g_tgt));
+        copy_arc(sg, arc, f.sg_src, images.of(g_tgt));
       }
     return nullptr;
   }
@@ -199,9 +208,10 @@ public:
   // Visits g_tgt, the target of the arc on which f stays, and copies that
   // arc; gives the image of g_tgt
   [[gnu::always_inline]]
-  typename GT::Node * visit_through(GT & sg, Map_Frame & f, typename GT::Node * g_tgt)
+  typename GT::Node * visit_through(GT & sg, Map_Frame & f, typename GT::Node * g_tgt,
+                                    Images & images)
   {
-    auto sg_tgt = visit(sg, g_tgt);
+    auto sg_tgt = visit(g_tgt, images);
     copy_arc(sg, f.it.get_current_arc_ne(), f.sg_src, sg_tgt);
     return sg_tgt;
   }
@@ -218,13 +228,14 @@ public:
     // node; then it waits in frames, where it goes on when it comes back.
     // here is optional, so that the frame of each node is built in its
     // place: a frame keeps the filter, which may not be assignable
+    Images images(sg);
     Dfs_Stack<Map_Frame> frames;
-    std::optional<Map_Frame> here(std::in_place, g_src, visit(sg, g_src), sa);
+    std::optional<Map_Frame> here(std::in_place, g_src, visit(g_src, images), sa);
     while (true)
       {
-        if (auto g_tgt = next_to_visit(sg, *here))
+        if (auto g_tgt = next_to_visit(sg, *here, images))
           { // the iterator stays on the arc to g_tgt, as in a recursion
-            auto sg_tgt = visit_through(sg, *here, g_tgt);
+            auto sg_tgt = visit_through(sg, *here, g_tgt, images);
             frames.push(std::move(*here));
             here.emplace(g_tgt, sg_tgt, sa);
             continue;
@@ -237,9 +248,9 @@ public:
 
             Map_Frame & f = frames.top();
             f.next_arc(); // past the arc to the node that was visited
-            if (auto g_tgt = next_to_visit(sg, f))
+            if (auto g_tgt = next_to_visit(sg, f, images))
               {
-                here.emplace(g_tgt, visit_through(sg, f, g_tgt), sa);
+                here.emplace(g_tgt, visit_through(sg, f, g_tgt, images), sa);
                 break;
               }
             frames.pop();
