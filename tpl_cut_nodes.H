@@ -171,10 +171,6 @@ well as the cross arcs.
 
     enum State { Init, Cut_Nodes_Computed, Painted } state;
 
-    // Whether a copy made since the cut nodes were computed marked nodes
-    // and arcs with Build_Subtree
-    bool copies_marked = false;
-
     // A node that waits for the one that it visits, the arc through which
     // it was visited, the next arc of it to look at, its low value, and
     // whether it is a cut node of what was seen. The low value is needed
@@ -315,7 +311,6 @@ well as the cross arcs.
                               NODE_COOKIE(p) = nullptr;
                             });
       gptr->reset_arcs();
-      copies_marked = false; // the bits were reset
 
       NODE_BITS(start).set_bit(Depth_First, true); // mark start
       df<GT>(start) = curr_df++;
@@ -673,29 +668,23 @@ well as the cross arcs.
 
       clear_graph(sg);
 
-      typename GT::Node *first = nullptr; // find the first node with the requested color
+      typename GT::Node *first = nullptr; // the last node with the requested color
 
-      // A former copy of the color marked its nodes and its arcs with
-      // Build_Subtree, and some node of the color has the mark then
-      bool copied_before = false;
+      // A former copy of the color, or any other algorithm that uses
+      // Build_Subtree, may have left its marks, which the copy would take
+      // for its own. The arcs of the color leave its nodes: with the marks
+      // of these alone, copying every color costs O(V + E) more, and not
+      // that for each one
       for (typename GT::Node_Iterator it(*gptr); it.has_curr(); it.next_ne())
-        if (get_color<GT>(it.get_curr()) == color)
+        if (auto p = it.get_curr(); get_color<GT>(p) == color)
           {
-            first = it.get_curr();
-            copied_before = copied_before or IS_NODE_VISITED(first, Build_Subtree);
+            first = p;
+            NODE_BITS(p).set_bit(Build_Subtree, false);
+            for (Node_Arc_Iterator<GT> jt(p); jt.has_curr(); jt.next_ne())
+              ARC_BITS(jt.get_curr_ne()).set_bit(Build_Subtree, false);
           }
 
-      if (first == nullptr) // did we find the color?
-        {
-          ah_domain_error_if(first == nullptr) << "Color does not exist in the graph";
-        }
-
-      if (copied_before)
-        {
-          gptr->reset_bit_nodes(Build_Subtree);
-          gptr->reset_bit_arcs(Build_Subtree);
-        }
-      copies_marked = true;
+      ah_domain_error_if(first == nullptr) << "Color does not exist in the graph";
 
       // create first, insert it into sg, and map it
       create_and_map_node(first, color, sg);
@@ -810,12 +799,9 @@ well as the cross arcs.
       if (state == Cut_Nodes_Computed)
         paint_subgraphs();
 
-      if (copies_marked) // by a former copy
-        {
-          gptr->reset_bit_nodes(Build_Subtree);
-          gptr->reset_bit_arcs(Build_Subtree);
-        }
-      copies_marked = true;
+      // The marks of a former copy, or of any other algorithm that uses them
+      gptr->reset_bit_nodes(Build_Subtree);
+      gptr->reset_bit_arcs(Build_Subtree);
 
       // curr_color is the next unused color, so the colors of the blocks
       // go from 1 to curr_color - 1, and the block of color c is the
