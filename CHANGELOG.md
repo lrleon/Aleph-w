@@ -5,6 +5,33 @@ All notable changes to Aleph-w are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.12.1](https://github.com/lrleon/Aleph-w/compare/v7.12.0...v7.12.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **flow:** Assign more pairs than the type of the costs counts ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Balance the totals of the supplies but for their rounding, and exactly with integers ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Circulate in a network with costs ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Join the sources and the sinks that come later to the super nodes that are there ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Keep open a terminal whose capacities do not fit in their type ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Leave a network as it was if the type of its flow throws in insert_arc() ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Leave open the mirror of an arc of infinite capacity with flow in Res_Filt ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Print the flows of 8 bits as numbers ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Refuse in decompose_flow() a flow whose cycles do not conserve it ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **flow:** Say the state, the bounds and the counts of the network simplex right ([#312](https://github.com/lrleon/Aleph-w/issues/312)) ([7f63847](https://github.com/lrleon/Aleph-w/commit/7f638473aeb9fe90c50f59097a303fc4940833d7))
+* **graphs:** Copy the blocks of a graph whole, whatever marks other algorithms left ([#314](https://github.com/lrleon/Aleph-w/issues/314)) ([1f8ec6e](https://github.com/lrleon/Aleph-w/commit/1f8ec6ef3275df72a6cb8792611c8cc54b86bcf2))
+* **graphs:** Follow vertical in generate_dot_file() ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+* **graphs:** Give a node an image in each of the subgraphs of a digraph that reach it ([#314](https://github.com/lrleon/Aleph-w/issues/314)) ([1f8ec6e](https://github.com/lrleon/Aleph-w/commit/1f8ec6ef3275df72a6cb8792611c8cc54b86bcf2))
+* **graphs:** Load a digraph with its empty fields, or not at all ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+* **graphs:** Refuse a NUL character in the labels and the ids of DOT files ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+* **graphs:** Refuse in Xml_Graph an arc whose ends are no nodes ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+* **paths:** Find the minimum mean cycle in spite of floating weights that lie on no cycle ([#314](https://github.com/lrleon/Aleph-w/issues/314)) ([1f8ec6e](https://github.com/lrleon/Aleph-w/commit/1f8ec6ef3275df72a6cb8792611c8cc54b86bcf2))
+* **paths:** Take in A* the distance of float coordinates that are far apart ([#314](https://github.com/lrleon/Aleph-w/issues/314)) ([1f8ec6e](https://github.com/lrleon/Aleph-w/commit/1f8ec6ef3275df72a6cb8792611c8cc54b86bcf2))
+* **paths:** Throw overflow_error for a path whose floating cost does not fit in its type ([#314](https://github.com/lrleon/Aleph-w/issues/314)) ([1f8ec6e](https://github.com/lrleon/Aleph-w/commit/1f8ec6ef3275df72a6cb8792611c8cc54b86bcf2))
+* **planarity:** Give each node a place of its own in the drawing ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+* **trees:** Write a single quote for a double one in the texts for graphpic and ntreepic ([#313](https://github.com/lrleon/Aleph-w/issues/313)) ([d916527](https://github.com/lrleon/Aleph-w/commit/d91652703dabf748343c74b6cc6a8b1b3f482613))
+
 ## [7.12.0](https://github.com/lrleon/Aleph-w/compare/v7.11.2...v7.12.0) (2026-12-28)
 
 
