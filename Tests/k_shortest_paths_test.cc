@@ -1028,3 +1028,72 @@ TEST(KShortestPathsState, EppsteinFollowsTheArcsOfADigraphSeenAsItsBase)
       paths.get_first().path.for_each_arc([st, third] (auto a) { EXPECT_EQ(a, st) << third; });
     }
 }
+
+namespace
+{
+  // The costs of the first k paths from s to t, by Yen or by Eppstein, or
+  // the first path whose cost does not fit, as {-1}
+  template <class G>
+  Array<double> costs_of(const G & g, typename G::Node * s, typename G::Node * t, const size_t k,
+                         const bool by_yen)
+  {
+    Array<double> costs;
+    try
+      {
+        const auto paths = by_yen ? yen_k_shortest_paths<G>(g, s, t, k) : eppstein_k_shortest_paths<G>(g, s, t, k);
+        for (const auto & item : paths)
+          costs.append(double(item.total_cost));
+      }
+    catch (const std::overflow_error &)
+      {
+        costs.append(-1);
+      }
+    return costs;
+  }
+
+  // Chains of length arcs of weight huge, whose sum does not fit from two
+  // on, beside a path of cost 1
+  template <class F>
+  void expect_the_floating_costs_that_fit()
+  {
+    using G = List_Digraph<Graph_Node<int>, Graph_Arc<F>>;
+    constexpr F huge = std::numeric_limits<F>::max() / F(1.5);
+    for (const bool by_yen : {true, false})
+      for (int length = 1; length <= 4; ++length)
+        for (const bool cheap : {false, true})
+          {
+            SCOPED_TRACE(testing::Message() << (by_yen ? "Yen " : "Eppstein ") << length << cheap);
+            G g;
+            auto s = g.insert_node(0), last = s;
+            for (int i = 0; i < length; ++i)
+              {
+                auto next = g.insert_node(i + 1);
+                g.insert_arc(last, next, huge);
+                last = next;
+              }
+            if (cheap)
+              g.insert_arc(s, last, F(1));
+
+            Array<double> expected;
+            if (cheap)
+              expected.append(1);
+            if (length == 1)
+              expected.append(double(huge));
+            else
+              expected = Array<double>({-1.0});
+            EXPECT_EQ(costs_of(g, s, last, 5, by_yen), expected);
+            if (cheap)
+              {
+                EXPECT_EQ(costs_of(g, s, last, 1, by_yen), Array<double>({1.0}));
+              }
+          }
+  }
+}
+
+// A floating cost that adds up to infinity from finite weights does not
+// fit, as an integer one beyond max(): infinity was given
+TEST(KShortestPathsTest, AFloatingCostThatOverflowsDoesNotFit)
+{
+  expect_the_floating_costs_that_fit<double>();
+  expect_the_floating_costs_that_fit<float>();
+}
