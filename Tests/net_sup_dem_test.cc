@@ -40,6 +40,8 @@
 #include <tpl_net_sup_dem.H>
 #include <tpl_maxflow.H>
 #include <tpl_dynDlist.H>
+#include <cmath>
+#include <cstdint>
 #include <limits>
 #include <random>
 #include <string>
@@ -1638,6 +1640,151 @@ TEST(NetSupDemSupplyChange, AnAuxiliaryNetworkThatFailsIsRemoved)
     }
   EXPECT_GT(throws, 5u);
 #endif
+}
+
+namespace
+{
+  template <class F>
+  using Sup_Dem_Of = Net_Sup_Dem_Graph<Net_Sup_Dem_Node<Empty_Class, F>, Net_Arc<Empty_Class, F>>;
+
+  // Whether a network with these supplies, in this order, is balanced
+  template <class F>
+  bool balanced(const DynList<F> & supplies)
+  {
+    Sup_Dem_Of<F> net;
+    for (const F & x : supplies)
+      net.insert_node(x);
+    return net.is_balanced();
+  }
+
+  // Every network of three nodes of an integer of 8 bits, against int
+  template <class F>
+  size_t wrong_balances_of_three_nodes()
+  {
+    const int least = std::numeric_limits<F>::min(), most = std::numeric_limits<F>::max();
+    Sup_Dem_Of<F> net;
+    auto p = net.insert_node(F{1}), q = net.insert_node(F{1}), r = net.insert_node(F{1});
+    size_t wrong = 0;
+    for (int a = least; a <= most; ++a)
+      for (int b = least; b <= most; ++b)
+        for (const int c : {least, least + 1, 0, 1, most - 1, most})
+          {
+            p->supply_flow = F(a);
+            q->supply_flow = F(b);
+            r->supply_flow = F(c);
+            wrong += net.is_balanced() != (a + b + c == 0);
+          }
+    return wrong;
+  }
+}
+
+// A floating network is balanced but for the rounding of its totals, whatever
+// the order of its nodes and its scale, and is not with a real difference
+TEST(NetSupDemBalance, TheRoundingOfTheTotalsDoesNotCount)
+{
+  EXPECT_TRUE(balanced<double>({0.1, 0.2, -0.3}));
+  EXPECT_TRUE(balanced<double>({0.3, -0.1, -0.2}));
+  EXPECT_TRUE(balanced<double>({}));
+  EXPECT_TRUE(balanced<double>({0.0, 0.0}));
+  EXPECT_FALSE(balanced<double>({0.0, 1e-300}));
+  EXPECT_FALSE(balanced<double>({0.0, -1e-300}));
+
+  std::mt19937 rng(20261229);
+  for (const double scale : {1e-200, 1e-9, 0.1, 1.0, 1e12, 1e200})
+    for (int round = 0; round < 200; ++round)
+      {
+        DynList<double> supplies;
+        int rest = 0; // in units of scale
+        for (int i = 0, n = 1 + rng()%40; i < n; ++i)
+          {
+            const int units = int(rng()%2001) - 1000;
+            rest += units;
+            supplies.append(units*scale);
+          }
+        supplies.append(-rest*scale);
+        EXPECT_TRUE(balanced(supplies)) << scale << ' ' << round;
+        supplies.append(scale); // at least 1 in 41000 of the total
+        EXPECT_FALSE(balanced(supplies)) << scale << ' ' << round;
+      }
+
+  // On each side of the tolerance, 1e-9 of the greatest total
+  EXPECT_TRUE(balanced<double>({1.0, -(1.0 - 0.9e-9)}));
+  EXPECT_FALSE(balanced<double>({1.0, -(1.0 - 1.1e-9)}));
+  EXPECT_TRUE(balanced<double>({1.0 - 0.9e-9, -1.0}));
+  EXPECT_FALSE(balanced<double>({1.0 - 1.1e-9, -1.0}));
+}
+
+// Infinite totals, and finite supplies whose sum is infinite
+TEST(NetSupDemBalance, TheTotalsThatADoubleDoesNotHold)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity(), most = std::numeric_limits<double>::max();
+  EXPECT_TRUE(balanced<double>({inf, -inf}));
+  EXPECT_TRUE(balanced<double>({most, most, inf, -inf}));
+  EXPECT_FALSE(balanced<double>({inf, -most}));
+  EXPECT_FALSE(balanced<double>({inf}));
+  EXPECT_FALSE(balanced<double>({most, -inf}));
+  EXPECT_TRUE(balanced<double>({most, most, -most, -most}));
+  EXPECT_FALSE(balanced<double>({most, most, most, -most, -most}));
+}
+
+// A supply that is not a number balances nothing
+TEST(NetSupDemBalance, ASupplyThatIsNotANumber)
+{
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(balanced<double>({nan}));
+  EXPECT_FALSE(balanced<double>({1.0, nan, -1.0}));
+}
+
+namespace
+{
+  // An exact amount of a user, in hundredths, without unary minus
+  struct Hundredths
+  {
+    long long units = 0;
+
+    constexpr Hundredths() noexcept = default;
+    constexpr Hundredths(const int x) noexcept : units(100LL*x) {}
+
+    Hundredths operator - () const = delete;
+    Hundredths & operator += (const Hundredths & o) noexcept { units += o.units; return *this; }
+    Hundredths & operator -= (const Hundredths & o) noexcept { units -= o.units; return *this; }
+    friend auto operator <=> (const Hundredths &, const Hundredths &) = default;
+  };
+}
+
+template <>
+class std::numeric_limits<Hundredths> : public std::numeric_limits<long long>
+{
+public:
+  static constexpr Hundredths max() noexcept { return Hundredths(1 << 30); }
+};
+
+// is_balanced() asks a type of the user for no more than total_demand() does
+TEST(NetSupDemBalance, AnExactTypeOfTheUser)
+{
+  EXPECT_TRUE(balanced<Hundredths>({Hundredths(3), Hundredths(-1), Hundredths(-2)}));
+  EXPECT_FALSE(balanced<Hundredths>({Hundredths(3), Hundredths(-1)}));
+  EXPECT_TRUE(balanced<Hundredths>({}));
+}
+
+// The supplies of an integer count exactly, also when their total does not
+// fit in the type, or when one is its least number, which has no opposite
+TEST(NetSupDemBalance, AnIntegerNetworkIsBalancedExactly)
+{
+  EXPECT_EQ(wrong_balances_of_three_nodes<std::int8_t>(), 0u);
+  EXPECT_EQ(wrong_balances_of_three_nodes<std::uint8_t>(), 0u);
+
+  constexpr int least = std::numeric_limits<int>::min(), most = std::numeric_limits<int>::max(), e30 = 1 << 30;
+  EXPECT_TRUE(balanced<int>({least, most, 1}));
+  EXPECT_FALSE(balanced<int>({least, most}));
+  EXPECT_FALSE(balanced<int>({least, least}));
+  EXPECT_TRUE(balanced<int>({least, least, most, most, 2}));
+  EXPECT_FALSE(balanced<int>({e30, e30, e30, e30})); // 2^32 is 0 in an int
+  EXPECT_FALSE(balanced<int>({e30, e30, e30, e30, 5, -5}));
+  EXPECT_FALSE(balanced<int>({1000000000, 1, -1000000000}));
+  constexpr long long far = std::numeric_limits<long long>::max();
+  EXPECT_FALSE(balanced<long long>({far, -(far - 1)}));
+  EXPECT_TRUE(balanced<long long>({far, far, -far, -far}));
 }
 
 int main(int argc, char** argv)

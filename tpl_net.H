@@ -672,6 +672,158 @@ struct Excess<Flow_Type, true>
 };
 }  // namespace net_detail
 
+namespace netcost_detail
+{
+  /// a + b in `r`, if an integer sum fits in its type, by comparing with
+  /// the bounds, as add_fits() does with a compiler without the builtin
+  /// of GCC and Clang; a floating one always does. If not, `r` stays. It
+  /// is apart so that a test runs it with any compiler.
+  template <typename T>
+  [[nodiscard]] bool portable_add_fits(const T & a, const T & b, T & r) noexcept
+  {
+    if constexpr (std::is_integral_v<T>)
+      if ((b > T{0} and a > std::numeric_limits<T>::max() - b)
+          or (b < T{0} and a < std::numeric_limits<T>::min() - b))
+        return false;
+    r = a + b;
+    return true;
+  }
+
+  /// a - b in `r`, if an integer difference fits in its type, by
+  /// comparing with the bounds, as portable_add_fits(); a floating one
+  /// always does. If not, `r` stays.
+  template <typename T>
+  [[nodiscard]] bool portable_sub_fits(const T & a, const T & b, T & r) noexcept
+  {
+    if constexpr (std::is_integral_v<T>)
+      if ((b < T{0} and a > std::numeric_limits<T>::max() + b)
+          or (b > T{0} and a < std::numeric_limits<T>::min() + b))
+        return false;
+    r = a - b;
+    return true;
+  }
+
+  /// a + b in `r`, if an integer sum fits in its type; a floating one
+  /// always does. If not, `r` stays. GCC and Clang check with their
+  /// builtin, which the hot loops of the paths of least cost need; other
+  /// compilers, and a bool, which GCC does not let the builtin take,
+  /// compare with the bounds (portable_add_fits()).
+  template <typename T>
+  [[nodiscard]] bool add_fits(const T & a, const T & b, T & r) noexcept
+  {
+#if defined(__GNUC__)
+    if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+      {
+        T s;
+        if (__builtin_add_overflow(a, b, &s))
+          return false;
+        r = s;
+        return true;
+      }
+    else
+#endif
+      return portable_add_fits(a, b, r);
+  }
+
+  /// a - b in `r`, if an integer difference fits in its type; a
+  /// floating one always does. If not, `r` stays; as add_fits(), with
+  /// the builtin of GCC and Clang, or portable_sub_fits().
+  template <typename T>
+  [[nodiscard]] bool sub_fits(const T & a, const T & b, T & r) noexcept
+  {
+#if defined(__GNUC__)
+    if constexpr (std::is_integral_v<T> and not std::is_same_v<T, bool>)
+      {
+        T s;
+        if (__builtin_sub_overflow(a, b, &s))
+          return false;
+        r = s;
+        return true;
+      }
+    else
+#endif
+      return portable_sub_fits(a, b, r);
+  }
+
+  /// a * b in `r`, if an integer product fits in its type; a floating
+  /// one always does.
+  template <typename T>
+  [[nodiscard]] bool mul_fits(const T & a, const T & b, T & r) noexcept
+  {
+    if constexpr (std::is_integral_v<T>)
+      if (a != T{0} and b != T{0})
+        {
+          constexpr T hi = std::numeric_limits<T>::max(), lo = std::numeric_limits<T>::min();
+          const bool fits = a > T{0} ? (b > T{0} ? a <= hi / b : b >= lo / a)
+                                     : (b > T{0} ? a >= lo / b : a >= hi / b);
+          if (not fits)
+            return false;
+        }
+    r = a * b;
+    return true;
+  }
+
+  /// A total of amounts that are not negative, as what some nodes need.
+  /// Beyond the type, the sum goes on from 0, if it is an integer type,
+  /// or is halved, if it is a floating one, and carries counts how many
+  /// times: two totals equal modulo the type are not the same, and two
+  /// of finite amounts are not infinite.
+  template <typename F>
+  struct Flow_Total
+  {
+    F sum = F{0};        ///< the total, but for what carries counts
+    size_t carries = 0;  ///< how many times the total passed the type
+
+    /// Add an amount that is not negative.
+    void add(const F & x) noexcept
+    {
+      if constexpr (std::is_floating_point_v<F>)
+        {
+          const F y = carries == 0 ? x : std::ldexp(x, -int(carries));
+          const F t = sum + y;
+          if (std::isfinite(t) or not std::isfinite(sum) or not std::isfinite(y))
+            {
+              sum = t;
+              return;
+            }
+          sum = sum / 2 + y / 2;
+          ++carries;
+        }
+      else if constexpr (std::is_integral_v<F>)
+        {
+          if (add_fits(sum, x, sum))
+            return;
+          sum = F(x - (std::numeric_limits<F>::max() - sum) - 1);
+          ++carries;
+        }
+      else
+        sum += x;  // of a type of the user, which may have no more
+    }
+
+    /// Whether it is 0.
+    [[nodiscard]] bool is_zero() const noexcept { return sum == F{0} and carries == 0; }
+  };
+
+  /// Whether two totals are the same: exactly, or, for a floating type,
+  /// but for rounding, as check_network() takes them. An infinite one is
+  /// not the same as any other: beside one of 0, it was.
+  template <typename F>
+  [[nodiscard]] bool same_total(const Flow_Total<F> & a, const Flow_Total<F> & b) noexcept
+  {
+    if constexpr (std::is_floating_point_v<F>)
+      {
+        if (not (std::isfinite(a.sum) and std::isfinite(b.sum)))
+          return false;
+        const int most = int(std::max(a.carries, b.carries));
+        const F x = std::ldexp(a.sum, int(a.carries) - most);
+        const F y = std::ldexp(b.sum, int(b.carries) - most);
+        return std::abs(x - y) <= std::max(std::abs(x), std::abs(y)) * 1e-9;
+      }
+    else
+      return a.sum == b.sum and a.carries == b.carries;
+  }
+}  // namespace netcost_detail
+
 /** @brief Arc of a flow network implemented with adjacency lists.
  *
  * Net_Arc models a capacitated network arc with Arc_Info and a numeric
