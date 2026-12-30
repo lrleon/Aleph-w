@@ -83,6 +83,7 @@
  *  @author Leandro Rabindranath León
 */
 
+#include <algorithm>
 #include <fstream>
 #include <streambuf>
 #include <string>
@@ -469,11 +470,19 @@ inline void generate_dot_file(Digrafo & g, std::ostream & output)
   const bool with_cycle = Compute_Cycle_In_Digraph<Digrafo>()(g, p);
   if (with_cycle)
     {
+      auto in_the_line = [&output] (std::string s) // an end of line would end the comment
+        {
+          ah_domain_error_if(s.find('\0') != std::string::npos)
+            << "The name of a node has a NUL character, which DOT cannot have";
+          std::replace(s.begin(), s.end(), '\n', ' ');
+          output << s;
+        };
+
       output << "// WARNING: Cycle detected in ";
       for (Path<Digrafo>::Iterator it(p); it.has_curr(); it.next_ne())
         {
           Info_Nodo & info = it.get_current_node_ne()->get_info();
-          output << "(" << info.first << ")" << node_field(info, 6);
+          in_the_line("(" + info.first + ")" + node_field(info, 6));
           if (not it.is_in_last())
             output << "->";
         }

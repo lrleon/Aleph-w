@@ -585,8 +585,16 @@ inline std::string json_escape_string(const std::string &s)
   return out.str();
 }
 
+/** @brief A text as DOT has to have it between quotes.
+ *  @param[in] s The text.
+ *  @return The text with its quotes, backslashes and ends of line escaped.
+ *  @throw domain_error If the text has a NUL character, with which Graphviz
+ *  cannot read the file. */
 inline std::string dot_escape_string(const std::string &s)
 {
+  ah_domain_error_if(s.find('\0') != std::string::npos)
+    << "The text of a label has a NUL character, which DOT cannot have";
+
   std::ostringstream out;
   for (const char c : s)
     if (c == '\"' or c == '\\')

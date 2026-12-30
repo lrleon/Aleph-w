@@ -107,6 +107,8 @@
 # include <string>
 # include <string_view>
 # include <type_traits>
+# include <ah-errors.H>
+# include <generate_tree.H>
 # include <tpl_dynArray.H>
 # include <tpl_sort_utils.H>
 # include <tpl_graph.H>
@@ -250,9 +252,14 @@ namespace Aleph {
 
         @param[in] out the stream.
         @param[in] text the text.
+        @throw domain_error if the text has a NUL character, with which
+        Graphviz cannot read the file.
     */
     inline void write_text_in_label(std::ostream & out, const std::string_view text)
     {
+      ah_domain_error_if(text.find('\0') != std::string_view::npos)
+        << "The text of a label has a NUL character, which DOT cannot have";
+
       bool escaped = false; // whether a backslash escapes the next character
       size_t from = 0;      // the first character that is not written yet
       for (size_t i = 0; i < text.size(); ++i)
@@ -351,7 +358,9 @@ namespace Aleph {
         if (text_node.size() == 0)
           continue;
 
-        output << "NODE-TEXT " << std::to_string(i) << " \"" << text_node << "\" 0 0" << std::endl;
+        output << "NODE-TEXT " << std::to_string(i) << " ";
+        write_between_quotes(output, text_node);
+        output << " 0 0" << std::endl;
       }
 
     for (Arc_Iterator<GT, SA> it(g, sa); it.has_curr(); it.next_ne())
@@ -378,8 +387,9 @@ namespace Aleph {
         if (text_arc.size() == 0)
           continue;
 
-        output << "ARC-TEXT " <<  src_idx << " " << tgt_idx << " \""
-               << text_arc << "\" 0 0 " << std::endl;
+        output << "ARC-TEXT " <<  src_idx << " " << tgt_idx << " ";
+        write_between_quotes(output, text_arc);
+        output << " 0 0 " << std::endl;
       }
   }
 
@@ -401,11 +411,16 @@ namespace Aleph {
       @param[in] output The stream.
       @param[in] id The id.
       @return The stream.
+      @throw domain_error If the id has a NUL character, with which Graphviz
+      cannot read the file.
 
       @ingroup Graphs
   */
   inline std::ostream & write_dot_id(std::ostream & output, const std::string_view id)
   {
+    ah_domain_error_if(id.find('\0') != std::string_view::npos)
+      << "The id of a node has a NUL character, which DOT cannot have";
+
     size_t digits = 0, others = 0; // the letters and _, and what needs the quotes
     for (const char c : id)
       if (c >= '0' and c <= '9')

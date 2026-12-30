@@ -844,3 +844,44 @@ TEST(GenerateDotFile, TheLayoutIsVerticalOrHorizontal)
     }
 }
 
+// Graphviz cannot read a file with a NUL character
+TEST(GenerateDotFile, ANulCharacterIsRefused)
+{
+  FlagReset _;
+  for (const bool in_the_id : {true, false})
+    {
+      Digrafo g;
+      auto p = search_node(g, in_the_id ? std::string("a\0z", 3) : "a");
+      for (int i = 0; i < 7; ++i)
+        p->get_info().second.append(in_the_id ? "x" : std::string("a\0z", 3));
+      std::ostringstream out;
+      EXPECT_THROW(generate_dot_file(g, out), std::domain_error) << in_the_id;
+    }
+
+  // the name goes also in the warning of a cycle, in a comment
+  only_num = true;
+  Digrafo g;
+  auto p = search_node(g, "a");
+  for (int i = 0; i < 7; ++i)
+    p->get_info().second.append(std::string("a\0z", 3));
+  std::ostringstream out;
+  EXPECT_NO_THROW(generate_dot_file(g, out)) << "the name goes nowhere";
+  g.insert_arc(p, p);
+  EXPECT_THROW(generate_dot_file(g, out), std::domain_error);
+}
+
+// The warning of a cycle is a comment, which an end of line ends: the rest
+// of a name of two lines was read as DOT
+TEST(GenerateDotFile, TheWarningOfACycleIsALine)
+{
+  FlagReset _;
+  Digrafo g;
+  auto p = search_node(g, "a\nb");
+  for (int i = 0; i < 7; ++i)
+    p->get_info().second.append("one\ntwo");
+  g.insert_arc(p, p);
+  std::ostringstream out;
+  generate_dot_file(g, out);
+  EXPECT_NE(out.str().find("\n// WARNING: Cycle detected in (a b)one two->(a b)one two\n"), std::string::npos)
+    << out.str();
+}
