@@ -349,3 +349,57 @@ TEST_F(XmlGraphTest, CustomElementNamesRoundTrip)
   G empty = defaults(file("names.xml"));
   EXPECT_EQ(empty.get_num_nodes(), 0u);
 }
+
+// An end that is no number of a node was that of the first one, or the
+// number with which it began
+TEST_F(XmlGraphTest, AnEndThatIsNoNumberOfANodeIsRefused)
+{
+  const std::string nodes = "<graph><nodes><node info=\"10\"/><node info=\"20\"/></nodes><arcs>";
+  auto load = [&] (const std::string & arc)
+    {
+      write_file(file("names.xml"), nodes + arc + "</arcs></graph>");
+      return XG()(file("names.xml"));
+    };
+  for (const std::string end : {"x", "1x", "", " ", "-1", "0.5", "1 0", "0x1", "+", "+-1", "++1", "+ 1",
+                                "99999999999999999999999"})
+    for (const auto & [one, other] : {std::pair<std::string, std::string>{"src", "tgt"}, {"tgt", "src"}, {"from", "to"}})
+      {
+        const std::string arc = "<arc " + one + "=\"" + end + "\" " + other + "=\"1\"/>";
+        EXPECT_THROW((void) load(arc), std::runtime_error) << arc;
+      }
+  for (const std::string arc : {"<arc src=\"2\" tgt=\"1\"/>", "<arc src=\"1\" tgt=\"2\"/>"}) // a number, but of no node
+    EXPECT_THROW((void) load(arc), std::domain_error) << arc;
+  for (const std::string arc : {"<arc src=\"0\" w=\"1\"/>", "<arc w=\"1\" tgt=\"0\"/>"}) // the weight was the other end
+    EXPECT_THROW((void) load(arc), std::runtime_error) << arc;
+  for (const std::string end : {"1", "01", "+1", " 1", "1 ", "\n1\t"})
+    {
+      G g = load("<arc src=\"" + end + "\" tgt=\"0\"/>");
+      ASSERT_EQ(g.get_num_arcs(), 1u) << end;
+      EXPECT_EQ(g.get_src_node(g.get_first_arc())->get_info(), 20) << end;
+    }
+}
+
+// The names of the graph and of its lists can be those of a node or of an
+// arc: the list of nodes was one more node
+TEST_F(XmlGraphTest, TheNamesOfTheListsAreNoReservedOnes)
+{
+  G g = sample_graph(), none;
+  const std::initializer_list<const char *> names = {"graph", "nodes", "arcs", "node", "arc", "x"};
+  for (const std::string graph_name : names)
+    for (const std::string node_name : names)
+      for (const std::string arc_name : names)
+        if (node_name != arc_name)
+          {
+            SCOPED_TRACE(graph_name + ' ' + node_name + ' ' + arc_name);
+            XG xml;
+            xml.set_graph_name(graph_name);
+            xml.set_node_name(node_name);
+            xml.set_arc_name(arc_name);
+            for (G * p : {&g, &none})
+              {
+                xml(*p, file("names.xml"));
+                G h = xml(file("names.xml"));
+                EXPECT_EQ(describe(h), describe(*p));
+              }
+          }
+}

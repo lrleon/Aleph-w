@@ -36,7 +36,10 @@
  */
 
 #include <gtest/gtest.h>
+#include <fstream>
 #include <sstream>
+#include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <utility>
 
@@ -72,6 +75,7 @@ struct FlagReset
   bool on = only_num;
   bool wc = with_class;
   size_t fs = font_size;
+  bool vl = vertical;
 
   FlagReset()
   {
@@ -80,6 +84,7 @@ struct FlagReset
     only_num = false;
     with_class = false;
     font_size = 6;
+    vertical = true;
   }
 
   ~FlagReset()
@@ -89,6 +94,7 @@ struct FlagReset
     only_num = on;
     with_class = wc;
     font_size = fs;
+    vertical = vl;
   }
 };
 
@@ -681,11 +687,201 @@ TEST(LoadDigraph, TheLinesOfWindowsAreThoseOfUnix)
       return s;
     };
 
-  // The row of C has six fields and an empty one
+  // The last field of C is empty
   const std::string nodes = "header\nA|1|2|3|4|5|6\nB|1|2|3|4|5|7\nC|1|2|3|4|5|\n\n";
   const std::string arcs = "A B\nB,A\n\nA D\n";
-  const std::string want = "A|A|1|2|3|4|5|6\nB|B|1|2|3|4|5|7\nD\nA->B\nB->A\nA->D\n";
+  const std::string want = "A|A|1|2|3|4|5|6\nB|B|1|2|3|4|5|7\nC|C|1|2|3|4|5|\nD\nA->B\nB->A\nA->D\n";
   EXPECT_EQ(load(nodes, arcs), want);
   EXPECT_EQ(load(windows(nodes), windows(arcs)), want);
   EXPECT_EQ(load(windows(nodes), "A B\r\nB,A\r\nA D\r"), want) << "without its last end of line";
+}
+
+// An empty field was left out, and those after it took the numbers of
+// others. Every row with 7 to 9 fields, each one empty or not
+TEST(LoadDigraph, AnEmptyFieldKeepsItsPlace)
+{
+  for (size_t many = MIN_NODE_FIELDS; many <= 9; ++many)
+    for (unsigned empty = 0; empty < 1u << (many - 1); ++empty) // all but the ID
+      {
+        std::string row = "A";
+        for (size_t i = 1; i < many; ++i)
+          row += '|' + (((empty >> (i - 1)) & 1) != 0 ? "" : std::to_string(i));
+        std::istringstream nodes("header\n" + row + "\n"), arcs("");
+        Digrafo g;
+        load_digraph(g, nodes, arcs);
+        ASSERT_EQ(g.get_num_nodes(), 1u) << row;
+        const auto & fields = g.get_first_node()->get_info().second;
+        ASSERT_EQ(fields.size(), many) << row;
+        std::string got;
+        for (auto it = fields.get_it(); it.has_curr(); it.next_ne())
+          got += (it.get_pos() == 0 ? "" : "|") + it.get_curr();
+        EXPECT_EQ(got, row);
+      }
+}
+
+namespace
+{
+  // A stream that fails, as a disk may, after a text
+  struct Failing_Buffer : std::streambuf
+  {
+    std::string text;
+    explicit Failing_Buffer(std::string t) : text(std::move(t)) { setg(text.data(), text.data(), text.data() + text.size()); }
+    int_type underflow() override { throw std::runtime_error("the disk"); } // which sets badbit
+  };
+
+  // Loads both streams in a digraph with a node and an arc, and checks that
+  // it throws an E and that the digraph is as it was
+  template <class E>
+  void expect_nothing_loaded(std::istream & nodes, std::istream & arcs, const std::string & what)
+  {
+    Digrafo g;
+    auto z = search_node(g, "Z");
+    g.insert_arc(z, z);
+    EXPECT_THROW(load_digraph(g, nodes, arcs), E) << what;
+    EXPECT_EQ(g.get_num_nodes(), 1u) << what;
+    EXPECT_EQ(g.get_num_arcs(), 1u) << what;
+  }
+}
+
+// Two rows with the same ID gave two nodes, and the DOT of the digraph, one
+TEST(LoadDigraph, AnIdOfTwoNodesIsRefused)
+{
+  const std::string rest = "|1|2|3|4|5|6\n";
+  for (const std::string & rows : {"A" + rest + "A" + rest, "A" + rest + "B" + rest + "A" + rest,
+                                   "Z" + rest, rest})
+    {
+      std::istringstream nodes("header\n" + rows), arcs("A B\n");
+      expect_nothing_loaded<std::domain_error>(nodes, arcs, rows);
+    }
+
+  // Rows that are skipped have no ID, and the arcs name each node many times
+  std::istringstream nodes("header\nA|1\nA" + rest + "A|2\nB" + rest), arcs("A B\nB A\nA A\n");
+  Digrafo g;
+  load_digraph(g, nodes, arcs);
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+  EXPECT_EQ(g.get_num_arcs(), 3u);
+}
+
+// A stream that failed gave the part that was read, as if it had no more
+TEST(LoadDigraph, AStreamThatFailsLoadsNothing)
+{
+  const std::string rows = "header\nA|1|2|3|4|5|6\nB|1|2|3|4|5|6\n", ends = "A B\nB A\n";
+  for (size_t cut = 0; cut <= rows.size(); cut += 5)
+    {
+      Failing_Buffer buffer(rows.substr(0, cut));
+      std::istream nodes(&buffer);
+      std::istringstream arcs(ends);
+      expect_nothing_loaded<std::runtime_error>(nodes, arcs, "nodes " + std::to_string(cut));
+    }
+  for (size_t cut = 0; cut <= ends.size(); ++cut)
+    {
+      Failing_Buffer buffer(ends.substr(0, cut));
+      std::istream arcs(&buffer);
+      std::istringstream nodes(rows);
+      expect_nothing_loaded<std::runtime_error>(nodes, arcs, "arcs " + std::to_string(cut));
+    }
+
+  // The state of a stream may say from the start that it cannot be read
+  for (const std::ios_base::iostate state : {std::ios_base::failbit, std::ios_base::badbit | std::ios_base::eofbit})
+    for (const bool in_the_nodes : {true, false})
+      {
+        std::istringstream nodes(rows), arcs(ends);
+        (in_the_nodes ? nodes : arcs).setstate(state);
+        expect_nothing_loaded<std::runtime_error>(nodes, arcs, "a state");
+      }
+
+  // A file that was not opened, or that was closed, reads as an empty one
+  for (const bool ask : {true, false})
+    for (const bool in_the_nodes : {true, false})
+      {
+        std::ifstream none;
+        if (ask)
+          none.open("/a/file/that/does/not/exist");
+        std::istringstream nodes(rows), arcs(ends);
+        expect_nothing_loaded<std::runtime_error>(in_the_nodes ? static_cast<std::istream &>(none) : nodes,
+                                                  in_the_nodes ? static_cast<std::istream &>(arcs) : none,
+                                                  "no file");
+      }
+}
+
+// A buffer of a class that derives from that of a file, which is closed, but
+// has its text in memory
+TEST(LoadDigraph, ABufferThatDerivesFromThatOfAFile)
+{
+  struct In_Memory : std::filebuf
+  {
+    std::string text;
+
+    explicit In_Memory(std::string t) : text(std::move(t))
+    {
+      setg(text.data(), text.data(), text.data() + text.size());
+    }
+
+    int_type underflow() override { return traits_type::eof(); }
+  };
+
+  In_Memory nodes("header\nA|1|2|3|4|5|6\nB|1|2|3|4|5|6\n"), arcs("A B\n");
+  ASSERT_FALSE(nodes.is_open());
+  std::istream nodes_input(&nodes), arcs_input(&arcs);
+  Digrafo g;
+  EXPECT_NO_THROW(load_digraph(g, nodes_input, arcs_input));
+  EXPECT_EQ(g.get_num_nodes(), 2u);
+  EXPECT_EQ(g.get_num_arcs(), 1u);
+}
+
+// The flag that sets the layout did not change it
+TEST(GenerateDotFile, TheLayoutIsVerticalOrHorizontal)
+{
+  FlagReset _;
+  Digrafo g;
+  g.insert_arc(search_node(g, "A"), search_node(g, "B"));
+  for (const bool down : {true, false})
+    {
+      vertical = down;
+      std::ostringstream out;
+      generate_dot_file(g, out);
+      EXPECT_EQ(out.str().find("rankdir = LR\n") != std::string::npos, not down) << out.str();
+    }
+}
+
+// Graphviz cannot read a file with a NUL character
+TEST(GenerateDotFile, ANulCharacterIsRefused)
+{
+  FlagReset _;
+  for (const bool in_the_id : {true, false})
+    {
+      Digrafo g;
+      auto p = search_node(g, in_the_id ? std::string("a\0z", 3) : "a");
+      for (int i = 0; i < 7; ++i)
+        p->get_info().second.append(in_the_id ? "x" : std::string("a\0z", 3));
+      std::ostringstream out;
+      EXPECT_THROW(generate_dot_file(g, out), std::domain_error) << in_the_id;
+    }
+
+  // the name goes also in the warning of a cycle, in a comment
+  only_num = true;
+  Digrafo g;
+  auto p = search_node(g, "a");
+  for (int i = 0; i < 7; ++i)
+    p->get_info().second.append(std::string("a\0z", 3));
+  std::ostringstream out;
+  EXPECT_NO_THROW(generate_dot_file(g, out)) << "the name goes nowhere";
+  g.insert_arc(p, p);
+  EXPECT_THROW(generate_dot_file(g, out), std::domain_error);
+}
+
+// The warning of a cycle is a comment, which an end of line ends: the rest
+// of a name of two lines was read as DOT
+TEST(GenerateDotFile, TheWarningOfACycleIsALine)
+{
+  FlagReset _;
+  Digrafo g;
+  auto p = search_node(g, "a\nb");
+  for (int i = 0; i < 7; ++i)
+    p->get_info().second.append("one\ntwo");
+  g.insert_arc(p, p);
+  std::ostringstream out;
+  generate_dot_file(g, out);
+  EXPECT_NE(out.str().find("\n// WARNING: Cycle detected in (a b)one two->(a b)one two\n"), std::string::npos)
+    << out.str();
 }

@@ -48,6 +48,7 @@
 #include <string_view>
 #include <algorithm>
 #include <iomanip>
+#include <locale>
 
 #include <tpl_graph.H>
 #include <tpl_graph_utils.H>
@@ -59,6 +60,7 @@
 #include <ahSort.H>
 #include <tpl_dynMapTree.H>
 
+#include "allocation_failure.H"
 #include "graph_harness.H"
 #include "marked_numbers.H"
 
@@ -1857,4 +1859,321 @@ TEST(GraphvizLabel, AQuoteOfAWriterDoesNotEndIt)
   EXPECT_EQ(times_in(text, "1 [ label = \"two\\nlines \\\"escaped\\\"\"]\n"), 1u) << text;
   EXPECT_EQ(times_in(text, "0 -> 1 [label = \"c\\\"d\"]\n"), 1u) << text;
   EXPECT_EQ(times_in(text, "1 -> 0 [label = \"back\\\\\"]\n"), 1u) << text;
+}
+
+namespace
+{
+  // The text of a node or of an arc of strings
+  struct Raw_Text
+  {
+    template <class Item> string operator()(Item * p) { return p->get_info(); }
+    string operator()(Tree_Node<string> * p) { return p->get_key(); }
+  };
+
+  struct No_Shade
+  {
+    template <class Item> string operator()(Item *) { return ""; }
+  };
+
+  // Things of a user that a stream writes, and that are also a string_view:
+  // any of them, and only one that is about to go
+  struct Formatted
+  {
+    operator string_view() const { return "raw"; }
+    friend ostream & operator<<(ostream & out, const Formatted &) { return out << "\"formatted\""; }
+  };
+
+  struct Only_Once
+  {
+    operator string_view() && { return "raw"; }
+    friend ostream & operator<<(ostream & out, Only_Once &&) { return out << "o\"nce"; }
+  };
+
+  struct Only_In_An_Ostream // and in no other stream, although it is one
+  {
+    friend ostream & operator<<(ostream & out, const Only_In_An_Ostream &) { return out << "any"; }
+    friend ostream & operator<<(ostringstream &, const Only_In_An_Ostream &) = delete;
+  };
+
+  struct Leaves_Hexadecimal
+  {
+    friend ostream & operator<<(ostream & out, const Leaves_Hexadecimal &) { return out << hex << 255; }
+  };
+
+  struct Fails
+  {
+    friend ostream & operator<<(ostream & out, const Fails &)
+    {
+      out.setstate(ios_base::failbit);
+      return out;
+    }
+  };
+
+  // Fails, and then there is no memory for the exception of the stream when
+  // its mask goes back
+  struct Fails_Without_Memory
+  {
+    friend ostream & operator<<(ostream & out, const Fails_Without_Memory &)
+    {
+      try
+        {
+          out.setstate(ios_base::failbit);
+        }
+      catch (const ios_base::failure &)
+        {
+          fail_allocations = true;
+          throw;
+        }
+      return out;
+    }
+  };
+
+  // Writes over what it wrote
+  struct Writes_Again
+  {
+    friend ostream & operator<<(ostream & out, const Writes_Again &)
+    {
+      const auto start = out.tellp();
+      out << "???\"";
+      out.seekp(start);
+      out << "\"ab";
+      return out.seekp(0, ios_base::end);
+    }
+  };
+
+  // A buffer that writes in capitals in a region that has this facet
+  struct Capitals : locale::facet
+  {
+    inline static locale::id id;
+  };
+
+  struct In_Capitals : streambuf
+  {
+    string text;
+
+    int_type overflow(const int_type c) override
+    {
+      if (traits_type::eq_int_type(c, traits_type::eof()))
+        return traits_type::not_eof(c);
+      text += char(has_facet<Capitals>(getloc()) ? toupper(c) : c);
+      return c;
+    }
+  };
+
+  struct Clears_The_State
+  {
+    friend ostream & operator<<(ostream & out, const Clears_The_State &)
+    {
+      out.clear();
+      out.seekp(out.tellp());
+      out.clear();
+      return out << "text";
+    }
+  };
+
+  struct Changes_The_Region
+  {
+    friend ostream & operator<<(ostream & out, const Changes_The_Region &)
+    {
+      out.imbue(locale(out.getloc(), new Capitals));
+      return out << "text";
+    }
+  };
+
+  struct Throws
+  {
+    friend ostream & operator<<(ostream & out, const Throws &)
+    {
+      out << "be\"fore";
+      throw runtime_error("a writer");
+    }
+  };
+
+  template <class Thing>
+  struct Write_Thing
+  {
+    Thing operator()(Tree_Node<string> *) { return Thing(); }
+  };
+
+  struct Write_Quote
+  {
+    char operator()(Tree_Node<string> *) { return '"'; }
+  };
+
+  struct Raw_Number // a writer whose text is not a string
+  {
+    int operator()(Tree_Node<string> * p) { return int(p->get_key().size()); }
+  };
+}
+
+// graphpic and ntreepic take a double quote for the end of the text,
+// wherever it is: `El "sur"` ended after `El `
+TEST(QuotesOfALabel, GraphpicAndNtreepicGetSingleOnes)
+{
+  using QGraph = List_Digraph<Graph_Node<string>, Graph_Arc<string>>;
+  const DynList<pair<string, string>> texts = {{"El \"sur\"", "El 'sur'"}, {"\"", "'"}, {"\"\"\"", "'''"},
+                                               {"it's", "it's"}, {"a\\\"b", "a\\'b"}, {"plain", "plain"}};
+  for (const auto & [text, want] : texts)
+    {
+      QGraph g;
+      auto a = g.insert_node(text), b = g.insert_node(text);
+      g.insert_arc(a, b, text);
+      ostringstream out;
+      generate_graphpic<QGraph, Raw_Text, Raw_Text, No_Shade, No_Shade, Dft_Show_Arc<QGraph>>(g, 1.0, 1.0, out);
+      EXPECT_NE(out.str().find("NODE-TEXT 0 \"" + want + "\" 0 0\n"), string::npos) << out.str();
+      EXPECT_NE(out.str().find("NODE-TEXT 1 \"" + want + "\" 0 0\n"), string::npos) << out.str();
+      EXPECT_NE(out.str().find("ARC-TEXT 0 1 \"" + want + "\" 0 0 \n"), string::npos) << out.str();
+
+      auto * root = new Tree_Node<string>(text);
+      root->insert_rightmost_child(new Tree_Node<string>(text));
+      ostringstream tree;
+      generate_tree<Tree_Node<string>, Raw_Text>(root, tree);
+      EXPECT_EQ(tree.str(), "Root \"" + want + "\" \nNode 0 \"" + want + "\" \n");
+
+      ostringstream numbers;
+      generate_tree<Tree_Node<string>, Raw_Number>(root, numbers);
+      const string size = to_string(text.size());
+      EXPECT_EQ(numbers.str(), "Root \"" + size + "\" \nNode 0 \"" + size + "\" \n");
+      destroy_tree(root);
+    }
+}
+
+// What a writer gives is written as the stream writes it, of whatever type
+TEST(QuotesOfALabel, AWriterMayGiveWhatAStreamTakes)
+{
+  Tree_Node<string> root("x");
+  ostringstream out;
+  generate_tree<Tree_Node<string>, Write_Thing<Formatted>>(&root, out);
+  generate_tree<Tree_Node<string>, Write_Thing<Only_Once>>(&root, out);
+  generate_tree<Tree_Node<string>, Write_Quote>(&root, out);
+  EXPECT_EQ(out.str(), "Root \"'formatted'\" \nRoot \"o'nce\" \nRoot \"'\" \n");
+
+  ostringstream other;
+  generate_tree<Tree_Node<string>, Write_Thing<Only_In_An_Ostream>>(&root, other);
+  EXPECT_EQ(other.str(), "Root \"any\" \n");
+
+  // The format of the stream holds, and what a writer changes of it stays
+  ostringstream numbers;
+  write_between_quotes(numbers, Leaves_Hexadecimal());
+  write_between_quotes(numbers, 254);
+  numbers << 253;
+  EXPECT_EQ(numbers.str(), "\"ff\"\"fe\"fd");
+}
+
+// A writer that fails, or that throws, leaves the stream as it did
+TEST(QuotesOfALabel, TheStateOfTheStreamIsThatOfTheWriter)
+{
+  Tree_Node<string> root("x");
+  for (const bool mask : {false, true})
+    {
+      ostringstream out;
+      if (mask)
+        out.exceptions(ios_base::failbit);
+      auto write = [&] { generate_tree<Tree_Node<string>, Write_Thing<Fails>>(&root, out); };
+      if (mask)
+        EXPECT_THROW(write(), ios_base::failure);
+      else
+        EXPECT_NO_THROW(write());
+      EXPECT_TRUE(out.fail());
+      EXPECT_EQ(out.str(), "Root \"");
+      EXPECT_EQ(out.exceptions(), mask ? ios_base::failbit : ios_base::goodbit);
+      out.exceptions(ios_base::goodbit);
+      out.clear();
+      out << "a\"b"; // the quotes are again its own
+      EXPECT_EQ(out.str(), "Root \"a\"b");
+    }
+
+  // The state is that of the writer, and no other. It is looked at before
+  // anything else is written, which with MSVC would make bad a stream that
+  // failed
+  const auto good = ios_base::goodbit, fail = ios_base::failbit, eof = ios_base::eofbit, bad = ios_base::badbit;
+  for (const ios_base::iostate state : {good, fail, eof, bad, fail | eof, fail | bad})
+    {
+      ostringstream some;
+      {
+        Single_Quotes single(some);
+        some.setstate(state);
+      }
+      EXPECT_EQ(some.rdstate(), state);
+    }
+
+  ostringstream out;
+  EXPECT_THROW((generate_tree<Tree_Node<string>, Write_Thing<Throws>>(&root, out)), runtime_error);
+  out << '"';
+  EXPECT_EQ(out.str(), "Root \"be'fore\"");
+
+  ostream nowhere(nullptr);
+  EXPECT_NO_THROW((generate_tree<Tree_Node<string>, Raw_Text>(&root, nowhere)));
+  EXPECT_TRUE(nowhere.bad());
+  EXPECT_EQ(nowhere.rdbuf(), nullptr);
+}
+
+// Without memory for the exception that puts back the mask of the stream, the
+// writer's goes on
+TEST(QuotesOfALabel, AWriterThatFailsWithoutMemory)
+{
+  if (ALEPH_ALLOCATION_FAILURE_UNDER_TSAN)
+    GTEST_SKIP() << "ThreadSanitizer replaces the global operator new";
+  Tree_Node<string> root("x");
+  ostringstream out;
+  out.exceptions(ios_base::failbit);
+  bool caught = false;
+  try
+    {
+      generate_tree<Tree_Node<string>, Write_Thing<Fails_Without_Memory>>(&root, out);
+    }
+  catch (const ios_base::failure &)
+    {
+      caught = true;
+    }
+  fail_allocations = false;
+  EXPECT_TRUE(caught);
+  EXPECT_TRUE(out.fail());
+  EXPECT_EQ(out.exceptions(), ios_base::failbit);
+}
+
+// A writer can go back in the stream and change its region
+TEST(QuotesOfALabel, AWriterMayMoveInTheStream)
+{
+  Tree_Node<string> root("x");
+  ostringstream out;
+  generate_tree<Tree_Node<string>, Write_Thing<Writes_Again>>(&root, out);
+  EXPECT_TRUE(out.good());
+  EXPECT_EQ(out.str(), "Root \"'ab'\" \n");
+
+  In_Capitals buffer;
+  ostream capitals(&buffer);
+  generate_tree<Tree_Node<string>, Write_Thing<Changes_The_Region>>(&root, capitals);
+  EXPECT_EQ(buffer.text, "Root \"TEXT\" \n");
+
+  ostream nowhere(nullptr);
+  EXPECT_NO_THROW((generate_tree<Tree_Node<string>, Write_Thing<Writes_Again>>(&root, nowhere)));
+  EXPECT_NO_THROW((generate_tree<Tree_Node<string>, Write_Thing<Changes_The_Region>>(&root, nowhere)));
+  EXPECT_NO_THROW((generate_tree<Tree_Node<string>, Write_Thing<Clears_The_State>>(&root, nowhere)));
+  EXPECT_TRUE(nowhere.bad());
+}
+
+// A NUL character in a text was copied to the file, which Graphviz could
+// not read
+TEST(NulInALabel, NoDotFileHasOne)
+{
+  const string nul("a\0z", 3);
+  EXPECT_THROW((void) escape_dot_label(nul), domain_error);
+  ostringstream out;
+  EXPECT_THROW(graphviz_detail::write_text_in_label(out, nul), domain_error);
+  EXPECT_THROW(graphviz_detail::write_text_in_label(out, string(1, '\0')), domain_error);
+  EXPECT_THROW(write_dot_id(out, nul), domain_error);
+  EXPECT_EQ(out.str(), "") << "it is refused before it writes";
+
+  using QGraph = List_Digraph<Graph_Node<string>, Graph_Arc<string>>;
+  for (const bool in_a_node : {true, false})
+    {
+      QGraph g;
+      auto a = g.insert_node(in_a_node ? nul : "a");
+      g.insert_arc(a, a, in_a_node ? "a" : nul);
+      EXPECT_THROW((To_Graphviz<QGraph>().digraph(g, out)), domain_error) << in_a_node;
+    }
+
+  Tree_Node<string> root(nul);
+  EXPECT_THROW((generate_tree_graphviz<Tree_Node<string>, Raw_Text>(&root, out)), domain_error);
 }

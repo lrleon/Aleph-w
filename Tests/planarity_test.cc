@@ -2984,3 +2984,426 @@ TEST(PlanarityTest, NonPlanarCertificateIsTheSameInAnyRegion)
       EXPECT_TRUE(texts() == want) << "1" << thousand << "234";
     }
 }
+
+namespace
+{
+  using Drawn_Graph = List_Graph<Graph_Node<int>, Graph_Arc<int>>;
+
+  // The graph of n nodes whose arcs are the bits of arcs, taken by pairs
+  Array<Drawn_Graph::Node *> graph_of_pairs(Drawn_Graph & g, const size_t n, const uint64_t arcs)
+  {
+    Array<Drawn_Graph::Node *> nodes;
+    for (size_t i = 0; i < n; ++i)
+      nodes.append(g.insert_node(int(i)));
+    size_t bit = 0;
+    for (size_t i = 0; i < n; ++i)
+      for (size_t j = i + 1; j < n; ++j, ++bit)
+        if (((arcs >> bit) & 1) != 0)
+          g.insert_arc(nodes(i), nodes(j), 1);
+    return nodes;
+  }
+
+  struct Point { double x, y; };
+
+  // The distance from a point to the segment from a to b
+  double distance_to(const Point p, const Point a, const Point b)
+  {
+    const double dx = b.x - a.x, dy = b.y - a.y, size = dx*dx + dy*dy;
+    const double t = size > 0 ? std::clamp(((p.x - a.x)*dx + (p.y - a.y)*dy)/size, 0.0, 1.0) : 0.0;
+    return std::hypot(p.x - a.x - t*dx, p.y - a.y - t*dy);
+  }
+
+  bool to_the_left(const Point a, const Point b, const Point c)
+  {
+    return (b.x - a.x)*(c.y - a.y) - (b.y - a.y)*(c.x - a.x) > 0;
+  }
+
+  // The least distance between two things of the drawing that are apart:
+  // two nodes, a node and an arc of others, and two arcs without a common
+  // end, which is zero if they cross
+  double least_gap(const Drawn_Graph & g, const Planar_Geometric_Drawing<Drawn_Graph> & d)
+  {
+    Array<Point> at;
+    for (size_t i = 0; i < d.node_positions.size(); ++i)
+      at.append(Point{0, 0});
+    for (const auto & p : d.node_positions)
+      at(p.node->get_info()) = Point{p.x, p.y};
+
+    double least = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < at.size(); ++i)
+      for (size_t j = 0; j < i; ++j)
+        least = std::min(least, std::hypot(at(i).x - at(j).x, at(i).y - at(j).y));
+
+    for (auto it = g.get_arc_it(); it.has_curr(); it.next_ne())
+      {
+        const int a = g.get_src_node(it.get_curr())->get_info(), b = g.get_tgt_node(it.get_curr())->get_info();
+        for (int i = 0; i < int(at.size()); ++i)
+          if (i != a and i != b)
+            least = std::min(least, distance_to(at(i), at(a), at(b)));
+        for (auto jt = g.get_arc_it(); jt.has_curr(); jt.next_ne())
+          {
+            const int c = g.get_src_node(jt.get_curr())->get_info(), e = g.get_tgt_node(jt.get_curr())->get_info();
+            if (a != c and a != e and b != c and b != e
+                and to_the_left(at(a), at(b), at(c)) != to_the_left(at(a), at(b), at(e))
+                and to_the_left(at(c), at(e), at(a)) != to_the_left(at(c), at(e), at(b)))
+              return 0;
+          }
+      }
+    return least;
+  }
+
+  Planarity_Test_Result<Drawn_Graph> embedding_of(const Drawn_Graph & g)
+  {
+    Planarity_Test_Options options;
+    options.compute_embedding = true;
+    return planarity_test(g, options);
+  }
+
+  // Draws a planar graph with each outer face, or with the one that the
+  // drawing takes, and checks that nothing is on anything else
+  void expect_a_drawing(const Drawn_Graph & g, const Planarity_Test_Result<Drawn_Graph> & r,
+                        const bool each_face, const std::string & what)
+  {
+    constexpr size_t automatic = std::numeric_limits<size_t>::max();
+    const size_t faces = each_face ? planar_dual_metadata(r).num_faces_local : 0;
+    for (size_t face = 0; face <= faces; ++face)
+      for (const bool check : {true, false})
+        {
+          Planar_Geometric_Drawing_Options options;
+          options.validate_crossings = check;
+          options.preferred_outer_face = face == faces ? automatic : face;
+          options.max_outer_faces_to_try = 1; // the preferred one
+          const auto d = planar_geometric_drawing(r, options);
+          EXPECT_EQ(d.drawing_validated_no_crossings, check) << what << ' ' << face;
+          EXPECT_EQ(d.crossing_count, 0u) << what << ' ' << face;
+          EXPECT_GT(least_gap(g, d), 1e-6) << what << ' ' << face << ' ' << check;
+        }
+  }
+}
+
+// A leaf in an inner face was drawn on its parent, and the drawing was given
+// as valid
+TEST(PlanarDrawing, ALeafIsNotOnItsParent)
+{
+  Drawn_Graph g;
+  const auto p = graph_of_pairs(g, 5, 0);
+  g.insert_arc(p(0), p(1), 1);
+  g.insert_arc(p(1), p(2), 1);
+  g.insert_arc(p(2), p(0), 1);
+  g.insert_arc(p(1), p(3), 1);
+  g.insert_arc(p(0), p(4), 1);
+  const auto r = embedding_of(g);
+  ASSERT_TRUE(r.is_planar);
+  expect_a_drawing(g, r, true, "the triangle with two leaves");
+}
+
+// Every planar graph of five nodes, with each of its faces outside
+TEST(PlanarDrawing, EveryGraphOfFiveNodes)
+{
+  size_t planar = 0;
+  for (uint64_t arcs = 0; arcs < 1024; ++arcs)
+    {
+      Drawn_Graph g;
+      (void) graph_of_pairs(g, 5, arcs);
+      const auto r = embedding_of(g);
+      if (not r.is_planar)
+        continue;
+      ++planar;
+      expect_a_drawing(g, r, true, std::to_string(arcs));
+      if (HasFailure())
+        return;
+    }
+  EXPECT_EQ(planar, 1023u); // all but that of the ten arcs
+}
+
+// Parts that hang from one node, or from two, in the faces of a larger graph
+TEST(PlanarDrawing, GraphsAtRandomWithEachFaceOutside)
+{
+  std::mt19937_64 rng(20261229);
+  size_t planar = 0;
+  for (size_t trial = 0; trial < 150; ++trial)
+    {
+      const size_t n = 6 + trial%4, pairs = n*(n - 1)/2;
+      uint64_t arcs = 0;
+      for (size_t i = 0; i < n + rng()%(n/2 + 1); ++i)
+        arcs |= uint64_t{1} << rng()%pairs;
+      Drawn_Graph g;
+      (void) graph_of_pairs(g, n, arcs);
+      const auto r = embedding_of(g);
+      if (not r.is_planar)
+        continue;
+      ++planar;
+      expect_a_drawing(g, r, true, std::to_string(n) + ' ' + std::to_string(arcs));
+      if (HasFailure())
+        return;
+    }
+  EXPECT_GT(planar, 100u);
+}
+
+// A long path into an inner face gets so small that its arcs are one on the
+// other: the drawing says so
+TEST(PlanarDrawing, WhatCannotBeToldApartIsCounted)
+{
+  Drawn_Graph g;
+  auto a = g.insert_node(0), b = g.insert_node(1), c = g.insert_node(2);
+  g.insert_arc(a, b, 1);
+  g.insert_arc(b, c, 1);
+  g.insert_arc(c, a, 1);
+  for (int i = 3; i < 120; ++i)
+    {
+      auto next = g.insert_node(i);
+      g.insert_arc(c, next, 1);
+      c = next;
+    }
+  const auto r = embedding_of(g);
+  const auto md = planar_dual_metadata(r);
+  for (size_t face = 0; face < md.num_faces_local; ++face)
+    {
+      Planar_Geometric_Drawing_Options options;
+      options.preferred_outer_face = face;
+      options.max_outer_faces_to_try = 1;
+      const auto d = planar_geometric_drawing(r, options);
+      const bool clear = least_gap(g, d) > 1e-6;
+      EXPECT_EQ(clear, md.faces[face].darts.size() > 3) << face;
+      EXPECT_EQ(d.drawing_validated_no_crossings, clear) << face;
+      EXPECT_EQ(d.crossing_count == 0, clear) << face;
+    }
+}
+
+// If the relaxation is not done, two arcs may go one on the other out of a
+// node although others are between them in the embedding
+TEST(PlanarDrawing, TheArcsThatOverlapNeedNotFollowEachOther)
+{
+  Drawn_Graph g;
+  const auto p = graph_of_pairs(g, 7, 0);
+  for (const auto & [u, v] : {std::pair<int, int>{0, 2}, {0, 4}, {0, 6}, {1, 2}, {1, 3}, {1, 4},
+                              {2, 4}, {2, 6}, {3, 4}, {4, 6}, {5, 6}})
+    g.insert_arc(p(u), p(v), 1);
+  const auto r = embedding_of(g);
+  size_t clear = 0, wrong = 0;
+  for (size_t face = 0; face < planar_dual_metadata(r).num_faces_local; ++face)
+    {
+      Planar_Geometric_Drawing_Options options;
+      options.preferred_outer_face = face;
+      options.max_outer_faces_to_try = 1;
+      options.max_relaxation_iterations = 1;
+      const auto d = planar_geometric_drawing(r, options);
+      const bool well = least_gap(g, d) > 1e-6;
+      ++(well ? clear : wrong);
+      EXPECT_EQ(d.drawing_validated_no_crossings, well) << face;
+      EXPECT_EQ(d.crossing_count == 0, well) << face;
+    }
+  EXPECT_GT(clear, 0u);
+  EXPECT_GT(wrong, 0u);
+}
+
+// With a single face to try, the drawing is the same with the validation and
+// without it, also if the relaxation is not done: without it, a layout with
+// a crossing took the place of one with none
+TEST(PlanarDrawing, TheValidationDoesNotChangeTheDrawingOfAFace)
+{
+  for (uint64_t arcs = 0; arcs < 1024; ++arcs)
+    {
+      Drawn_Graph g;
+      (void) graph_of_pairs(g, 5, arcs);
+      auto extra = g.insert_node(5); // a leaf of the last one, inside or outside
+      g.insert_arc(g.get_first_node(), extra, 1);
+      const auto r = embedding_of(g);
+      if (not r.is_planar)
+        continue;
+      const size_t faces = planar_dual_metadata(r).num_faces_local;
+      for (size_t i = 0; i < (arcs % 4 == 3 ? 4*faces : 2*faces); ++i) // some of them, also with it done
+        {
+          const size_t face = i % faces;
+          Planar_Geometric_Drawing_Options options;
+          options.preferred_outer_face = face;
+          options.max_outer_faces_to_try = 1;
+          options.max_relaxation_iterations = i < 2*faces ? i / faces : 600; // none, one or as many as it takes
+          if (i >= 3*faces)
+            options.relaxation_tolerance = 0.1;
+          const auto with = planar_geometric_drawing(r, options);
+          options.validate_crossings = false;
+          const auto without = planar_geometric_drawing(r, options);
+          EXPECT_EQ(without.crossing_count, 0u);
+          EXPECT_FALSE(without.drawing_validated_no_crossings);
+          for (size_t k = 0; k < with.node_positions.size(); ++k)
+            {
+              ASSERT_EQ(with.node_positions[k].x, without.node_positions[k].x) << arcs << ' ' << face;
+              ASSERT_EQ(with.node_positions[k].y, without.node_positions[k].y) << arcs << ' ' << face;
+            }
+        }
+    }
+}
+
+// The same with the two graphs of a review, for which a layout with crossings
+// was taken because its nodes had stopped, or had not begun, to move
+TEST(PlanarDrawing, ALayoutThatStopsEarlyMayHaveCrossings)
+{
+  auto expect_the_same = [] (const size_t n, const uint64_t arcs, const size_t face, const size_t iterations,
+                             const double tolerance)
+    {
+      Drawn_Graph g;
+      (void) graph_of_pairs(g, n, arcs);
+      const auto r = embedding_of(g);
+      Planar_Geometric_Drawing_Options options;
+      options.preferred_outer_face = face;
+      options.max_outer_faces_to_try = 1;
+      options.max_relaxation_iterations = iterations;
+      options.relaxation_tolerance = tolerance;
+      const auto with = planar_geometric_drawing(r, options);
+      options.validate_crossings = false;
+      const auto without = planar_geometric_drawing(r, options);
+      ASSERT_EQ(with.node_positions.size(), n);
+      for (size_t k = 0; k < n; ++k)
+        {
+          EXPECT_EQ(with.node_positions[k].x, without.node_positions[k].x) << n << ' ' << k;
+          EXPECT_EQ(with.node_positions[k].y, without.node_positions[k].y) << n << ' ' << k;
+        }
+    };
+  expect_the_same(7, 1412618, 1, 0, 1e-10);
+  expect_the_same(6, 14910, 3, 600, 0.1);
+}
+
+// With few iterations a leaf is still on its way to its parent, farther from
+// it than the tolerance: it gets a place of its own all the same
+TEST(PlanarDrawing, ALayoutThatStopsEarlyGivesEachNodeItsPlace)
+{
+  for (const auto & [arcs, face] : {std::pair<uint64_t, size_t>(221, 1), std::pair<uint64_t, size_t>(238, 0)})
+    for (const size_t iterations : {3, 10})
+      {
+        Drawn_Graph g;
+        (void) graph_of_pairs(g, 5, arcs);
+        Planar_Geometric_Drawing_Options options;
+        options.preferred_outer_face = face;
+        options.max_outer_faces_to_try = 1;
+        options.max_relaxation_iterations = iterations;
+        EXPECT_GT(least_gap(g, planar_geometric_drawing(embedding_of(g), options)), 0.1) << arcs << ' ' << iterations;
+      }
+}
+
+// The layout that gives a place to each node may have crossings if it stops
+// early: then the first one stays
+TEST(PlanarDrawing, ALayoutThatStopsEarlyIsNotForTheWorse)
+{
+  for (const auto & [arcs, face, iterations] : {std::tuple<uint64_t, size_t, size_t>(9694, 0, 1),
+                                                std::tuple<uint64_t, size_t, size_t>(11766, 3, 3)})
+    {
+      Drawn_Graph g;
+      (void) graph_of_pairs(g, 6, arcs);
+      Planar_Geometric_Drawing_Options options;
+      options.preferred_outer_face = face;
+      options.max_outer_faces_to_try = 1;
+      options.max_relaxation_iterations = iterations;
+      const auto d = planar_geometric_drawing(embedding_of(g), options);
+      EXPECT_EQ(d.crossing_count, 0u) << arcs;
+      EXPECT_GT(least_gap(g, d), 0.01) << arcs;
+    }
+}
+
+// A drawing where each node has its place is the one of before 7.12.1: in
+// that of a cube, a square is in another one three times as large
+TEST(PlanarDrawing, WhatHadNoOverlapsIsDrawnAsBefore)
+{
+  Drawn_Graph g;
+  const auto nodes = graph_of_pairs(g, 8, 0);
+  for (size_t i = 0; i < 8; ++i)
+    for (const size_t bit : {1, 2, 4})
+      if ((i & bit) == 0)
+        g.insert_arc(nodes(i), nodes(i | bit), 1);
+  const auto d = planar_geometric_drawing(embedding_of(g), Planar_Geometric_Drawing_Options());
+  double x = 0, y = 0, most = 0; // the center, and how far from it a node is
+  for (const auto & p : d.node_positions)
+    {
+      x += p.x / 8;
+      y += p.y / 8;
+    }
+  for (const auto & p : d.node_positions)
+    most = std::max(most, std::hypot(p.x - x, p.y - y));
+
+  size_t outer = 0, inner = 0;
+  for (const auto & p : d.node_positions)
+    {
+      const double part = std::hypot(p.x - x, p.y - y) / most;
+      outer += std::abs(part - 1) < 1e-6;
+      inner += std::abs(3 * part - 1) < 1e-6;
+    }
+  EXPECT_EQ(outer, 4u);
+  EXPECT_EQ(inner, 4u);
+}
+
+// Two arcs that go to the left in the same direction, at a height of 0 and of
+// -0, have the angles pi and -pi: two triangles that share a node, without
+// iterations, have two pairs of arcs one on the other
+TEST(PlanarDrawing, TwoArcsToTheLeftOverlap)
+{
+  Drawn_Graph g;
+  (void) graph_of_pairs(g, 5, 543);
+  const auto r = embedding_of(g);
+  Planar_Geometric_Drawing_Options options;
+  options.preferred_outer_face = 1;
+  options.max_outer_faces_to_try = 1;
+  options.max_relaxation_iterations = 0;
+  options.relaxation_tolerance = 0;
+  options.outer_face_radius = -1;
+  EXPECT_EQ(planar_geometric_drawing(r, options).crossing_count, 2u);
+}
+
+// What is in the same place goes by the size of the drawing: a triangle as
+// small as the tolerance is a triangle, and one of radius zero is a point
+TEST(PlanarDrawing, ASmallTriangleIsATriangle)
+{
+  Drawn_Graph g;
+  const auto nodes = graph_of_pairs(g, 3, 7);
+  const auto r = embedding_of(g);
+  for (const double radius : {1e-10, 1e-200, -1e-10, 1.0, 1e10})
+    {
+      Planar_Geometric_Drawing_Options options;
+      options.outer_face_radius = radius;
+      const auto d = planar_geometric_drawing(r, options);
+      EXPECT_EQ(d.crossing_count, 0u) << radius;
+      EXPECT_TRUE(d.drawing_validated_no_crossings) << radius;
+    }
+  Planar_Geometric_Drawing_Options options;
+  options.outer_face_radius = 0;
+  EXPECT_EQ(planar_geometric_drawing(r, options).crossing_count, 3u);
+
+  // A drawing so small that a double has not the squares of its lengths, and
+  // its relaxation does not begin: 3 hangs from 0 and 1, and was on their arc
+  auto between = g.insert_node(3);
+  g.insert_arc(nodes(0), between, 1);
+  g.insert_arc(between, nodes(1), 1);
+  const auto diamond = embedding_of(g);
+  for (size_t face = 0; face < planar_dual_metadata(diamond).num_faces_local; ++face)
+    {
+      options.preferred_outer_face = face;
+      options.max_outer_faces_to_try = 1;
+      options.outer_face_radius = 1e-200;
+      auto d = planar_geometric_drawing(diamond, options);
+      EXPECT_TRUE(d.drawing_validated_no_crossings) << face;
+      for (size_t i = 0; i < d.node_positions.size(); ++i)
+        {
+          d.node_positions(i).x *= 1e200;
+          d.node_positions(i).y *= 1e200;
+        }
+      EXPECT_GT(least_gap(g, d), 1e-6) << face;
+    }
+}
+
+// A NUL character in the text of a node was copied to the DOT file
+TEST(PlanarityTest, ACertificateWithANulCharacterIsNoDot)
+{
+  using Aleph::planarity_detail::dot_escape_string;
+  EXPECT_THROW((void) dot_escape_string(std::string("a\0z", 3)), std::domain_error);
+  EXPECT_EQ(dot_escape_string("a\"\\\n"), "a\\\"\\\\\\n");
+
+  Drawn_Graph g;
+  (void) graph_of_pairs(g, 5, 1023);
+  Planarity_Test_Options options;
+  options.compute_nonplanar_certificate = true;
+  const auto r = planarity_test(g, options);
+  ASSERT_TRUE(r.has_nonplanar_certificate);
+  const auto nul = [] (Drawn_Graph::Node *) { return std::string("a\0z", 3); };
+  const auto plain = [] (Drawn_Graph::Node *) { return std::string("az"); };
+  EXPECT_THROW((void) nonplanar_certificate_to_dot(r, nul), std::domain_error);
+  EXPECT_NE(nonplanar_certificate_to_dot(r, plain).find("az"), std::string::npos);
+}

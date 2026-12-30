@@ -43,9 +43,15 @@
 # ifndef GENERATE_TREE_H
 # define GENERATE_TREE_H
 
+# include <algorithm>
 # include <fstream>
+# include <locale>
 # include <memory>
+# include <ostream>
+# include <streambuf>
 # include <string>
+# include <type_traits>
+# include <utility>
 # include <tpl_dfs_stack.H>
 # include <tpl_tree_node.H>
 # include <tpl_binNodeUtils.H>
@@ -53,8 +59,21 @@
 
 namespace Aleph
 {
+  /** @brief A text as DOT has to have it between the quotes of a label.
+
+      @param[in] text The text.
+      @return The text with its quotes, backslashes, ends of line and
+      tabulators escaped.
+      @throw domain_error If the text has a NUL character, with which
+      Graphviz cannot read the file.
+
+      @ingroup Trees
+  */
   inline std::string escape_dot_label(const std::string & text)
   {
+    ah_domain_error_if(text.find('\0') != std::string::npos)
+      << "The text of a label has a NUL character, which DOT cannot have";
+
     std::string escaped;
     escaped.reserve(text.size());
 
@@ -81,6 +100,93 @@ namespace Aleph
         }
 
     return escaped;
+  }
+
+  /** @brief While it exists, what a stream writes goes out with a single
+      quote in place of each double one.
+
+      The stream is that of always, with its format and its state; only its
+      rdbuf() is another one, which hands on what it is asked for.
+
+      @ingroup Trees
+  */
+  class Single_Quotes : std::streambuf
+  {
+    std::ostream & out;
+    std::streambuf * const to; // where the stream writes, if anywhere
+
+    int_type overflow(const int_type c) override
+    {
+      if (to == nullptr or traits_type::eq_int_type(c, traits_type::eof()))
+        return traits_type::eof();
+      const char x = traits_type::to_char_type(c);
+      return to->sputc(x == '"' ? '\'' : x);
+    }
+
+    int sync() override { return to == nullptr ? -1 : to->pubsync(); }
+
+    pos_type seekoff(const off_type off, const std::ios_base::seekdir from,
+                     const std::ios_base::openmode which) override
+    {
+      return to == nullptr ? pos_type(off_type(-1)) : to->pubseekoff(off, from, which);
+    }
+
+    pos_type seekpos(const pos_type at, const std::ios_base::openmode which) override
+    {
+      return to == nullptr ? pos_type(off_type(-1)) : to->pubseekpos(at, which);
+    }
+
+    void imbue(const std::locale & region) override
+    {
+      if (to != nullptr)
+        to->pubimbue(region);
+    }
+
+    // rdbuf() clears the state of the stream, which goes back. If its mask of
+    // exceptions() has that state, to put it back throws once it is there: a
+    // failure, or bad_alloc if there is no memory for it
+    void write_to(std::streambuf * buffer) noexcept
+    {
+      const auto state = out.rdstate();
+      const auto mask = out.exceptions();
+      out.exceptions(std::ios_base::goodbit);
+      out.rdbuf(buffer);
+      out.clear(state);
+      try { out.exceptions(mask); } catch (...) {}
+    }
+
+  public:
+    /// @param[in,out] output The stream.
+    explicit Single_Quotes(std::ostream & output) : out(output), to(output.rdbuf())
+    {
+      write_to(this);
+    }
+
+    Single_Quotes(const Single_Quotes &) = delete;
+    Single_Quotes & operator=(const Single_Quotes &) = delete;
+
+    /// The stream writes as before.
+    ~Single_Quotes() { write_to(to); }
+  };
+
+  /** @brief Writes a text between double quotes, as graphpic and ntreepic
+      read it. They take for its end any other one, wherever it is, so that a
+      single quote goes in place of each one that the text has.
+
+      @param[in,out] out The stream.
+      @param[in] text The text, or anything else that a stream takes.
+
+      @ingroup Trees
+  */
+  template <class Text>
+  void write_between_quotes(std::ostream & out, Text && text)
+  {
+    out << '"';
+    {
+      Single_Quotes single(out); // not const, as the stream may change it
+      out << std::forward<Text>(text);
+    }
+    out << '"';
   }
 
   template <class Node>
@@ -123,7 +229,9 @@ namespace Aleph
             if (i < level - 1)
               output << ".";
           }
-        output << " \"" << Write()(p) << "\" " << std::endl;
+        output << " ";
+        write_between_quotes(output, Write()(p));
+        output << " " << std::endl;
 
         if (auto *child = static_cast<Node *>(p->get_left_child()))
           {
@@ -167,6 +275,9 @@ namespace Aleph
      *  - First child of root is 0.0, second is 0.1, etc.
      *  - Children are numbered left-to-right
      *
+     *  A double quote in the text of a node goes as a single one, since
+     *  ntreepic takes it for the end of the text.
+     *
      *  @tparam Node Tree node type (must be Tree_Node or compatible)
      *  @tparam Write Functor that converts node key to string for display.
      *          Must provide: `std::string operator()(Node*)`
@@ -191,7 +302,9 @@ namespace Aleph
                      std::ostream & out,
                      const int & tree_number = 0)
   {
-    out << "Root \"" << Write()(root) << "\" " << std::endl;
+    out << "Root ";
+    write_between_quotes(out, Write()(root));
+    out << " " << std::endl;
 
     // the Dewey numbers, as long as the tree is deep
     const size_t size = compute_height(root) + 1;
