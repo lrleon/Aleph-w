@@ -1313,7 +1313,7 @@ private:
   /// INT_MIN overflowed the sum before its sign was seen. A floating one
   /// may be a residue of rounding below zero, which the sum takes.
   template <class It>
-  static bool flow_sum(It it, Flow_Type & sum) noexcept
+  static bool flow_sum(It it, Flow_Type & sum)
   {
     sum = Flow_Type{0};
     for (; it.has_curr(); it.next_ne())
@@ -1327,35 +1327,57 @@ private:
     return Flow_Type{0} <= sum;  // false if negative or not a number
   }
 
+  /// The sum of the capacities of the arcs that `it` gives or, if an
+  /// integer one does not fit in its type, the largest number of it, which
+  /// no flow exceeds: the sum could be zero, and close the arc.
+  template <class It>
+  static Flow_Type capacity_sum(It it)
+  {
+    Flow_Type sum = Flow_Type{0};
+    for (; it.has_curr(); it.next_ne())
+      {
+        const Flow_Type cap = it.get_curr()->cap;
+        if constexpr (std::is_integral_v<Flow_Type>)
+          if (sum > Flow_Type{0} and cap > std::numeric_limits<Flow_Type>::max() - sum)
+            return std::numeric_limits<Flow_Type>::max();
+        sum += cap;
+      }
+    return sum;
+  }
+
   // Throws overflow_error if the flow out of a source, or into one of
   // several sinks, is negative or is not a number, or, for an integer
   // flow, that of one of its arcs is negative, or if it does not fit in
-  // its type or in the sum of the capacities, which may not fit in its
-  // type: insert_arc() would refuse the arc of the super node. Only
+  // its type or is above the capacity_sum() of its arcs: insert_arc()
+  // would refuse the arc of the super node. Only
   // make_super_source() calls the first one, with several sources.
   // Nothing is inserted yet, which a Net_Cap_Graph would take for a
-  // change of the network after compute_aux_net()
+  // change of the network after compute_aux_net(). A super node of a
+  // former call gets no arc into it, or out of it, and its sums, which
+  // may not fit, do not count
   void check_src_flows() const
   {
     for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
-      {
-        Flow_Type flow;
-        ah_overflow_error_if(not flow_sum(_Out_Iterator<Net_Graph>(it.get_curr()), flow)
-                             or not (flow <= get_out_cap(it.get_curr())))
-          << "The flow out of a source is negative, not a number, or above its capacity";
-      }
+      if (Node *p = it.get_curr(); p != super_source_node)
+        {
+          Flow_Type flow;
+          ah_overflow_error_if(not flow_sum(_Out_Iterator<Net_Graph>(p), flow)
+                               or not (flow <= capacity_sum(_Out_Iterator<Net_Graph>(p))))
+            << "The flow out of a source is negative, not a number, or above its capacity";
+        }
   }
 
   void check_sink_flows() const
   {
     if (sink_nodes.size() > 1)
       for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
-        {
-          Flow_Type flow;
-          ah_overflow_error_if(not flow_sum(_In_Iterator<Net_Graph>(it.get_curr()), flow)
-                               or not (flow <= get_in_cap(it.get_curr())))
-            << "The flow into a sink is negative, not a number, or above its capacity";
-        }
+        if (Node *p = it.get_curr(); p != super_sink_node)
+          {
+            Flow_Type flow;
+            ah_overflow_error_if(not flow_sum(_In_Iterator<Net_Graph>(p), flow)
+                                 or not (flow <= capacity_sum(_In_Iterator<Net_Graph>(p))))
+              << "The flow into a sink is negative, not a number, or above its capacity";
+          }
   }
 
   /// Insert `p` into source/sink sets with rollback on failure.
@@ -1374,6 +1396,110 @@ private:
         throw;
       }
     return p;
+  }
+
+  // What a call of make_super_source() or of make_super_sink() inserted: the
+  // super node, unless a former call did, and the arcs; nullptr is one that
+  // could not be inserted
+  struct Super_Arcs
+  {
+    Node *node = nullptr;
+    bool fresh = false;
+    DynList<Arc *> arcs;
+  };
+
+  // Removes what made has. It allocates, as any removal, and so may throw
+  void take_back(const Super_Arcs &made)
+  {
+    if (made.fresh)
+      {
+        remove_node(made.node);  // with the arcs that it got
+        return;
+      }
+
+    for (auto it = made.arcs.get_it(); it.has_curr(); it.next_ne())
+      if (it.get_curr() != nullptr)
+        remove_arc(it.get_curr());
+  }
+
+  // make_super_source(), which gives what it inserted
+  Super_Arcs link_sources()
+  {
+    Super_Arcs made;
+    if (src_nodes.size() == 1)
+      return made;
+
+    ah_domain_error_if(src_nodes.size() == 0) << "network has no source nodes (it has cycles)";
+
+    check_src_flows();
+
+    made.fresh = super_source_node == nullptr or not is_source(super_source_node);
+
+    DynList<Node *> ends;
+    for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
+      if (it.get_curr() != super_source_node)
+        ends.append(it.get_curr());
+
+    made.node = made.fresh ? insert_node() : super_source_node;
+    try
+      {
+        for (auto it = ends.get_it(); it.has_curr(); it.next_ne())
+          {
+            Node *p = it.get_curr();
+            Arc *&arc = made.arcs.append(nullptr);  // first, as it may throw
+            const Flow_Type cap = capacity_sum(_Out_Iterator<Net_Graph>(p));
+            arc = insert_arc(made.node, p, cap, get_out_flow(p));
+          }
+      }
+    catch (...)
+      {
+        take_back(made);
+        throw;
+      }
+
+    super_source_node = made.node;
+    with_super_source = true;
+    return made;
+  }
+
+  // make_super_sink(), which gives what it inserted
+  Super_Arcs link_sinks()
+  {
+    Super_Arcs made;
+    if (sink_nodes.size() == 1)
+      return made;
+
+    ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
+
+    check_sink_flows();
+
+    made.fresh = super_sink_node == nullptr or not is_sink(super_sink_node);
+
+    DynList<Node *> ends;
+    for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
+      if (it.get_curr() != super_sink_node)
+        ends.append(it.get_curr());
+
+    made.node = made.fresh ? insert_node() : super_sink_node;
+    try
+      {
+        for (auto it = ends.get_it(); it.has_curr(); it.next_ne())
+          {
+            Node *p = it.get_curr();
+            Arc *&arc = made.arcs.append(nullptr);  // first, as it may throw
+            const Flow_Type cap = capacity_sum(_In_Iterator<Net_Graph>(p));
+            arc = insert_arc(p, made.node, cap, get_in_flow(p));
+          }
+      }
+    catch (...)
+      {
+        take_back(made);
+        throw;
+      }
+
+    super_sink_node = made.node;
+    with_super_sink = true;
+    return made;
   }
 
 public:
@@ -1395,48 +1521,30 @@ public:
 
       Each arc from the super source to a source has the capacity and the
       flow out of that source, so that a valid flow stays valid, with the
-      same value.
+      same value. An integer capacity that does not fit in its type is the
+      largest number of it.
+
+      If the super source of a former call is still a source, the new
+      sources are joined to it, whose arcs stay as they are, so that
+      unmake_super_source() gives back the network of before the first
+      call. If it is a source no longer, because an arc into it was
+      inserted, and the network has several sources, the call makes a new
+      super source, and the former one stays as any other node.
 
       @throw domain_error if the network has no source node.
       @throw overflow_error if the flow out of one of several sources is
       negative or not a number, or, for an integer flow, that of one of its
       arcs is negative, or if it does not fit in the type of the flow or is
-      above the sum of the capacities of its arcs in that type.
+      above the sum of the capacities of its arcs.
       These two are thrown before anything is inserted, and the network is
       then as it was.
-      @throw bad_alloc if there is not enough memory. Then the super source
-      is removed, with the arcs that it got, unless that removal, which
-      allocates, fails too.
+      @throw bad_alloc if there is not enough memory. Then what the call
+      inserted is removed, unless that removal, which allocates, fails too.
       With a single source, nothing is done.
   */
   void make_super_source()
   {
-    if (src_nodes.size() == 1)
-      return;
-
-    ah_domain_error_if(src_nodes.size() == 0) << "network has no source nodes (it has cycles)";
-
-    check_src_flows();
-
-    DynList<Node *> sources;
-    for (auto it = src_nodes.get_it(); it.has_curr(); it.next_ne())
-      sources.append(it.get_curr());
-
-    Node *super_source = insert_node();
-    try
-      {
-        for (auto it = sources.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(super_source, it.get_curr(), get_out_cap(it.get_curr()),
-                     get_out_flow(it.get_curr()));
-      }
-    catch (...)
-      {
-        remove_node(super_source);  // with the arcs that it got
-        throw;
-      }
-
-    super_source_node = super_source;
-    with_super_source = true;
+    link_sources();
   }
 
   /** @brief Restore a super-source network to its original multi-source
@@ -1468,45 +1576,27 @@ public:
       Each arc from a sink to the super sink has the capacity and the flow
       into that sink, as make_super_source() does with the sources.
 
+      If the super sink of a former call is still a sink, the new
+      sinks are joined to it, whose arcs stay as they are, so that
+      unmake_super_sink() gives back the network of before the first
+      call. If it is a sink no longer, because an arc out of it was
+      inserted, and the network has several sinks, the call makes a new
+      super sink, and the former one stays as any other node.
+
       @throw domain_error if the network has no sink node.
       @throw overflow_error if the flow into one of several sinks is
       negative or not a number, or, for an integer flow, that of one of its
       arcs is negative, or if it does not fit in the type of the flow or is
-      above the sum of the capacities of its arcs in that type.
+      above the sum of the capacities of its arcs.
       These two are thrown before anything is inserted, and the network is
       then as it was.
-      @throw bad_alloc if there is not enough memory. Then the super sink is
-      removed, with the arcs that it got, unless that removal, which
-      allocates, fails too.
+      @throw bad_alloc if there is not enough memory. Then what the call
+      inserted is removed, unless that removal, which allocates, fails too.
       With a single sink, nothing is done.
   */
   void make_super_sink()
   {
-    if (sink_nodes.size() == 1)
-      return;
-
-    ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
-
-    check_sink_flows();
-
-    DynList<Node *> sinks;
-    for (auto it = sink_nodes.get_it(); it.has_curr(); it.next_ne())
-      sinks.append(it.get_curr());
-
-    Node *super_sink = insert_node();
-    try
-      {
-        for (auto it = sinks.get_it(); it.has_curr(); it.next_ne())
-          insert_arc(it.get_curr(), super_sink, get_in_cap(it.get_curr()),
-                     get_in_flow(it.get_curr()));
-      }
-    catch (...)
-      {
-        remove_node(super_sink);  // with the arcs that it got
-        throw;
-      }
-    super_sink_node = super_sink;
-    with_super_sink = true;
+    link_sinks();
   }
 
   /** @brief Restore a super-sink network to its original multi-sink form,
@@ -1542,18 +1632,20 @@ public:
   */
   void make_super_nodes()
   {
-    const bool had_super_source = with_super_source;
     ah_domain_error_if(sink_nodes.size() == 0) << "network has no sink nodes (it has cycles)";
     check_sink_flows();
-    make_super_source();
+    Node *const former = super_source_node;
+    const bool had_former = with_super_source;
+    const Super_Arcs made = link_sources();
     try
       {
-        make_super_sink();
+        link_sinks();
       }
     catch (...)
       {
-        if (not had_super_source)
-          unmake_super_source();
+        take_back(made);
+        super_source_node = former;
+        with_super_source = had_former;
         throw;
       }
   }
@@ -1629,8 +1721,9 @@ public:
    * @param[in] arc_info Arc info to store.
    * @return Pointer to the inserted arc.
    * @throw bad_alloc If there is not enough memory.
-   * @throw overflow_error If `flow` exceeds `cap` or is negative. The
-   * network is then as it was.
+   * @throw overflow_error If `flow` exceeds `cap` or is negative.
+   * @note After any exception, also one of the assignment of a type of
+   * the user, the network is as it was.
    */
   Arc *insert_arc(Node *src_node, Node *tgt_node, const Flow_Type &cap, const Flow_Type &flow,
                   const typename Arc::Arc_Type &arc_info = Arc_Type())
@@ -1639,12 +1732,19 @@ public:
     ah_overflow_error_if(not (flow >= 0 and flow <= cap)) << "flow is greater than capacity";
 
     auto arc = Graph::insert_arc(src_node, tgt_node, arc_info);  // base insertion
+    try
+      {
+        arc->cap = cap;
+        arc->flow = flow;
+      }
+    catch (...)  // a type of the user may allocate
+      {
+        Graph::remove_arc(arc);
+        throw;
+      }
 
     src_nodes.remove(tgt_node);  // update sources/sinks
     sink_nodes.remove(src_node);
-
-    arc->cap = cap;
-    arc->flow = flow;
 
     return arc;
   }
