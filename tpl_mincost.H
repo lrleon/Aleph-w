@@ -519,27 +519,34 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  @note **Exception safety:** strong guarantee — if the function throws,
  *        the network's flow values are not modified.
  *
- *  @warning With a floating flow, a relaxation of the potentials must
- *  improve a distance by more than 4 n^2 epsilons of the largest finite
- *  cost of the whole network, where n is the number of nodes, and
- *  Dijkstra takes a negative reduced cost, of at most that tolerance, as
- *  zero. They keep the residues of rounding from making a run loop, or a
- *  second run throw, at any scale of the costs; but a difference below
- *  that tolerance counts as zero, and it holds for each arc, not for a
- *  whole path: a path or a cycle of m arcs can come out up to m times it
- *  off, and only a path cheaper by more than n times it is sure to be
- *  taken first. So a cost of a far larger magnitude, even on an arc
- *  without flow, as a large penalty, can hide the cheaper paths among the
- *  other arcs, and the flow is not of least cost, without notice: with
- *  100 nodes, a cost of 5e11 can hide the differences of cost 1; with 7
- *  nodes, a cost of 1e13 makes it take an arc of cost -0.6 instead of a
- *  path of 5 arcs of -0.4, of cost -2. Keep the largest cost below the
- *  smallest difference of cost that matters over 4 n^3 epsilons. Scaling
- *  all the costs does not help, as the tolerance scales with them: lower
- *  the large cost instead, as a penalty to a little above the sum of the
- *  magnitudes of the other costs, which still keeps its arc for when no
- *  other way is left, or leave its arc out, or take an integer flow,
- *  which compares exactly.
+ *  With a floating flow, the first potentials come from the least paths
+ *  by sums in twice the precision of the costs, and not within a
+ *  tolerance of the largest cost of the network: a cost of a far larger
+ *  magnitude, as a large penalty, does not hide a negative cycle, nor a
+ *  cheaper path, among the other arcs. A cycle is negative if its costs
+ *  add up below zero with the margin of the rounding of each one, 4
+ *  epsilons of it (see netcost_detail::cost_with_margin()): one of cost
+ *  zero but for that rounding, as 0.3 - 0.2 - 0.1, is not. Dijkstra
+ *  takes a negative reduced cost, a residue of the rounding of the
+ *  potentials, as zero.
+ *
+ *  @note The limits of a floating flow. The potentials, the distances
+ *  of Dijkstra and the cost of the flow are sums in the type of the
+ *  costs. Along a path whose costs add up to a far larger magnitude, as
+ *  one through an arc of a penalty cost, or of a large cost below zero,
+ *  each sum rounds to the digits of that magnitude, 16 of them: a
+ *  difference of cost below that rounding is not seen, and those of the
+ *  arcs of a path add up, so that the cost that it gives may differ from
+ *  that of its flow by as much. The sums of the first potentials are in
+ *  twice the precision, and a cycle is beyond them if its costs add up
+ *  to less than 4 epsilons squared, some 2e-31, of those that add up
+ *  along the least path that leads to it, for each of its arcs: a
+ *  negative one may then go unseen, and a network with costs below zero
+ *  that add up to more than 2^52, some 4.5e15, times the costs of a
+ *  cycle may throw domain_error for a negative cycle that it does not
+ *  have. A cost below 1e-292 in absolute value has the margin of that
+ *  number: a cycle of such costs is negative only if they add up below
+ *  -9e-308 for each of its arcs. An integer flow compares exactly.
  *  solve_transshipment(), solve_assignment() and solve_transportation()
  *  run it.
  *
@@ -559,11 +566,189 @@ std::pair<typename Net::Flow_Type, typename Net::Flow_Type> successive_shortest_
 
 namespace mincost_detail
 {
-/// ssp_init_potentials(), with the potentials in Sum. If Checked, an
-/// integer sum below Sum throws overflow_error: it saturated, and a
-/// negative cycle whose sums passed the least number was not seen.
+/// ssp_init_potentials() for floating costs. Bellman-Ford over the
+/// costs, added up in twice the precision of their type (see
+/// netcost_detail::Wide_Sum), gives the tree of the least paths from
+/// every node at zero, whatever the largest cost of the network is: a
+/// tolerance of that cost hid the negative cycles of the small ones. The
+/// potential of each node is then the plain sum of the costs down that
+/// tree, so that the reduced cost of each arc of the tree is zero,
+/// exactly, as Dijkstra adds them up, and that of no other arc is below
+/// zero, but for the rounding of those sums.
+///
+/// If its passes do not settle, a cycle adds up below zero. It is a
+/// negative one only if it does so with the margins of the rounding of
+/// its costs too, which Bellman-Ford over the costs with their margins
+/// tells (see netcost_detail::cost_with_margin()): a cycle of cost zero
+/// but for that rounding, as 0.3 - 0.2 - 0.1, is not. Around such a
+/// cycle there is no tree: the potentials are then the least sums that
+/// the passes left, rounded. The tree was that of the costs with their
+/// margins: beside far costs, whose margins are as large as the small
+/// costs, it was not that of the least paths, and the reduced costs of
+/// the arcs out of it were below zero, where Dijkstra takes them as
+/// zero.
+///
+/// While it runs, the info of each node keeps what the rounding of its
+/// sum leaves out, in its distance, and its arc of the tree. On exit each
+/// node has what it had, but for its potential; with a negative cycle,
+/// or if something throws, its potential too. If Checked, a potential
+/// that is not finite throws overflow_error: its path adds up beyond the
+/// type.
 template <typename Sum, bool Checked, class Net>
-bool init_potentials(Net &net)
+bool init_wide_potentials(Net &net)
+{
+  using Node = typename Net::Node;
+  using Arc = typename Net::Arc;
+  using Wide = netcost_detail::Wide_Sum<Sum>;
+  using Info = SSP_Node_Info<Sum>;
+
+  // What each node has, which goes back on every exit; its potential
+  // too, unless the new ones are to stay
+  const size_t n = net.vsize();
+  struct Restore
+  {
+    Net & net;
+    Array<Info> saved;  // of the nodes, as the iterator goes
+    bool keep_potentials = false;
+
+    ~Restore()
+    {
+      if (saved.size() != net.vsize())
+        return;  // nothing changed yet
+      size_t k = 0;
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          auto & i = info<Sum>(it.get_curr_ne());
+          const Sum potential = i.potential;
+          i = saved(k++);
+          if (keep_potentials)
+            i.potential = potential;
+        }
+    }
+  } restore{net, {}};
+  restore.saved.reserve(n);
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    restore.saved.append(info<Sum>(it.get_curr_ne()));
+
+  auto potential = [](Node *p) { return Wide(info<Sum>(p).potential, info<Sum>(p).distance); };
+
+  // Whether the potential of p is above that of q plus the cost of the
+  // residual arc from q to p, which is `arc` if `forward` and its mirror
+  // else, with its margin if `margin`; if `lower`, it goes down to it,
+  // and the arc is that of p in the tree
+  auto relaxes = [&potential](Node *p, Node *q, Arc *arc, const bool forward, const bool margin, const bool lower)
+    {
+      const Sum cost = forward ? arc->cost : -arc->cost;
+      const Wide d = potential(q) + (margin ? netcost_detail::cost_with_margin(cost) : Wide(cost));
+      if (not (d < potential(p)))
+        return false;
+      if (lower)
+        {
+          auto & i = info<Sum>(p);
+          i.potential = d.hi;
+          i.distance = d.lo;
+          i.parent_node = q;
+          i.parent_arc = arc;
+          i.forward = forward;
+        }
+      return true;
+    };
+
+  // One pass over the residual arcs: whether one relaxes
+  auto pass = [&net, &relaxes](const bool margin, const bool lower)
+    {
+      bool relaxed = false;
+      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          auto arc = it.get_curr_ne();
+          auto src = net.get_src_node(arc);
+          auto tgt = net.get_tgt_node(arc);
+          if (arc->cap > arc->flow and relaxes(tgt, src, arc, true, margin, lower))
+            relaxed = true;
+          if (arc->flow > 0 and relaxes(src, tgt, arc, false, margin, lower))
+            relaxed = true;
+        }
+      return relaxed;
+    };
+
+  // Bellman-Ford from every node at zero: up to n - 1 passes that lower
+  // the potentials. Whether they settle: if the last one lowered one, a
+  // pass more that could lower another tells a cycle below zero
+  auto settles = [&net, &pass, n](const bool margin)
+    {
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          auto & i = info<Sum>(it.get_curr_ne());
+          i.potential = i.distance = 0;
+          i.parent_node = i.parent_arc = nullptr;
+          i.in_tree = false;
+        }
+      for (size_t i = 0; i + 1 < n; ++i)
+        if (not pass(margin, true))
+          return true;
+      return not pass(margin, false);
+    };
+
+  // Around a cycle below zero by the rounding of its costs alone, the
+  // potentials are those that the passes left, rounded
+  if (not settles(false))
+    {
+      Array<Sum> rounded;
+      rounded.reserve(n);
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        rounded.append(info<Sum>(it.get_curr_ne()).potential);
+      if (not settles(true))
+        return false;
+      size_t k = 0;
+      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+        {
+          auto & i = info<Sum>(it.get_curr_ne());
+          i.potential = rounded(k++);
+          i.parent_node = nullptr;  // it is done, for the sums below
+        }
+    }
+
+  // The plain sums down the tree. A node is done when its potential is
+  // the plain one: a root, which no arc lowered, has it, 0; and every
+  // node, around a cycle of rounding, has the one that the passes left.
+  // Each other node goes up to its first ancestor that is done, and the
+  // nodes on the way get theirs coming back down, each from its parent.
+  // A way of n nodes that are not done goes round a cycle, which only
+  // sums beyond their precision leave
+  auto done = [](Node *p) { return info<Sum>(p).in_tree or info<Sum>(p).parent_node == nullptr; };
+  Array<Node *> way;
+  way.reserve(n);
+  for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+    {
+      for (Node *p = it.get_curr_ne(); not done(p); p = static_cast<Node *>(info<Sum>(p).parent_node))
+        {
+          if (way.size() == n)
+            return false;
+          way.append(p);
+        }
+      while (not way.is_empty())
+        {
+          auto & i = info<Sum>(way.remove_last());
+          const Sum cost = static_cast<Arc *>(i.parent_arc)->cost;
+          i.potential = info<Sum>(static_cast<Node *>(i.parent_node)).potential + (i.forward ? cost : -cost);
+          i.in_tree = true;
+        }
+    }
+
+  if constexpr (Checked)
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      ah_overflow_error_if(not std::isfinite(info<Sum>(it.get_curr_ne()).potential))
+        << "successive_shortest_paths: a sum of costs does not fit in its type";
+
+  restore.keep_potentials = true;
+  return true;
+}
+
+/// ssp_init_potentials(), with the potentials in the integer type Sum.
+/// If Checked, a sum below Sum throws overflow_error: it saturated, and
+/// a negative cycle whose sums passed the least number was not seen.
+template <typename Sum, bool Checked, class Net>
+bool init_integer_potentials(Net &net)
 {
   const Sum INF    = std::numeric_limits<Sum>::max();
   const size_t n = net.vsize();
@@ -571,30 +756,6 @@ bool init_potentials(Net &net)
   // A sum below Sum throws if Checked; else, and above it, it saturates
   auto sat_add = [](Sum a, Sum b) { return relax_sum<Checked>(a, b, false); };
   auto sat_sub = [](Sum a, Sum b) { return relax_sum<Checked>(a, b, true); };
-
-  // With floating costs, a relaxation must win more than the rounding of
-  // the sums: a cycle of cost zero, as an arc with a partial flow and its
-  // residual, at c and -c, came out negative, d + c - c < d, and the
-  // check threw for it. A potential is a sum of up to n - 1 costs
-  Sum tol{0};
-  if constexpr (std::is_floating_point_v<Sum>)
-    {
-      Sum largest{0};
-      for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        if (const Sum c = std::abs(it.get_curr_ne()->cost); c < INF)
-          largest = std::max(largest, c);
-      tol = 4 * Sum(n) * Sum(n) * std::numeric_limits<Sum>::epsilon() * largest;
-    }
-  auto improves = [tol](const Sum & d, const Sum & potential) noexcept
-    {
-      if constexpr (std::is_floating_point_v<Sum>)
-        return d < potential - tol;
-      else
-        {
-          (void) tol;  // exact for an integer flow
-          return d < potential;
-        }
-    };
 
   // Initialize distances: 0, through the arc from the virtual node
   for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
@@ -617,7 +778,7 @@ bool init_potentials(Net &net)
               if (d < INF)
                 {
                   Sum new_d = sat_add(d, Sum(arc->cost));
-                  if (improves(new_d, info<Sum>(tgt).potential))
+                  if (new_d < info<Sum>(tgt).potential)
                     {
                       info<Sum>(tgt).potential = new_d;
                       changed = true;
@@ -632,7 +793,7 @@ bool init_potentials(Net &net)
               if (d < INF)
                 {
                   Sum new_d = sat_sub(d, Sum(arc->cost));  // backward: cost is negated
-                  if (improves(new_d, info<Sum>(src).potential))
+                  if (new_d < info<Sum>(src).potential)
                     {
                       info<Sum>(src).potential = new_d;
                       changed = true;
@@ -655,19 +816,30 @@ bool init_potentials(Net &net)
       if (arc->cap > arc->flow)
         {
           Sum d = info<Sum>(src).potential;
-          if (d < INF and improves(sat_add(d, Sum(arc->cost)), info<Sum>(tgt).potential))
+          if (d < INF and sat_add(d, Sum(arc->cost)) < info<Sum>(tgt).potential)
             return false;
         }
 
       if (arc->flow > 0)
         {
           Sum d = info<Sum>(tgt).potential;
-          if (d < INF and improves(sat_sub(d, Sum(arc->cost)), info<Sum>(src).potential))
+          if (d < INF and sat_sub(d, Sum(arc->cost)) < info<Sum>(src).potential)
             return false;
         }
     }
 
   return true;
+}
+
+/// ssp_init_potentials(), with the potentials in Sum (see
+/// init_wide_potentials() and init_integer_potentials()).
+template <typename Sum, bool Checked, class Net>
+bool init_potentials(Net &net)
+{
+  if constexpr (std::is_floating_point_v<Sum>)
+    return init_wide_potentials<Sum, Checked>(net);
+  else
+    return init_integer_potentials<Sum, Checked>(net);
 }
 } // namespace mincost_detail
 
@@ -677,10 +849,17 @@ bool init_potentials(Net &net)
  *  of the network from a virtual node joined to every node by an arc of
  *  cost 0, which serve as initial potentials to ensure reduced costs are
  *  non-negative. From the source, it did not see the negative cycles that
- *  the source does not reach. With floating costs, a relaxation must
- *  improve a distance by more than 4 n^2 epsilons of the largest cost, so
- *  that the rounding of the sums does not make a cycle of cost zero, as
- *  an arc with a partial flow and its residual, negative.
+ *  the source does not reach. With floating costs, the sums are in twice
+ *  the precision of the costs, so that a cost of a far larger magnitude
+ *  does not hide a negative cycle, nor a cheaper path, of the small
+ *  ones; and a cycle is negative only if its costs add up below zero
+ *  with the margin of the rounding of each one (see
+ *  netcost_detail::cost_with_margin()): not one of cost zero but for
+ *  that rounding, as 0.3 - 0.2 - 0.1. The potential of a node is then
+ *  the plain sum of the costs down the tree of those least paths: the
+ *  reduced cost of an arc of the tree is zero, and that of another arc
+ *  may be below zero by the rounding of those sums, which Dijkstra takes
+ *  as zero.
  *
  *  @tparam Net Network type (must be Net_Cost_Graph or compatible).
  *  @param[in,out] net Flow network with costs.
@@ -695,7 +874,12 @@ bool init_potentials(Net &net)
  *  of fewer bits. With an integer flow, a potential beyond it is the
  *  bound that it passes, and a negative cycle whose sums pass the least
  *  number may not be seen; successive_shortest_paths() throws
- *  overflow_error there.
+ *  overflow_error there. With a floating flow, a potential whose path
+ *  adds up beyond the type is not finite, and a negative cycle after it
+ *  is not seen; successive_shortest_paths() throws overflow_error there
+ *  too. With a negative cycle, or if something throws, each node of a
+ *  floating flow keeps the potential that it had; with an integer flow,
+ *  it has what the passes left in it.
  *  @ingroup Networks
  */
 template <class Net>
@@ -992,9 +1176,8 @@ struct TransshipmentResult
  *  changes: one that reads the flows of the network reads those of the
  *  entry.
  *
- *  @warning With floating costs, a cost of a far larger magnitude than
- *  the others, as a large penalty, can hide cheaper flows: see the
- *  warning of successive_shortest_paths().
+ *  @note With floating costs, see the limits of
+ *  successive_shortest_paths().
  *
  *  @par Example
  *  ```cpp
@@ -1189,9 +1372,9 @@ struct AssignmentResult
  *          with an int cost, two of INT_MAX. One of INT_MAX is a cost,
  *          and not a forbidden assignment.
  *
- *  @warning With floating costs, a cost of a far larger magnitude than
- *  the others, as a large penalty that forbids an assignment, can hide
- *  cheaper assignments: see the warning of successive_shortest_paths().
+ *  @note With floating costs, a large penalty that forbids an assignment
+ *  does not hide the cheaper ones among the others: see the limits of
+ *  successive_shortest_paths().
  *
  *  @par Example
  *  ```cpp
@@ -1331,9 +1514,9 @@ struct TransportationResult
  *          costs within, does not fit, as successive_shortest_paths(). A
  *          cost of the largest number is a cost, and not a forbidden route.
  *
- *  @warning With floating costs, a cost of a far larger magnitude than
- *  the others, as a large penalty that forbids a route, can hide cheaper
- *  shipments: see the warning of successive_shortest_paths().
+ *  @note With floating costs, a large penalty that forbids a route does
+ *  not hide the cheaper shipments among the others: see the limits of
+ *  successive_shortest_paths().
  *
  *  @par Example
  *  ```cpp

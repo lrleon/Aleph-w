@@ -122,6 +122,16 @@ namespace Aleph {
       come back to it, 0.1 + 0.4 - 0.4 is below 0.1. The parents then make a
       cycle, and get_distance() and get_min_path() throw
       `std::domain_error` for its nodes, and for those beyond it.
+      `Distance_Type` may be a class with the sum, the order and the
+      `std::numeric_limits` of a number. One whose sum is costly, as a
+      sum in twice the precision of a double, may give a function
+      `bool sum_is_not_below(a, b, c)` that its arguments find: before the
+      sum of each relaxation, it tells whether `a + b` is not below `c`
+      for sure, and then the sum is spared; it must be false whenever the
+      sum could be below. A distance of such a class that has an infinity,
+      and an opposite `-d` to compare it with, is refused at -infinity or
+      NaN, as a floating one; no other operator is asked of the class
+      for it.
     - `Ait`: Arc iterator template for traversing all arcs.
     - `NAit`: Node arc iterator template for traversing arcs from a node.
     - `SA`: Arc filter for the internal iterators.
@@ -337,14 +347,31 @@ class Bellman_Ford
       return sum < accum;
   }
 
-  /// Throw domain_error if a floating sum of the last pass is -inf or NaN,
-  /// from a weight or from an overflow: -inf plus a weight is not below
-  /// -inf, so that a negative cycle that it reaches could be missed. One
-  /// comparison for each arc of the last pass, inlined.
-  [[gnu::always_inline]] static void check_finite(const Distance_Type &sum)
+  /// Whether accum_src + w is not below accum_tgt, for sure, told without
+  /// the sum by a distance type whose sum is costly, through a function
+  /// sum_is_not_below() that its arguments find; false with any other
+  /// type. Most of the arcs that a relaxation visits do not relax.
+  template <typename W> [[gnu::always_inline]] static bool
+  surely_not_below([[maybe_unused]] const Distance_Type &accum_src, [[maybe_unused]] const W &w,
+                   [[maybe_unused]] const Distance_Type &accum_tgt)
   {
-    if constexpr (std::is_floating_point_v<Distance_Type>)
-      if (not (sum > -std::numeric_limits<Distance_Type>::infinity()))
+    if constexpr (requires { { sum_is_not_below(accum_src, w, accum_tgt) } -> std::convertible_to<bool>; })
+      return sum_is_not_below(accum_src, w, accum_tgt);
+    return false;
+  }
+
+  /// Throw domain_error if a sum of the last pass, of a type that has an
+  /// infinity, as a floating one, is -inf or NaN, from a weight or from an
+  /// overflow: -inf plus a weight is not below -inf, so that a negative
+  /// cycle that it reaches could be missed. One comparison for each arc
+  /// of the last pass, inlined. It compares with the order of the type
+  /// alone, `<`, and only if the type has the opposite of its infinity:
+  /// a class of distances needs no operator for it.
+  [[gnu::always_inline]] static void check_finite([[maybe_unused]] const Distance_Type &sum)
+  {
+    if constexpr (std::numeric_limits<Distance_Type>::has_infinity and
+                  requires { { -std::numeric_limits<Distance_Type>::infinity() < sum } -> std::convertible_to<bool>; })
+      if (not (-std::numeric_limits<Distance_Type>::infinity() < sum))
         throw_not_finite();
   }
 
@@ -590,6 +617,8 @@ private:
 
             auto tgt = it.get_tgt_node_ne();
             auto w = dist_(arc);
+            if (surely_not_below(accum_src, w, accum(tgt)))
+              continue;
             Distance_Type sum{};
             if (not add_if_fits(accum_src, w, sum))
               continue; // no distance that fits goes through arc
@@ -640,6 +669,8 @@ private:
 
         auto tgt = g_.get_tgt_node(arc);
         auto w = dist_(arc);
+        if (surely_not_below(accum_src, w, accum(tgt)))
+          continue;
         Distance_Type sum{};
         if (not add_if_fits(accum_src, w, sum))
           continue; // no distance that fits goes through arc
