@@ -575,8 +575,11 @@ namespace Aleph
         value: hi is the sum rounded to F and lo what that rounding left
         out, so that two sums compare by hi and then by lo. A sum that
         does not fit in F, or of a term that is not finite, is as that of
-        F, with nothing in lo: infinity, or NaN. It needs strict floating
-        arithmetic, as Flow_Sum.
+        F, with nothing in lo: infinity, or NaN. So is one whose rounded
+        parts add up beyond F, half a unit of its last place above the
+        largest number, though what they left out takes it back below:
+        the largest number less a quarter of that unit, and half of it
+        more. It needs strict floating arithmetic, as Flow_Sum.
 
         @tparam F Floating type of the costs.
     */

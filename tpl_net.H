@@ -146,9 +146,11 @@ typename Net::Arc * insert_free_arc(Net & net, typename Net::Node *src, typename
 
     The margins and the tolerances of the floating flows are relative to
     the data and to the epsilon of the type, which for `float`, 1.2e-7, is
-    2^29 times that of `double`: so a flow of minimum cost does not take
-    an improvement below 5e-7 of the costs of its own cycle, which
-    ordinary data have, without notice; rounding_tolerance(), 1.2e-4 of
+    2^29 times that of `double`: so the cycle canceling does not take an
+    improvement below 5e-7 of the costs of its own cycle, which ordinary
+    data have, without notice, nor may successive_shortest_paths() beside
+    a cycle of cost zero but for its rounding (Network_Simplex takes one
+    beyond the rounding of its sums); rounding_tolerance(), 1.2e-4 of
     the largest flow, takes a real deficit of 1 in 10000 as met; the
     tolerance of check_node(), 1e-9, is below
     its epsilon; and its integers stay exact only up to 2^24. Use `double`:

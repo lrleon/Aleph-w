@@ -1366,46 +1366,63 @@ TEST(WideSum, TheFirstPotentialsAreTheLeastPathsOfTheCostsAsTheyAre)
 
 // A cycle whose costs add up below zero by their rounding alone is not
 // negative: 0.3, -0.2 and -0.1, whose doubles add up to -2.8e-17. The
-// passes do not settle around it, each one lowers its nodes by that, and
-// there is no tree of least paths: the potentials are those that the
-// passes left, within the rounding of the least sums, and no reduced
-// cost is below zero by more
-TEST(WideSum, TheFirstPotentialsAroundACycleOfRoundingAreThoseOfThePasses)
+// passes over the costs do not settle around it, each one lowers its
+// nodes by that, and the costs have no tree of least paths: the tree is
+// that of the costs with their margins, with which the cycle adds up
+// above zero, and the potential of each node, the sum down it of each
+// cost with its margin. The reduced cost of an arc of the tree is below
+// zero by the margin of its cost, and that of another arc is above it.
+// A full arc leaves its mirror alone, from w to m: m hangs from w, at
+// the opposite of its cost with the margin of that. The potentials were
+// those that the passes left: b, which no arc lowers but round the
+// cycle, was at -3 * 2^-55
+TEST(WideSum, TheFirstPotentialsAroundACycleOfRoundingAreTheSumsOfTheCostsWithTheirMargins)
 {
   Paths_Net net;
   auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), c = net.insert_node(),
-    t = net.insert_node();
-  Paths_Net::Arc *arcs[] = {net.insert_arc(s, a, 1.0, 1.0), net.insert_arc(a, b, 1.0, 0.3),
-                            net.insert_arc(b, c, 1.0, -0.2), net.insert_arc(c, a, 1.0, -0.1),
-                            net.insert_arc(c, t, 1.0, -1.0)};
+    t = net.insert_node(), m = net.insert_node(), w = net.insert_node();
+  auto sa = net.insert_arc(s, a, 1.0, 1.0);
+  auto ab = net.insert_arc(a, b, 1.0, 0.3);
+  auto bc = net.insert_arc(b, c, 1.0, -0.2);
+  auto ca = net.insert_arc(c, a, 1.0, -0.1);
+  auto ct = net.insert_arc(c, t, 1.0, -1.0);
+  auto mw = net.insert_arc(m, w, 1.0, 0.7);
+  mw->flow = 1.0;
   Node_Infos<Paths_Net> infos(net);
 
   EXPECT_TRUE(ssp_init_potentials(net, s));
 
   EXPECT_TRUE(infos.are_as_given(false));
   auto potential = [](Paths_Net::Node *p) { return ssp_info<Paths_Net>(p).potential; };
+  auto with_margin = [](const double cost) { return cost_with_margin(cost).hi; };
   EXPECT_EQ(potential(s), 0);
-
-  // The cycle adds up to -2^-55, and each pass after the first goes
-  // round it once: three of the four passes that lower. The pass that
-  // tells the cycle lowers nothing
-  EXPECT_EQ(potential(b), -3 * 0x1p-55);
-  EXPECT_LE(potential(c), -0.2);
-  EXPECT_GT(potential(c), -0.2 - 8 * eps);
-  EXPECT_LE(potential(a), -0.2 + -0.1);
-  EXPECT_GT(potential(a), -0.2 + -0.1 - 8 * eps);
-  EXPECT_LE(potential(t), -0.2 + -1.0);
-  EXPECT_GT(potential(t), -0.2 + -1.0 - 8 * eps);
-  for (auto arc : arcs)
-    EXPECT_GT(reduced_cost(net, arc, true), -eps);
+  EXPECT_EQ(potential(b), 0);  // 0.3 with its margin takes the cycle above zero: nothing goes round it
+  EXPECT_EQ(potential(c), with_margin(-0.2));
+  EXPECT_EQ(potential(a), with_margin(-0.2) + with_margin(-0.1));
+  EXPECT_EQ(potential(t), with_margin(-0.2) + with_margin(-1.0));
+  EXPECT_EQ(potential(w), 0);
+  EXPECT_EQ(potential(m), with_margin(-0.7));
+  for (auto arc : {bc, ca, ct, mw})  // those of the tree; twice the margin, for the rounding of the sums
+    {
+      const double reduced = reduced_cost(net, arc, arc != mw);
+      EXPECT_LE(reduced, 0) << arc->cost;
+      EXPECT_GE(reduced, -8 * eps * std::abs(arc->cost)) << arc->cost;
+    }
+  EXPECT_LT(reduced_cost(net, bc, true), 0);
+  EXPECT_GT(reduced_cost(net, sa, true), 0);
+  EXPECT_GT(reduced_cost(net, ab, true), 0);
 }
 
-// Beside such a cycle, the other potentials are still the least paths
-// of the costs as they are, which the passes left: not the sums down the
-// tree of the costs with their margins, which only tell that the cycle
-// is not negative. In that tree q hangs from p, at -2: the way through
-// the far costs, -2.5, is -0.5 with their margins
-TEST(WideSum, TheLeastPathsBesideACycleOfRoundingAreThoseOfTheCostsAsTheyAre)
+// Beside such a cycle, the potentials of the other nodes are the sums
+// of the costs with their margins too, which for a far cost of 2^50 is
+// 1. The way to q through the far costs adds up to -2.5 and, with their
+// margins, to -0.5: q hangs from p, at -2 with its margin. No reduced
+// cost is below zero by more than the margin of its own cost: those of
+// the tree, by it, and the first far arc, by 1. Down that tree, the
+// plain sums of the costs left the arcs out of it below zero by the
+// margins of the far ones, and the sums that the passes left were no
+// sums down a tree
+TEST(WideSum, BesideACycleOfRoundingNoReducedCostIsBelowZeroByMoreThanTheMarginOfItsCost)
 {
   constexpr double far = 0x1p50;
   Paths_Net net;
@@ -1417,27 +1434,29 @@ TEST(WideSum, TheLeastPathsBesideACycleOfRoundingAreThoseOfTheCostsAsTheyAre)
   auto eq = net.insert_arc(e, q, 1.0, far - 2.5);
   auto dear = net.insert_arc(q, t, 1.0, 2.0);
   auto cheap = net.insert_arc(q, t, 1.0, 1.0);
-  Paths_Net::Arc *cycle[] = {net.insert_arc(x, y, 1.0, 0.3), net.insert_arc(y, z, 1.0, -0.2),
-                             net.insert_arc(z, x, 1.0, -0.1)};
+  net.insert_arc(x, y, 1.0, 0.3);
+  net.insert_arc(y, z, 1.0, -0.2);
+  net.insert_arc(z, x, 1.0, -0.1);
   Node_Infos<Paths_Net> infos(net);
 
   EXPECT_TRUE(ssp_init_potentials(net, p));
 
   EXPECT_TRUE(infos.are_as_given(false));
-  EXPECT_EQ(ssp_info<Paths_Net>(p).potential, 0);
-  EXPECT_EQ(ssp_info<Paths_Net>(d).potential, 0);
-  EXPECT_EQ(ssp_info<Paths_Net>(e).potential, -far);
-  EXPECT_EQ(ssp_info<Paths_Net>(q).potential, -2.5);
-  EXPECT_EQ(ssp_info<Paths_Net>(t).potential, -1.5);
-  EXPECT_EQ(reduced_cost(net, de, true), 0);
-  EXPECT_EQ(reduced_cost(net, eq, true), 0);
-  EXPECT_EQ(reduced_cost(net, cheap, true), 0);
-  EXPECT_EQ(reduced_cost(net, dear, true), 1);
-  EXPECT_EQ(reduced_cost(net, pq, true), 0.5);
+  auto potential = [](Paths_Net::Node *node) { return ssp_info<Paths_Net>(node).potential; };
+  EXPECT_EQ(potential(p), 0);
+  EXPECT_EQ(potential(d), 0);
+  EXPECT_EQ(potential(e), -far + 1);
+  EXPECT_EQ(potential(q), -2 + 0x1p-49);
+  EXPECT_EQ(potential(t), -1 + 3 * 0x1p-50);
+  EXPECT_EQ(potential(y), 0);  // nothing goes round the cycle
+  EXPECT_EQ(potential(z), cost_with_margin(-0.2).hi);
+  EXPECT_EQ(potential(x), cost_with_margin(-0.2).hi + cost_with_margin(-0.1).hi);
+  EXPECT_EQ(reduced_cost(net, de, true), -1);
+  EXPECT_EQ(reduced_cost(net, pq, true), -0x1p-49);
+  EXPECT_EQ(reduced_cost(net, cheap, true), -0x1p-50);
+  EXPECT_EQ(reduced_cost(net, eq, true), 0.5 - 0x1p-49);
+  EXPECT_EQ(reduced_cost(net, dear, true), 1 - 0x1p-50);
   EXPECT_EQ(reduced_cost(net, pd, true), 4.5);
-  EXPECT_LT(ssp_info<Paths_Net>(y).potential, 0);  // the passes went round the cycle
-  for (auto arc : cycle)
-    EXPECT_GT(reduced_cost(net, arc, true), -eps);
 }
 
 // The least paths of a chain of n nodes take n - 1 passes when a pass

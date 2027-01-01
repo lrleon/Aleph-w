@@ -526,9 +526,11 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  cheaper path, among the other arcs. A cycle is negative if its costs
  *  add up below zero with the margin of the rounding of each one, 4
  *  epsilons of it (see netcost_detail::cost_with_margin()): one of cost
- *  zero but for that rounding, as 0.3 - 0.2 - 0.1, is not. Dijkstra
- *  takes a negative reduced cost, a residue of the rounding of the
- *  potentials, as zero.
+ *  zero but for that rounding, as 0.3 - 0.2 - 0.1, is not. With such a
+ *  cycle among the residual arcs, the first potentials come from the
+ *  least paths of the costs with those margins. Dijkstra takes a
+ *  negative reduced cost, a residue of the rounding of the potentials or
+ *  of those margins, as zero.
  *
  *  @note The limits of a floating flow. The potentials, the distances
  *  of Dijkstra and the cost of the flow are sums in the type of the
@@ -544,7 +546,12 @@ bool ssp_shortest_path(Net &net, typename Net::Node *source, typename Net::Node 
  *  negative one may then go unseen, and a network with costs below zero
  *  that add up to more than 2^52, some 4.5e15, times the costs of a
  *  cycle may throw domain_error for a negative cycle that it does not
- *  have. A cost below 1e-292 in absolute value has the margin of that
+ *  have. With a cycle of cost zero but for its rounding among the
+ *  residual arcs, a path is the least one only within the margins of
+ *  its own costs, 4 epsilons of their absolute values: a cheaper one
+ *  through costs of a far larger magnitude may not be taken, if it is
+ *  cheaper by less than 4 epsilons of them. A cost below 1e-292 in
+ *  absolute value has the margin of that
  *  number: a cycle of such costs is negative only if they add up below
  *  -9e-308 for each of its arcs. An integer flow compares exactly.
  *  solve_transshipment(), solve_assignment() and solve_transportation()
@@ -581,12 +588,25 @@ namespace mincost_detail
 /// its costs too, which Bellman-Ford over the costs with their margins
 /// tells (see netcost_detail::cost_with_margin()): a cycle of cost zero
 /// but for that rounding, as 0.3 - 0.2 - 0.1, is not. Around such a
-/// cycle there is no tree: the potentials are then the least sums that
-/// the passes left, rounded. The tree was that of the costs with their
-/// margins: beside far costs, whose margins are as large as the small
-/// costs, it was not that of the least paths, and the reduced costs of
-/// the arcs out of it were below zero, where Dijkstra takes them as
-/// zero.
+/// cycle the costs have no tree of least paths: the tree is then that of
+/// the costs with their margins, and the potential of each node, the
+/// plain sum down it of each cost with its margin, rounded, which is not
+/// below the cost. The reduced cost of an arc of that tree is zero or
+/// below it, and that of no arc is below zero by more than the margin of
+/// its own cost, but for the rounding of those sums: Dijkstra takes them
+/// as zero, and a path is the least one within the margins of its own
+/// costs, whatever the other costs are. The sums that the passes leave
+/// do not serve as potentials: they are lower by the cycle, some nodes
+/// by once more than others, which beside a cycle of far costs hides a
+/// cheaper path among the small ones after it; and they are no sums
+/// down a tree, so that after a cost below zero their rounding adds up
+/// along a path of many arcs, which loses to a dearer arc.
+///
+/// Where the passes settle, the tree of the costs with their margins
+/// does not serve: beside far costs, whose margins are as large as the
+/// small costs, it is not the tree of the least paths, and the reduced
+/// costs of the arcs out of it are below zero by those margins, where
+/// Dijkstra takes them as zero.
 ///
 /// While it runs, the info of each node keeps what the rounding of its
 /// sum leaves out, in its distance, and its arc of the tree. On exit each
@@ -634,28 +654,25 @@ bool init_wide_potentials(Net &net)
 
   // Whether the potential of p is above that of q plus the cost of the
   // residual arc from q to p, which is `arc` if `forward` and its mirror
-  // else, with its margin if `margin`; if `lower`, it goes down to it,
-  // and the arc is that of p in the tree
-  auto relaxes = [&potential](Node *p, Node *q, Arc *arc, const bool forward, const bool margin, const bool lower)
+  // else, with its margin if `margin`: it goes down to it, and the arc
+  // is that of p in the tree
+  auto relaxes = [&potential](Node *p, Node *q, Arc *arc, const bool forward, const bool margin)
     {
       const Sum cost = forward ? arc->cost : -arc->cost;
       const Wide d = potential(q) + (margin ? netcost_detail::cost_with_margin(cost) : Wide(cost));
       if (not (d < potential(p)))
         return false;
-      if (lower)
-        {
-          auto & i = info<Sum>(p);
-          i.potential = d.hi;
-          i.distance = d.lo;
-          i.parent_node = q;
-          i.parent_arc = arc;
-          i.forward = forward;
-        }
+      auto & i = info<Sum>(p);
+      i.potential = d.hi;
+      i.distance = d.lo;
+      i.parent_node = q;
+      i.parent_arc = arc;
+      i.forward = forward;
       return true;
     };
 
   // One pass over the residual arcs: whether one relaxes
-  auto pass = [&net, &relaxes](const bool margin, const bool lower)
+  auto pass = [&net, &relaxes](const bool margin)
     {
       bool relaxed = false;
       for (Arc_Iterator<Net> it(net); it.has_curr(); it.next_ne())
@@ -663,17 +680,18 @@ bool init_wide_potentials(Net &net)
           auto arc = it.get_curr_ne();
           auto src = net.get_src_node(arc);
           auto tgt = net.get_tgt_node(arc);
-          if (arc->cap > arc->flow and relaxes(tgt, src, arc, true, margin, lower))
+          if (arc->cap > arc->flow and relaxes(tgt, src, arc, true, margin))
             relaxed = true;
-          if (arc->flow > 0 and relaxes(src, tgt, arc, false, margin, lower))
+          if (arc->flow > 0 and relaxes(src, tgt, arc, false, margin))
             relaxed = true;
         }
       return relaxed;
     };
 
-  // Bellman-Ford from every node at zero: up to n - 1 passes that lower
-  // the potentials. Whether they settle: if the last one lowered one, a
-  // pass more that could lower another tells a cycle below zero
+  // Bellman-Ford from every node at zero: up to n passes that lower the
+  // potentials. Whether they settle: n - 1 of them reach the least
+  // paths, and one more that still lowers a node tells a cycle below
+  // zero, whose potentials are of no use
   auto settles = [&net, &pass, n](const bool margin)
     {
       for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
@@ -683,38 +701,25 @@ bool init_wide_potentials(Net &net)
           i.parent_node = i.parent_arc = nullptr;
           i.in_tree = false;
         }
-      for (size_t i = 0; i + 1 < n; ++i)
-        if (not pass(margin, true))
+      for (size_t i = 0; i < n; ++i)
+        if (not pass(margin))
           return true;
-      return not pass(margin, false);
+      return false;
     };
 
   // Around a cycle below zero by the rounding of its costs alone, the
-  // potentials are those that the passes left, rounded
-  if (not settles(false))
-    {
-      Array<Sum> rounded;
-      rounded.reserve(n);
-      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        rounded.append(info<Sum>(it.get_curr_ne()).potential);
-      if (not settles(true))
-        return false;
-      size_t k = 0;
-      for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
-        {
-          auto & i = info<Sum>(it.get_curr_ne());
-          i.potential = rounded(k++);
-          i.parent_node = nullptr;  // it is done, for the sums below
-        }
-    }
+  // tree is that of the costs with their margins
+  const bool margins = not settles(false);
+  if (margins and not settles(true))
+    return false;
 
-  // The plain sums down the tree. A node is done when its potential is
-  // the plain one: a root, which no arc lowered, has it, 0; and every
-  // node, around a cycle of rounding, has the one that the passes left.
-  // Each other node goes up to its first ancestor that is done, and the
-  // nodes on the way get theirs coming back down, each from its parent.
-  // A way of n nodes that are not done goes round a cycle, which only
-  // sums beyond their precision leave
+  // The plain sums down the tree: of the costs or, down the tree of the
+  // costs with their margins, of each cost with its margin, rounded. A
+  // node is done when its potential is the plain one: a root, which no
+  // arc lowered, has it, 0. Each other node goes up to its first
+  // ancestor that is done, and the nodes on the way get theirs coming
+  // back down, each from its parent. A way of n nodes that are not done
+  // goes round a cycle, which only sums beyond their precision leave
   auto done = [](Node *p) { return info<Sum>(p).in_tree or info<Sum>(p).parent_node == nullptr; };
   Array<Node *> way;
   way.reserve(n);
@@ -730,7 +735,9 @@ bool init_wide_potentials(Net &net)
         {
           auto & i = info<Sum>(way.remove_last());
           const Sum cost = static_cast<Arc *>(i.parent_arc)->cost;
-          i.potential = info<Sum>(static_cast<Node *>(i.parent_node)).potential + (i.forward ? cost : -cost);
+          const Sum step = i.forward ? cost : -cost;
+          i.potential = info<Sum>(static_cast<Node *>(i.parent_node)).potential
+            + (margins ? netcost_detail::cost_with_margin(step).hi : step);
           i.in_tree = true;
         }
     }
@@ -859,7 +866,10 @@ bool init_potentials(Net &net)
  *  the plain sum of the costs down the tree of those least paths: the
  *  reduced cost of an arc of the tree is zero, and that of another arc
  *  may be below zero by the rounding of those sums, which Dijkstra takes
- *  as zero.
+ *  as zero. With a cycle of cost zero but for that rounding, the tree is
+ *  that of the least paths of the costs with their margins, and the
+ *  potential, the sum of each cost with its margin: the reduced cost of
+ *  an arc may then be below zero by the margin of its own cost.
  *
  *  @tparam Net Network type (must be Net_Cost_Graph or compatible).
  *  @param[in,out] net Flow network with costs.

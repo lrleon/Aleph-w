@@ -1173,36 +1173,60 @@ TEST(FarMagnitudeThresholds, TheCancelingSearchesAmongTheFlowsOfEachMagnitude)
     }
 }
 
+namespace
+{
+  // A cycle of cost zero but for the rounding of its costs, apart from
+  // the other arcs: 0.3, -0.2 and -0.1, whose doubles add up to
+  // -2.8e-17. The passes of the first potentials over the costs do not
+  // settle around it
+  void insert_a_cycle_of_rounding(Net & net)
+  {
+    auto x = net.insert_node(), y = net.insert_node(), z = net.insert_node();
+    net.insert_arc(x, y, 1.0, 0.3);
+    net.insert_arc(y, z, 1.0, -0.2);
+    net.insert_arc(z, x, 1.0, -0.1);
+  }
+}
+
 // After an arc of a cost below zero, a chain of arcs of cost 1, a little
 // more for half of them and as much less for the others, against an arc
 // of the cost of them all and a little more: the flow takes the chain.
 // With the least costs with their margins as first potentials, the
 // reduced costs of the chain were below zero, where Dijkstra takes them
 // as zero, or above it by the rounding of the potentials, which added up
-// along the chain to more than the arc was dearer
+// along the chain to more than the arc was dearer. With a cycle of
+// rounding apart, whose arcs go before the other ones or after them, the
+// potentials were the sums that the passes left, which were no sums down
+// a tree either: their rounding added up along the chain to what the arc
+// was dearer, and the order of the arcs told which one took the flow
 TEST(FarMagnitudeShortestPaths, AChainIsTakenAgainstADearerArcAfterACostBelowZero)
 {
-  for (const size_t length : {size_t(8), size_t(12), size_t(16)})
-    for (const double first_cost : {0.0, -1024.0, -0x1p50})
-      {
-        SCOPED_TRACE(testing::Message() << length << " arcs after a cost of " << first_cost);
-        const double place = first_cost == -1024.0 ? 0x1p-43 : 0.125;
-        Net net;
-        auto s = net.insert_node(), u = net.insert_node(), t = net.insert_node();
-        net.insert_arc(s, u, 1.0, first_cost);
-        Array<Net::Arc *> chain;
-        auto last = u;
-        for (size_t i = 0; i < length; ++i)
-          {
-            auto next = i + 1 == length ? t : net.insert_node();
-            chain.append(net.insert_arc(last, next, 1.0, i % 4 < 2 ? 1 + 3 * place / 8 : 1 - 3 * place / 8));
-            last = next;
-          }
-        auto direct = net.insert_arc(u, t, 1.0, static_cast<double>(length) + 2 * place);
-        successive_shortest_paths(net);
-        EXPECT_EQ(direct->flow, 0);
-        EXPECT_TRUE(chain.all([](const Net::Arc *arc) { return arc->flow == 1; }));
-      }
+  for (const int cycle : {0, 1, 2})  // a cycle of rounding apart: none, before the other arcs, after them
+    for (const size_t length : {size_t(8), size_t(12), size_t(16)})
+      for (const double first_cost : {0.0, -1024.0, -0x1p50})
+        {
+          SCOPED_TRACE(testing::Message() << length << " arcs after a cost of " << first_cost << ", cycle " << cycle);
+          const double place = first_cost == -1024.0 ? 0x1p-43 : 0.125;
+          Net net;
+          if (cycle == 1)
+            insert_a_cycle_of_rounding(net);
+          auto s = net.insert_node(), u = net.insert_node(), t = net.insert_node();
+          net.insert_arc(s, u, 1.0, first_cost);
+          Array<Net::Arc *> chain;
+          auto last = u;
+          for (size_t i = 0; i < length; ++i)
+            {
+              auto next = i + 1 == length ? t : net.insert_node();
+              chain.append(net.insert_arc(last, next, 1.0, i % 4 < 2 ? 1 + 3 * place / 8 : 1 - 3 * place / 8));
+              last = next;
+            }
+          auto direct = net.insert_arc(u, t, 1.0, static_cast<double>(length) + 2 * place);
+          if (cycle == 2)
+            insert_a_cycle_of_rounding(net);
+          successive_shortest_paths(net);
+          EXPECT_EQ(direct->flow, 0);
+          EXPECT_TRUE(chain.all([](const Net::Arc *arc) { return arc->flow == 1; }));
+        }
 }
 
 // After a detour of far costs, the cheapest arc is taken. From p to q,
@@ -1215,32 +1239,134 @@ TEST(FarMagnitudeShortestPaths, AChainIsTakenAgainstADearerArcAfterACostBelowZer
 // not t from q, as -0.5 + 1 is not below zero. The reduced costs of the
 // two arcs to t were below zero, where Dijkstra takes them as zero, and
 // the first of them took the flow; from that flow, another call found a
-// negative cycle
+// negative cycle. With a cycle of rounding apart, the tree is that one,
+// and what is added up down it is each cost with its margin: q is at
+// -0.5, and the two arcs to t are above zero
 TEST(FarMagnitudeShortestPaths, TheCheapestArcIsTakenAfterADetourOfFarCosts)
 {
-  for (const double far : {0x1p30, 0x1p40, 0x1p50})
+  for (const int cycle : {0, 1, 2})  // a cycle of rounding apart: none, before the other arcs, after them
+    for (const double far : {0x1p30, 0x1p40, 0x1p50})
+      for (const bool dear_first : {true, false})
+        {
+          SCOPED_TRACE(testing::Message() << far << (dear_first ? ", the dear arc first" : ", the cheap arc first")
+                       << ", cycle " << cycle);
+          Net net;
+          if (cycle == 1)
+            insert_a_cycle_of_rounding(net);
+          auto s = net.insert_node(), p = net.insert_node(), d = net.insert_node(), e = net.insert_node(),
+            q = net.insert_node(), t = net.insert_node();
+          net.insert_arc(s, p, 1.0, 0.0);
+          auto direct = net.insert_arc(p, q, 1.0, 0.0);
+          net.insert_arc(p, d, 1.0, 4.5);
+          net.insert_arc(d, e, 1.0, -far);
+          net.insert_arc(e, q, 1.0, far - 2.5);
+          auto first = net.insert_arc(q, t, 1.0, dear_first ? 2.0 : 1.0);
+          auto second = net.insert_arc(q, t, 1.0, dear_first ? 1.0 : 2.0);
+          auto dear = dear_first ? first : second, cheap = dear_first ? second : first;
+          if (cycle == 2)
+            insert_a_cycle_of_rounding(net);
+          for (int call = 0; call < 2; ++call)  // the second one, from the flow of the first
+            {
+              ASSERT_NO_THROW(successive_shortest_paths(net)) << call;
+              EXPECT_EQ(net.flow_value(), 1) << call;
+              EXPECT_EQ(net.flow_cost(), 1) << call;
+              EXPECT_TRUE(direct->flow == 1 and cheap->flow == 1 and dear->flow == 0) << call;
+            }
+        }
+}
+
+// The margins of a detour of far costs do not hide the cheaper path
+// through the node after it. To q, an arc from p of cost -2 and a
+// detour whose costs, 4.5, -2^50 and 2^50 - 2.5, add up to 2; to t, an
+// arc from q of cost 1 and one from p of cost 0: the least path goes
+// through q, at -1. The least paths from every node, which the first
+// potentials are, reach q at -2.5, down the last two arcs of the
+// detour, and t at -1.5. If each cost went into those sums with its
+// margin, 1 for each far one, q would be at -0.5 and t at 0.5: the arcs
+// from p to q and from p to t would be below zero, where Dijkstra takes
+// them as zero, and the order of the arcs would tell which one took the
+// flow. With a cycle of rounding apart, the tree is that of the costs
+// with their margins, where q hangs from p, and no far margin goes
+// into the sums of q and of t
+TEST(FarMagnitudeShortestPaths, TheMarginsOfADetourOfFarCostsDoNotHideTheCheaperPathAfterIt)
+{
+  constexpr double far = 0x1p50;
+  for (const int cycle : {0, 1, 2})  // a cycle of rounding apart: none, before the other arcs, after them
     for (const bool dear_first : {true, false})
       {
-        SCOPED_TRACE(testing::Message() << far << (dear_first ? ", the dear arc first" : ", the cheap arc first"));
+        SCOPED_TRACE(testing::Message() << (dear_first ? "the dear arc first" : "the dear arc last") << ", cycle "
+                     << cycle);
         Net net;
+        if (cycle == 1)
+          insert_a_cycle_of_rounding(net);
         auto s = net.insert_node(), p = net.insert_node(), d = net.insert_node(), e = net.insert_node(),
           q = net.insert_node(), t = net.insert_node();
         net.insert_arc(s, p, 1.0, 0.0);
-        auto direct = net.insert_arc(p, q, 1.0, 0.0);
+        Net::Arc *dear = dear_first ? net.insert_arc(p, t, 1.0, 0.0) : nullptr;
+        auto pq = net.insert_arc(p, q, 1.0, -2.0);
         net.insert_arc(p, d, 1.0, 4.5);
         net.insert_arc(d, e, 1.0, -far);
         net.insert_arc(e, q, 1.0, far - 2.5);
-        auto first = net.insert_arc(q, t, 1.0, dear_first ? 2.0 : 1.0);
-        auto second = net.insert_arc(q, t, 1.0, dear_first ? 1.0 : 2.0);
-        auto dear = dear_first ? first : second, cheap = dear_first ? second : first;
-        for (int call = 0; call < 2; ++call)  // the second one, from the flow of the first
-          {
-            ASSERT_NO_THROW(successive_shortest_paths(net)) << call;
-            EXPECT_EQ(net.flow_value(), 1) << call;
-            EXPECT_EQ(net.flow_cost(), 1) << call;
-            EXPECT_TRUE(direct->flow == 1 and cheap->flow == 1 and dear->flow == 0) << call;
-          }
+        auto qt = net.insert_arc(q, t, 1.0, 1.0);
+        if (not dear_first)
+          dear = net.insert_arc(p, t, 1.0, 0.0);
+        if (cycle == 2)
+          insert_a_cycle_of_rounding(net);
+        ASSERT_NO_THROW(successive_shortest_paths(net));
+        EXPECT_EQ(net.flow_value(), 1);
+        EXPECT_EQ(net.flow_cost(), -1);
+        EXPECT_TRUE(pq->flow == 1 and qt->flow == 1 and dear->flow == 0);
       }
+}
+
+// A cycle of rounding of far costs does not hide the cheaper of two
+// paths of small costs after it. Round q, r and p the costs are
+// -(1e13 + 0.3), 0.3 and 1e13: the first one rounds to 0.00078 more, so
+// that the cycle adds up to -0.00078, within the margins of its far
+// costs. From q to b, two arcs of cost -0.5 against one of cost
+// -0.9999. The first potentials were those that the passes over the
+// costs left: each pass lowered the nodes of the cycle by 0.00078, and a
+// and b with q or a pass later, by the order of the arcs; an arc of the
+// cheaper path was then below zero by that, where Dijkstra takes it as
+// zero, and in two of the four orders the dearer arc took the flow. In
+// 7.12.1 it took it in two of them too, by its tolerance of the largest
+// cost
+TEST(FarMagnitudeShortestPaths, ACycleOfRoundingOfFarCostsDoesNotHideTheCheaperPathAfterIt)
+{
+  constexpr double far = 1e13;
+  ASSERT_LT(-(far + 0.3) + far + 0.3, -0.00078);  // the cycle, by the rounding of its first cost
+  for (int order = 0; order < 4; ++order)
+    {
+      SCOPED_TRACE(order);
+      Net net;
+      auto s = net.insert_node(), q = net.insert_node(), r = net.insert_node(), p = net.insert_node(),
+        a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+      Net::Arc *qa = nullptr, *ab = nullptr, *qb = nullptr;
+      auto cheaper = [&] { qa = net.insert_arc(q, a, 1.0, -0.5); ab = net.insert_arc(a, b, 1.0, -0.5); };
+      auto dearer = [&] { qb = net.insert_arc(q, b, 1.0, -0.9999); };
+      auto cycle = [&]
+        {
+          net.insert_arc(q, r, 1.0, -(far + 0.3));
+          net.insert_arc(r, p, 1.0, 0.3);
+          net.insert_arc(p, q, 1.0, far);
+        };
+      net.insert_arc(s, q, 1.0, 0.0);
+      switch (order)
+        {
+        case 0: cheaper(); cycle(); dearer(); break;
+        case 1: dearer(); cycle(); cheaper(); break;
+        case 2: cycle(); cheaper(); dearer(); break;
+        default: dearer(); cheaper(); cycle(); break;
+        }
+      net.insert_arc(b, t, 1.0, 0.0);
+      for (int call = 0; call < 2; ++call)  // the second one, from the flow of the first
+        {
+          ASSERT_NO_THROW(successive_shortest_paths(net)) << call;
+          EXPECT_EQ(net.flow_value(), 1) << call;
+          EXPECT_EQ(net.flow_cost(), -1) << call;
+          EXPECT_TRUE(qa->flow == 1 and ab->flow == 1 and qb->flow == 0) << call;
+        }
+    }
 }
 
 // A negative cycle whose sums go beyond the type is refused as one whose
