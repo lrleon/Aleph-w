@@ -416,6 +416,8 @@ set(TEST_PROGRAMS
     tpl_net_test
     net_sup_dem_test
     tpl_netcost_test
+    net_far_magnitude_test
+    net_wide_sum_test
     tpl_multicommodity_test
     tpl_kgraph_test
     tpl_agraph_test

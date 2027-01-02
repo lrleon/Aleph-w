@@ -52,6 +52,7 @@
 
 # include <limits>
 # include <chrono>
+# include <utility>
 # include <tpl_net.H>
 # include <cookie_guard.H>
 # include <tpl_dynMapTree.H>
@@ -393,9 +394,14 @@ namespace Aleph
   };
 
 
-  /** Arc filter for the residual networks of a floating flow, which the
-      cycle canceling takes: an arc has residual capacity if it has more
-      than a tolerance left. A residue of rounding of a capacity, of the
+  /** Arc filter for the residual networks of a floating flow: an arc has
+      residual capacity if it has more than a tolerance left. The cycle
+      canceling took it up to 7.12.1, with a tolerance of the largest flow
+      of the network, beside which an arc of a small capacity had nothing
+      left; it closes now the arcs of each cycle by the flows of that
+      cycle (see netcost_detail::cancel_or_close()), and the filter stays
+      for the code that searches a residual network with a tolerance of
+      its own. A residue of rounding of a capacity, of the
       order of an ulp, was the slack of negative cycles that the canceling
       took, each leaving such a residue for another, so that it did not
       end. What a mirror has left is the flow of its image (see
@@ -475,8 +481,13 @@ namespace Aleph
 
 
   /** Cost of a residual arc, with a tolerance for the relaxations of
-      Bellman-Ford (see the parameter Distance of Bellman_Ford), which the
-      cycle canceling takes for a floating flow. With costs that are not
+      Bellman-Ford (see the parameter Distance of Bellman_Ford). The cycle
+      canceling took it for a floating flow up to 7.12.1, with a tolerance
+      of the largest cost of the network, which hid the negative cycles of
+      the small costs; it adds up now each cost with the margin of its
+      rounding (see netcost_detail::cost_with_margin()), and the functor
+      stays for the code that searches with a tolerance of its own. With
+      costs that are not
       exact in binary, as tenths, the rounding of the sums made a cycle of
       cost zero negative, as an arc with a partial flow and its residual,
       at c and -c; cancelling it moved no flow, and the canceling did not
@@ -548,6 +559,235 @@ namespace Aleph
     template <typename F>
     using Cost_Sum = std::conditional_t<std::is_integral_v<F> and (sizeof(F) < sizeof(long long)),
                                         long long, F>;
+
+    /** A sum of floating costs in twice the precision of their type, as
+        hi + lo, by the error-free addition of Knuth: a cost of a far
+        magnitude does not round off the small ones that are added to it,
+        as tenths beside 1e13, so that the potentials and the distances of
+        a floating flow compare as their costs are, and not within a
+        tolerance of the largest cost of the network. A sum keeps twice
+        the bits of F, 106 for a double, and is within some 2^-104 of the
+        absolute values of its terms: costs whose magnitudes are more
+        than the bits of one F apart, 2^53 for a double, lose the low
+        bits of the small one.
+
+        Unlike net_detail::Flow_Sum, which only gathers terms, it is a
+        value: hi is the sum rounded to F and lo what that rounding left
+        out, so that two sums compare by hi and then by lo. A sum that
+        does not fit in F, or of a term that is not finite, is as that of
+        F, with nothing in lo: infinity, or NaN. So is one whose rounded
+        parts add up beyond F, half a unit of its last place above the
+        largest number, though what they left out takes it back below:
+        the largest number less a quarter of that unit, and half of it
+        more. It needs strict floating arithmetic, as Flow_Sum.
+
+        @tparam F Floating type of the costs.
+    */
+    template <typename F>
+    struct Wide_Sum
+    {
+#if defined(__FAST_MATH__) || defined(_M_FP_FAST)
+      static_assert(not std::is_floating_point_v<F>,
+                    "The floating costs of tpl_netcost.H need strict floating "
+                    "arithmetic, which -ffast-math and /fp:fast are not");
+#endif
+
+      F hi{0};  ///< The sum, rounded
+      F lo{0};  ///< What its rounding left out
+
+      /// The sum of no terms, 0.
+      constexpr Wide_Sum() noexcept = default;
+
+      /// The sum of the term x alone.
+      constexpr Wide_Sum(const F & x) noexcept : hi(x) {}
+
+      /// The sum h + l, where l is what the rounding of h left out.
+      constexpr Wide_Sum(const F & h, const F & l) noexcept : hi(h), lo(l) {}
+
+      /// a + b, in twice the precision of F: the rounded parts add up
+      /// without error, and what they left out, with one rounding.
+      friend Wide_Sum operator +(const Wide_Sum & a, const Wide_Sum & b) noexcept
+      {
+        const F s = a.hi + b.hi;
+        const F t = s - a.hi;  // what s took of b.hi; the rest is its error
+        const F rest = a.lo + b.lo;
+        F e = ((a.hi - (s - t)) + (b.hi - t)) + rest;
+        F h = s + e;
+        F l = e - (h - s);
+        if (std::isfinite(l)) [[likely]]
+          return Wide_Sum(h, l);
+
+        // It is not finite, or a step went beyond the type, within a
+        // place of the largest number: none does if s leaves its larger
+        // part first, which is exact, and then the error of s is what
+        // the other part did not give it. This way is short, so that
+        // the addition stays inline where it is added up most
+        e = (std::abs(a.hi) >= std::abs(b.hi) ? b.hi - (s - a.hi) : a.hi - (s - b.hi)) + rest;
+        h = s + e;
+        l = e - (h - s);
+        if (std::isfinite(l))
+          return Wide_Sum(h, l);
+        return Wide_Sum(std::isfinite(s) ? h : s);  // as that of F
+      }
+
+      /// The opposite of the sum.
+      constexpr Wide_Sum operator -() const noexcept { return Wide_Sum(-hi, -lo); }
+
+      /// a - b: the sum of a and the opposite of b.
+      friend Wide_Sum operator -(const Wide_Sum & a, const Wide_Sum & b) noexcept { return a + (-b); }
+
+      /// Add b to this sum.
+      Wide_Sum & operator +=(const Wide_Sum & b) noexcept { return *this = *this + b; }
+
+      /// Take b away from this sum.
+      Wide_Sum & operator -=(const Wide_Sum & b) noexcept { return *this = *this - b; }
+
+      /// Whether a is below b.
+      friend constexpr bool operator <(const Wide_Sum & a, const Wide_Sum & b) noexcept
+      {
+        return a.hi < b.hi or (a.hi == b.hi and a.lo < b.lo);
+      }
+
+      /// Whether a is above b.
+      friend constexpr bool operator >(const Wide_Sum & a, const Wide_Sum & b) noexcept { return b < a; }
+
+      /// Whether a and b are the same sum.
+      friend constexpr bool operator ==(const Wide_Sum & a, const Wide_Sum & b) noexcept
+      {
+        return a.hi == b.hi and a.lo == b.lo;
+      }
+
+      /// Whether a + b is not below c, for sure, told by their rounded
+      /// parts alone: what these leave out, and the rounding of this test,
+      /// is within 2 epsilons of their absolute values. When it is false
+      /// the sum tells. Bellman_Ford asks it before each sum of a
+      /// relaxation: most of them need no sum then.
+      friend bool sum_is_not_below(const Wide_Sum & a, const Wide_Sum & b, const Wide_Sum & c) noexcept
+      {
+        return a.hi + b.hi - c.hi
+          > 2 * std::numeric_limits<F>::epsilon() * (std::abs(a.hi) + std::abs(b.hi) + std::abs(c.hi));
+      }
+    };
+
+    /// How many epsilons of a floating cost its margin is (see
+    /// cost_with_margin()).
+    template <typename F>
+    inline constexpr F cost_margin = 4 * std::numeric_limits<F>::epsilon();
+
+    /// The least absolute cost whose margin is exact, 2^-970 for a
+    /// double: a smaller cost has the margin of this one (see
+    /// cost_with_margin()).
+    template <typename F>
+    inline constexpr F least_cost_with_margin = std::numeric_limits<F>::min() / std::numeric_limits<F>::epsilon();
+
+    /// How far the sum of two Wide_Sum may be from that of their terms,
+    /// as a part of the absolute values of their rounded parts: 4 squares
+    /// of an epsilon, 2e-31 for a double. The rounded parts add up
+    /// without error, and what they left out, an epsilon of them, with
+    /// two roundings.
+    template <typename F>
+    inline constexpr F sum_noise = 4 * std::numeric_limits<F>::epsilon() * std::numeric_limits<F>::epsilon();
+
+    /// How far the sum in twice the precision of two numbers whose
+    /// rounded parts are a and b may be from theirs (see sum_noise). Each
+    /// part is taken apart, so that the largest numbers do not go beyond
+    /// the type.
+    template <typename F>
+    constexpr F noise_of_sum(const F & a, const F & b) noexcept
+    {
+      return sum_noise<F> * (a < 0 ? -a : a) + sum_noise<F> * (b < 0 ? -b : b);
+    }
+
+    /** A floating cost c with the margin of its rounding: c + 4 epsilons
+        of |c|, exactly. A cost that is not exact in binary, as a tenth,
+        is within half an epsilon of what it stands for, and one that the
+        program computed, within some more; so a cycle whose costs add up
+        to zero, as 0.1 + 0.2 - 0.3, or an arc with a partial flow and its
+        residual, at c and -c, adds up a little below zero or above it.
+        With their margins, the costs of a cycle add up below zero only if
+        they add up below -4 epsilons of the sum of their absolute values:
+        the cycle lowers the cost by more than the rounding of its own
+        costs, whatever the other costs of the network are.
+
+        A cost below least_cost_with_margin in absolute value, zero too,
+        has the margin of that number: 4 epsilons of a smaller one are
+        not exact, or are zero, and the margins of the costs of a cycle
+        did not add up above what the cycle was below zero. A cost that
+        goes beyond the type with its margin, as the largest number, has
+        none, and neither has one that is not finite: it is the cost alone.
+
+        @param[in] c The cost.
+        @return c with its margin, in twice the precision.
+    */
+    template <typename F>
+    Wide_Sum<F> cost_with_margin(const F & c) noexcept
+    {
+      const F margin = cost_margin<F> * std::max(std::abs(c), least_cost_with_margin<F>);
+      const Wide_Sum<F> sum = Wide_Sum<F>(c) + Wide_Sum<F>(margin);
+      return std::isfinite(sum.hi) ? sum : Wide_Sum<F>(c);
+    }
+
+    /** The potential of a node of the tree of the network simplex, for a
+        floating flow: the costs of the arcs of the tree down to the node,
+        added up with their signs in twice the precision, and how far that
+        sum may be from theirs by the rounding of each addition (see
+        noise_of_sum()), which tells whether the sign of a reduced cost is
+        that of the costs of its cycle.
+
+        @tparam F Floating type of the costs.
+    */
+    template <typename F>
+    struct Tree_Potential
+    {
+      Wide_Sum<F> sum;  ///< The potential
+      F noise{0};       ///< How far it may be from the sum of the costs of its arcs
+
+      /// The potential x of a root, which adds up no arc.
+      constexpr Tree_Potential(const F & x = 0) noexcept : sum(x) {}
+
+      /// The potential s of a node, which may be n away from the sum of
+      /// the costs of its arcs.
+      constexpr Tree_Potential(const Wide_Sum<F> & s, const F & n) noexcept : sum(s), noise(n) {}
+
+      /// That of a child of a node of potential p, joined by an arc of
+      /// cost c that goes to the node.
+      friend Tree_Potential operator +(const Tree_Potential & p, const F & c) noexcept
+      {
+        return Tree_Potential(p.sum + Wide_Sum<F>(c), p.noise + noise_of_sum(p.sum.hi, c));
+      }
+
+      /// That of a child of a node of potential p, joined by an arc of
+      /// cost c that goes from the node.
+      friend Tree_Potential operator -(const Tree_Potential & p, const F & c) noexcept { return p + -c; }
+    };
+
+    /// What a residual arc keeps for the cycle canceling of an integer
+    /// flow: nothing.
+    template <typename F, bool = std::is_floating_point_v<F>>
+    struct Residual_State {};
+
+    /// What a residual arc keeps for the cycle canceling of a floating
+    /// flow.
+    template <typename F>
+    struct Residual_State<F, true>
+    {
+      /// Its cost with margin (see cost_with_margin()), computed once:
+      /// each relaxation of Bellman-Ford reads it.
+      Wide_Sum<F> margin_cost;
+
+      /// Whether the searches leave it out: what it has left is within
+      /// the rounding of its flow, or of the flows of a cycle through it
+      /// (see cancel_or_close()), or its flow rounds the pushes that the
+      /// search is for (see open_below()).
+      bool closed = false;
+
+      /// Whether it waits for the search of the level of what it has
+      /// left (see open_arc_below()): a cycle closed it, or a push of a
+      /// search by levels left it no more than the level, or opened it
+      /// to a cycle of larger flows than those of the search (see
+      /// cancel_or_close()).
+      bool waits = false;
+    };
   } // namespace netcost_detail
 
   /** Residual arc type with mirror pointer.
@@ -559,7 +799,7 @@ namespace Aleph
       @ingroup Networks
   */
   template <typename Ftype>
-  struct Res_Arc : public Net_Cost_Arc<Empty_Class, Ftype>
+  struct Res_Arc : public Net_Cost_Arc<Empty_Class, Ftype>, public netcost_detail::Residual_State<Ftype>
   {
     using Base = Net_Cost_Arc<Empty_Class, Ftype>;
     using Base::Base;
@@ -597,6 +837,45 @@ namespace Aleph
       Distance_Type operator ()(typename Rnet::Arc *a) const noexcept
       {
         return a->is_residual ? -Distance_Type(a->img->cost) : Distance_Type(a->cost);
+      }
+    };
+
+    /// The cost with margin of an arc of the residual network of a
+    /// floating flow, for Bellman_Ford, added up in twice the precision
+    /// (see cost_with_margin()).
+    template <class Rnet>
+    struct Margin_Cost
+    {
+      /// The type of the sums of Bellman_Ford.
+      using Distance_Type = Wide_Sum<typename Rnet::Flow_Type>;
+
+      /// The cost with margin of `a`, which prepare() computed.
+      const Distance_Type & operator ()(typename Rnet::Arc *a) const noexcept { return a->margin_cost; }
+
+      /// Compute the cost with margin of `a`: that of a residual arc is
+      /// of the opposite of the cost of its image.
+      static void prepare(typename Rnet::Arc *a) noexcept
+      {
+        a->margin_cost = cost_with_margin(a->cost);
+      }
+    };
+
+    /// Arc filter for the residual network of a floating flow: an arc has
+    /// residual capacity if it has something left, and the canceling has
+    /// not closed it (see cancel_or_close()).
+    template <class Rnet>
+    struct Open_Filt
+    {
+      /// Constructor (node parameter ignored).
+      Open_Filt(typename Rnet::Node *) noexcept {}
+
+      /// Default constructor.
+      Open_Filt() noexcept = default;
+
+      /// Whether `a` is open and has something left.
+      bool operator ()(typename Rnet::Arc *a) const noexcept
+      {
+        return not a->closed and net_detail::residual_room(a) > 0;
       }
     };
   } // namespace netcost_detail
@@ -813,6 +1092,232 @@ namespace Aleph
   }
 
 
+  namespace netcost_detail
+  {
+    /// The least amount that the canceling pushes along a cycle whose
+    /// largest flow is `largest`: more than 4 epsilons of it. A push of
+    /// no more than that is lost, for the most part, in the rounding of
+    /// that flow, and leaves a residue for another cycle.
+    template <typename F>
+    constexpr F least_push(const F & largest) noexcept
+    {
+      return 4 * std::numeric_limits<F>::epsilon() * largest;
+    }
+
+    /// The flow that a push through the arc `a` of a residual network
+    /// goes beside: that of its arc of the network.
+    template <class Arc>
+    auto flow_beside(const Arc *a) noexcept { return a->is_residual ? a->img->flow : a->flow; }
+
+    /** Open or close the arc `a` of the residual network of a floating
+        flow for a search of the canceling among the flows that do not
+        round a push of `level`.
+
+        It is closed if a push of `level`, or of less, is within
+        least_push() of the flow of its arc of the network, so that no
+        cycle through it could take what an arc that waits has left; if
+        what it has left itself is within least_push() of that flow, a
+        residue of rounding that no cycle can push; and if it waits (see
+        cancel_or_close()) with less than `level` left: a flow that is
+        open may still round it, and a cycle would close it again; its
+        turn is the level of what it has left. Else it is open.
+
+        @param[in,out] a The arc.
+        @param[in] level The largest push that the search is for.
+    */
+    template <class Arc, typename F>
+    void open_arc_below(Arc *a, const F & level) noexcept
+    {
+      const F least = least_push(flow_beside(a));
+      const F room = net_detail::residual_room(a);
+      a->closed = (a->waits and room < level) or least >= level or room <= least;
+    }
+
+    /** Open the arcs of the residual network of a floating flow for a
+        search of the canceling among the flows that do not round a push
+        of `level`: each one as open_arc_below(). With a level of
+        infinity, only the residues and the arcs that wait are closed.
+
+        @param[in,out] rnet The residual network.
+        @param[in] level The largest push that the search is for.
+    */
+    template <class Res_Net>
+    void open_below(Res_Net & rnet, const typename Res_Net::Flow_Type & level)
+    {
+      for (typename Res_Net::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+        open_arc_below(it.get_curr_ne(), level);
+    }
+
+    /** What the arc with the most left has left, among the arcs that
+        wait for a search of a level below `level`.
+
+        Those are the arcs that wait with less than `level` left, and
+        more than the rounding of their own flow: something that the
+        smaller flows do not round.
+
+        @param[in] rnet The residual network, after the search.
+        @param[in] level The level of the search.
+        @return What that arc has left, which is less than `level`; 0 if
+                no arc waits.
+    */
+    template <class Res_Net>
+    typename Res_Net::Flow_Type
+    largest_waiting_room(Res_Net & rnet, const typename Res_Net::Flow_Type & level)
+    {
+      typename Res_Net::Flow_Type largest{0};
+      for (typename Res_Net::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+        if (auto a = it.get_curr_ne(); a->waits)
+          {
+            const auto least = least_push(flow_beside(a));
+            const auto room = net_detail::residual_room(a);
+            if (least < room and room < level)
+              largest = std::max(largest, room);
+          }
+      return largest;
+    }
+
+    /** Whether an arc of the residual network is beside a flow whose
+        rounding is between `from` and `to`: its least_push() is `from`
+        or more, and no more than `to`.
+
+        A cycle through that arc pushes no slack up to `from`, and may
+        push one of `to`.
+
+        @param[in] rnet The residual network.
+        @param[in] from The least rounding.
+        @param[in] to The largest one.
+        @return Whether there is such an arc.
+    */
+    template <class Res_Net>
+    bool has_flow_that_rounds(Res_Net & rnet, const typename Res_Net::Flow_Type & from,
+                              const typename Res_Net::Flow_Type & to)
+    {
+      for (typename Res_Net::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+        if (const auto least = least_push(flow_beside(it.get_curr_ne())); from <= least and least <= to)
+          return true;
+      return false;
+    }
+
+    /// What cancel_or_close() did with a cycle.
+    enum class Cycle_Fate
+    {
+      Cancelled,  ///< It pushed the slack of the cycle along it
+      Closed,     ///< It closed the arcs of the cycle that take no push
+      Refused     ///< The costs of the cycle do not add up below zero: it closed its arc with the least left
+    };
+
+    /** Cancel a negative cycle of the residual network of a floating
+        flow, if its slack can be pushed along it; else, close the arcs
+        that keep it from being pushed.
+
+        The slack is pushed if it is above least_push() of the largest
+        flow of the arcs of the cycle. One that is not is a residue of
+        rounding beside that flow, which the push would round away,
+        leaving another residue: the canceling took such cycles one after
+        another, and did not end. Then no flow moves, and each arc of the
+        cycle with no more than that left waits: Open_Filt leaves it out
+        until the canceling searches among the flows that do not round
+        what it has left (see open_arc_below()), or until a cycle through
+        its mirror gives it more. A residue is measured so by the flows
+        of the cycle where it is to be pushed, and not by the largest
+        flow of the network, beside which an arc of a small capacity had
+        nothing left.
+
+        After a push, each arc of the cycle has given its mirror what it
+        took, and both are opened or closed again for the search of
+        `level` (see open_arc_below()); an arc of the cycle with no more
+        than least_push() left waits, as what is left is the rounding of
+        the push. A search of a level that is not infinity leaves out the
+        flows that round a push of `level`: an arc or a mirror of the
+        cycle with no more than `level` left waits too, as a cycle
+        through one of those flows would only close it. And the push may
+        have opened the way of a cycle through them, which no search of
+        a lower level finds: through a mirror that had no more left than
+        the rounding of one of those flows, and now has more (see
+        has_flow_that_rounds()), which waits then for the search of what
+        it has left; or through an arc whose flow the push took among
+        those flows. `raised` keeps the level of a search that leaves no
+        such cycle out: the most that such a mirror has left, or more
+        than the rounding of such a flow.
+
+        The cycle is refused, and no flow moves, if its costs with
+        margin, added up in twice the precision, are not below zero (see
+        cost_with_margin()): the sums of Bellman-Ford found it by their
+        own rounding, beside the costs of the path that led to it, far
+        larger than its own, or with a sum that near zero. Its arc with
+        the least left is closed then, and waits as one that a cycle
+        closes, so that the search goes on without the cycle: it found
+        it again, and other negative cycles were left.
+
+        @param[in] rnet The residual network.
+        @param[in] path A cycle of open arcs of `rnet`, each with its
+                        cost with margin.
+        @param[in] level The level of the search that found the cycle;
+                         infinity, if it leaves no flow out.
+        @param[in,out] raised The level of a search for the cycles that
+                              the pushes of the search of `level` opened
+                              the way of, through the flows that it
+                              leaves out: that of this push, if it is
+                              more.
+        @return What it did with the cycle.
+        @throw domain_error As cancel_cycle(), which pushes the slack.
+    */
+    template <class Res_Net>
+    Cycle_Fate cancel_or_close(Res_Net & rnet, const Path<Res_Net> & path,
+                               const typename Res_Net::Flow_Type & level, typename Res_Net::Flow_Type & raised)
+    {
+      using F = typename Res_Net::Flow_Type;
+      F slack{0}, largest{0};
+      typename Res_Net::Arc *tightest = nullptr;  // the first arc with the slack left
+      Wide_Sum<F> cost;
+      path.for_each_arc([&slack, &tightest, &largest, &cost](typename Res_Net::Arc *a)
+                          {
+                            if (const F room = net_detail::residual_room(a); tightest == nullptr or room < slack)
+                              {
+                                slack = room;
+                                tightest = a;
+                              }
+                            largest = std::max(largest, flow_beside(a));
+                            cost = cost + a->margin_cost;
+                          });
+      if (not (cost < Wide_Sum<F>()))
+        {
+          if (tightest != nullptr)
+            tightest->closed = tightest->waits = true;
+          return Cycle_Fate::Refused;
+        }
+
+      const F least = least_push(largest);
+      const bool pushed = slack > least;
+      if (pushed)
+        cancel_cycle(rnet, path);
+      const F dust = pushed and std::isfinite(level) ? level : F{0};  // what the flows left out round
+      path.for_each_arc([&rnet, &level, &raised, slack, least, pushed, dust](typename Res_Net::Arc *a)
+                          {
+                            a->waits = a->waits or net_detail::residual_room(a) <= std::max(least, dust);
+                            open_arc_below(a, level);
+                            if (not pushed)
+                              return;
+
+                            // What the mirror had before the push is
+                            // taken a rounding below: the sum rounded it.
+                            // One with no bound had none before either
+                            auto mirror = a->img;
+                            const F left = net_detail::residual_room(mirror);
+                            const F before = std::isfinite(left) ? left - slack - least_push(left) : left;
+                            const bool way = left > level and has_flow_that_rounds(rnet, std::max(level, before), left);
+                            mirror->waits = way or left <= dust;
+                            open_arc_below(mirror, level);
+                            if (way)
+                              raised = std::max(raised, left);
+                            if (const F rounding = least_push(flow_beside(a)); rounding >= level)
+                              raised = std::max(raised, rounding + least_push(rounding));
+                          });
+      return pushed ? Cycle_Fate::Cancelled : Cycle_Fate::Closed;
+    }
+  } // namespace netcost_detail
+
+
   /** Transfer flow values from residual network back to original.
 
       Updates the original network's flow values based on the residual
@@ -855,30 +1360,47 @@ namespace Aleph
       exception, each node and each arc has the cookie that it had on
       entry.
 
-      @warning With a floating flow, the comparisons are within tolerances
-      relative to the whole network: a relaxation of Bellman-Ford must
-      improve a distance by more than 4 n^2 epsilons of the largest
-      finite cost, where n is the number of nodes, and an arc has residual
-      capacity if it has more than 1000 epsilons, some 2.2e-13, of the
-      largest finite capacity or flow left. They keep the residues of
-      rounding from being taken for negative cycles, at any scale of the
-      data; but a difference below them counts as zero, and the tolerance
-      of the costs holds for each relaxation, not for a whole cycle: a
-      cycle of m arcs, each of which improves a distance by less than it,
-      goes unseen with a cost of up to m times it, and only a cycle of
-      cost below -n times it is sure to be found. So an arc of a far
-      larger magnitude, even one without flow, as a large penalty cost or
-      a large finite capacity, can hide the negative cycles of the other
-      arcs, and the flow is not of least cost, without notice: with 100
-      nodes, a cost of 2e11 can hide the cycles of cost -1; with 10 nodes,
-      a cost of 1e13 hides a cycle of 8 arcs of -0.8, of cost -6.4; and a
-      capacity of 1e13 keeps an arc of capacity 1 out of the residual
-      network. Keep the largest cost below the smallest difference of
-      cost that matters over 4 n^3 epsilons, and the largest capacity
-      below some 4.5e12 times the smallest one, as by scaling them; give
-      an arc without a bound the capacity max() or infinity, which the
-      tolerances leave out; or take an integer flow, which compares
-      exactly.
+      With a floating flow, each comparison is by the numbers that it
+      compares, and not within a tolerance of the largest cost or
+      capacity of the network: an arc of a far larger magnitude, as a
+      penalty cost of 1e13 or a capacity of 1e13 beside arcs of tenths,
+      does not hide the negative cycles of the other arcs. The costs add
+      up in twice the precision of their type, and a cycle is negative if
+      its costs add up below -4 epsilons of the sum of their absolute
+      values, the margin of the rounding of its own costs (see
+      netcost_detail::cost_with_margin()): a cycle whose costs add up to
+      zero but for their rounding, as 0.1 + 0.2 - 0.3, or as an arc with
+      a partial flow and its residual, is not taken for negative. A
+      negative cycle is cancelled if its slack is more than 4 epsilons of
+      the largest flow of its arcs; a smaller one is a residue of
+      rounding, and the arcs that have it left are closed until another
+      cycle gives them more (see netcost_detail::cancel_or_close()). When
+      no cycle is left, the arcs that a cycle of larger flows closed are
+      tried again, from the one with the most left, among the arcs whose
+      flows do not round what it has left (see
+      netcost_detail::open_below()); and if a cycle that is cancelled
+      then opens the way of one through the flows that its search leaves
+      out, the search goes back up to them (see
+      netcost_detail::cancel_or_close()).
+
+      @note The limits of a floating flow. A cycle that lowers the cost
+      by no more than 4 epsilons of the absolute costs of its own arcs is
+      not cancelled: one that lowers it by 0.05 through two arcs of cost
+      1e14, for which 4 epsilons are some 0.18. A cost below 1e-292 in
+      absolute value counts there as that number: a cycle of such costs
+      is cancelled only if it lowers the cost by more than 9e-308 for
+      each of its arcs. The sums of the searches are in twice the
+      precision of the costs, and a negative cycle is beyond them, and
+      may go unseen, if it lowers the cost by less than 4 epsilons
+      squared, some 2e-31, of the costs that add up along the path that
+      leads the search to it, for each of its arcs: a cycle of costs
+      around 1 after arcs whose costs add up to 1e17. A cycle that a
+      search gives by the rounding of those sums alone is not cancelled,
+      and its arc with the least left is left out of that search, with
+      the other cycles through it. No cycle that is not negative is
+      cancelled. A flow of a far larger magnitude through an arc rounds
+      the small flows that share its path, as a floating number does. An
+      integer flow compares exactly.
 
       @tparam Net Network type (must be Net_Cost_Graph or compatible).
       @tparam Max_Flow_Algo Maximum flow algorithm template (default: Ford_Fulkerson_Maximum_Flow).
@@ -915,7 +1437,12 @@ namespace Aleph
       @par Complexity
       O(V * E^2 * C * U) where V is vertices, E is edges, C is max cost,
       and U is max capacity. In practice, often much faster due to early
-      cycle detection.
+      cycle detection. The cycles are cancelled as the search finds them,
+      and their number grows with the largest flow over the least
+      capacity: in a network whose capacities are of magnitudes far
+      apart, with a flow of any type, they may be more than a machine
+      cancels. For such a network, prefer Network_Simplex or
+      successive_shortest_paths().
 
       @par Example
       @code
@@ -957,8 +1484,8 @@ namespace Aleph
 
     using Rnet = Residual_Net<Ftype>;
     constexpr bool floating = std::is_floating_point_v<Ftype>;
-    using Cost = std::conditional_t<floating, Rcost_With_Tolerance<Rnet>, netcost_detail::Residual_Cost<Rnet>>;
-    using Filt = std::conditional_t<floating, Res_Filt_With_Tolerance<Rnet>, Res_Filt<Rnet>>;
+    using Cost = std::conditional_t<floating, netcost_detail::Margin_Cost<Rnet>, netcost_detail::Residual_Cost<Rnet>>;
+    using Filt = std::conditional_t<floating, netcost_detail::Open_Filt<Rnet>, Res_Filt<Rnet>>;
     using BF = Bellman_Ford<Rnet, Cost, Arc_Iterator, Out_Iterator, Filt>;
 
     // Build residual network
@@ -966,62 +1493,85 @@ namespace Aleph
     DynMapTree<void *, void *> arcs_map;
     typename Rnet::Node *source = build_residual_net(net, rnet, arcs_map);
 
-    // With a floating flow, a relaxation must improve a distance by more
-    // than 4 n^2 epsilons of the largest cost, as a distance is a sum of
-    // up to n - 1 costs; and an arc has residual capacity if it has more
-    // than 1000 epsilons of the largest finite capacity or flow left, the
-    // tolerance of Network_Simplex
-    Cost cost;
-    Filt filt;
+    // With a floating flow, the sums of Bellman-Ford take the cost with
+    // margin of each arc, computed once
+    if constexpr (floating)
+      for (typename Rnet::Arc_Iterator it(rnet); it.has_curr(); it.next_ne())
+        Cost::prepare(it.get_curr());
+
+    // Cancel a cycle and count it; with a floating flow, it may instead
+    // close arcs of the cycle, which is then left out of the next
+    // search. `level` is that of the search, and `raised` that of a
+    // search for the cycles that its pushes opened the way of, through
+    // the flows that it leaves out
+    size_t count = 0;
+    [[maybe_unused]] Ftype level{0}, raised{0};
+    auto cancel = [&](const Path<Rnet> & cycle)
+      {
+        auto fate = netcost_detail::Cycle_Fate::Cancelled;
+        if constexpr (floating)
+          fate = netcost_detail::cancel_or_close(rnet, cycle, level, raised);
+        else
+          cancel_cycle(rnet, cycle);
+        if (fate == netcost_detail::Cycle_Fate::Cancelled)
+          ++count;
+      };
+
+    // Find and cancel negative cycles until no search gives one: from
+    // the source first, if asked, which updates the iteration factor by
+    // when it found the cycle, and then from every node
+    auto search = [&](const bool from_source)
+      {
+        while (true)
+          {
+            if (from_source)
+              {
+                auto [cycle, iterations] =
+                    BF(rnet).search_negative_cycle(source, it_factor, step);
+                if (not cycle.is_empty())
+                  {
+                    cancel(cycle);
+                    it_factor = static_cast<double>(iterations) / net.vsize();
+                    continue;
+                  }
+              }
+
+            auto [global_cycle, global_iter] =
+                BF(rnet).search_negative_cycle(it_factor, step);
+            if (global_cycle.is_empty())
+              break;
+            cancel(global_cycle);
+          }
+      };
+
+    // With a floating flow, the search is by levels. A cycle whose slack
+    // is rounding beside its largest flow closes the arcs that have that
+    // slack left, and one of them may be the way of a cycle of smaller
+    // flows, which could take it: a unit beside a flow of 2^50, and
+    // beside one of 2. So, while a search leaves arcs closed that way,
+    // another one runs for the one with the most left, among the arcs
+    // whose flows do not round it, which is less each time. Its cycles
+    // pass through the arcs that it opens, wherever they are: the
+    // search from every node is enough. A cycle that it cancels may
+    // open the way of one through the larger flows that it leaves out,
+    // which no search below finds: `raised` is then the level of a
+    // search that does, and when no arc waits below, the levels go down
+    // again from it
     if constexpr (floating)
       {
-        Ftype largest_cost{0}, largest_flow{0};
-        for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+        bool first = true;  // the first search alone is from the source too
+        for (level = std::numeric_limits<Ftype>::infinity(); level > 0;)
           {
-            auto a = it.get_curr();
-            if (const Ftype c = std::abs(a->cost); c < std::numeric_limits<Ftype>::max())
-              largest_cost = std::max(largest_cost, c);
-            if (not net_detail::without_capacity(a->cap))
-              largest_flow = std::max(largest_flow, std::abs(a->cap));
-            if (std::isfinite(a->flow))
-              largest_flow = std::max(largest_flow, std::abs(a->flow));
-          }
-        const Ftype n = Ftype(net.vsize()), e = std::numeric_limits<Ftype>::epsilon();
-        cost = Cost(4 * n * n * e * largest_cost);
-        filt = Filt(1000 * e * largest_flow);
-      }
-
-    size_t count = 0;
-    bool found_cycle = true;
-
-    // Main loop: find and cancel negative cycles
-    while (found_cycle)
-      {
-        // Search for negative cycle from source
-        auto [cycle, iterations] =
-            BF(rnet, cost, filt).search_negative_cycle(source, it_factor, step);
-
-        if (cycle.is_empty())
-          {
-            // No cycle found from source, try global search
-            auto [global_cycle, global_iter] =
-                BF(rnet, cost, filt).search_negative_cycle(it_factor, step);
-
-            if (global_cycle.is_empty())
-              found_cycle = false;
-            else
-              {
-                cancel_cycle(rnet, global_cycle);
-                ++count;
-              }
-          }
-        else
-          { // Update iteration factor based on when cycle was found
-            it_factor = static_cast<double>(iterations) / net.vsize();
-            cancel_cycle(rnet, cycle);
-            ++count;
+            netcost_detail::open_below(rnet, level);
+            search(first);
+            first = false;
+            level = netcost_detail::largest_waiting_room(rnet, level);
+            if (not (level > 0))
+              level = std::exchange(raised, Ftype{0});
           }
       }
+    else
+      search(true);
 
     // Transfer results back to original network
     residual_to_net<Net>(arcs_map);
@@ -1225,7 +1775,8 @@ namespace Aleph
       The tree is represented with parent pointers and a mark for
       efficient tree membership testing.
 
-      @tparam Ftype Flow/cost numeric type.
+      @tparam Ftype Type of the potential: that of the sums of costs, or
+             netcost_detail::Tree_Potential for a floating flow.
       @ingroup Networks
   */
   template <typename Ftype>
@@ -1358,22 +1909,36 @@ namespace Aleph
       With a long long flow they are long long, and the costs along a path
       of the tree must add up within it.
 
-      @warning With a floating flow, the comparisons are within tolerances
-      relative to the whole network (see run()): 1000 epsilons, some
-      2.2e-13, of the largest finite capacity or flow, and of the largest
-      finite cost. They keep the residues of rounding from being taken
-      for improvements, at any scale of the data; but a difference below
-      them counts as zero. So an arc of a far larger magnitude, even one
-      without flow, as a large penalty cost or a large finite capacity,
-      hides the improvements of the other arcs that are below 2.2e-13 of
-      it, and the flow is not of least cost, without notice: a cost of
-      1e13 hides the differences of cost 1, and a capacity of 1e13 keeps
-      an arc of capacity 1 from taking flow. Keep the largest cost below
-      some 4.5e12 times the smallest difference of cost that matters, and
-      the largest capacity below some 4.5e12 times the smallest one, as
-      by scaling them; give an arc without a bound the capacity max() or
-      infinity, which the tolerances leave out; or take an integer flow,
-      which compares exactly.
+      With a floating flow, each comparison is by the numbers that it
+      compares, and not within a tolerance of the largest cost or
+      capacity of the network: an arc of a far larger magnitude, as a
+      penalty cost of 1e13 or a capacity of 1e13 beside arcs of tenths,
+      does not hide the improvements of the other arcs. The potentials
+      are sums in twice the precision of the costs (see
+      netcost_detail::Wide_Sum), so that the reduced cost of an arc is
+      the sum of the costs of the cycle that it closes with the tree; and
+      the arc enters the tree if that sum is of the sign that lowers the
+      cost, beyond what the rounding of the sums may be (see
+      netcost_detail::sum_noise); where the costs of the tree leave its
+      sign in doubt, the costs of the cycle alone are added up. The costs
+      are taken as the numbers that
+      they are, as those of an integer flow: two penalty arcs of the
+      tree, without flow, do not hide an improvement among the nodes that
+      they reach. So a cycle whose costs add up to zero in tenths, as
+      0.1 + 0.2 - 0.3, may be taken for an improvement, by what the
+      rounding of its tenths adds up to: the flow moves to another of the
+      same cost in tenths. The flows compare exactly: an arc that leaves
+      the tree takes its bound, 0 or its capacity, exactly.
+
+      @note The limits of a floating flow. An improvement is not taken if
+      it is within what the rounding of the sums in twice the precision
+      may be: 4 squares of an epsilon, 2e-31 for a double, of each sum of
+      the costs of the cycle that its arc closes with the tree, whatever
+      the other costs of the tree are. In a cycle with a cost of 1e16,
+      each arc adds some 2e-15 to what an improvement must be
+      beyond. A flow of a far larger magnitude through an arc rounds the
+      small flows that share its cycle, as a floating number does. An
+      integer flow compares exactly.
 
       @tparam Net Network type (must be Net_Cost_Graph or compatible).
 
@@ -1397,7 +1962,11 @@ namespace Aleph
     // overflowed along a tree of arcs of cost 1e9, and an arc of cost
     // INT_MIN overflowed the first one
     using Sum = netcost_detail::Cost_Sum<Flow_Type>;
-    using Sum_Info = Simplex_Node_Info<Sum>;
+    static constexpr bool floating = std::is_floating_point_v<Flow_Type>;
+    // Those of a floating flow, in twice the precision, with the absolute
+    // costs that they add up
+    using Potential = std::conditional_t<floating, netcost_detail::Tree_Potential<Flow_Type>, Sum>;
+    using Sum_Info = Simplex_Node_Info<Potential>;
     DynArray<Sum_Info> node_info;
     DynArray<Arc_Info> arc_info;
     DynMapTree<Node *, size_t> node_to_idx;
@@ -1408,15 +1977,6 @@ namespace Aleph
     mutable NetworkSimplexStats stats;
 
     static constexpr Flow_Type Inf = std::numeric_limits<Flow_Type>::max();
-
-    // The tolerances of the comparisons of a floating flow, relative to the
-    // data of the network: of the flows, 1000 epsilons of the largest
-    // finite capacity or flow, and of the reduced costs, 1000 epsilons of
-    // the largest cost. An absolute tolerance of 1000 epsilons left
-    // unoptimized the costs and the capacities below 2.2e-13. An integer
-    // flow compares exactly.
-    Flow_Type flow_tol = Flow_Type{0};
-    Flow_Type cost_tol = Flow_Type{0};
 
     bool ran = false;  // whether run() made the structures of the arcs
     bool unbounded = false;  // whether the last cycle had no bound
@@ -1445,28 +2005,6 @@ namespace Aleph
     static bool without_capacity(const Arc *a) noexcept
     {
       return net_detail::without_capacity(a->cap);
-    }
-
-    /// Compute the tolerances from the capacities, flows and costs.
-    void set_tolerances()
-    {
-      if constexpr (std::is_floating_point_v<Flow_Type>)
-        {
-          Flow_Type largest_flow = 0, largest_cost = 0;
-          for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
-            {
-              auto a = it.get_curr();
-              if (not without_capacity(a))
-                largest_flow = std::max(largest_flow, std::abs(a->cap));
-              if (std::isfinite(a->flow))
-                largest_flow = std::max(largest_flow, std::abs(a->flow));
-              if (std::isfinite(a->cost))
-                largest_cost = std::max(largest_cost, std::abs(a->cost));
-            }
-          const Flow_Type e = std::numeric_limits<Flow_Type>::epsilon() * 1000;
-          flow_tol = e * largest_flow;
-          cost_tol = e * largest_cost;
-        }
     }
 
     /// Throw domain_error, naming member, if run() has not made the
@@ -1551,18 +2089,110 @@ namespace Aleph
     /// Get depth.
     long depth(Node *p) const { return ninfo(p).depth; }
 
-    /// Get potential.
-    Sum potential(Node *p) const { return ninfo(p).potential; }
+    /// Get potential; that of a floating flow, rounded.
+    Sum potential(Node *p) const
+    {
+      if constexpr (floating)
+        return ninfo(p).potential.sum.hi;
+      else
+        return ninfo(p).potential;
+    }
+
+    /// Give a node of the tree, of info `child`, its potential: that of
+    /// its parent, less the cost of the arc `a` that joins them if it goes
+    /// from the parent, or plus it.
+    static void set_potential(Sum_Info & child, const Sum_Info & parent, const Arc *a) noexcept
+    {
+      child.potential = child.arc_from_parent ? parent.potential - a->cost : parent.potential + a->cost;
+    }
 
     /// Compute reduced cost of an arc.
     /// Reduced cost = c_ij - pi_i + pi_j
     /// For optimality: reduced cost >= 0 for arcs at lower bound (flow = 0)
     ///                 reduced cost <= 0 for arcs at upper bound (flow = cap)
+    /// That of a floating flow is the sum in twice the precision, rounded.
     Sum reduced_cost(Arc *a) const
     {
-      auto src = static_cast<Node *>(a->src_node);
-      auto tgt = static_cast<Node *>(a->tgt_node);
-      return Sum(a->cost) - ninfo(src).potential + ninfo(tgt).potential;
+      const auto & from = ninfo(static_cast<Node *>(a->src_node)).potential;
+      const auto & to = ninfo(static_cast<Node *>(a->tgt_node)).potential;
+      if constexpr (floating)
+        return (netcost_detail::Wide_Sum<Flow_Type>(a->cost) - from.sum + to.sum).hi;
+      else
+        return Sum(a->cost) - from + to;
+    }
+
+    /// How far the reduced cost of `a` may be from the sum of the costs
+    /// of the cycle that `a` closes with the tree: what the potentials of
+    /// its ends may be off, and the two additions of reduced_cost() (see
+    /// netcost_detail::noise_of_sum()); 0 for an integer flow.
+    Sum rounding_of(Arc *a) const
+    {
+      if constexpr (floating)
+        {
+          const auto & from = ninfo(static_cast<Node *>(a->src_node)).potential;
+          const auto & to = ninfo(static_cast<Node *>(a->tgt_node)).potential;
+          return from.noise + to.noise
+            + 2 * (netcost_detail::noise_of_sum(a->cost, from.sum.hi) + netcost_detail::noise_of_sum(to.sum.hi, Sum{0}));
+        }
+      return Sum{0};
+    }
+
+    /// The costs of the cycle that `a`, an arc out of the tree of a
+    /// floating flow, closes with it, up through `a`, and how far their
+    /// sum may be from them. They are added up in twice the precision,
+    /// from the ends of `a` up to where they meet: so the sum is that of
+    /// the cycle alone, right beside a far cost elsewhere in the tree.
+    auto cycle_cost(Arc *a) const
+    {
+      // The reduced cost is the cost of a, less what the potential of its
+      // source adds up to where the paths meet, plus that of its target
+      auto u = static_cast<Node *>(a->src_node);
+      auto v = static_cast<Node *>(a->tgt_node);
+      netcost_detail::Tree_Potential<Flow_Type> cost(a->cost);
+      while (u != v)
+        {
+          const bool from_source = depth(u) >= depth(v);
+          Node *& p = from_source ? u : v;
+          const Arc *pa = parent_arc(p);
+          assert(pa != nullptr);  // the ends of an arc are in one tree
+          cost = ninfo(p).arc_from_parent != from_source ? cost - pa->cost : cost + pa->cost;
+          p = parent(p);
+        }
+      return cost;
+    }
+
+    /// Whether the sign of `rc`, the reduced cost of the arc `a`, out of
+    /// the tree, is for sure that of the costs of the cycle that `a`
+    /// closes with the tree, taken as the numbers that they are: with a
+    /// floating flow, if `rc` is beyond what the rounding of the sums may
+    /// be (see rounding_of()); with an integer one, always. It stays out
+    /// of line: find_entering_arc() asks it a few times a round, and with
+    /// it there GCC left out of line the searches of the info of each
+    /// arc, which is 3 % more instructions.
+    [[gnu::noinline]] bool is_sure(Arc *a, const Sum & rc) const
+    {
+      if constexpr (floating)
+        return std::abs(rc) > rounding_of(a);
+      return true;
+    }
+
+    /// The cost of moving flow up through the arc `a`, out of the tree:
+    /// its reduced cost, if its sign is sure (see is_sure()). It may have
+    /// gone to zero, or to the other sign, by the rounding of the sums of
+    /// a far cost of the tree, or be a NaN, if they go beyond the type:
+    /// then it is the sum of the costs of the cycle alone, or 0 if the
+    /// rounding of that sum leaves its sign in doubt too.
+    Sum sure_cost(Arc *a) const
+    {
+      const auto rc = reduced_cost(a);
+      if constexpr (floating)
+        if (not is_sure(a, rc))
+          {
+            using Wide = netcost_detail::Wide_Sum<Flow_Type>;
+            const auto cost = cycle_cost(a);
+            return cost.sum < Wide(-cost.noise) or cost.sum > Wide(cost.noise) ? cost.sum.hi : Sum{0};
+          }
+      return rc;
     }
 
     /// Initialize data structures.
@@ -1599,7 +2229,7 @@ namespace Aleph
     /// Check if arc has partial flow (strictly between bounds).
     bool is_partial_flow(Arc *a) const
     {
-      return a->flow > flow_tol and a->flow < a->cap - flow_tol;
+      return a->flow > Flow_Type{0} and a->flow < a->cap;
     }
 
     /** Build initial spanning tree from source.
@@ -1651,17 +2281,8 @@ namespace Aleph
         oi.parent_arc = a;
         oi.depth = pi.depth + 1;
 
-        auto src = static_cast<Node *>(a->src_node);
-        if (src == p)
-          {
-            oi.arc_from_parent = true;
-            oi.potential = pi.potential - a->cost;
-          }
-        else
-          {
-            oi.arc_from_parent = false;
-            oi.potential = pi.potential + a->cost;
-          }
+        oi.arc_from_parent = static_cast<Node *>(a->src_node) == p;
+        set_potential(oi, pi, a);
 
         ainfo(a).state = Simplex_Arc_State::Tree;
         ++nodes_in_tree;
@@ -1694,7 +2315,7 @@ namespace Aleph
                   int prio;
                   if (is_partial_flow(a))
                     prio = 0;  // Highest priority
-                  else if (a->flow > flow_tol)
+                  else if (a->flow > Flow_Type{0})
                     prio = 1;  // Medium priority
                   else
                     prio = 2;  // Lowest priority
@@ -1738,15 +2359,15 @@ namespace Aleph
           if (ainfo(a).state == Simplex_Arc_State::Tree)
             continue;
 
-          if (a->flow <= flow_tol)
+          if (a->flow <= Flow_Type{0})
             ainfo(a).state = Simplex_Arc_State::Lower;
-          else if (a->flow >= a->cap - flow_tol)
+          else if (a->flow >= a->cap)
             ainfo(a).state = Simplex_Arc_State::Upper;
           else
             {
               // Partial flow arc NOT in tree - classify based on reduced cost
               auto rc = reduced_cost(a);
-              ainfo(a).state = (rc < -cost_tol) ?
+              ainfo(a).state = (rc < Sum{0}) ?
                   Simplex_Arc_State::Upper : Simplex_Arc_State::Lower;
             }
         }
@@ -1766,12 +2387,16 @@ namespace Aleph
         This is essential for finding all negative cycles, including those
         that require reversing flow through arcs with flow > 0.
 
-        @return Entering arc, or nullptr if optimal.
+        With a floating flow, a violation counts if the sign of its
+        reduced cost is sure (see is_sure()): find_hidden_arc() tells the
+        others.
+
+        @return Entering arc, or nullptr if no reduced cost shows one.
     */
     Arc *find_entering_arc()
     {
       Arc *best = nullptr;
-      Sum best_violation = cost_tol;  // Threshold to avoid tiny violations
+      Sum best_violation{0};
       bool best_is_increase = true;
 
       for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
@@ -1786,11 +2411,11 @@ namespace Aleph
             continue;
 
           const auto rc = reduced_cost(a);
-          const bool can_increase = (a->flow < a->cap - flow_tol);
-          const bool can_decrease = (a->flow > flow_tol);
+          const bool can_increase = (a->flow < a->cap);
+          const bool can_decrease = (a->flow > Flow_Type{0});
 
           // Check FORWARD direction: increase flow (rc < 0 is good)
-          if (can_increase and rc < -best_violation)
+          if (can_increase and rc < -best_violation and is_sure(a, rc))
             {
               best_violation = -rc;
               best = a;
@@ -1799,7 +2424,7 @@ namespace Aleph
 
           // Check BACKWARD direction: decrease flow (rc > 0 is good)
           // This is equivalent to using the "reverse arc" in residual network
-          if (can_decrease and rc > best_violation)
+          if (can_decrease and rc > best_violation and is_sure(a, rc))
             {
               best_violation = rc;
               best = a;
@@ -1815,6 +2440,31 @@ namespace Aleph
         }
 
       return best;
+    }
+
+    /// Find an entering arc that its reduced cost does not show, in a
+    /// floating flow: the first one whose sure_cost() tells an
+    /// improvement. It sets the state of the arc by its direction. run()
+    /// calls it only when find_entering_arc() gives none: an optimal tree
+    /// goes through it once, and the other pivots do not pay for it.
+    /// @return The arc, or nullptr if the flow is optimal.
+    [[gnu::noinline, gnu::cold]] Arc *find_hidden_arc()
+    {
+      for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+        {
+          auto a = it.get_curr_ne();
+          auto & ai = ainfo(a);
+          if (ai.state == Simplex_Arc_State::Tree or ai.skip)
+            continue;
+
+          const auto cost = sure_cost(a);
+          const bool up = cost < 0 and a->flow < a->cap;
+          if (not up and not (cost > 0 and a->flow > 0))
+            continue;
+          ai.state = up ? Simplex_Arc_State::Lower : Simplex_Arc_State::Upper;
+          return a;
+        }
+      return nullptr;
     }
 
     /** Find the lowest common ancestor of two nodes.
@@ -2140,10 +2790,7 @@ namespace Aleph
 
       auto &out_info = ninfo(out_subtree);
       sub_info.depth = out_info.depth + 1;
-      if (sub_info.arc_from_parent)
-        sub_info.potential = out_info.potential - entering->cost;
-      else
-        sub_info.potential = out_info.potential + entering->cost;
+      set_potential(sub_info, out_info, entering);
 
       while (not queue.is_empty())
         {
@@ -2163,12 +2810,7 @@ namespace Aleph
               auto &ci = ninfo(child);
               ci.depth = curr_info.depth + 1;
 
-              Arc *pa = parent_arc(child);
-              if (ci.arc_from_parent)
-                ci.potential = curr_info.potential - pa->cost;
-              else
-                ci.potential = curr_info.potential + pa->cost;
-
+              set_potential(ci, curr_info, parent_arc(child));
               queue.put(child);
             }
         }
@@ -2213,30 +2855,24 @@ namespace Aleph
       return Flow_Type{0};
     }
 
-    /** Check if arc flow is at lower bound, 0.
-
-        With a floating flow, within the tolerance of the flows of the last
-        run(); exactly before it.
+    /** Check if arc flow is at lower bound, 0, exactly.
 
         @param[in] a Arc to check.
         @return true if flow equals lower bound.
     */
     [[nodiscard]] bool is_at_lower_bound(Arc *a) const
     {
-      return std::abs(a->flow) <= flow_tol;
+      return a->flow == Flow_Type{0};
     }
 
-    /** Check if arc flow is at upper bound (capacity).
-
-        With a floating flow, within the tolerance of the flows of the last
-        run(); exactly before it.
+    /** Check if arc flow is at upper bound (capacity), exactly.
 
         @param[in] a Arc to check.
         @return true if flow equals capacity.
     */
     [[nodiscard]] bool is_at_upper_bound(Arc *a) const
     {
-      return std::abs(a->flow - a->cap) <= flow_tol;
+      return a->flow == a->cap;
     }
 
     /** Get residual capacity (room to increase flow).
@@ -2270,9 +2906,8 @@ namespace Aleph
         Computes minimum cost flow. It optimizes the cost of the flow that
         the network has, as one of Ford-Fulkerson, keeping its value.
 
-        With a floating flow, its comparisons are within tolerances
-        relative to the data: 1000 epsilons of the largest capacity or flow,
-        and of the largest cost; and the residues of rounding that the
+        With a floating flow, its comparisons are by the numbers that they
+        compare (see the class); and the residues of rounding that the
         pivots leave, as the arc that leaves the tree takes its bound
         exactly, go back at the end, as those of the maximum flows (see
         net_detail::return_dust()), also before the exception of an
@@ -2302,7 +2937,6 @@ namespace Aleph
       stats.reset();
       auto total_start = std::chrono::high_resolution_clock::now();
 
-      set_tolerances();
       init_structures();
       build_spanning_tree();
       ran = true;
@@ -2332,6 +2966,9 @@ namespace Aleph
       while (num_pivots < max_pivots and failed_attempts < max_failures)
         {
           Arc *entering = find_entering_arc();
+          if constexpr (floating)
+            if (entering == nullptr)
+              entering = find_hidden_arc();
 
           if (entering == nullptr)
             {
@@ -2358,7 +2995,7 @@ namespace Aleph
 
           if (success)
             {
-              if (delta <= flow_tol)  // zero, for an integer flow
+              if (delta <= Flow_Type{0})
                 ++stats.degenerate_pivots;
 
               pivot_tree(entering, leaving, leaving_goes_lower);
@@ -2450,7 +3087,7 @@ namespace Aleph
       auto count_forced = [&](const Flow_Type & delta)
         {
           ++forced_pivots;
-          if (delta <= flow_tol)  // zero, for an integer flow
+          if (delta <= Flow_Type{0})
             ++stats.degenerate_pivots;
         };
 
@@ -2509,9 +3146,9 @@ namespace Aleph
                   else
                     {
                       // Cannot add this arc - restore to appropriate bound
-                      if (a->flow <= flow_tol)
+                      if (a->flow <= Flow_Type{0})
                         ainfo(a).state = Simplex_Arc_State::Lower;
-                      else if (a->flow >= a->cap - flow_tol)
+                      else if (a->flow >= a->cap)
                         ainfo(a).state = Simplex_Arc_State::Upper;
                       else
                         ainfo(a).state = Simplex_Arc_State::Lower;  // Should not happen
@@ -2564,7 +3201,9 @@ namespace Aleph
     /** Verify that tree arcs have zero reduced cost.
 
         In a valid basic solution, all tree arcs must have reduced cost = 0.
-        This is a consistency check for the potential values.
+        This is a consistency check for the potential values. With a
+        floating flow, it is zero within what the rounding of the
+        potentials of the ends of the arc may be (see rounding_of()).
 
         @return true if all tree arcs have rc=0, false otherwise.
     */
@@ -2577,8 +3216,10 @@ namespace Aleph
           if (ainfo(a).state != Simplex_Arc_State::Tree)
             continue;
 
-          auto rc = reduced_cost(a);
-          if (std::abs(rc) > 100 * cost_tol)  // Allow small tolerance
+          // That of a potential beyond the type, a NaN, is not zero
+          const auto rc = reduced_cost(a);
+          const auto off = rounding_of(a);
+          if (not (-off <= rc and rc <= off))
             return false;
         }
       return true;
@@ -2639,12 +3280,14 @@ namespace Aleph
         {
           auto a = it.get_curr();
           auto state = ainfo(a).state;
-          auto rc = reduced_cost(a);
+          if (state == Simplex_Arc_State::Tree)
+            continue;
+          auto rc = sure_cost(a);
 
           if (state == Simplex_Arc_State::Lower)
             {
               // Lower: flow=0, can increase. Optimal if rc >= 0
-              if (rc < -cost_tol and a->flow < a->cap - flow_tol)
+              if (rc < Sum{0} and a->flow < a->cap)
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Lower arc with rc=" << rc
@@ -2655,7 +3298,7 @@ namespace Aleph
           else if (state == Simplex_Arc_State::Upper)
             {
               // Upper: flow=cap, can decrease. Optimal if rc <= 0
-              if (rc > cost_tol and a->flow > flow_tol)
+              if (rc > Sum{0} and a->flow > Flow_Type{0})
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Upper arc with rc=" << rc
@@ -2757,5 +3400,40 @@ namespace Aleph
   };
 
 } // end namespace Aleph
+
+/** The limits of a sum in twice the precision, those of its rounded
+    part, for Bellman_Ford: the largest number of its type, which it
+    takes as no distance, and infinity, as a sum that is not finite is
+    one of that type alone.
+
+    @tparam F Floating type of the costs.
+*/
+template <typename F>
+struct std::numeric_limits<Aleph::netcost_detail::Wide_Sum<F>>
+{
+  /// It is a specialization.
+  static constexpr bool is_specialized = true;
+
+  /// As F, it has an infinity.
+  static constexpr bool has_infinity = std::numeric_limits<F>::has_infinity;
+
+  /// The largest number of F, as a sum.
+  static constexpr Aleph::netcost_detail::Wide_Sum<F> max() noexcept
+  {
+    return Aleph::netcost_detail::Wide_Sum<F>(std::numeric_limits<F>::max());
+  }
+
+  /// The least number of F, as a sum.
+  static constexpr Aleph::netcost_detail::Wide_Sum<F> lowest() noexcept
+  {
+    return Aleph::netcost_detail::Wide_Sum<F>(std::numeric_limits<F>::lowest());
+  }
+
+  /// The sum that is infinite.
+  static constexpr Aleph::netcost_detail::Wide_Sum<F> infinity() noexcept
+  {
+    return Aleph::netcost_detail::Wide_Sum<F>(std::numeric_limits<F>::infinity());
+  }
+};
 
 # endif // TPL_NETCOST_H

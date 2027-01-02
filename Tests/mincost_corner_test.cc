@@ -926,6 +926,52 @@ TEST(MinCostCornersWide, APotentialBeyondTheTypeThrows)
   }
 }
 
+namespace
+{
+  // Two networks with costs of a quarter of the largest number of F
+  template <typename F>
+  void paths_beside_the_largest_number()
+  {
+    constexpr F quarter = std::numeric_limits<F>::max() / 4;
+    {
+      // once the arc from s to v is full, v is at -3 quarters and u at 3:
+      // their difference, 6, is beyond the type, and not the reduced cost
+      // of the arc between them, 2
+      Cost_Net<F> net;
+      auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, v, 1, -3 * quarter);
+      net.insert_arc(s, u, 1, 3 * quarter);
+      net.insert_arc(u, v, 1, -4 * quarter);
+      net.insert_arc(v, t, 2, 0);
+      const auto [flow, cost] = successive_shortest_paths(net);
+      EXPECT_EQ(flow, 2);
+      EXPECT_EQ(cost, -4 * quarter);
+    }
+    {
+      // a node at 6 quarters is beyond the type, though no path goes on
+      // from it to the sink
+      Cost_Net<F> net;
+      auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), t = net.insert_node();
+      net.insert_arc(s, a, 1, 3 * quarter);
+      net.insert_arc(a, b, 1, 3 * quarter);
+      net.insert_arc(b, t, 0, 0);
+      EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
+      EXPECT_TRUE(without_flow(net));
+    }
+  }
+}
+
+// Beside the largest number of the type, a reduced cost that fits is
+// taken, though the difference of its potentials does not, and the
+// distance of a node that does not fit throws, though the sink is not
+// reached; with an integer flow, and with a floating one
+TEST(MinCostCornersWide, TheReducedCostsAndTheDistancesBesideTheLargestNumber)
+{
+  paths_beside_the_largest_number<long long>();
+  paths_beside_the_largest_number<double>();
+  paths_beside_the_largest_number<long double>();
+}
+
 // An arc of cost LLONG_MIN: alone, its flow costs that, and its reduced
 // cost, LLONG_MIN + 0 - LLONG_MIN, does not overflow on the way; with a
 // flow of the entry, its residual, of cost -LLONG_MIN, overflowed; and in
@@ -1152,6 +1198,50 @@ TEST(MinCostCornersWide, TheLargestIntIsACost)
 }
 
 // The public helpers of the successive shortest paths read an
+namespace
+{
+  // What ssp_init_potentials() says of a network of `nodes` nodes, with a
+  // loop of cost `loop` at the first one if `looped`
+  template <typename F>
+  bool has_no_negative_cycle(const size_t nodes, const bool looped = false, const F loop = 0)
+  {
+    using Net = Cost_Net<F>;
+    Net net;
+    for (size_t i = 0; i < nodes; ++i)
+      net.insert_node();
+    if (looped)
+      net.insert_arc(net.get_first_node(), net.get_first_node(), 1, loop);
+    Array<SSP_Node_Info<F>> info(nodes, SSP_Node_Info<F>{});
+    size_t i = 0;
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      NODE_COOKIE(it.get_curr_ne()) = &info(i++);
+    return ssp_init_potentials(net, nullptr);
+  }
+
+  template <typename F>
+  void expect_the_smallest_networks_are_told()
+  {
+    for (const size_t nodes : {0u, 1u, 2u})
+      EXPECT_TRUE(has_no_negative_cycle<F>(nodes)) << nodes;
+    for (const size_t nodes : {1u, 2u})
+      {
+        EXPECT_TRUE(has_no_negative_cycle<F>(nodes, true, 1)) << nodes;
+        EXPECT_TRUE(has_no_negative_cycle<F>(nodes, true, 0)) << nodes;
+        EXPECT_FALSE(has_no_negative_cycle<F>(nodes, true, -1)) << nodes;
+      }
+  }
+}
+
+// The passes of Bellman-Ford are as many as the nodes: without nodes
+// there is none, and no cycle either; with one, a loop is a cycle
+TEST(MinCostCornersWide, TheSmallestNetworksHaveANegativeCycleOnlyWithALoopBelowZero)
+{
+  expect_the_smallest_networks_are_told<int>();
+  expect_the_smallest_networks_are_told<long long>();
+  expect_the_smallest_networks_are_told<double>();
+  expect_the_smallest_networks_are_told<long double>();
+}
+
 // SSP_Node_Info in the cookie of each node: one without it, as in a new
 // network, or after successive_shortest_paths(), which clears them, is a
 // domain_error, where it read a null pointer

@@ -50,7 +50,9 @@
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
 #include <tpl_maxflow.H>
+#include <tpl_mincost.H>
 #include <tpl_net.H>
+#include <tpl_netcost.H>
 #if defined(_MSC_VER) && !defined(__clang__)
 #  pragma warning(pop)
 #else
@@ -83,6 +85,41 @@ TEST(FloatFlowTest, AFloatFlowStillWorksWhileDeprecated)
       EXPECT_EQ(value, 3.5f) << "algorithm " << algo;
       EXPECT_TRUE(net.check_network()) << "algorithm " << algo;
     }
+}
+
+// A float flow of minimum cost compares by its own numbers, as a double
+// one: within the tolerances of the largest cost, an arc of cost 500 hid
+// from the algorithms the costs -1 and -2 of two others, on a network of
+// 100 nodes
+TEST(FloatFlowTest, AFarCostDoesNotHideTheCheapestArcOfAFloatFlow)
+{
+  using Cost_Net = Net_Cost_Graph<Net_Cost_Node<Empty_Class>, Net_Cost_Arc<Empty_Class, float>>;
+  for (const float far : {500.0f, 1e6f, 1e9f})
+    for (int algo = 0; algo < 4; ++algo)
+      {
+        Cost_Net net;
+        auto last = net.insert_node();
+        for (int i = 0; i < 98; ++i)
+          {
+            auto next = net.insert_node();
+            net.insert_arc(last, next, 1.0f, 0.0f);
+            last = next;
+          }
+        auto sink = net.insert_node();
+        net.insert_arc(last, sink, 1.0f, -1.0f);
+        net.insert_arc(last, sink, 1.0f, -2.0f);
+        net.insert_arc(last, sink, 1.0f, far);
+        if (algo == 0)
+          max_flow_min_cost_by_cycle_canceling(net);
+        else if (algo == 1)
+          max_flow_min_cost_by_cycle_canceling<Cost_Net, Edmonds_Karp_Maximum_Flow>(net);
+        else if (algo == 2)
+          max_flow_min_cost_by_network_simplex(net);
+        else
+          successive_shortest_paths(net);
+        EXPECT_EQ(net.flow_value(), 1.0f) << "algorithm " << algo << ", a cost of " << far;
+        EXPECT_EQ(net.flow_cost(), -2.0f) << "algorithm " << algo << ", a cost of " << far;
+      }
 }
 
 int main(int argc, char **argv)
