@@ -712,9 +712,9 @@ namespace Aleph
         A cost below least_cost_with_margin in absolute value, zero too,
         has the margin of that number: 4 epsilons of a smaller one are
         not exact, or are zero, and the margins of the costs of a cycle
-        did not add up above what the cycle was below zero. A cost whose
-        margin is not finite, or goes beyond the type with it, has none:
-        it is the cost alone, or infinity.
+        did not add up above what the cycle was below zero. A cost that
+        goes beyond the type with its margin, as the largest number, has
+        none, and neither has one that is not finite: it is the cost alone.
 
         @param[in] c The cost.
         @return c with its margin, in twice the precision.
@@ -723,7 +723,8 @@ namespace Aleph
     Wide_Sum<F> cost_with_margin(const F & c) noexcept
     {
       const F margin = cost_margin<F> * std::max(std::abs(c), least_cost_with_margin<F>);
-      return std::isfinite(margin) ? Wide_Sum<F>(c) + Wide_Sum<F>(margin) : Wide_Sum<F>(c);
+      const Wide_Sum<F> sum = Wide_Sum<F>(c) + Wide_Sum<F>(margin);
+      return std::isfinite(sum.hi) ? sum : Wide_Sum<F>(c);
     }
 
     /** The potential of a node of the tree of the network simplex, for a
@@ -1299,10 +1300,11 @@ namespace Aleph
                               return;
 
                             // What the mirror had before the push is
-                            // taken a rounding below: the sum rounded it
+                            // taken a rounding below: the sum rounded it.
+                            // One with no bound had none before either
                             auto mirror = a->img;
                             const F left = net_detail::residual_room(mirror);
-                            const F before = left - slack - least_push(left);
+                            const F before = std::isfinite(left) ? left - slack - least_push(left) : left;
                             const bool way = left > level and has_flow_that_rounds(rnet, std::max(level, before), left);
                             mirror->waits = way or left <= dust;
                             open_arc_below(mirror, level);
@@ -1917,7 +1919,9 @@ namespace Aleph
       the sum of the costs of the cycle that it closes with the tree; and
       the arc enters the tree if that sum is of the sign that lowers the
       cost, beyond what the rounding of the sums may be (see
-      netcost_detail::sum_noise). The costs are taken as the numbers that
+      netcost_detail::sum_noise); where the costs of the tree leave its
+      sign in doubt, the costs of the cycle alone are added up. The costs
+      are taken as the numbers that
       they are, as those of an integer flow: two penalty arcs of the
       tree, without flow, do not hide an improvement among the nodes that
       they reach. So a cycle whose costs add up to zero in tenths, as
@@ -1929,10 +1933,9 @@ namespace Aleph
       @note The limits of a floating flow. An improvement is not taken if
       it is within what the rounding of the sums in twice the precision
       may be: 4 squares of an epsilon, 2e-31 for a double, of each sum of
-      the costs of the tree down to the ends of its arc; and where those
-      sums leave its sign in doubt, of each sum of the costs of the cycle
-      that the arc closes with the tree. Below a cost of 1e16 in the
-      tree, each arc adds some 2e-15 to what an improvement must be
+      the costs of the cycle that its arc closes with the tree, whatever
+      the other costs of the tree are. In a cycle with a cost of 1e16,
+      each arc adds some 2e-15 to what an improvement must be
       beyond. A flow of a far larger magnitude through an arc rounds the
       small flows that share its cycle, as a floating number does. An
       integer flow compares exactly.
@@ -2134,53 +2137,62 @@ namespace Aleph
       return Sum{0};
     }
 
-    /** Whether the reduced cost `rc` of the arc `a`, out of the tree and
-        not zero, is an improvement: moving flow around the cycle that `a`
-        closes with the tree, up through `a` if `rc` is below zero and
-        down else, lowers the cost.
+    /// The costs of the cycle that `a`, an arc out of the tree of a
+    /// floating flow, closes with it, up through `a`, and how far their
+    /// sum may be from them. They are added up in twice the precision,
+    /// from the ends of `a` up to where they meet: so the sum is that of
+    /// the cycle alone, right beside a far cost elsewhere in the tree.
+    auto cycle_cost(Arc *a) const
+    {
+      // The reduced cost is the cost of a, less what the potential of its
+      // source adds up to where the paths meet, plus that of its target
+      auto u = static_cast<Node *>(a->src_node);
+      auto v = static_cast<Node *>(a->tgt_node);
+      netcost_detail::Tree_Potential<Flow_Type> cost(a->cost);
+      while (u != v)
+        {
+          const bool from_source = depth(u) >= depth(v);
+          Node *& p = from_source ? u : v;
+          const Arc *pa = parent_arc(p);
+          assert(pa != nullptr);  // the ends of an arc are in one tree
+          cost = ninfo(p).arc_from_parent != from_source ? cost - pa->cost : cost + pa->cost;
+          p = parent(p);
+        }
+      return cost;
+    }
 
-        With an integer flow, it is. With a floating one, the costs of
-        that cycle, taken as the numbers that they are, must add up to a
-        number of the sign of `rc`. When `rc` is beyond what the rounding
-        of the sums may be (see rounding_of()), they do. Else the costs of
-        the cycle are added up in twice the precision, from the ends of
-        `a` up to where they meet, and their sum must be of that sign
-        beyond what its own rounding may be: so the sum is that of the
-        cycle alone, right beside a far cost elsewhere in the tree.
-
-        @param[in] a An arc out of the tree.
-        @param[in] rc Its reduced cost, which is not zero.
-        @return Whether it is an improvement.
-    */
-    bool is_improvement(Arc *a, const Sum & rc) const
+    /// Whether the sign of `rc`, the reduced cost of the arc `a`, out of
+    /// the tree, is for sure that of the costs of the cycle that `a`
+    /// closes with the tree, taken as the numbers that they are: with a
+    /// floating flow, if `rc` is beyond what the rounding of the sums may
+    /// be (see rounding_of()); with an integer one, always. It stays out
+    /// of line: find_entering_arc() asks it a few times a round, and with
+    /// it there GCC left out of line the searches of the info of each
+    /// arc, which is 3 % more instructions.
+    [[gnu::noinline]] bool is_sure(Arc *a, const Sum & rc) const
     {
       if constexpr (floating)
-        {
-          using Wide = netcost_detail::Wide_Sum<Flow_Type>;
-          if (std::abs(rc) > rounding_of(a))
-            return true;
-
-          // The reduced cost is the cost of a, less what the potential
-          // of its source adds up to where the paths meet, plus that of
-          // its target
-          auto u = static_cast<Node *>(a->src_node);
-          auto v = static_cast<Node *>(a->tgt_node);
-          Wide cost(a->cost);
-          Flow_Type noise = 0;
-          while (u != v)
-            {
-              const bool from_source = depth(u) >= depth(v);
-              Node *& p = from_source ? u : v;
-              const Arc *pa = parent_arc(p);
-              assert(pa != nullptr);  // the ends of an arc are in one tree
-              const Flow_Type c = ninfo(p).arc_from_parent != from_source ? -pa->cost : pa->cost;
-              noise += netcost_detail::noise_of_sum(cost.hi, c);
-              cost += Wide(c);
-              p = parent(p);
-            }
-          return rc < 0 ? cost < Wide(-noise) : cost > Wide(noise);
-        }
+        return std::abs(rc) > rounding_of(a);
       return true;
+    }
+
+    /// The cost of moving flow up through the arc `a`, out of the tree:
+    /// its reduced cost, if its sign is sure (see is_sure()). It may have
+    /// gone to zero, or to the other sign, by the rounding of the sums of
+    /// a far cost of the tree, or be a NaN, if they go beyond the type:
+    /// then it is the sum of the costs of the cycle alone, or 0 if the
+    /// rounding of that sum leaves its sign in doubt too.
+    Sum sure_cost(Arc *a) const
+    {
+      const auto rc = reduced_cost(a);
+      if constexpr (floating)
+        if (not is_sure(a, rc))
+          {
+            using Wide = netcost_detail::Wide_Sum<Flow_Type>;
+            const auto cost = cycle_cost(a);
+            return cost.sum < Wide(-cost.noise) or cost.sum > Wide(cost.noise) ? cost.sum.hi : Sum{0};
+          }
+      return rc;
     }
 
     /// Initialize data structures.
@@ -2375,11 +2387,11 @@ namespace Aleph
         This is essential for finding all negative cycles, including those
         that require reversing flow through arcs with flow > 0.
 
-        With a floating flow, a violation counts if it is beyond what the
-        rounding of the costs of the cycle of its arc may be (see
-        is_improvement()).
+        With a floating flow, a violation counts if the sign of its
+        reduced cost is sure (see is_sure()): find_hidden_arc() tells the
+        others.
 
-        @return Entering arc, or nullptr if optimal.
+        @return Entering arc, or nullptr if no reduced cost shows one.
     */
     Arc *find_entering_arc()
     {
@@ -2403,7 +2415,7 @@ namespace Aleph
           const bool can_decrease = (a->flow > Flow_Type{0});
 
           // Check FORWARD direction: increase flow (rc < 0 is good)
-          if (can_increase and rc < -best_violation and is_improvement(a, rc))
+          if (can_increase and rc < -best_violation and is_sure(a, rc))
             {
               best_violation = -rc;
               best = a;
@@ -2412,7 +2424,7 @@ namespace Aleph
 
           // Check BACKWARD direction: decrease flow (rc > 0 is good)
           // This is equivalent to using the "reverse arc" in residual network
-          if (can_decrease and rc > best_violation and is_improvement(a, rc))
+          if (can_decrease and rc > best_violation and is_sure(a, rc))
             {
               best_violation = rc;
               best = a;
@@ -2428,6 +2440,31 @@ namespace Aleph
         }
 
       return best;
+    }
+
+    /// Find an entering arc that its reduced cost does not show, in a
+    /// floating flow: the first one whose sure_cost() tells an
+    /// improvement. It sets the state of the arc by its direction. run()
+    /// calls it only when find_entering_arc() gives none: an optimal tree
+    /// goes through it once, and the other pivots do not pay for it.
+    /// @return The arc, or nullptr if the flow is optimal.
+    [[gnu::noinline, gnu::cold]] Arc *find_hidden_arc()
+    {
+      for (typename Net::Arc_Iterator it(net); it.has_curr(); it.next_ne())
+        {
+          auto a = it.get_curr_ne();
+          auto & ai = ainfo(a);
+          if (ai.state == Simplex_Arc_State::Tree or ai.skip)
+            continue;
+
+          const auto cost = sure_cost(a);
+          const bool up = cost < 0 and a->flow < a->cap;
+          if (not up and not (cost > 0 and a->flow > 0))
+            continue;
+          ai.state = up ? Simplex_Arc_State::Lower : Simplex_Arc_State::Upper;
+          return a;
+        }
+      return nullptr;
     }
 
     /** Find the lowest common ancestor of two nodes.
@@ -2929,6 +2966,9 @@ namespace Aleph
       while (num_pivots < max_pivots and failed_attempts < max_failures)
         {
           Arc *entering = find_entering_arc();
+          if constexpr (floating)
+            if (entering == nullptr)
+              entering = find_hidden_arc();
 
           if (entering == nullptr)
             {
@@ -3176,7 +3216,10 @@ namespace Aleph
           if (ainfo(a).state != Simplex_Arc_State::Tree)
             continue;
 
-          if (std::abs(reduced_cost(a)) > rounding_of(a))
+          // That of a potential beyond the type, a NaN, is not zero
+          const auto rc = reduced_cost(a);
+          const auto off = rounding_of(a);
+          if (not (-off <= rc and rc <= off))
             return false;
         }
       return true;
@@ -3237,12 +3280,14 @@ namespace Aleph
         {
           auto a = it.get_curr();
           auto state = ainfo(a).state;
-          auto rc = reduced_cost(a);
+          if (state == Simplex_Arc_State::Tree)
+            continue;
+          auto rc = sure_cost(a);
 
           if (state == Simplex_Arc_State::Lower)
             {
               // Lower: flow=0, can increase. Optimal if rc >= 0
-              if (rc < Sum{0} and a->flow < a->cap and is_improvement(a, rc))
+              if (rc < Sum{0} and a->flow < a->cap)
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Lower arc with rc=" << rc
@@ -3253,7 +3298,7 @@ namespace Aleph
           else if (state == Simplex_Arc_State::Upper)
             {
               // Upper: flow=cap, can decrease. Optimal if rc <= 0
-              if (rc > Sum{0} and a->flow > Flow_Type{0} and is_improvement(a, rc))
+              if (rc > Sum{0} and a->flow > Flow_Type{0})
                 {
                   ++violations;
                   std::cout << "  VIOLATION: Upper arc with rc=" << rc

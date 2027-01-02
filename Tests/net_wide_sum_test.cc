@@ -275,7 +275,11 @@ TEST(CostWithMargin, TheMarginIsFourEpsilonsOfTheCost)
 
   EXPECT_TRUE(cost_with_margin(inf) == Wide(inf));
   EXPECT_TRUE(cost_with_margin(-inf) == Wide(-inf));
-  EXPECT_TRUE(cost_with_margin(largest) == Wide(inf));  // with its margin it does not fit
+  // one that does not fit with its margin goes without it
+  EXPECT_TRUE(cost_with_margin(largest) == Wide(largest));
+  EXPECT_TRUE(cost_with_margin(std::nextafter(largest, 0.0)) == Wide(std::nextafter(largest, 0.0)));
+  constexpr double fits = largest * (1 - 8 * eps);
+  EXPECT_TRUE(cost_with_margin(fits) - Wide(fits) == Wide(4 * eps * fits));
   EXPECT_TRUE(cost_with_margin(-largest) - Wide(-largest) == Wide(4 * eps * largest));
   const Wide not_a_number = cost_with_margin(std::numeric_limits<double>::quiet_NaN());
   EXPECT_TRUE(std::isnan(not_a_number.hi));
@@ -764,6 +768,24 @@ TEST(CancelOrClose, APushOpensAMirrorToACycleOfLargerFlows)
   EXPECT_EQ(after_a_push(0.5, 0x1p51, 2), of_6);
   EXPECT_EQ(after_a_push(0.5, 0x3p51, 2), of_6);
   EXPECT_EQ(after_a_push(0.5, std::nextafter(0x3p51, inf), 2), no_search_above);
+}
+
+// The mirror of an arc with no bound has no bound before the push either:
+// it opens the way of no cycle. A push of 4 along the mirrors of the
+// triangle, beside a flow that rounds 1: that of a -> b, whose capacity
+// is infinity, asked for a search of all the flows again. The others had
+// 8 left, which no flow rounds
+TEST(CancelOrClose, APushAgainstAnArcWithNoBoundOpensNoWay)
+{
+  for (const double cap : {12.0, inf})
+    {
+      Triangle t({cap, 4, 1}, {12, 4, 1}, {12, 4, 1});
+      create_residual_arc(t.rnet, t.a, t.b, 0x1p60, 0x1p50, 1.0);
+      EXPECT_EQ(cancel_or_close(t.rnet, t.backward(), 0.5), Cycle_Fate::Cancelled) << cap;
+      EXPECT_EQ(t.ab->flow, 0) << cap;
+      EXPECT_EQ(waiting_of(t), "010101") << cap;  // the arcs of the cycle have nothing left
+      EXPECT_EQ(raised_by_the_last, 0) << cap;
+    }
 }
 
 // And through an arc whose flow the push takes among those that the

@@ -620,6 +620,151 @@ TEST(FarMagnitudeThresholds, TheSimplexAddsUpTheCycleAloneWhereTheTreeLeavesItsS
         Deep_Fork cheaper(half, in_the_path ? 0x1p-10 : -0x1p-10, in_the_path);
         Network_Simplex<Net>(cheaper.net).run();
         EXPECT_TRUE(in_the_path ? cheaper.is_in_the_path() : cheaper.is_in_direct());
+
+        // And 2^-10 less where the flow is not: the reduced cost may say
+        // that it is no improvement, and the flow goes there
+        Deep_Fork dearer(half, in_the_path ? -0x1p-10 : 0x1p-10, in_the_path);
+        Network_Simplex<Net>(dearer.net).run();
+        EXPECT_TRUE(in_the_path ? dearer.is_in_direct() : dearer.is_in_the_path());
+      }
+}
+
+// The check of the tree tells a cost that changed after the run, above
+// what it was or below it, by a place of it: the potentials are no
+// longer those of the costs
+TEST(FarMagnitudeThresholds, TheCheckOfTheTreeTellsACostThatChangedUpOrDown)
+{
+  for (const double to : {0.0, 1.0})
+    {
+      Net net;
+      auto s = net.insert_node(), t = net.insert_node();
+      auto arc = net.insert_arc(s, t, 1.0, 0.3);
+      arc->flow = 1;
+      Network_Simplex<Net> simplex(net);
+      simplex.run();
+      EXPECT_TRUE(simplex.verify_tree_reduced_costs());
+      arc->cost = std::nextafter(0.3, to);
+      EXPECT_FALSE(simplex.verify_tree_reduced_costs()) << to;
+    }
+}
+
+// An improvement that the reduced cost of its arc does not show: the
+// costs of the tree round it to zero, or to a NaN. Of two parallel arcs
+// at the end of a chain of four arcs of a far cost and one of 2, the
+// flow goes to the cheaper one, by a unit of the last place of 1, or by
+// 9; from the other one, which is full, or from both, half full
+TEST(FarMagnitudeThresholds, TheSimplexTakesAnImprovementThatItsReducedCostDoesNotShow)
+{
+  constexpr double largest = std::numeric_limits<double>::max();
+  for (const double far : {1.0, 0x1p52, 0x1p80, 1e35, 1e300, 0.75 * largest, -0.75 * largest})
+    for (const double dear_cost : {1 + eps, 10.0})
+      for (const double in_the_cheap : {0.0, 0.5})
+        for (const bool cheap_first : {false, true})
+          {
+            SCOPED_TRACE(testing::Message() << far << ", " << dear_cost << ", " << in_the_cheap << ", " << cheap_first);
+            Net net;
+            auto p = net.insert_node();
+            for (size_t i = 0; i < 5; ++i)
+              {
+                auto q = net.insert_node();
+                net.insert_arc(p, q, 1.0, i == 4 ? 2 : far)->flow = 1;
+                p = q;
+              }
+            auto t = net.insert_node();
+            auto cheap = cheap_first ? net.insert_arc(p, t, 1.0, 1.0) : nullptr;
+            auto dear = net.insert_arc(p, t, 1.0, dear_cost);
+            if (not cheap_first)
+              cheap = net.insert_arc(p, t, 1.0, 1.0);
+            cheap->flow = in_the_cheap;
+            dear->flow = 1 - in_the_cheap;
+
+            Network_Simplex<Net> simplex(net);
+            simplex.run();
+            EXPECT_EQ(cheap->flow, 1);
+            EXPECT_EQ(dear->flow, 0);
+            EXPECT_TRUE(simplex.verify_tree_integrity());
+            // potentials beyond the type are not those of a tree
+            EXPECT_EQ(simplex.verify_tree_reduced_costs(), std::abs(far) < 1e305);
+          }
+}
+
+// Below far costs, whatever they are, the simplex gives the least cost
+// of the other arcs. Two networks of a few nodes, with small costs in
+// quarters, some below zero, and cycles, hang from the source and go to
+// the sink through arcs of far costs, or hang from one without flow:
+// each far arc is a bridge, in no cycle, so that the cost of the others
+// is that of the same network with bridges of cost zero, in integers
+TEST(FarMagnitudeRandom, BelowFarBridgesTheSimplexGivesTheCostOfTheNetworkWithoutThem)
+{
+  using Exact = Cost_Net<long long>;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr std::pair<double, double> fars[] = {{0x1p52, 0x1p52}, {1e30, 1e14 / 3}, {1e35, 1e19 / 3},
+                                                {-1e35, 1e19 / 3}, {1e200, -1e180 / 3}, {0.75 * largest, 0.75 * largest}};
+  std::mt19937_64 rng(2027);
+  auto upto = [&rng](const int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+  for (const auto & [first, second] : fars)
+    for (int trial = 0; trial < 150; ++trial)
+      {
+        SCOPED_TRACE(testing::Message() << first << ", " << second << ", network " << trial);
+        Net net;
+        Exact exact;
+        Array<Net::Node *> nodes;
+        Array<Exact::Node *> exact_nodes;
+        auto new_node = [&]
+          {
+            nodes.append(net.insert_node());
+            exact_nodes.append(exact.insert_node());
+            return nodes.size() - 1;
+          };
+        Array<std::pair<Net::Arc *, Exact::Arc *>> arcs;  // those of small costs
+        auto bridge = [&](const size_t p, const size_t q, const int cap, const double cost)
+          {
+            net.insert_arc(nodes(p), nodes(q), cap, cost);
+            exact.insert_arc(exact_nodes(p), exact_nodes(q), cap, 0LL);
+          };
+        // a network of 4 to 7 nodes, from its first one to its last one
+        auto small_network = [&]
+          {
+            const int n = 4 + upto(4);
+            const size_t base = nodes.size();
+            for (int i = 0; i < n; ++i)
+              new_node();
+            auto insert = [&](const int p, const int q, const int quarters)
+              {
+                const int cap = 1 + upto(4);
+                arcs.append(std::make_pair(net.insert_arc(nodes(base + p), nodes(base + q), cap, quarters / 4.0),
+                                           exact.insert_arc(exact_nodes(base + p), exact_nodes(base + q), cap, static_cast<long long>(quarters))));
+              };
+            for (int i = 1; i < n; ++i)
+              insert(i - 1, i, upto(40));
+            for (int i = 0; i < 2 * n; ++i)
+              if (const int p = upto(n - 1), q = 1 + upto(n - 1); p != q)
+                insert(p, q, upto(60) - 20);
+            return std::make_pair(base, nodes.size() - 1);
+          };
+
+        const size_t source = new_node(), on_the_way = new_node();
+        bridge(source, on_the_way, 3, first);
+        const auto [a, b] = small_network();
+        bridge(on_the_way, a, 3, second);
+        const size_t aside = new_node();
+        bridge(a, aside, 2, first);  // it goes nowhere but to the next one
+        const auto [c, d] = small_network();
+        bridge(aside, c, 2, second);
+        const size_t sink = new_node();
+        bridge(b, sink, 4, second);
+        bridge(d, sink, 0, first);  // no flow goes through the second one
+
+        max_flow_min_cost_by_network_simplex(net);
+        max_flow_min_cost_by_network_simplex(exact);
+        EXPECT_EQ(net.flow_value(), static_cast<double>(exact.flow_value()));
+        double cost = 0, least = 0;  // in quarters, exact
+        arcs.for_each([&cost, &least](const auto & pair)
+                        {
+                          cost += 4 * pair.first->cost * pair.first->flow;
+                          least += static_cast<double>(pair.second->cost * pair.second->flow);
+                        });
+        EXPECT_EQ(cost, least);
       }
 }
 
@@ -996,6 +1141,35 @@ TEST(FarMagnitudeThresholds, TheSimplexAddsUpCostsWithinAPlaceOfTheLargestNumber
       EXPECT_TRUE(dear->flow == 0 and after_dear->flow == 0);
       EXPECT_TRUE(simplex.verify_tree_integrity());
     }
+}
+
+// The same step beyond the type, in the sums of the tree and in that of
+// the cycle alone: 3.5 units of the last place, and then the opposite of
+// the largest number, down the tree; and the 1.5 units of the last arc of
+// the cheaper path, with that opposite, around its cycle. That path has
+// more arcs, so that the last one starts out of the tree
+TEST(FarMagnitudeThresholds, TheSimplexAddsUpACycleWithinAPlaceOfTheLargestNumber)
+{
+  constexpr double largest = std::numeric_limits<double>::max(), unit = 0x1p971;
+  Net net;
+  auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), y = net.insert_node(),
+    t = net.insert_node();
+  auto dear = net.insert_arc(s, a, 1.0, 3.5 * unit);
+  auto down = net.insert_arc(a, b, 1.0, -largest);
+  auto up = net.insert_arc(b, y, 1.0, largest);
+  auto c = net.insert_node(), d = net.insert_node(), e = net.insert_node();
+  net.insert_arc(s, c, 1.0, 0.0);
+  net.insert_arc(c, d, 1.0, 0.0);
+  net.insert_arc(d, e, 1.0, 0.0);
+  auto cheap = net.insert_arc(e, y, 1.0, 1.5 * unit);
+  auto last = net.insert_arc(y, t, 1.0, 0.0);
+  dear->flow = down->flow = up->flow = last->flow = 1;
+  Network_Simplex<Net> simplex(net);
+  simplex.run();
+  EXPECT_EQ(net.flow_value(), 1);
+  EXPECT_EQ(cheap->flow, 1);
+  EXPECT_TRUE(dear->flow == 0 and down->flow == 0 and up->flow == 0);
+  EXPECT_TRUE(simplex.verify_tree_integrity());
 }
 
 // The least costs: the simplex adds them up as the numbers that they are,
