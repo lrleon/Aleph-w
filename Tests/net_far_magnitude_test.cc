@@ -1108,6 +1108,31 @@ TEST(FarMagnitudeThresholds, CostsBesideTheLargestNumberAreCompared)
   EXPECT_TRUE(simplex.verify_tree_integrity());
 }
 
+// A path through an arc of the largest cost is taken if it is the
+// cheaper one: the margin of that cost does not fit in the type, and the
+// cost goes without it. From s to t, the path through a costs 0.1 of the
+// largest number, and the arc, half of it
+TEST(FarMagnitudeThresholds, ThePathThroughAnArcOfTheLargestCostIsTaken)
+{
+  constexpr double largest = std::numeric_limits<double>::max();
+  for (const Algo algo : algorithms)
+    for (const bool dear_first : {false, true})
+      {
+        SCOPED_TRACE(testing::Message() << name_of(algo) << (dear_first ? ", the dear arc first" : ", the dear arc last"));
+        Net net;
+        auto s = net.insert_node(), a = net.insert_node(), t = net.insert_node(), sink = net.insert_node();
+        auto dear = dear_first ? net.insert_arc(s, t, 1.0, 0.5 * largest) : nullptr;
+        auto through = net.insert_arc(s, a, 1.0, largest);
+        net.insert_arc(a, t, 1.0, -0.9 * largest);
+        if (not dear_first)
+          dear = net.insert_arc(s, t, 1.0, 0.5 * largest);
+        net.insert_arc(t, sink, 1.0, 0.0);
+        minimize(net, algo);
+        EXPECT_EQ(through->flow, 1);
+        EXPECT_EQ(dear->flow, 0);
+      }
+}
+
 // Costs within a place of the largest number: two paths of costs 1.5 and
 // 1.25 units of its last place, and then its opposite, which no double
 // tells apart. The sum of the first one, in twice the precision, took a
@@ -1360,6 +1385,19 @@ namespace
     net.insert_arc(y, z, 1.0, -0.2);
     net.insert_arc(z, x, 1.0, -0.1);
   }
+
+  // What ssp_init_potentials() tells of the network
+  bool has_first_potentials(Net & net)
+  {
+    Array<SSP_Node_Info<double>> infos(net.vsize(), SSP_Node_Info<double>{});
+    size_t i = 0;
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      NODE_COOKIE(it.get_curr_ne()) = &infos(i++);
+    const bool found = ssp_init_potentials(net, net.get_source());
+    for (Node_Iterator<Net> it(net); it.has_curr(); it.next_ne())
+      NODE_COOKIE(it.get_curr_ne()) = nullptr;
+    return found;
+  }
 }
 
 // After an arc of a cost below zero, a chain of arcs of cost 1, a little
@@ -1543,6 +1581,240 @@ TEST(FarMagnitudeShortestPaths, ACycleOfRoundingOfFarCostsDoesNotHideTheCheaperP
     }
 }
 
+// A cycle of cost zero, as an arc and its residual, of costs c and -c, is
+// not negative below a far cost: -2^53 before costs of thousandths. The
+// sums in twice the precision round beside it, and lowered a node once
+// around the cycle, by 2^-50 or less: the passes settled, with no tree of
+// least paths, and the network was refused for a negative cycle. The
+// cycle goes through an arc with a partial flow, or through two arcs
+TEST(FarMagnitudeShortestPaths, ACycleOfCostZeroBelowAFarCostIsNotNegative)
+{
+  auto decimals = [](const int thousandths) { return thousandths / 1000.0; };
+  std::mt19937_64 rng(316);
+  for (int trial = 0; trial < 400; ++trial)
+    {
+      const double near = trial == 0 ? 0.999 : decimals(1 + static_cast<int>(rng() % 10000));
+      const double cost = trial == 0 ? 8.1603 : decimals(2000 + static_cast<int>(rng() % 100000));
+      for (const bool residual : {true, false})
+        {
+          SCOPED_TRACE(testing::Message() << near << ", " << cost << (residual ? ", with its residual" : ", with an arc back"));
+          Net net;
+          auto s = net.insert_node(), p = net.insert_node(), x = net.insert_node(), y = net.insert_node(),
+            t = net.insert_node();
+          const double had = residual ? 0.5 : 0;
+          net.insert_arc(s, p, 2.0, -0x1p53)->flow = had;
+          net.insert_arc(p, x, 2.0, -near)->flow = had;
+          net.insert_arc(x, y, 2.0, -cost)->flow = had;
+          if (not residual)
+            net.insert_arc(y, x, 2.0, cost);
+          net.insert_arc(y, t, 2.0, 0.0)->flow = had;
+          EXPECT_TRUE(has_first_potentials(net));
+          ASSERT_NO_THROW(successive_shortest_paths(net));
+          EXPECT_EQ(net.flow_value(), 2);
+        }
+    }
+}
+
+// Beside far costs that no flow goes through, the path of least cost is
+// taken, and a second call finds no negative cycle. From s to t, a path
+// of cost 3 through v and an arc of cost 10; the least path to v, as the
+// first potentials are, comes from x, where no flow does: two costs of
+// -(2^51 + 1), twenty of 0.5, which the sum of those in the type does not
+// see, as they are half a unit of its last place, and two that take it
+// back to -1. Added up in the type, v was at -11, the reduced cost of its
+// arc to t was -9, which Dijkstra takes as zero, and the flow took the
+// arc of cost 10
+TEST(FarMagnitudeShortestPaths, SmallCostsAfterFarOnesCountInThePotentials)
+{
+  constexpr double big = 0x1p51 + 1;
+  for (const bool dear_first : {true, false})
+    for (const bool reached : {true, false})  // whether s reaches x, through an arc of a penalty cost
+      {
+        SCOPED_TRACE(testing::Message() << (dear_first ? "the dear arc first" : "the cheap path first") << ", " << reached);
+        Net net;
+        auto s = net.insert_node(), x = net.insert_node(), y = net.insert_node(), v = net.insert_node(),
+          t = net.insert_node(), sink = net.insert_node();
+        Net::Arc *dear = nullptr;
+        if (dear_first)
+          dear = net.insert_arc(s, t, 1.0, 10.0);
+        net.insert_arc(s, x, reached ? 1.0 : 0.0, 1e12);
+        net.insert_arc(x, y, 1.0, -big);
+        auto last = net.insert_node();
+        net.insert_arc(y, last, 1.0, -big);
+        for (int i = 0; i < 20; ++i)
+          {
+            auto next = net.insert_node();
+            net.insert_arc(last, next, 1.0, 0.5);
+            last = next;
+          }
+        auto w = net.insert_node();
+        net.insert_arc(last, w, 1.0, big);
+        net.insert_arc(w, v, 1.0, big - 11);
+        auto cheap = net.insert_arc(s, v, 1.0, 1.0);
+        net.insert_arc(v, t, 1.0, 2.0);
+        if (not dear_first)
+          dear = net.insert_arc(s, t, 1.0, 10.0);
+        net.insert_arc(t, sink, 1.0, 0.0);
+        for (int call = 0; call < 2; ++call)
+          {
+            ASSERT_NO_THROW(successive_shortest_paths(net)) << call;
+            EXPECT_EQ(cheap->flow, 1);
+            EXPECT_EQ(dear->flow, 0);
+          }
+      }
+}
+
+// Two paths whose costs add up to the same number of the type, 1, and
+// not to the same sum: one of 1 and 2^-60 and one of 1 and 0. The second
+// one is taken, though Dijkstra reaches their last node through the
+// first one before, and the rounded parts of the two distances are the
+// same
+TEST(FarMagnitudeShortestPaths, TwoPathsWhoseSumsRoundAlikeAreToldApart)
+{
+  for (const bool cheap_first : {true, false})
+    {
+      Net net;
+      auto s = net.insert_node(), a = net.insert_node(), b = net.insert_node(), v = net.insert_node(),
+        t = net.insert_node();
+      Net::Arc *cheap = nullptr;
+      if (cheap_first)
+        cheap = net.insert_arc(s, b, 1.0, 1.0);
+      auto dear = net.insert_arc(s, a, 1.0, 0x1p-60);
+      net.insert_arc(a, v, 1.0, 1.0);
+      if (not cheap_first)
+        cheap = net.insert_arc(s, b, 1.0, 1.0);
+      net.insert_arc(b, v, 1.0, 0.0);
+      net.insert_arc(v, t, 1.0, 0.0);
+      successive_shortest_paths(net);
+      EXPECT_EQ(cheap->flow, 1) << cheap_first;
+      EXPECT_EQ(dear->flow, 0) << cheap_first;
+    }
+}
+
+// Dijkstra reaches v by an arc of cost 7, and then finds the path through
+// u, of cost 6.75. Both nodes have potentials of some -2^53, from arcs
+// that no flow goes through, whose rounded parts are some units away from
+// them: added up alone, they tell that the path is the dearer one, by
+// less than their rounding
+TEST(FarMagnitudeShortestPaths, ACheaperPathIsNotHiddenByTheRoundedPartsOfItsSums)
+{
+  for (const double far : {0x1p53, 0x1p54})
+    for (int of_u = 0; of_u < 12; ++of_u)
+      for (int of_v = 0; of_v < 12; ++of_v)
+        {
+          SCOPED_TRACE(testing::Message() << far << ", " << of_u << ", " << of_v);
+          Net net;
+          auto s = net.insert_node(), w = net.insert_node(), u = net.insert_node(), v = net.insert_node(),
+            t = net.insert_node(), x = net.insert_node();
+          net.insert_arc(s, w, 1.0, 0.0);
+          net.insert_arc(s, x, 0.0, 0.0);
+          auto y = net.insert_node(), z = net.insert_node();  // the far costs, and the small ones, which they do not hold
+          net.insert_arc(x, y, 1.0, -far);
+          net.insert_arc(y, u, 1.0, -of_u / 4.0);
+          net.insert_arc(x, z, 1.0, -far);
+          net.insert_arc(z, v, 1.0, -of_v / 4.0);
+          auto cheap = net.insert_arc(w, u, 1.0, 1.5);
+          net.insert_arc(u, v, 1.0, 5.25);
+          auto dear = net.insert_arc(w, v, 1.0, 7.0);
+          net.insert_arc(v, t, 1.0, 0.0);
+          successive_shortest_paths(net);
+          EXPECT_EQ(cheap->flow, 1);
+          EXPECT_EQ(dear->flow, 0);
+        }
+}
+
+// With a cycle of rounding apart, a second call finds no negative cycle
+// in the flow of the first one. From u to t, an arc of cost 0 and a path
+// of costs -a and a, less some units of its last place. The reduced costs
+// were sums in the type of costs with their margins, and the cheaper path
+// was left for the arc by more than those margins: the residual arcs had
+// a negative cycle, and the second call threw
+TEST(FarMagnitudeShortestPaths, BesideACycleOfRoundingASecondCallFindsNoNegativeCycle)
+{
+  constexpr double epsilon = std::numeric_limits<double>::epsilon();
+  for (int i = 1; i <= 250; ++i)
+    for (int units = 1; units <= 16; ++units)
+      for (const bool direct_first : {false, true})
+        {
+          SCOPED_TRACE(testing::Message() << i << ", " << units << ", " << direct_first);
+          const double a = i / 125.0;
+          Net net;
+          auto s = net.insert_node(), u = net.insert_node(), v = net.insert_node(), t = net.insert_node();
+          net.insert_arc(s, u, 1.0, 0.0);
+          if (direct_first)
+            net.insert_arc(u, t, 1.0, 0.0);
+          net.insert_arc(u, v, 1.0, -a);
+          net.insert_arc(v, t, 1.0, a * (1 - units * epsilon));
+          if (not direct_first)
+            net.insert_arc(u, t, 1.0, 0.0);
+          auto x = net.insert_node(), y = net.insert_node(), z = net.insert_node();
+          net.insert_arc(u, x, 1.0, 5.0);
+          net.insert_arc(z, t, 1.0, 50.0);
+          net.insert_arc(x, y, 1.0, 0.3);
+          net.insert_arc(y, z, 1.0, -0.2);
+          net.insert_arc(z, x, 1.0, -0.1);
+          ASSERT_NO_THROW(successive_shortest_paths(net));
+          ASSERT_NO_THROW(successive_shortest_paths(net));
+          EXPECT_EQ(net.flow_value(), 1);
+        }
+}
+
+// Beside arcs of far costs, below zero and above it, the flow is of least
+// cost. Networks of 8 to 15 nodes without cycles, some of whose arcs cost
+// the far number and a few quarters more, or the opposite: their costs
+// are exact, and so are they in integers, where the simplex gives the
+// least cost
+TEST(FarMagnitudeRandom, AmongFarArcsTheShortestPathsGiveTheLeastCost)
+{
+  using Exact = Cost_Net<long long>;
+  std::mt19937_64 rng(2027);
+  auto upto = [&rng](const int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+  for (const long long far : {1LL << 30, 1LL << 46, 1LL << 50, 1LL << 52})  // in quarters
+    for (int trial = 0; trial < 300; ++trial)
+      {
+        SCOPED_TRACE(testing::Message() << far << ", network " << trial);
+        const int n = 8 + upto(8);
+        Net net;
+        Exact exact;
+        Array<Net::Node *> nodes;
+        Array<Exact::Node *> exact_nodes;
+        for (int i = 0; i < n; ++i)
+          {
+            nodes.append(net.insert_node());
+            exact_nodes.append(exact.insert_node());
+          }
+        Array<std::pair<Net::Arc *, Exact::Arc *>> arcs;
+        auto insert = [&](const int p, const int q, const long long quarters)
+          {
+            const int cap = 1 + upto(3);
+            arcs.append(std::make_pair(net.insert_arc(nodes(p), nodes(q), cap, static_cast<double>(quarters) / 4),
+                                       exact.insert_arc(exact_nodes(p), exact_nodes(q), cap, quarters)));
+          };
+        for (int i = 1; i < n; ++i)
+          insert(i - 1, i, 1 + upto(40));
+        for (int i = 0; i < 2 * n; ++i)
+          {
+            const int p = upto(n - 1), q = p + 1 + upto(n - 1 - p), kind = upto(6);
+            const long long few = upto(40);
+            insert(p, q, kind == 0 ? -far - few : kind == 1 ? far + few : 1 + few);
+          }
+
+        for (int call = 0; call < 2; ++call)
+          {
+            ASSERT_NO_THROW(successive_shortest_paths(net)) << call;
+            max_flow_min_cost_by_network_simplex(exact);
+            EXPECT_EQ(net.flow_value(), static_cast<double>(exact.flow_value()));
+            long long cost = 0, least = 0;
+            arcs.for_each([&cost, &least](const auto & pair)
+                            {
+                              cost += static_cast<long long>(pair.first->flow) * pair.second->cost;
+                              least += pair.second->flow * pair.second->cost;
+                            });
+            EXPECT_EQ(cost, least) << call;
+          }
+      }
+}
+
 // A negative cycle whose sums go beyond the type is refused as one whose
 // sums fit: the first potentials of its nodes went to minus infinity,
 // where nothing is below them, and the network was accepted
@@ -1559,6 +1831,7 @@ TEST(FarMagnitudeShortestPaths, ANegativeCycleBeyondTheTypeIsRefused)
       net.insert_arc(u, v, 1.0, -1.5 * scale);
       net.insert_arc(u, w, 1.0, 0.0);
       net.insert_arc(w, t, 1.0, 0.0);
+      EXPECT_FALSE(has_first_potentials(net)) << scale;
       EXPECT_THROW(successive_shortest_paths(net), std::domain_error) << scale;
     }
 }
@@ -1583,7 +1856,14 @@ TEST(FarMagnitudeShortestPaths, APathOfCostsBeyondTheTypeIsRefused)
   net.insert_arc(c, t, 0.0, 0.0);
   EXPECT_THROW(successive_shortest_paths(net), std::overflow_error);
 
-  // and one that fits is not
+  // one that goes through every node is not taken for a cycle
+  Net chain;
+  s = chain.insert_node(), a = chain.insert_node(), t = chain.insert_node();
+  chain.insert_arc(s, a, 1.0, -0.75 * largest);
+  chain.insert_arc(a, t, 1.0, -0.75 * largest);
+  EXPECT_THROW(successive_shortest_paths(chain), std::overflow_error);
+
+  // and one that fits is not refused
   Net fits;
   s = fits.insert_node(), a = fits.insert_node(), b = fits.insert_node(), c = fits.insert_node(),
     t = fits.insert_node();
